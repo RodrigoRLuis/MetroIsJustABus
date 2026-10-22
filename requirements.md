@@ -253,7 +253,7 @@
 | NFR-USA-01 | The passenger web app shall be responsive and usable on mobile devices. | Must |
 | NFR-USA-02 | Disruption information shall be clearly highlighted wherever affected lines, stops or trips are displayed. | Should |
 | NFR-USA-03 | The passenger web app should follow basic WCAG 2.1 AA accessibility guidelines. | Could |
-| NFR-USA-04 | The user interface should be available in Portuguese, optionally in English. | Could |
+| NFR-USA-04 | The user interface should be available in English, optionally in Portuguese. | Could |
 
 ### 2.13 Maintainability and traceability
 
