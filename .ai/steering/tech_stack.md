@@ -5,19 +5,19 @@
 ### Frontend (Web Application)
 * **Framework:** React
 * **Language:** TypeScript
-* **Why:** Garante tipagem estática e segurança no desenvolvimento da interface (tanto para Passageiros como para o Staff Operacional). Facilita a manutenção e a escalabilidade do lado do cliente.
+* **Why:** Ensures static typing and safety in UI development (for both Passengers and Operational Staff). It facilitates client-side maintenance and scalability.
 
 ### Core Backend (Container 1)
 * **Framework:** FastAPI (Python)
-* **Responsibilities:** Gestão central da infraestrutura (Network, Schedules, Trips, Tickets, Validations, Occupancy, Accounts e Disruptions).
-* **Communication:** Disponibiliza uma REST API para o Frontend e para o serviço de notificações.
-* **Why:** FastAPI é extremamente rápido, suporta validação de dados automática (via Pydantic) e lida muito bem com concorrência, o que é ideal para o core da aplicação.
+* **Responsibilities:** Central infrastructure management (Network, Schedules, Trips, Tickets, Validations, Occupancy, Accounts, and Disruptions).
+* **Communication:** Provides a REST API for the Frontend and the Notification Service.
+* **Why:** FastAPI is extremely fast, supports automatic data validation (via Pydantic), and handles concurrency very well, which is ideal for the core application.
 
 ### Notification Service (Container 2)
 * **Framework:** FastAPI + Python Worker
-* **Responsibilities:** Processamento assíncrono e envio de notificações para os utilizadores.
-* **Communication:** Consome eventos do RabbitMQ, expõe uma REST API para o Frontend (histórico/estado das notificações) e consome a REST API do Core para procurar subscritores.
-* **Why:** Separar as notificações do Core evita que picos de envio de mensagens afetem o desempenho crítico do sistema de transportes.
+* **Responsibilities:** Asynchronous processing and sending of notifications to users.
+* **Communication:** Consumes events from RabbitMQ, exposes a REST API for the Frontend (notification history/status), and consumes the Core's REST API to lookup subscribers.
+* **Why:** Decoupling notifications from the Core ensures that messaging spikes do not affect the critical performance of the transport system.
 
 ---
 
@@ -25,24 +25,24 @@
 
 ### Database
 * **Engine:** PostgreSQL
-* **Structure:** Duas bases de dados lógicas/físicas:
-  * **Core Database:** Armazena toda a lógica de negócio principal (bilhetes, viagens, validações).
-  * **Notification Database:** Armazena o estado, histórico e templates das notificações.
-* **Why:** O PostgreSQL oferece integridade referencial forte, ideal para dados críticos como transações de bilhetes e horários. A separação em duas bases de dados garante que o serviço de notificações é independente do Core.
+* **Structure:** Two logical/physical databases:
+  * **Core Database:** Stores all main business logic (tickets, trips, validations).
+  * **Notification Database:** Stores notification status, history, and templates.
+* **Why:** PostgreSQL offers strong referential integrity, ideal for critical data like ticket transactions and schedules. Separating them into two databases ensures the notification service operates independently from the Core.
 
 ### Message Broker
 * **Engine:** RabbitMQ
-* **Why:** Permite uma arquitetura *Event-Driven* entre o Core e o Notification Service. O Core apenas publica eventos (ex: "Atraso na linha X") e continua o seu trabalho, enquanto o RabbitMQ garante que o serviço de notificações recebe a mensagem e a processa ao seu próprio ritmo.
+* **Why:** Enables an *Event-Driven* architecture between the Core and the Notification Service. The Core simply publishes events (e.g., "Delay on line X") and continues its work, while RabbitMQ ensures the notification service receives the message and processes it at its own pace.
 
 ---
 
 ## Architectural Decisions
 
 ### Event-Driven Communication
-O uso do RabbitMQ para publicar eventos a partir do Core para o Notification Service desacopla os sistemas. Se o serviço de notificações for abaixo, o Core continua a vender bilhetes e a validar viagens. As mensagens ficam na fila e são processadas quando o serviço de notificações recuperar.
+Using RabbitMQ to publish events from the Core to the Notification Service decouples the systems. If the notification service goes down, the Core continues selling tickets and validating trips. Messages remain in the queue and are processed once the notification service recovers.
 
 ### Containerization
-O sistema está dividido em múltiplos contentores (Core num, Notifications noutro). Isto permite escalar os serviços de forma independente. Se houver um pico de notificações, podemos escalar apenas o contentor do Notification Service sem gastar recursos a escalar o Core.
+The system is divided into multiple containers (Core in one, Notifications in another). This allows the services to scale independently. If there is a spike in notifications, we can scale just the Notification Service container without wasting resources scaling the Core.
 
 ### Separation of Concerns (Databases)
-Ao ter uma `Core Database` e uma `Notification Database`, garantimos que *queries* pesadas para relatórios de notificações não afetam a performance da compra de bilhetes ou validação de viagens em tempo real.
+By having a `Core Database` and a `Notification Database`, we ensure that heavy queries for notification reports do not impact the real-time performance of ticket purchases or trip validations.
