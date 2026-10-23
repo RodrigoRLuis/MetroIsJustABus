@@ -8,13 +8,13 @@
 * **Why:** Ensures static typing and safety in UI development (for both Passengers and Operational Staff). It facilitates client-side maintenance and scalability.
 
 ### Core Backend (Container 1)
-* **Framework:** FastAPI (Python)
+* **Framework:** Flask (Python)
 * **Responsibilities:** Central infrastructure management (Network, Schedules, Trips, Tickets, Validations, Occupancy, Accounts, and Disruptions).
 * **Communication:** Provides a REST API for the Frontend and the Notification Service.
-* **Why:** FastAPI is extremely fast, supports automatic data validation (via Pydantic), and handles concurrency very well, which is ideal for the core application.
+* **Why:** It is the framework the team is most familiar with, ensuring faster development, and it is fully capable of handling database transactions and all required core operations effectively.
 
 ### Notification Service (Container 2)
-* **Framework:** FastAPI + Python Worker
+* **Framework:** Flask + Python Worker
 * **Responsibilities:** Asynchronous processing and sending of notifications to users.
 * **Communication:** Consumes events from RabbitMQ, exposes a REST API for the Frontend (notification history/status), and consumes the Core's REST API to lookup subscribers.
 * **Why:** Decoupling notifications from the Core ensures that messaging spikes do not affect the critical performance of the transport system.
