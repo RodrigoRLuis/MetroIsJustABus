@@ -5,7 +5,7 @@ If this file conflicts with an approved spec, stop and ask which one to update.
 
 ## Code Style
 
-- English for code, comments, commits and specs. User-facing text is Portuguese (English optional),
+- English for code, comments, commits and specs. User-facing text is English (Portuguese optional),
   kept in translation files, never hard-coded.
 - Use the domain words: line, stop, schedule, trip, disruption (delay, cancellation, diversion), ticket,
   ticket type, journey, validation, occupancy, capacity, subscription, notification, passenger, staff.
