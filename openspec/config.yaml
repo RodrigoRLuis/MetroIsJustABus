@@ -1,0 +1,203 @@
+schema: spec-driven
+
+# Where things go (verified against OpenSpec 1.16.0):
+#   context    - reaches all artifacts plus apply and archive; treated as required input.
+#                Hard constraints and coding conventions belong here.
+#   rules      - reach only the authoring of that one artifact, never apply.
+#   operations - advisory procedure for apply and archive.
+# None of these are enforced by OpenSpec. Enforcement needs CI and branch protection.
+
+context: |
+  # Product and scope
+  MetroIsJustABus is a distributed information and ticketing system for an urban bus network:
+  network and schedule consultation, disruptions, digital tickets and validation, trip occupancy,
+  accounts, subscriptions and notifications. Users are passengers and operational staff.
+
+  Out of scope: fleet management (maintenance, fuel, driver scheduling), route optimization or network
+  planning, ride-hailing or on-demand transport, general multimodal navigation, financial or accounting
+  management. Deferred unless explicitly approved: external map integration, advanced analytics dashboards,
+  native mobile apps, journey planning, predictive arrival times.
+  If you are uncertain whether something is in scope, it is not. Raise it instead of building it.
+
+  # Course constraints
+  University team project (5 students), brief in docs/Automated_Software_Development_Project_Complete.v1.0.pdf.
+  - Milestone 2, 2026-11-17: automatic build from the repository, automated tests, basic quality checks,
+    containerized application, deployable version produced, deployed to the development environment.
+  - Final delivery, 2026-12-11: running in production, plus report, demo video and development evidence.
+  - 30% of the grade is measurement of the AI-assisted process, so agent activity, human intervention,
+    validation results, defects and rework must leave records.
+  - Every student defends every decision individually, so record the rationale, not only the outcome.
+
+  # Sources of truth and traceability
+  - requirements.md is the project requirement catalogue: `FR-<AREA>-NN` and `NFR-<AREA>-NN` with MoSCoW
+    priority. Never invent an ID. If a change needs a requirement that is missing or wrong, stop and propose
+    the edit to requirements.md for human approval.
+  - openspec/specs/ holds the behaviour contracts derived from that catalogue.
+  - Every requirement must be followable along this chain: requirement ID -> proposal -> spec requirement
+    (`Implements:` line) -> design decision -> task (`Refs:`) -> test name -> commit footer -> review.md ->
+    image tagged with the commit SHA -> deployed `GET /version`.
+  - .ai/steering/ keeps longer rationale. Where it describes the previous workflow (`.status` tokens,
+    `NNN-` spec folders, `.ai/sdd/`), this file wins. If this file conflicts with an approved spec, stop and
+    ask which one to update. If a spec turns out to be wrong, fix the spec first, never just the code.
+
+  # Architecture 
+  Four application containers and a message broker, each in its own container. Each backend owns one PostgreSQL database.
+  - web: React + TypeScript, passenger and staff screens. Talks only to the three backends over REST.
+  - core: Flask (Python). Owns network, stops, lines, schedules, trips (including capacity), disruptions and
+    accounts. The only event producer: publishes its changes to the broker through its outbox.
+  - ticketing: owns ticket types, tickets, validations and occupancy. Keeps a local read-only copy of trips, fed by
+    core events, so validation and occupancy keep working while core is down. Calls core over REST only to backfill
+    that copy (empty at startup, gap detected, unknown trip_id).
+  - notification: Flask + Python worker. Owns subscriptions, notification preferences, matching of changes to
+    subscribers, delivery and notification history. Consumes core events and never calls core.
+  - Message broker: RabbitMQ.
+  - Allowed paths, and no others: web -> core, ticketing, notification (REST); ticketing -> core (REST, backfill
+    only); core -> broker -> ticketing, notification (events). Core never calls ticketing or notification. A new
+    path needs an ADR.
+  - Requirement areas by owner: FR-INF, FR-NET, FR-DIS, FR-ACC -> core; FR-TKT, FR-VAL, FR-OCC -> ticketing;
+    FR-SUB, FR-NOT -> notification; FR-HIS -> each owner for its own data.
+  - Interfaces live in the repo-root `contracts/` folder: OpenAPI for HTTP, JSON Schema for events.
+  - Authentication is by JWT with role `passenger` or `staff`. Pull requests are on GitHub.
+
+  # Open decisions: do not assume an answer, ask the team and record it as an ADR
+  - Ticketing service framework (tech_stack.md predates the service) and the team owner of each component.
+  - Since notification never calls core, how it gets passenger contact data and the line, stop and trip relations
+    it needs for indirect matching (FR-NOT-01): carried in core events, kept as a local copy fed by events, or
+    entered directly in notification.
+  - Not yet chosen: CI/CD platform, observability stack, deployment strategy, infrastructure tooling,
+    payment step (FR-TKT-04), notification channels.
+  - Policy proposals, not rules yet: fail CI below 80% line coverage on new or changed code; 1 approval per
+    gate, 2 for requirements.
+
+  # Invariants
+  1. Tickets, validations, subscriptions and notifications are always scoped to the authenticated account.
+     Cross-account access is never allowed.
+  2. Each service verifies the JWT and role itself, before business logic. The client is a hint, not an authority.
+  3. Operations that touch more than one table use a transaction.
+  4. Uniqueness rules live in database constraints, not only in the application.
+  5. Retries are safe: repeated purchases, validations, messages and events never issue, consume or deliver
+     the same resource twice.
+  6. Committed changes never lose their events: write to an outbox table in the same transaction as the state
+     change and publish from there.
+  7. A failure in notifications or another supporting service never prevents unrelated functionality.
+  8. The system stays usable when WebSockets or event delivery are down, through database reads, polling or
+     manual refresh.
+  9. Timestamps are stored in UTC. History is preserved: past tickets, validations and trips are never
+     silently overwritten.
+  10. Each component owns its data and is reached only through versioned APIs or events, never through its database.
+  11. Every remote call has a timeout, bounded retries with backoff and a defined failure behaviour.
+  12. Interface changes are backward-compatible or intentionally coordinated across all consumers.
+  13. Every component emits structured logs, health information and metrics, including deployed version and
+      source commit. Correlation IDs are preserved across calls and events.
+  14. Every requirement has traceable, independent verification. AI-generated code, tests, designs and
+      infrastructure are evidence to review, not proof of correctness.
+  15. Deployments are reproducible, use versioned artifacts, validate health after release and have a
+      documented recovery or rollback path.
+  16. A change affecting several components updates contracts, tests, documentation and deployment
+      configuration before it counts as complete.
+
+  # Domain language
+  Use only: line, stop, schedule, trip, disruption (delay, cancellation, diversion), ticket, ticket type, journey,
+  validation, occupancy, capacity, subscription, notification, passenger, staff. A trip is one scheduled run of a
+  bus; a journey is one ride counted on a ticket. No synonyms such as `route` or `alert`.
+
+  # Engineering conventions
+  - KISS (Keep it simple, silly) and DRY (Don't repeat yourself) principles are applied 
+  - English for code, comments, commits and specs. User-facing text is English (Portuguese optional), kept in
+    translation files, never hard-coded. Comments explain why, not what.
+  - Inside a component: thin handler (validate all input, auth, map response) -> service (business rules, no HTTP,
+    no SQL) -> repository (persistence only). Do not share models across components.
+  - HTTP: `/api/v1/{resource}`, plural kebab-case (`/api/v1/ticket-types`); staff endpoints under `/api/v1/admin/`;
+    a breaking change means a new version.
+  - Status codes: 400 validation, 401 no auth, 403 no permission, 404 not found, 409 duplicate or conflict,
+    422 business rule, 503 dependency down.
+  - Errors in every component: {"error": {"code": "TICKET_EXPIRED", "message": "...", "correlation_id": "..."}}.
+    Clients branch on `code`, never on `message`.
+  - Events: `<component>.<entity>.<past-verb>`, e.g. `core.trip.cancelled`. Envelope: `event_id`, `event_type`,
+    `event_version`, `occurred_at`, `producer`, `correlation_id`, `data`. Adding an optional field keeps the version;
+    any other change bumps `event_version`.
+  - Delivery is at-least-once and possibly out of order: consumers deduplicate on `event_id` and use `occurred_at`
+    to ignore stale updates.
+  - Calls that create effects (buy ticket, validate ticket, send notification) take an `Idempotency-Key`; repeating
+    the key returns the first result. Retry only idempotent calls.
+  - Timeout per attempt, retries (backoff), worst case, target:
+    consultation 200 ms, 1 (50 ms), 450 ms, NFR-PRF-01 500 ms;
+    validation decision 250 ms, 2 (50, 100 ms), 900 ms, NFR-PRF-02 1 s;
+    notification delivery 2 s, 4 (1, 2, 4, 8 s), ~25 s, NFR-PRF-03 60 s.
+  - Configuration comes from environment variables: a git-ignored `.env` and a committed `.env.example` listing
+    every variable with a dummy value. No secrets in git; they are injected at deployment. No tokens, passwords or
+    personal data in logs.
+  - Every component exposes `GET /health` (up and ready) and `GET /version` (version and git commit).
+  - Logs are JSON lines with `timestamp`, `level`, `component`, `correlation_id`, `message`. The ID comes from the
+    `X-Correlation-Id` header, is created at the edge if missing and is passed on to every call and event.
+  - Concurrent updates to a ticket or a trip's occupancy use a database constraint or optimistic locking, never an
+    unguarded read-modify-write. Validation records are append-only; corrections are new records.
+  - Migrations are versioned, never edited after reaching `main`, and compatible with the previous release (add
+    first, remove in a later release).
+  - Naming: tables plural `snake_case`, columns and JSON fields `snake_case`, error codes `UPPER_SNAKE_CASE`, IDs
+    random UUIDs (never sequential), images tagged with the commit SHA (`core:3f9c2ab`).
+  - Values: instants in UTC ISO 8601, shown in `Europe/Lisbon` only in the UI. Schedule times are service day plus
+    local time and may pass 24:00 (`2026-10-19` + `24:35`). Money is integer cents plus currency
+    ({"amount": 160, "currency": "EUR"}).
+  - Web: phone screen first; basic WCAG 2.1 AA (keyboard navigation, labelled form fields, sufficient contrast);
+    disruptions highlighted wherever an affected line, stop or trip is shown.
+  - Tests: unit tests for services; integration tests per component against real containers; contract tests for every
+    API and event between components; end-to-end tests on the deployed system. Test names carry the requirement ID
+    (`test_fr_val_06_duplicate_validation_counted_once`). No sleeping or real clocks; inject time.
+
+  # Workflow
+  - A change is needed when work adds behaviour, an endpoint, an event or a component. Bug fixes, refactors and CI
+    tweaks need none, but reference the requirement they touch.
+  - Change names are verb-led kebab-case with no number (`add-ticket-validation`).
+  - Human gates: (1) planning artifacts are approved by a reviewer who is not the author and merged to `main` in a
+    planning PR, with no code before that; (2) the implementation PR needs green CI and one approval. An artifact
+    existing on disk does not mean it is approved. Interface changes also need the owner of every touched component.
+  - Agents draft, humans approve: no agent approves a gate or merges a PR. Never approve your own gate.
+  - Branch: `<type>/<change-name>`, or `<type>/<short-name>` without a change. Squash-merge to `main`.
+  - Commit: `<type>(<scope>): <summary>`, imperative, lower case, no period, max 72 characters, with a footer such as
+    `Refs: FR-VAL-06, add-ticket-validation/2.1`. Types: feat, fix, spec (specs or steering), test, refactor, docs, ci,
+    chore. Scope: `web`, `core`, `ticketing`, `notification`, `infra` or `spec`.
+  - Project-wide technical decisions are ADRs in `docs/adr/NNN-title.md`. Change-level ones are `TD-001`... in design.md.
+  - Every PR fills in the AI usage section of `.github/pull_request_template.md`.
+
+rules:
+  proposal:
+    - "End `## Why` with a line `Requirements: FR-VAL-01 (Must), NFR-REL-01 (Must)` listing every requirement ID this change implements and its priority from requirements.md."
+    - "Name capabilities after the requirement area unless there is a reason not to: `passenger-information` (FR-INF), `network-management` (FR-NET), `disruptions` (FR-DIS), `ticketing` (FR-TKT), `ticket-validation` (FR-VAL), `occupancy` (FR-OCC), `accounts` (FR-ACC), `subscriptions` (FR-SUB), `notifications` (FR-NOT), `history-audit` (FR-HIS)."
+    - "Attach an NFR to the capability it constrains. Give it its own capability (for example `service-observability`, `delivery-pipeline`) only when no functional capability fits. Pure tooling without spec-level behaviour uses `skip_specs: true` and still cites its NFR IDs."
+    - "In `## Impact`, name the owning component of each capability (see the architecture in the project context) and every other affected component, `contracts/` file, event, migration, test level, document and deployment configuration."
+  specs:
+    - "Write the normative SHALL or MUST sentence first, then put `Implements: FR-VAL-06, NFR-REL-03` on its own line in the requirement body. Every requirement cites at least one ID from requirements.md."
+    - "MoSCoW priority does not change spec wording: a Should or Could requirement taken into a change is still written with SHALL or MUST."
+    - "Requirements involving remote calls, events, retries or concurrency need at least one failure scenario (dependency down, timeout, duplicate request or message, restart, concurrent update) stating the outcome. Each becomes a failure test."
+    - "Requirements on passenger-specific or staff functionality need a scenario for the unauthorized case (missing authentication, wrong role, another passenger's resource)."
+    - "Requirements depending on time cover the relevant edge cases: daylight-saving changes and trips running past midnight (NFR-DAT-03)."
+    - "Name error conditions by their `UPPER_SNAKE_CASE` code when clients rely on them."
+    - "The change must pass `openspec validate <change> --strict`."
+  design:
+    - "Number decisions `TD-001`, `TD-002`... Each cites the requirement IDs it serves, the alternatives considered and why they were rejected."
+    - "A decision that is project-wide, adds a component or adds a technology also needs an ADR in `docs/adr/`. Resolve any applicable open decision from the project context with the team, instead of deferring it to Open Questions."
+    - "Use only the communication paths allowed by the architecture. If the design needs another path, propose an ADR instead of adding it."
+    - "For each interaction across components, state: synchronous or asynchronous and why (NFR-COM-04), the `contracts/` file, timeout and retries, behaviour when the dependency is down (NFR-COM-05), duplicate handling (NFR-COM-06) and the consistency mechanism for multi-component operations (NFR-COM-07)."
+    - "For new or changed data, state the owning component, the migration and its compatibility with the previous release, and the lifecycle and retention policy (NFR-DAT-01)."
+    - "Include a recovery or rollback path whenever the change affects deployment or data."
+  tasks:
+    - "End each task with `(Refs: FR-VAL-06)`, adding `TD-001` when it implements a design decision."
+    - "Update `contracts/` before the code that implements or consumes them, with the contract tests in the same task group."
+    - "Every FR in scope gets an acceptance test carrying its ID, and every failure scenario gets a failure test. Name the test in the task's verification."
+    - "Make the last tracked task: write `review.md` in the change folder and confirm every claim has a PASS verdict."
+    - "Put human approval and archiving under `## Workflow follow-up` as plain bullets, never as tracked tasks, because agents cannot complete them."
+
+operations:
+  apply:
+    guidance:
+      - "Before writing code, check that the plan is approved: `git log main --oneline -- openspec/changes/<change>/tasks.md` must return a commit. If it returns nothing, stop and ask."
+      - "Mark a task done only with fresh evidence. Append to `openspec/changes/<change>/review.md`: Claim (what works), Command (what you ran), Exit code, Verdict (PASS or FAIL). Evidence comes from a command actually run in this session."
+      - "Keep an `## AI usage` section in review.md recording the agent and model, tasks delegated, human interventions, validation failures and rework, so it can feed the PR template and the final report."
+      - "If implementation shows a spec or design is wrong, stop and update the artifact with human agreement before continuing. Do not change code or tests just to get a pass."
+  archive:
+    guidance:
+      - "Archive only when a human asks, with all tasks complete, every review.md verdict PASS and `openspec validate <change> --strict` passing."
+      - "Archive as the last commit of the implementation PR, so main specs and code reach `main` together and the reviewer sees both (NFR-MNT-02)."
+      - "Before archiving, check that requirements.md, `contracts/` and documentation match what was delivered, and report any drift instead of fixing it silently."
+      - "In the archive summary, list the requirement IDs delivered."
