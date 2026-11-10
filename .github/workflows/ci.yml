@@ -1,0 +1,27 @@
+name: Secure CI
+
+on:
+  push:
+    branches:
+      - feature/pl8-security
+
+  pull_request:
+    branches:
+      - feature/pl8-security
+
+permissions:
+  contents: read
+
+jobs:
+  security-check:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Validate repository
+        run: |
+          git show --check --oneline HEAD
