@@ -1,0 +1,66 @@
+# Secrets and local configuration (NFR-SEC-02). Keep .env.example committed.
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+secrets/
+
+# Python (core, ticketing, notification)
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+build/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.tox/
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+mutants/
+
+# Node / React + TypeScript (web)
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+.eslintcache
+npm-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# Test and tool output
+test-results/
+playwright-report/
+reports/
+*.log
+
+# Local container data; production data lives in managed volumes
+.data/
+docker-compose.override.yml
+
+# AI agent tool folders (generated per machine, e.g. by `openspec init`)
+.claude/
+.cursor/
+.codex/
+.gemini/
+.windsurf/
+.cline/
+.clinerules/
+.roo/
+.kilocode/
+.continue/
+.aider*
+.github/prompts/
+.github/copilot-instructions.md
+
+# Editors and OS
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
