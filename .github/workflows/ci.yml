@@ -3,11 +3,11 @@ name: Secure CI
 on:
   push:
     branches:
-      - feature/pl8-security
+      - feature/pl8-security-simao
 
   pull_request:
     branches:
-      - feature/pl8-security
+      - feature/pl8-security-simao
 
 permissions:
   contents: read
