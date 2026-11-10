@@ -55,8 +55,8 @@ docker-compose.override.yml
 .kilocode/
 .continue/
 .aider*
-.github/prompts/
-.github/copilot-instructions.md
+.github/
+.github/
 
 # Editors and OS
 .vscode/
