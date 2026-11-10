@@ -1,17 +1,17 @@
-# Default owners
+# Default code owners
 * @simaocampanudo @JSimoes04
 
-# Project documentation
-/docs/ @simaocampanudo
+# Documentation
+/docs/ @simaocampanudo @JSimoes04
 
 # Project specifications
 /openspec/ @simaocampanudo @JSimoes04
 
-# GitHub configuration and workflows
+# GitHub configuration
 /.github/ @JSimoes04
 
-# Explicit protection of CODEOWNERS
+# Protect CODEOWNERS itself
 /.github/CODEOWNERS @JSimoes04
 
-# CI workflows
+# GitHub Actions workflows
 /.github/workflows/ @JSimoes04
