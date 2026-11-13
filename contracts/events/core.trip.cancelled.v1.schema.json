@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://metroisjustabus.example/contracts/events/core.trip.cancelled.v1.schema.json",
+  "title": "Core trip cancelled event",
+  "allOf": [
+    {
+      "$ref": "https://metroisjustabus.example/contracts/events/envelope.v1.schema.json"
+    },
+    {
+      "type": "object",
+      "properties": {
+        "event_type": {
+          "const": "core.trip.cancelled"
+        },
+        "event_version": {
+          "const": 1
+        },
+        "data": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["trip_id", "cancelled_at"],
+          "properties": {
+            "trip_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "cancelled_at": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "reason": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        }
+      }
+    }
+  ]
+}

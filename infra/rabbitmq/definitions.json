@@ -1,0 +1,31 @@
+{
+  "exchanges": [
+    {"name": "core.events.v1", "vhost": "/", "type": "topic", "durable": true, "auto_delete": false, "internal": false, "arguments": {}},
+    {"name": "core.events.retry", "vhost": "/", "type": "topic", "durable": true, "auto_delete": false, "internal": false, "arguments": {}},
+    {"name": "core.events.dlx", "vhost": "/", "type": "topic", "durable": true, "auto_delete": false, "internal": false, "arguments": {}}
+  ],
+  "queues": [
+    {"name": "ticketing.core.events.v1", "vhost": "/", "durable": true, "auto_delete": false, "arguments": {"x-dead-letter-exchange": "core.events.retry", "x-dead-letter-routing-key": "ticketing.retry.1"}},
+    {"name": "ticketing.core.events.retry.1", "vhost": "/", "durable": true, "auto_delete": false, "arguments": {"x-message-ttl": 1000, "x-dead-letter-exchange": "core.events.retry", "x-dead-letter-routing-key": "ticketing.retry.2"}},
+    {"name": "ticketing.core.events.retry.2", "vhost": "/", "durable": true, "auto_delete": false, "arguments": {"x-message-ttl": 2000, "x-dead-letter-exchange": "core.events.retry", "x-dead-letter-routing-key": "ticketing.retry.3"}},
+    {"name": "ticketing.core.events.retry.3", "vhost": "/", "durable": true, "auto_delete": false, "arguments": {"x-message-ttl": 4000, "x-dead-letter-exchange": "core.events.dlx", "x-dead-letter-routing-key": "ticketing.dead"}},
+    {"name": "ticketing.core.events.dead", "vhost": "/", "durable": true, "auto_delete": false, "arguments": {}},
+    {"name": "notification.core.events.v1", "vhost": "/", "durable": true, "auto_delete": false, "arguments": {"x-dead-letter-exchange": "core.events.retry", "x-dead-letter-routing-key": "notification.retry.1"}},
+    {"name": "notification.core.events.retry.1", "vhost": "/", "durable": true, "auto_delete": false, "arguments": {"x-message-ttl": 1000, "x-dead-letter-exchange": "core.events.retry", "x-dead-letter-routing-key": "notification.retry.2"}},
+    {"name": "notification.core.events.retry.2", "vhost": "/", "durable": true, "auto_delete": false, "arguments": {"x-message-ttl": 2000, "x-dead-letter-exchange": "core.events.retry", "x-dead-letter-routing-key": "notification.retry.3"}},
+    {"name": "notification.core.events.retry.3", "vhost": "/", "durable": true, "auto_delete": false, "arguments": {"x-message-ttl": 4000, "x-dead-letter-exchange": "core.events.dlx", "x-dead-letter-routing-key": "notification.dead"}},
+    {"name": "notification.core.events.dead", "vhost": "/", "durable": true, "auto_delete": false, "arguments": {}}
+  ],
+  "bindings": [
+    {"source": "core.events.v1", "vhost": "/", "destination": "ticketing.core.events.v1", "destination_type": "queue", "routing_key": "core.#", "arguments": {}},
+    {"source": "core.events.v1", "vhost": "/", "destination": "notification.core.events.v1", "destination_type": "queue", "routing_key": "core.#", "arguments": {}},
+    {"source": "core.events.retry", "vhost": "/", "destination": "ticketing.core.events.retry.1", "destination_type": "queue", "routing_key": "ticketing.retry.1", "arguments": {}},
+    {"source": "core.events.retry", "vhost": "/", "destination": "ticketing.core.events.retry.2", "destination_type": "queue", "routing_key": "ticketing.retry.2", "arguments": {}},
+    {"source": "core.events.retry", "vhost": "/", "destination": "ticketing.core.events.retry.3", "destination_type": "queue", "routing_key": "ticketing.retry.3", "arguments": {}},
+    {"source": "core.events.retry", "vhost": "/", "destination": "notification.core.events.retry.1", "destination_type": "queue", "routing_key": "notification.retry.1", "arguments": {}},
+    {"source": "core.events.retry", "vhost": "/", "destination": "notification.core.events.retry.2", "destination_type": "queue", "routing_key": "notification.retry.2", "arguments": {}},
+    {"source": "core.events.retry", "vhost": "/", "destination": "notification.core.events.retry.3", "destination_type": "queue", "routing_key": "notification.retry.3", "arguments": {}},
+    {"source": "core.events.dlx", "vhost": "/", "destination": "ticketing.core.events.dead", "destination_type": "queue", "routing_key": "ticketing.dead", "arguments": {}},
+    {"source": "core.events.dlx", "vhost": "/", "destination": "notification.core.events.dead", "destination_type": "queue", "routing_key": "notification.dead", "arguments": {}}
+  ]
+}

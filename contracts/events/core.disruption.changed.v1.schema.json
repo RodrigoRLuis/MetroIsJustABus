@@ -1,0 +1,71 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://metroisjustabus.example/contracts/events/core.disruption.changed.v1.schema.json",
+  "title": "Core disruption changed event",
+  "allOf": [
+    {
+      "$ref": "https://metroisjustabus.example/contracts/events/envelope.v1.schema.json"
+    },
+    {
+      "type": "object",
+      "properties": {
+        "event_type": {
+          "const": "core.disruption.changed"
+        },
+        "event_version": {
+          "const": 1
+        },
+        "data": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["disruption_id", "status", "description"],
+          "properties": {
+            "disruption_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "status": {
+              "enum": ["planned", "active", "resolved", "withdrawn"]
+            },
+            "description": {
+              "type": "string",
+              "minLength": 1
+            },
+            "line_ids": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "uniqueItems": true
+            },
+            "stop_ids": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "uniqueItems": true
+            },
+            "trip_ids": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "uniqueItems": true
+            },
+            "starts_at": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "ends_at": {
+              "type": "string",
+              "format": "date-time"
+            }
+          }
+        }
+      }
+    }
+  ]
+}
