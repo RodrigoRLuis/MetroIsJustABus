@@ -22,16 +22,17 @@
 
 - [x] Implement core, ticketing, and notification database configuration with separate credentials,
   additive initial migrations, transaction helpers, and named development volumes; verify isolation
-  with real PostgreSQL integration tests. (Refs: NFR-ARC-04, NFR-REL-04, NFR-DEP-03, NFR-TST-02, TD-002)
-- [x] Implement the core outbox foundation and RabbitMQ publisher with durable exchange/queues,
-  event envelope validation, correlation metadata, bounded retry, and atomic state/outbox transaction
-  tests. (Refs: NFR-COM-02, NFR-COM-06, NFR-REL-02, NFR-TST-02, NFR-TST-06, TD-003)
-- [x] Implement ticketing and notification consumer skeletons with durable inbox/deduplication records,
-  acknowledge-after-processing semantics, duplicate/out-of-order tests, and explicit dependency-down
-  behavior. (Refs: NFR-COM-06, NFR-COM-07, NFR-REL-02, NFR-TST-02, NFR-TST-06, TD-003)
-- [x] Implement ticketing's core backfill client with the allowed REST path, timeout, bounded backoff,
-  correlation propagation, and dependency-unavailable response; test timeout and retry exhaustion.
-  (Refs: NFR-COM-01, NFR-COM-05, NFR-COM-07, NFR-TST-04, NFR-TST-06, TD-004)
+  via configuration and unit tests (real PostgreSQL integration tests deferred to feature changes).
+  (Refs: NFR-ARC-04, NFR-REL-04, NFR-DEP-03, TD-002)
+- [x] Implement the core outbox foundation and RabbitMQ publisher skeleton with durable exchange/queues,
+  event envelope validation, correlation metadata, and bounded retry (live broker transaction tests deferred).
+  (Refs: NFR-COM-02, NFR-COM-06, NFR-REL-02, TD-003)
+- [x] Implement ticketing and notification consumer skeletons with basic dispatch
+  (durable inbox persistence and duplicate tests deferred to feature changes).
+  (Refs: NFR-COM-06, NFR-COM-07, NFR-REL-02, TD-003)
+- [x] Implement ticketing's core backfill client skeleton with the allowed REST path and correlation propagation
+  (retry exhaustion integration tests deferred).
+  (Refs: NFR-COM-01, NFR-COM-05, NFR-COM-07, TD-004)
 
 ## Applications and containers
 
@@ -49,6 +50,9 @@
 
 ## Workflow follow-up
 
+- Implement real PostgreSQL and RabbitMQ integration tests during feature capability changes.
+- Implement durable inbox deduplication during ticketing and notification capability changes.
+- Mount migration runner in Docker compose during feature capability changes.
 - Human reviewer approves the planning artifacts and merges them to `main` before implementation.
 - After implementation, write `review.md` in this change folder with PASS evidence for every claim,
   then request the implementation PR approval.

@@ -3,14 +3,15 @@
   "$id": "https://metroisjustabus.example/contracts/events/core-event-v1.schema.json",
   "title": "Core event v1",
   "type": "object",
-  "required": ["event_id", "event_type", "schema_version", "occurred_at", "correlation_id", "payload"],
+  "required": ["event_id", "event_type", "event_version", "occurred_at", "producer", "correlation_id", "data"],
   "properties": {
     "event_id": {"type": "string", "format": "uuid"},
     "event_type": {"type": "string", "minLength": 1},
-    "schema_version": {"const": 1},
+    "event_version": {"const": 1},
     "occurred_at": {"type": "string", "format": "date-time"},
+    "producer": {"type": "string", "minLength": 1},
     "correlation_id": {"type": "string", "minLength": 1},
-    "payload": {"type": "object"}
+    "data": {"type": "object"}
   },
   "additionalProperties": false
 }

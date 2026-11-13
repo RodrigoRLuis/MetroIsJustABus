@@ -23,11 +23,12 @@ def test_outbox_appends_event_to_same_connection():
     Outbox(connection).append(
         {
             "event_id": "event",
-            "event_type": "trip.changed",
-            "schema_version": 1,
+            "event_type": "core.trip.changed",
+            "event_version": 1,
             "occurred_at": "2026-01-01T00:00:00+00:00",
+            "producer": "core",
             "correlation_id": "correlation",
-            "payload": {"trip_id": "trip"},
+            "data": {"trip_id": "trip"},
         }
     )
     assert "INSERT INTO outbox_events" in connection.calls[0][0]

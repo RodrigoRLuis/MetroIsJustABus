@@ -14,16 +14,18 @@ from ticketing.backfill import CoreBackfillClient, DependencyUnavailable
 
 
 def test_event_envelope_contains_required_identity():
-    event = event_envelope("trip.changed", {"trip_id": "trip"}, "correlation")
+    event = event_envelope("core.trip.changed", {"trip_id": "trip"}, "correlation")
     assert set(event) == {
         "event_id",
         "event_type",
-        "schema_version",
+        "event_version",
         "occurred_at",
+        "producer",
         "correlation_id",
-        "payload",
+        "data",
     }
-    assert json.loads(serialize_event(event))["event_type"] == "trip.changed"
+    assert event["producer"] == "core"
+    assert json.loads(serialize_event(event))["event_type"] == "core.trip.changed"
 
 
 def test_required_env_rejects_missing(monkeypatch):

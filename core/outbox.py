@@ -9,22 +9,24 @@ class Outbox:
         self.connection.execute(
             """
             INSERT INTO outbox_events
-              (event_id, event_type, schema_version, occurred_at, correlation_id, payload)
-            VALUES (%s, %s, %s, %s, %s, %s)
+              (event_id, event_type, event_version, occurred_at, producer, correlation_id, data)
+            VALUES (%s, %s, %s, %s, %s, %s, %s)
             """,
             (
                 event["event_id"],
                 event["event_type"],
-                event["schema_version"],
+                event["event_version"],
                 event["occurred_at"],
+                event["producer"],
                 event["correlation_id"],
-                event["payload"],
+                event["data"],
             ),
         )
 
     def pending(self) -> list[Any]:
         self.connection.execute(
-            "SELECT event_id, event_type, schema_version, occurred_at, correlation_id, payload "
+            "SELECT event_id, event_type, event_version, occurred_at, "
+            "producer, correlation_id, data "
             "FROM outbox_events WHERE published_at IS NULL ORDER BY occurred_at"
         )
         return list(self.connection.fetchall())

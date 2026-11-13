@@ -1,6 +1,6 @@
 # Proposal: Bootstrap the Platform Foundation
 
-## What
+## What Changes
 
 Create the first runnable implementation foundation for MetroIsJustABus:
 

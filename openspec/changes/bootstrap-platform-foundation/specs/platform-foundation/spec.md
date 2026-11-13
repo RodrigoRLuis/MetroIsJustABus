@@ -1,6 +1,9 @@
 # Platform Foundation
 
-## Requirements
+## Purpose
+Establishes the initial runnable architecture, shared component layout, containers, persistence, and communication foundation.
+
+## ADDED Requirements
 
 ### Requirement: Independently runnable components
 

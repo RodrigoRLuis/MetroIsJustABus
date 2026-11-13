@@ -69,15 +69,38 @@ def install_runtime(app: Flask, component: str, version: str, commit: str) -> No
 
     @app.errorhandler(ConfigurationError)
     def configuration_error(error: ConfigurationError) -> Any:
+        correlation_id = getattr(g, "correlation_id", "")
         logger.error(
             str(error),
-            extra={"component": component, "correlation_id": getattr(g, "correlation_id", "")},
+            extra={"component": component, "correlation_id": correlation_id},
         )
-        return jsonify({"error": {"code": "CONFIGURATION_ERROR", "message": str(error)}}), 500
+        return (
+            jsonify(
+                {
+                    "error": {
+                        "code": "CONFIGURATION_ERROR",
+                        "message": str(error),
+                        "correlation_id": correlation_id,
+                    }
+                }
+            ),
+            500,
+        )
 
 
 def error_response(code: str, message: str, status: int) -> Any:
-    return jsonify({"error": {"code": code, "message": message}}), status
+    return (
+        jsonify(
+            {
+                "error": {
+                    "code": code,
+                    "message": message,
+                    "correlation_id": getattr(g, "correlation_id", ""),
+                }
+            }
+        ),
+        status,
+    )
 
 
 def retry(
