@@ -1,0 +1,9 @@
+openapi: 3.0.3
+info: {title: MetroIsJustABus Web Backend Boundary, version: 1.0.0}
+paths:
+  /health:
+    get:
+      responses: {"200": {description: Ready}}
+  /version:
+    get:
+      responses: {"200": {description: Version}}

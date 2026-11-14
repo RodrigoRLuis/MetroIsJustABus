@@ -44,6 +44,7 @@ reports/
 docker-compose.override.yml
 
 # AI agent tool folders (generated per machine, e.g. by `openspec init`)
+.agents
 .claude/
 .cursor/
 .codex/
@@ -55,8 +56,8 @@ docker-compose.override.yml
 .kilocode/
 .continue/
 .aider*
-.github/prompts/
-.github/copilot-instructions.md
+.github/
+.github/
 
 # Editors and OS
 .vscode/

@@ -162,11 +162,13 @@ context: |
 
 rules:
   proposal:
+    - 'Top-level section headers MUST be exactly: "## Why", "## What Changes", "## Capabilities", and "## Impact". Never use "## What".'
     - "End `## Why` with a line `Requirements: FR-VAL-01 (Must), NFR-REL-01 (Must)` listing every requirement ID this change implements and its priority from requirements.md."
     - "Name capabilities after the requirement area unless there is a reason not to: `passenger-information` (FR-INF), `network-management` (FR-NET), `disruptions` (FR-DIS), `ticketing` (FR-TKT), `ticket-validation` (FR-VAL), `occupancy` (FR-OCC), `accounts` (FR-ACC), `subscriptions` (FR-SUB), `notifications` (FR-NOT), `history-audit` (FR-HIS)."
     - "Attach an NFR to the capability it constrains. Give it its own capability (for example `service-observability`, `delivery-pipeline`) only when no functional capability fits. Pure tooling without spec-level behaviour uses `skip_specs: true` and still cites its NFR IDs."
     - "In `## Impact`, name the owning component of each capability (see the architecture in the project context) and every other affected component, `contracts/` file, event, migration, test level, document and deployment configuration."
   specs:
+    - 'Change spec files are DELTAS: top-level sections MUST be delta operations ("## ADDED Requirements", "## MODIFIED Requirements", "## REMOVED Requirements", "## RENAMED Requirements"). NEVER use "## Requirements". New capabilities MUST start with a "## Purpose" section.'
     - "Write the normative SHALL or MUST sentence first, then put `Implements: FR-VAL-06, NFR-REL-03` on its own line in the requirement body. Every requirement cites at least one ID from requirements.md."
     - "MoSCoW priority does not change spec wording: a Should or Could requirement taken into a change is still written with SHALL or MUST."
     - "Requirements involving remote calls, events, retries or concurrency need at least one failure scenario (dependency down, timeout, duplicate request or message, restart, concurrent update) stating the outcome. Each becomes a failure test."

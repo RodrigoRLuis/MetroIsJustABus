@@ -1,0 +1,116 @@
+services:
+  web:
+    build:
+      context: .
+      dockerfile: web/Dockerfile
+    ports: ["8080:80"]
+    networks: [app]
+    depends_on:
+      core: {condition: service_healthy}
+      ticketing: {condition: service_healthy}
+      notification: {condition: service_healthy}
+  core:
+    build:
+      context: .
+      dockerfile: core/Dockerfile
+    environment:
+      APP_VERSION: ${APP_VERSION}
+      GIT_COMMIT: ${GIT_COMMIT}
+      PORT: 8000
+      CORE_DATABASE_URL: ${CORE_DATABASE_URL}
+      RABBITMQ_URL: ${RABBITMQ_URL}
+    ports: ["8000:8000"]
+    networks: [app]
+    depends_on:
+      core-db: {condition: service_healthy}
+      rabbitmq: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+  ticketing:
+    build:
+      context: .
+      dockerfile: ticketing/Dockerfile
+    environment:
+      APP_VERSION: ${APP_VERSION}
+      GIT_COMMIT: ${GIT_COMMIT}
+      PORT: 8001
+      TICKETING_DATABASE_URL: ${TICKETING_DATABASE_URL}
+      CORE_INTERNAL_URL: ${CORE_INTERNAL_URL}
+    ports: ["8001:8001"]
+    networks: [app]
+    depends_on:
+      ticketing-db: {condition: service_healthy}
+      core: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8001/health')"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+  notification:
+    build:
+      context: .
+      dockerfile: notification/Dockerfile
+    environment:
+      APP_VERSION: ${APP_VERSION}
+      GIT_COMMIT: ${GIT_COMMIT}
+      PORT: 8002
+      NOTIFICATION_DATABASE_URL: ${NOTIFICATION_DATABASE_URL}
+      RABBITMQ_URL: ${RABBITMQ_URL}
+    ports: ["8002:8002"]
+    networks: [app]
+    depends_on:
+      notification-db: {condition: service_healthy}
+      rabbitmq: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8002/health')"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+  core-db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: core_db
+      POSTGRES_USER: core
+      POSTGRES_PASSWORD: core_dev_password
+    volumes: [core-data:/var/lib/postgresql/data]
+    networks: [app]
+    healthcheck: {test: ["CMD-SHELL", "pg_isready -U core -d core_db"], interval: 5s, timeout: 3s, retries: 10}
+  ticketing-db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: ticketing_db
+      POSTGRES_USER: ticketing
+      POSTGRES_PASSWORD: ticketing_dev_password
+    volumes: [ticketing-data:/var/lib/postgresql/data]
+    networks: [app]
+    healthcheck: {test: ["CMD-SHELL", "pg_isready -U ticketing -d ticketing_db"], interval: 5s, timeout: 3s, retries: 10}
+  notification-db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: notification_db
+      POSTGRES_USER: notification
+      POSTGRES_PASSWORD: notification_dev_password
+    volumes: [notification-data:/var/lib/postgresql/data]
+    networks: [app]
+    healthcheck: {test: ["CMD-SHELL", "pg_isready -U notification -d notification_db"], interval: 5s, timeout: 3s, retries: 10}
+  rabbitmq:
+    image: rabbitmq:4-management-alpine
+    environment:
+      RABBITMQ_DEFAULT_USER: metro
+      RABBITMQ_DEFAULT_PASS: metro_dev_password
+    volumes: [rabbitmq-data:/var/lib/rabbitmq]
+    networks: [app]
+    healthcheck: {test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"], interval: 5s, timeout: 3s, retries: 10}
+
+networks:
+  app:
+    driver: bridge
+
+volumes:
+  core-data:
+  ticketing-data:
+  notification-data:
+  rabbitmq-data:

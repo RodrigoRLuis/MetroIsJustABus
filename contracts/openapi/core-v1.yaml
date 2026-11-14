@@ -1,0 +1,38 @@
+openapi: 3.0.3
+info:
+  title: MetroIsJustABus Core API
+  version: 1.0.0
+servers:
+  - url: http://core:8000
+paths:
+  /health:
+    get:
+      responses:
+        "200":
+          description: Ready
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Health"}
+  /version:
+    get:
+      responses:
+        "200":
+          description: Version
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Version"}
+components:
+  schemas:
+    Health:
+      type: object
+      required: [status, component]
+      properties:
+        status: {type: string, enum: [ready]}
+        component: {type: string, const: core}
+    Version:
+      type: object
+      required: [version, commit, component]
+      properties:
+        version: {type: string}
+        commit: {type: string}
+        component: {type: string, const: core}
