@@ -14,7 +14,7 @@ from ticketing.backfill import CoreBackfillClient, DependencyUnavailable
 
 
 def test_event_envelope_contains_required_identity():
-    event = event_envelope("core.trip.changed", {"trip_id": "trip"}, "correlation")
+    event = event_envelope("core.trip.changed", {"trip_id": "trip"}, "correlation", producer="core")
     assert set(event) == {
         "event_id",
         "event_type",

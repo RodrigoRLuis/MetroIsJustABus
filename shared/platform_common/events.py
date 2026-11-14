@@ -1,5 +1,4 @@
 import json
-import os
 import uuid
 from datetime import datetime, timezone
 from typing import Any
@@ -9,14 +8,14 @@ def event_envelope(
     event_type: str,
     data: dict[str, Any],
     correlation_id: str,
-    producer: str | None = None,
+    producer: str,
 ) -> dict[str, Any]:
     return {
         "event_id": str(uuid.uuid4()),
         "event_type": event_type,
         "event_version": 1,
         "occurred_at": datetime.now(timezone.utc).isoformat(),
-        "producer": producer or os.getenv("PUBLISHER_PRODUCER", "core"),
+        "producer": producer,
         "correlation_id": correlation_id,
         "data": data,
     }
