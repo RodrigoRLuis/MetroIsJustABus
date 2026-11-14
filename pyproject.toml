@@ -1,6 +1,6 @@
 [tool.pytest.ini_options]
 testpaths = ["tests", "core/tests", "ticketing/tests", "notification/tests"]
-pythonpath = ["shared", "core", "ticketing", "notification"]
+pythonpath = [".", "shared", "core", "ticketing", "notification"]
 addopts = ["--import-mode=importlib"]
 
 [tool.ruff]

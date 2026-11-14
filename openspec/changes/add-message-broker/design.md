@@ -33,7 +33,7 @@ RabbitMQ will expose a durable topic exchange named `core.events.v1`. Routing ke
 - `ticketing.core.events.v1` (bound with `core.#`)
 - `notification.core.events.v1` (bound with `core.#`)
 
-Each consumer queue is configured with dead-letter exchange arguments (`x-dead-letter-exchange: core.events.dead`) routing exhausted poison messages to dedicated dead-letter queues:
+Each consumer queue is configured with dead-letter exchange arguments (`x-dead-letter-exchange: core.events.dlx`) routing exhausted poison messages to dedicated dead-letter queues:
 - `ticketing.core.events.dead`
 - `notification.core.events.dead`
 
