@@ -56,8 +56,9 @@ docker-compose.override.yml
 .kilocode/
 .continue/
 .aider*
-.github/
-.github/
+.github/skills/
+.github/agents/
+.github/prompts/
 
 # Editors and OS
 .vscode/
