@@ -8,10 +8,3 @@ paths:
   /version:
     get:
       responses: {"200": {description: Version}}
-  /internal/v1/trips/{trip_id}:
-    get:
-      parameters:
-        - {name: trip_id, in: path, required: true, schema: {type: string, format: uuid}}
-      responses:
-        "200": {description: Trip read model}
-        "503": {description: Core unavailable}

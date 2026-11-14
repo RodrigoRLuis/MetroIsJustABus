@@ -14,7 +14,7 @@ Requirements: NFR-DEP-01 (Must), NFR-DEP-02 (Must), NFR-DEP-03 (Must), NFR-DEP-0
 - Add OpenSpec verification step enforcing `openspec validate --all --strict` on PRs.
 - Implement multi-service Docker image build step ensuring all four application containers (`core`, `ticketing`, `notification`, `web`) build cleanly and reproducibly.
 - Implement a development deployment job in GitHub Actions using `docker compose` to deploy the containers into an isolated development environment and validate health endpoints (`/health`) and version endpoints (`/version`).
-- Add an Architecture Decision Record (`docs/adr/003-ci-cd-pipeline-and-deployment-strategy.md`) documenting the CI/CD pipeline and deployment strategy decisions.
+- Add an Architecture Decision Record (`docs/adr/002-ci-cd-pipeline-and-deployment-strategy.md`) documenting the CI/CD pipeline and deployment strategy decisions.
 
 ## Capabilities
 
@@ -29,6 +29,6 @@ Requirements: NFR-DEP-01 (Must), NFR-DEP-02 (Must), NFR-DEP-03 (Must), NFR-DEP-0
 ## Impact
 
 - **Infrastructure & Workflows**: `.github/workflows/ci-cd.yml` added.
-- **Documentation**: `docs/adr/003-ci-cd-pipeline-and-deployment-strategy.md` created.
+- **Documentation**: `docs/adr/002-ci-cd-pipeline-and-deployment-strategy.md` created.
 - **Components affected**: All components (`core`, `ticketing`, `notification`, `web`) are exercised by the automated build, test, and containerization pipeline.
 - **No changes to existing service contracts or runtime APIs**.

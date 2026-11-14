@@ -1,4 +1,4 @@
-# ADR-003: CI/CD Pipeline and Development Deployment Strategy
+# ADR-002: CI/CD Pipeline and Development Deployment Strategy
 
 - Status: Accepted
 - Date: 2026-11-14

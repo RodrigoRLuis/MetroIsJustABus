@@ -11,7 +11,7 @@ The repository has container manifests, backend/frontend source skeletons, and l
 - Run Python linting (`ruff`), Python test suite (`pytest`), frontend build (`npm run build`), and OpenSpec strict validation.
 - Build reproducible Docker images for all application containers (`core`, `ticketing`, `notification`, `web`).
 - Deploy the compose topology in an isolated GitHub Actions development runner environment and execute automated health probe verifications against `/health` and `/version`.
-- Document decisions in an Architecture Decision Record (`docs/adr/003-ci-cd-pipeline-and-deployment-strategy.md`).
+- Document decisions in an Architecture Decision Record (`docs/adr/002-ci-cd-pipeline-and-deployment-strategy.md`).
 
 **Non-Goals:**
 - Production cloud infrastructure provisioning (Kubernetes, AWS, Azure, GCP clusters).
@@ -56,5 +56,5 @@ Alternatives considered:
 
 All configuration is additive:
 - New workflow file `.github/workflows/ci-cd.yml`
-- New ADR `docs/adr/003-ci-cd-pipeline-and-deployment-strategy.md`
+- New ADR `docs/adr/002-ci-cd-pipeline-and-deployment-strategy.md`
 Rollback is deleting or disabling the workflow file.

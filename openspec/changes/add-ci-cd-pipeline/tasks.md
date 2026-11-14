@@ -2,7 +2,7 @@
 
 ## 1. Documentation and Decisions
 
-- [x] 1.1 Create ADR `docs/adr/003-ci-cd-pipeline-and-deployment-strategy.md` documenting GitHub Actions, deployment validation approach, and trigger policy. (Refs: NFR-DEP-04, TD-001, TD-002, TD-003)
+- [x] 1.1 Create ADR `docs/adr/002-ci-cd-pipeline-and-deployment-strategy.md` documenting GitHub Actions, deployment validation approach, and trigger policy. (Refs: NFR-DEP-04, TD-001, TD-002, TD-003)
 
 ## 2. CI/CD Workflow Configuration
 
