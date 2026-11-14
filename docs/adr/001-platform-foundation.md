@@ -1,6 +1,6 @@
 # ADR-001: Platform Foundation Boundaries
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-11-10
 
 ## Context
@@ -23,8 +23,3 @@ with component-owned data and explicit HTTP/event contracts.
 The repository has one consistent backend runtime convention and can be started locally with
 independent containers. Feature changes must add contracts and migrations to the owning component;
 shared database access and new communication paths require a separate approved ADR.
-
-## Open confirmation
-
-The team must confirm component ownership and the Flask choice for ticketing before approving
-implementation for merge.

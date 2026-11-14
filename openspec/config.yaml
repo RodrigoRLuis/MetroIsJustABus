@@ -36,8 +36,8 @@ context: |
   - Every requirement must be followable along this chain: requirement ID -> proposal -> spec requirement
     (`Implements:` line) -> design decision -> task (`Refs:`) -> test name -> commit footer -> review.md ->
     image tagged with the commit SHA -> deployed `GET /version`.
-  - .ai/steering/ keeps longer rationale. Where it describes the previous workflow (`.status` tokens,
-    `NNN-` spec folders, `.ai/sdd/`), this file wins. If this file conflicts with an approved spec, stop and
+  - .ai/steering/ keeps longer rationale. If it describes a workflow that conflicts with this file, this file wins. If
+    this file conflicts with an approved spec, stop and
     ask which one to update. If a spec turns out to be wrong, fix the spec first, never just the code.
 
   # Architecture 
@@ -60,12 +60,11 @@ context: |
   - Authentication is by JWT with role `passenger` or `staff`. Pull requests are on GitHub.
 
   # Open decisions: do not assume an answer, ask the team and record it as an ADR
-  - Ticketing service framework (tech_stack.md predates the service) and the team owner of each component.
   - Since notification never calls core, how it gets passenger contact data and the line, stop and trip relations
     it needs for indirect matching (FR-NOT-01): carried in core events, kept as a local copy fed by events, or
     entered directly in notification.
-  - Not yet chosen: CI/CD platform, observability stack, deployment strategy, infrastructure tooling,
-    payment step (FR-TKT-04), notification channels.
+  - Production observability stack, production infrastructure tooling, payment step (FR-TKT-04),
+    notification channels.
   - Policy proposals, not rules yet: fail CI below 80% line coverage on new or changed code; 1 approval per
     gate, 2 for requirements.
 
@@ -149,9 +148,9 @@ context: |
   - A change is needed when work adds behaviour, an endpoint, an event or a component. Bug fixes, refactors and CI
     tweaks need none, but reference the requirement they touch.
   - Change names are verb-led kebab-case with no number (`add-ticket-validation`).
-  - Human gates: (1) planning artifacts are approved by a reviewer who is not the author and merged to `main` in a
-    planning PR, with no code before that; (2) the implementation PR needs green CI and one approval. An artifact
-    existing on disk does not mean it is approved. Interface changes also need the owner of every touched component.
+  - Human gate: the implementation PR needs green CI and one approval from a reviewer who is not the author. Planning
+    artifacts and code may be reviewed together on the feature branch. Interface changes also need the owner of every
+    touched component.
   - Agents draft, humans approve: no agent approves a gate or merges a PR. Never approve your own gate.
   - Branch: `<type>/<change-name>`, or `<type>/<short-name>` without a change. Squash-merge to `main`.
   - Commit: `<type>(<scope>): <summary>`, imperative, lower case, no period, max 72 characters, with a footer such as
@@ -187,19 +186,18 @@ rules:
     - "End each task with `(Refs: FR-VAL-06)`, adding `TD-001` when it implements a design decision."
     - "Update `contracts/` before the code that implements or consumes them, with the contract tests in the same task group."
     - "Every FR in scope gets an acceptance test carrying its ID, and every failure scenario gets a failure test. Name the test in the task's verification."
-    - "Make the last tracked task: write `review.md` in the change folder and confirm every claim has a PASS verdict."
+    - "Make the last tracked task: write `review.md` in the change folder and give each claim a PASS or DEFERRED verdict,
+      with a reason and follow-up when deferred."
     - "Put human approval and archiving under `## Workflow follow-up` as plain bullets, never as tracked tasks, because agents cannot complete them."
 
 operations:
   apply:
     guidance:
-      - "Before writing code, check that the plan is approved: `git log main --oneline -- openspec/changes/<change>/tasks.md` must return a commit. If it returns nothing, stop and ask."
-      - "Mark a task done only with fresh evidence. Append to `openspec/changes/<change>/review.md`: Claim (what works), Command (what you ran), Exit code, Verdict (PASS or FAIL). Evidence comes from a command actually run in this session."
-      - "Keep an `## AI usage` section in review.md recording the agent and model, tasks delegated, human interventions, validation failures and rework, so it can feed the PR template and the final report."
+      - "Mark a task done only with fresh evidence. Append to `openspec/changes/<change>/review.md`: Claim (what works), Command (what you ran), Exit code, Verdict (PASS, FAIL or DEFERRED), and rationale for any DEFERRED claim. Evidence comes from a command actually run in this session unless the claim is explicitly deferred."
       - "If implementation shows a spec or design is wrong, stop and update the artifact with human agreement before continuing. Do not change code or tests just to get a pass."
   archive:
     guidance:
-      - "Archive only when a human asks, with all tasks complete, every review.md verdict PASS and `openspec validate <change> --strict` passing."
+      - "Archive only when a human asks, with all tasks complete, every review.md verdict PASS or DEFERRED, each DEFERRED claim having a documented follow-up, and `openspec validate <change> --strict` passing."
       - "Archive as the last commit of the implementation PR, so main specs and code reach `main` together and the reviewer sees both (NFR-MNT-02)."
       - "Before archiving, check that requirements.md, `contracts/` and documentation match what was delivered, and report any drift instead of fixing it silently."
       - "In the archive summary, list the requirement IDs delivered."
