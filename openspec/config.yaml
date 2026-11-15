@@ -149,7 +149,7 @@ context: |
   - Human gate: the implementation PR needs green CI and one approval from a reviewer who is not the author. Planning
     artifacts and code may be reviewed together on the feature branch. Interface changes also need the owner of every
     touched component.
-  - Agents draft, humans approve: no agent approves a gate or merges a PR. Never approve your own gate.
+  - Agents draft, humans approve: no agent approves or merges a PR. Never approve your own PR.
   - Branch: `<type>/<change-name>`, or `<type>/<short-name>` without a change. Squash-merge to `main`.
   - Commit: `<type>(<scope>): <summary>`, imperative, lower case, no period, max 72 characters, with a footer such as
     `Refs: FR-VAL-06, add-ticket-validation/2.1`. Types: feat, fix, spec (specs, config or requirements), test, refactor, docs, ci,
@@ -185,7 +185,6 @@ rules:
     - "Every FR in scope gets an acceptance test carrying its ID, and every failure scenario gets a failure test. Name the test in the task's verification."
     - "Make the last tracked task: write `review.md` in the change folder and give each claim a PASS or DEFERRED verdict,
       with a reason and follow-up when deferred."
-    - "Put human approval and archiving under `## Workflow follow-up` as plain bullets, never as tracked tasks, because agents cannot complete them."
 
 operations:
   apply:
