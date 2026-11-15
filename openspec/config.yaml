@@ -36,9 +36,7 @@ context: |
   - Every requirement must be followable along this chain: requirement ID -> proposal -> spec requirement
     (`Implements:` line) -> design decision -> task (`Refs:`) -> test name -> commit footer -> review.md ->
     image tagged with the commit SHA -> deployed `GET /version`.
-  - .ai/steering/ keeps longer rationale. If it describes a workflow that conflicts with this file, this file wins. If
-    this file conflicts with an approved spec, stop and
-    ask which one to update. If a spec turns out to be wrong, fix the spec first, never just the code.
+  - If this file conflicts with a spec in openspec/specs/, stop and ask which one to update. If a spec turns out to be wrong, fix the spec first, never just the code.
 
   # Architecture 
   Four application containers and a message broker, each in its own container. Each backend owns one PostgreSQL database.
@@ -154,10 +152,9 @@ context: |
   - Agents draft, humans approve: no agent approves a gate or merges a PR. Never approve your own gate.
   - Branch: `<type>/<change-name>`, or `<type>/<short-name>` without a change. Squash-merge to `main`.
   - Commit: `<type>(<scope>): <summary>`, imperative, lower case, no period, max 72 characters, with a footer such as
-    `Refs: FR-VAL-06, add-ticket-validation/2.1`. Types: feat, fix, spec (specs or steering), test, refactor, docs, ci,
+    `Refs: FR-VAL-06, add-ticket-validation/2.1`. Types: feat, fix, spec (specs, config or requirements), test, refactor, docs, ci,
     chore. Scope: `web`, `core`, `ticketing`, `notification`, `infra` or `spec`.
   - Project-wide technical decisions are ADRs in `docs/adr/NNN-title.md`. Change-level ones are `TD-001`... in design.md.
-  - Every PR fills in the AI usage section of `.github/pull_request_template.md`.
 
 rules:
   proposal:
