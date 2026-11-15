@@ -63,8 +63,9 @@ context: |
     entered directly in notification.
   - Production observability stack, production infrastructure tooling, payment step (FR-TKT-04),
     notification channels.
-  - Policy proposals, not rules yet: fail CI below 80% line coverage on new or changed code; 1 approval per
-    gate, 2 for requirements.
+  - Policy proposals, not rules yet: fail CI below 80% line coverage on new or changed code only, so
+    scaffolding and generated code don't block merges; two approvals for changes to requirements.md.
+
 
   # Invariants
   1. Tickets, validations, subscriptions and notifications are always scoped to the authenticated account.
@@ -155,6 +156,7 @@ context: |
     `Refs: FR-VAL-06, add-ticket-validation/2.1`. Types: feat, fix, spec (specs, config or requirements), test, refactor, docs, ci,
     chore. Scope: `web`, `core`, `ticketing`, `notification`, `infra` or `spec`.
   - Project-wide technical decisions are ADRs in `docs/adr/NNN-title.md`. Change-level ones are `TD-001`... in design.md.
+  - Every PR fills in the AI usage section of `.github/pull_request_template.md`.
 
 rules:
   proposal:
