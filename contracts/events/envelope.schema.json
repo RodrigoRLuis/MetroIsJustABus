@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://metroisjustabus.example/contracts/events/envelope.v1.schema.json",
+  "$id": "https://metroisjustabus.example/contracts/events/envelope.schema.json",
   "title": "MetroIsJustABus event envelope",
   "type": "object",
   "additionalProperties": false,

@@ -1,4 +1,4 @@
-# ADR-001: RabbitMQ Event Messaging
+# ADR-003: RabbitMQ Event Messaging
 
 - Status: Proposed
 - Date: 2026-11-13

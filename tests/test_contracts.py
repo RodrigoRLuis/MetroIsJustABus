@@ -24,7 +24,7 @@ def test_event_contract_is_valid_json_schema_document():
 
     envelope_path = Path("contracts/events/envelope.schema.json")
     envelope_doc = json.loads(envelope_path.read_text(encoding="utf-8"))
-    assert envelope_doc["$id"].endswith("envelope.v1.schema.json")
+    assert envelope_doc["$id"].endswith("envelope.schema.json")
     assert "event_id" in envelope_doc["required"]
     assert "correlation_id" in envelope_doc["required"]
 

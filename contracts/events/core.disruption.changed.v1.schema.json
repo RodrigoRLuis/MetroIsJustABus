@@ -4,7 +4,7 @@
   "title": "Core disruption changed event",
   "allOf": [
     {
-      "$ref": "https://metroisjustabus.example/contracts/events/envelope.v1.schema.json"
+      "$ref": "https://metroisjustabus.example/contracts/events/envelope.schema.json"
     },
     {
       "type": "object",

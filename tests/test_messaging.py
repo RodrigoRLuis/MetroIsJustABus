@@ -68,6 +68,18 @@ class FakeRabbitConnection:
         return self._channel
 
 
+class FakeConsumerChannel:
+    def __init__(self):
+        self.acked = []
+        self.rejected = []
+
+    def basic_ack(self, delivery_tag):
+        self.acked.append(delivery_tag)
+
+    def basic_reject(self, delivery_tag, requeue):
+        self.rejected.append((delivery_tag, requeue))
+
+
 def test_nfr_rel_02_outbox_and_publisher_confirms():
     # 1. Outbox atomicity
     db_conn = FakeConnection()
@@ -128,6 +140,29 @@ def test_nfr_com_06_duplicate_event_handling():
         assert processed == ["dup-event-1234"]
 
 
+def test_nfr_rel_06_consumer_ack_and_reject():
+    event = {"event_id": "ack-event-001"}
+
+    for consumer_type in (TicketingConsumer, NotificationConsumer):
+        channel = FakeConsumerChannel()
+        consumer = consumer_type(lambda _: None)
+        assert consumer.handle(event, lambda _: False, channel, 11) is True
+        assert channel.acked == [11]
+
+        duplicate_channel = FakeConsumerChannel()
+        assert consumer.handle(event, lambda _: True, duplicate_channel, 12) is True
+        assert duplicate_channel.acked == [12]
+
+        def fail(_: dict) -> None:
+            raise RuntimeError("poison event")
+
+        failing_consumer = consumer_type(fail)
+        rejected_channel = FakeConsumerChannel()
+        with pytest.raises(RuntimeError, match="poison event"):
+            failing_consumer.handle(event, lambda _: False, rejected_channel, 13)
+        assert rejected_channel.rejected == [(13, False)]
+
+
 def test_nfr_com_02_dual_queue_event_delivery():
     if not HAS_PIKA:
         pytest.skip("pika is not installed")
@@ -173,6 +208,69 @@ def test_nfr_com_02_dual_queue_event_delivery():
     assert header_frame.delivery_mode == 2
 
     connection.close()
+
+
+def test_nfr_rel_06_poison_message_routes_to_dead_letter_queue():
+    if not HAS_PIKA:
+        pytest.skip("pika is not installed")
+
+    try:
+        connection = pika.BlockingConnection(pika.URLParameters(RABBITMQ_URL))
+    except Exception as exc:
+        pytest.skip(f"RabbitMQ is not reachable at {RABBITMQ_URL}: {exc}")
+
+    channel = connection.channel()
+    queue_names = [
+        "ticketing.core.events.v1",
+        "ticketing.core.events.retry.1",
+        "ticketing.core.events.retry.2",
+        "ticketing.core.events.retry.3",
+        "ticketing.core.events.dead",
+    ]
+    for queue_name in queue_names:
+        channel.queue_purge(queue_name)
+
+    event = {
+        "event_id": "poison-test-004",
+        "event_type": "core.trip.cancelled",
+        "event_version": 1,
+        "occurred_at": "2026-11-14T12:30:00Z",
+        "producer": "core",
+        "correlation_id": "corr-poison-004",
+        "data": {"trip_id": "trip-poison-1"},
+    }
+
+    try:
+        EventPublisher(connection).publish(event)
+        method_frame, _, body = channel.basic_get(
+            queue="ticketing.core.events.v1",
+            auto_ack=False,
+        )
+        assert method_frame is not None
+
+        consumer = TicketingConsumer(lambda _: (_ for _ in ()).throw(RuntimeError("poison event")))
+        with pytest.raises(RuntimeError, match="poison event"):
+            consumer.handle(
+                json.loads(body.decode("utf-8")),
+                lambda _: False,
+                channel,
+                method_frame.delivery_tag,
+            )
+
+        deadline = time.monotonic() + 15
+        dead_letter = None
+        while time.monotonic() < deadline:
+            dead_letter, _, _ = channel.basic_get(
+                queue="ticketing.core.events.dead",
+                auto_ack=True,
+            )
+            if dead_letter is not None:
+                break
+            time.sleep(0.5)
+
+        assert dead_letter is not None, "Poison message did not reach the dead-letter queue"
+    finally:
+        connection.close()
 
 
 def test_nfr_avl_02_consumer_queue_isolation():
