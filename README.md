@@ -9,7 +9,9 @@ The foundation contains four independently buildable application components:
 - `web`: React/TypeScript passenger and staff application shell.
 - `core`: Flask service for core-owned network and account data.
 - `ticketing`: Flask service for ticketing-owned data and the core trip read model.
-- `notification`: Flask API/worker boundary for notification-owned data.
+- `notification`: Flask API for subscriptions, notification preferences and notification history,
+  plus a worker (`notification-worker`, same image) that consumes core events and delivers
+  notifications. See `docs/notification-service.md`.
 
 Core, ticketing, and notification each own a separate PostgreSQL database. Core publishes durable
 events through RabbitMQ; ticketing and notification consume their own queues. The only synchronous

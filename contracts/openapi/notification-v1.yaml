@@ -1,5 +1,10 @@
 openapi: 3.0.3
-info: {title: MetroIsJustABus Notification API, version: 1.0.0}
+info:
+  title: MetroIsJustABus Notification API
+  version: 1.1.0
+  description: >
+    Subscriptions, notification preferences and notification history. Every /api/v1 operation
+    requires a JWT with role `passenger` and acts only on the account in the token's `sub` claim.
 servers: [{url: http://notification:8002}]
 paths:
   /health:
@@ -8,3 +13,265 @@ paths:
   /version:
     get:
       responses: {"200": {description: Version}}
+  /api/v1/subscriptions:
+    get:
+      summary: List the passenger's subscriptions, newest first
+      security: [{bearerAuth: []}]
+      responses:
+        "200":
+          description: Subscriptions
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [subscriptions]
+                properties:
+                  subscriptions:
+                    type: array
+                    items: {$ref: "#/components/schemas/Subscription"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
+    post:
+      summary: Subscribe to a line, a stop or a trip
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/SubscriptionCreate"}
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Subscription"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
+  /api/v1/subscriptions/{subscription_id}:
+    parameters:
+      - name: subscription_id
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+    patch:
+      summary: Change the target or the active flag of a subscription
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/SubscriptionUpdate"}
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Subscription"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
+    delete:
+      summary: Remove a subscription
+      security: [{bearerAuth: []}]
+      responses:
+        "204": {description: Removed}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
+  /api/v1/notification-preferences:
+    get:
+      summary: Read notification preferences (defaults when never set)
+      security: [{bearerAuth: []}]
+      responses:
+        "200":
+          description: Preferences
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Preferences"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
+    put:
+      summary: Replace notification preferences
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/Preferences"}
+      responses:
+        "200":
+          description: Stored preferences
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Preferences"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
+  /api/v1/notifications:
+    get:
+      summary: List the passenger's notifications, newest first
+      security: [{bearerAuth: []}]
+      parameters:
+        - name: limit
+          in: query
+          schema: {type: integer, minimum: 1, maximum: 100, default: 50}
+        - name: offset
+          in: query
+          schema: {type: integer, minimum: 0, default: 0}
+      responses:
+        "200":
+          description: Notifications
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [notifications, limit, offset]
+                properties:
+                  notifications:
+                    type: array
+                    items: {$ref: "#/components/schemas/Notification"}
+                  limit: {type: integer}
+                  offset: {type: integer}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
+  /api/v1/notifications/{notification_id}:
+    parameters:
+      - name: notification_id
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+    get:
+      summary: Read one notification and its delivery status
+      security: [{bearerAuth: []}]
+      responses:
+        "200":
+          description: Notification
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Notification"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: HS256; claims `sub` (account UUID), `role`, `exp`. See docs/adr/003-jwt-verification.md.
+  responses:
+    Error:
+      description: >
+        Error. Codes: VALIDATION_ERROR (400), UNAUTHENTICATED (401), FORBIDDEN (403),
+        SUBSCRIPTION_NOT_FOUND or NOTIFICATION_NOT_FOUND (404), SUBSCRIPTION_EXISTS (409),
+        DEPENDENCY_UNAVAILABLE (503).
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/Error"}
+  schemas:
+    TargetType:
+      type: string
+      enum: [line, stop, trip]
+    Channel:
+      type: string
+      enum: [in_app]
+    EventCategory:
+      type: string
+      enum: [disruption, network_change]
+    SubscriptionCreate:
+      type: object
+      additionalProperties: false
+      required: [target_type, target_id]
+      properties:
+        target_type: {$ref: "#/components/schemas/TargetType"}
+        target_id: {type: string, format: uuid}
+    SubscriptionUpdate:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      description: target_type and target_id must be sent together.
+      properties:
+        target_type: {$ref: "#/components/schemas/TargetType"}
+        target_id: {type: string, format: uuid}
+        active: {type: boolean}
+    Subscription:
+      type: object
+      additionalProperties: false
+      required: [subscription_id, target_type, target_id, active, created_at, updated_at]
+      properties:
+        subscription_id: {type: string, format: uuid}
+        target_type: {$ref: "#/components/schemas/TargetType"}
+        target_id: {type: string, format: uuid}
+        active: {type: boolean}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+    Preferences:
+      type: object
+      additionalProperties: false
+      required: [channels, event_categories]
+      properties:
+        channels:
+          type: object
+          additionalProperties: false
+          required: [in_app]
+          properties:
+            in_app: {type: boolean}
+        event_categories:
+          type: array
+          uniqueItems: true
+          items: {$ref: "#/components/schemas/EventCategory"}
+    Notification:
+      type: object
+      additionalProperties: false
+      required:
+        - notification_id
+        - event_id
+        - event_type
+        - category
+        - data
+        - channel
+        - status
+        - attempts
+        - occurred_at
+        - created_at
+        - delivered_at
+      properties:
+        notification_id: {type: string, format: uuid}
+        event_id: {type: string, format: uuid}
+        event_type: {type: string}
+        category: {$ref: "#/components/schemas/EventCategory"}
+        data:
+          type: object
+          description: The `data` of the core event, for the web app to render.
+        channel: {$ref: "#/components/schemas/Channel"}
+        status:
+          type: string
+          enum: [pending, delivered, failed]
+        attempts: {type: integer, minimum: 0}
+        occurred_at: {type: string, format: date-time}
+        created_at: {type: string, format: date-time}
+        delivered_at: {type: string, format: date-time, nullable: true}
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message, correlation_id]
+          properties:
+            code: {type: string}
+            message: {type: string}
+            correlation_id: {type: string}
