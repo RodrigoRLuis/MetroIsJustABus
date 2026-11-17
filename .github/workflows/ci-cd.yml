@@ -5,6 +5,9 @@ on:
     branches: [main]
     types: [opened, synchronize, reopened]
 
+permissions:
+  contents: read
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -13,6 +16,8 @@ jobs:
   backend-quality-and-tests:
     name: Backend Quality & Tests
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -37,6 +42,8 @@ jobs:
   frontend-build:
     name: Frontend Build & Lint
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     defaults:
       run:
         working-directory: web
@@ -58,6 +65,8 @@ jobs:
   openspec-validation:
     name: OpenSpec Governance Validation
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -76,6 +85,8 @@ jobs:
   container-build-and-deploy-check:
     name: Container Build & Development Deployment
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     needs: [backend-quality-and-tests, frontend-build, openspec-validation]
     steps:
       - name: Checkout code

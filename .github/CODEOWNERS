@@ -1,0 +1,18 @@
+# Component ownership follows the assigned ownership issues:
+# #20 Passenger Web App: @RodrigoRLuis
+# #21 Core Backend: @dragondann
+# #22 Notification Service: @JSimoes04
+# #24 Ticketing Service: @simaocampanudo
+# #25 Message Broker: @amilcarcmiranda
+#
+# Branch protection must require at least one CODEOWNER approval before merging.
+
+/web/ @RodrigoRLuis
+/core/ @dragondann
+/notification/ @JSimoes04
+/ticketing/ @simaocampanudo
+/core/messaging.py @amilcarcmiranda
+
+/.github/workflows/ @RodrigoRLuis
+/.github/CODEOWNERS @RodrigoRLuis
+/.github/pull_request_template.md @RodrigoRLuis
