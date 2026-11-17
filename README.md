@@ -46,3 +46,13 @@ docker compose --env-file .env.example down -v
 Migrations in each backend's `migrations/` directory are additive and must not be edited after
 they reach `main`. Feature changes must add their contracts under `contracts/` before implementing
 the corresponding producer or consumer.
+
+Ticketing applies its versioned SQL migrations before serving HTTP, including on
+existing database volumes. To apply them explicitly inside the service image:
+
+```text
+docker compose --env-file .env.example run --rm ticketing python -m ticketing.migrate
+```
+
+See [ticket types](docs/ticket-types.md) for catalogue contracts, independent test
+commands, database recovery and the unresolved Core JWT integration dependency.

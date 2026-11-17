@@ -1,5 +1,12 @@
 openapi: 3.0.3
-info: {title: MetroIsJustABus Ticketing API, version: 1.0.0}
+info:
+  title: MetroIsJustABus Ticketing API
+  version: 1.1.0
+  description: >-
+    Ticket type catalogue (FR-TKT-01, FR-TKT-02), with immutable revisions for
+    FR-TKT-09. Admin JWT verification profile must be agreed with Core before
+    enabling management endpoints. Validation of structure returns 400; invalid
+    well-typed domain terms return 422. Unknown input fields are rejected.
 servers: [{url: http://ticketing:8001}]
 paths:
   /health:
@@ -8,3 +15,307 @@ paths:
   /version:
     get:
       responses: {"200": {description: Version}}
+  /api/v1/ticket-types:
+    get:
+      operationId: listAvailableTicketTypes
+      security: []
+      parameters:
+        - {$ref: '#/components/parameters/Limit'}
+        - {$ref: '#/components/parameters/Offset'}
+      responses:
+        '200': {$ref: '#/components/responses/Page'}
+        '400': {$ref: '#/components/responses/InvalidRequest'}
+        '503': {$ref: '#/components/responses/DatabaseUnavailable'}
+  /api/v1/ticket-types/{ticket_type_id}:
+    parameters:
+      - {$ref: '#/components/parameters/TicketTypeId'}
+    get:
+      operationId: getAvailableTicketType
+      security: []
+      responses:
+        '200': {$ref: '#/components/responses/TicketType'}
+        '400': {$ref: '#/components/responses/InvalidRequest'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/DatabaseUnavailable'}
+  /api/v1/admin/ticket-types:
+    get:
+      operationId: listAdminTicketTypes
+      security: [{bearerAuth: []}]
+      parameters:
+        - {$ref: '#/components/parameters/Limit'}
+        - {$ref: '#/components/parameters/Offset'}
+        - name: is_active
+          in: query
+          schema: {type: boolean}
+          description: Omit to include both active and inactive current types.
+      responses:
+        '200': {$ref: '#/components/responses/Page'}
+        '400': {$ref: '#/components/responses/InvalidRequest'}
+        '401': {$ref: '#/components/responses/Unauthenticated'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '503': {$ref: '#/components/responses/DatabaseUnavailable'}
+    post:
+      operationId: createTicketType
+      security: [{bearerAuth: []}]
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: {type: string, minLength: 1, maxLength: 128, pattern: '^[!-~]+$'}
+          description: >-
+            Scoped to the verified principal. Matching normalized input replays
+            the original 201 body and Location, including after restart or edits.
+            Different input with the same key returns IDEMPOTENCY_KEY_CONFLICT.
+      requestBody:
+        required: true
+        description: JSON only, maximum 65536 bytes.
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/Definition'}
+            example: &definition
+              name: Day ticket
+              price: {amount: 160, currency: EUR}
+              validity_duration_seconds: 86400
+              conditions_of_use: One passenger, network-wide
+              permitted_journeys: 4
+              is_active: true
+      responses:
+        '201':
+          description: Created, or original successful result replayed.
+          headers:
+            Location:
+              required: true
+              schema: {type: string}
+              description: Admin detail path for the created ticket type.
+            X-Correlation-Id: {$ref: '#/components/headers/CorrelationId'}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/TicketType'}
+        '400': {$ref: '#/components/responses/InvalidRequest'}
+        '401': {$ref: '#/components/responses/Unauthenticated'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/InvalidTerms'}
+        '503': {$ref: '#/components/responses/DatabaseUnavailable'}
+  /api/v1/admin/ticket-types/{ticket_type_id}:
+    parameters:
+      - {$ref: '#/components/parameters/TicketTypeId'}
+    get:
+      operationId: getAdminTicketType
+      security: [{bearerAuth: []}]
+      responses:
+        '200': {$ref: '#/components/responses/TicketType'}
+        '400': {$ref: '#/components/responses/InvalidRequest'}
+        '401': {$ref: '#/components/responses/Unauthenticated'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/DatabaseUnavailable'}
+    put:
+      operationId: replaceTicketType
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        description: >-
+          Full replacement, JSON only, maximum 65536 bytes. Every successful
+          replacement appends an immutable revision, including unchanged input.
+          Stale or repeated expected_version returns TICKET_TYPE_VERSION_CONFLICT.
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/Replacement'}
+      responses:
+        '200': {$ref: '#/components/responses/TicketType'}
+        '400': {$ref: '#/components/responses/InvalidRequest'}
+        '401': {$ref: '#/components/responses/Unauthenticated'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/InvalidTerms'}
+        '503': {$ref: '#/components/responses/DatabaseUnavailable'}
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Locally verified JWT with staff role; Core verification profile pending.
+  headers:
+    CorrelationId:
+      description: Echoed X-Correlation-Id, or a generated random UUID when absent.
+      required: true
+      schema: {type: string}
+  parameters:
+    TicketTypeId:
+      name: ticket_type_id
+      in: path
+      required: true
+      schema: {type: string, format: uuid}
+    Limit:
+      name: limit
+      in: query
+      schema: {type: integer, minimum: 1, maximum: 100, default: 20}
+    Offset:
+      name: offset
+      in: query
+      schema: {type: integer, minimum: 0, default: 0}
+  schemas:
+    Price:
+      type: object
+      additionalProperties: false
+      required: [amount, currency]
+      properties:
+        amount: {type: integer, minimum: 0, maximum: 2147483647}
+        currency: {type: string, minLength: 3, maxLength: 3, pattern: '^[A-Z]{3}$'}
+    Definition:
+      type: object
+      additionalProperties: false
+      required: &definition_fields
+        [name, price, validity_duration_seconds, conditions_of_use, permitted_journeys, is_active]
+      properties: &definition_properties
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+          description: >-
+            Trimmed plain text; current names unique across active/inactive types
+            with ASCII case folding. Historical names are not unique.
+        price: {$ref: '#/components/schemas/Price'}
+        validity_duration_seconds:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+          description: Elapsed duration; activation and expiry calculation are outside this API.
+        conditions_of_use: {type: string, minLength: 1, maxLength: 4000}
+        permitted_journeys: {type: integer, minimum: 1, maximum: 2147483647}
+        is_active: {type: boolean}
+    Replacement:
+      type: object
+      additionalProperties: false
+      required: [name, price, validity_duration_seconds, conditions_of_use,
+                 permitted_journeys, is_active, expected_version]
+      properties:
+        <<: *definition_properties
+        expected_version: {type: integer, minimum: 1, maximum: 2147483647}
+    TicketType:
+      type: object
+      additionalProperties: false
+      required: [id, revision_id, version, name, price, validity_duration_seconds,
+                 conditions_of_use, permitted_journeys, is_active, created_at, updated_at]
+      properties:
+        <<: *definition_properties
+        id: {type: string, format: uuid}
+        revision_id: {type: string, format: uuid}
+        version: {type: integer, minimum: 1, maximum: 2147483647}
+        created_at: {type: string, format: date-time, description: Identity creation in UTC.}
+        updated_at: {type: string, format: date-time, description: Current revision creation in UTC.}
+      example:
+        <<: *definition
+        id: 91859645-edbd-4355-b5a5-e022c8de4cb8
+        revision_id: 30f289ab-f71c-4606-9e50-9095eccbbba5
+        version: 1
+        created_at: '2026-11-17T12:00:00Z'
+        updated_at: '2026-11-17T12:00:00Z'
+    Page:
+      type: object
+      additionalProperties: false
+      required: [items, limit, offset, total]
+      description: >-
+        Current definitions ordered by identity created_at then UUID. Total and
+        items share one read snapshot; pagination across requests is not a snapshot.
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/TicketType'}}
+        limit: {type: integer, minimum: 1, maximum: 100}
+        offset: {type: integer, minimum: 0}
+        total: {type: integer, minimum: 0}
+    Error:
+      type: object
+      additionalProperties: false
+      required: [error]
+      properties:
+        error:
+          type: object
+          additionalProperties: false
+          required: [code, message, correlation_id]
+          properties:
+            code:
+              type: string
+              enum: [INVALID_REQUEST, INVALID_TICKET_TYPE, AUTHENTICATION_REQUIRED,
+                     STAFF_ROLE_REQUIRED, TICKET_TYPE_NOT_FOUND, TICKET_TYPE_NAME_CONFLICT,
+                     TICKET_TYPE_VERSION_CONFLICT, IDEMPOTENCY_KEY_CONFLICT,
+                     TICKETING_DATABASE_UNAVAILABLE]
+            message: {type: string}
+            correlation_id: {type: string}
+  responses:
+    TicketType:
+      description: Current ticket type. Public detail hides inactive records as not found.
+      headers: &correlation_headers
+        X-Correlation-Id: {$ref: '#/components/headers/CorrelationId'}
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/TicketType'}
+    Page:
+      description: Paginated current ticket types; public lists contain active types only.
+      headers: *correlation_headers
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Page'}
+    InvalidRequest:
+      description: INVALID_REQUEST; malformed JSON, structure, content type, UUID, query or header.
+      headers: *correlation_headers
+      content:
+        application/json: &error_media
+          schema: {$ref: '#/components/schemas/Error'}
+          example:
+            error: {code: INVALID_REQUEST, message: Invalid request, correlation_id: example-id}
+    Unauthenticated:
+      description: AUTHENTICATION_REQUIRED; no valid verified credentials.
+      headers:
+        <<: *correlation_headers
+        WWW-Authenticate:
+          required: true
+          schema: {type: string, example: Bearer}
+      content:
+        application/json:
+          <<: *error_media
+          example:
+            error: {code: AUTHENTICATION_REQUIRED, message: Authentication required, correlation_id: example-id}
+    Forbidden:
+      description: STAFF_ROLE_REQUIRED; verified principal is not staff.
+      headers: *correlation_headers
+      content:
+        application/json:
+          <<: *error_media
+          example:
+            error: {code: STAFF_ROLE_REQUIRED, message: Staff role required, correlation_id: example-id}
+    NotFound:
+      description: TICKET_TYPE_NOT_FOUND; absent or publicly unavailable UUID.
+      headers: *correlation_headers
+      content:
+        application/json:
+          <<: *error_media
+          example:
+            error: {code: TICKET_TYPE_NOT_FOUND, message: Ticket type not found, correlation_id: example-id}
+    Conflict:
+      description: >-
+        TICKET_TYPE_NAME_CONFLICT, TICKET_TYPE_VERSION_CONFLICT or IDEMPOTENCY_KEY_CONFLICT.
+      headers: *correlation_headers
+      content:
+        application/json:
+          <<: *error_media
+          example:
+            error: {code: TICKET_TYPE_VERSION_CONFLICT, message: Ticket type has changed, correlation_id: example-id}
+    InvalidTerms:
+      description: INVALID_TICKET_TYPE; well-typed input violates domain bounds or terms.
+      headers: *correlation_headers
+      content:
+        application/json:
+          <<: *error_media
+          example:
+            error: {code: INVALID_TICKET_TYPE, message: Invalid ticket type terms, correlation_id: example-id}
+    DatabaseUnavailable:
+      description: TICKETING_DATABASE_UNAVAILABLE; database unavailable or timed out, no partial writes.
+      headers: *correlation_headers
+      content:
+        application/json:
+          <<: *error_media
+          example:
+            error: {code: TICKETING_DATABASE_UNAVAILABLE, message: Database temporarily unavailable, correlation_id: example-id}
