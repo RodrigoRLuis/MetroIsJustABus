@@ -42,7 +42,7 @@ def free_port():
         return str(listener.getsockname()[1])
 
 
-def build_previous_image(project, reports):
+def build_previous_image(project, reports, previous_ref):
     source = reports / "previous-source"
     source.mkdir()
     archive = reports / "previous-source.tar"
@@ -52,7 +52,7 @@ def build_previous_image(project, reports):
             "archive",
             "--format=tar",
             "--output=" + str(archive),
-            "HEAD",
+            previous_ref,
             "shared",
             "ticketing",
         ]
@@ -71,7 +71,7 @@ def build_previous_image(project, reports):
     tag = project + "-previous:local"
     execute(["docker", "build", "-f", str(source / "ticketing/Dockerfile"), "-t", tag, str(source)])
     previous_sha = execute(
-        ["git", "rev-parse", "HEAD"], capture_output=True, text=True
+        ["git", "rev-parse", previous_ref], capture_output=True, text=True
     ).stdout.strip()
     return tag, previous_sha
 
@@ -87,6 +87,11 @@ def main(argv=None):
         action="store_true",
         help="Explicitly verify only JWT-independent functionality",
     )
+    parser.add_argument(
+        "--previous-ref",
+        default="HEAD^",
+        help="Previous release source; CI passes the pull request base commit SHA",
+    )
     args = parser.parse_args(argv)
     project = "ticket-types-test-" + uuid4().hex[:12]
     command = ["docker", "compose", "-p", project, "-f", str(COMPOSE)]
@@ -97,7 +102,7 @@ def main(argv=None):
     environment["TICKETING_TEST_DB_PORT"] = free_port()
     environment["TICKETING_TEST_API_PORT"] = free_port()
     try:
-        previous_image, previous_sha = build_previous_image(project, reports)
+        previous_image, previous_sha = build_previous_image(project, reports, args.previous_ref)
         execute(
             command + ["up", "--build", "-d", "--wait", "--wait-timeout", "60"], env=environment
         )

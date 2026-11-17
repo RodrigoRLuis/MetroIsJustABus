@@ -185,3 +185,72 @@ Final rollback image IDs:
 - Current: sha256:df66d782a1740cb5b3b7cd4ed9c7e607533e718b76efea13522caf5b86c53068
 
 After final error-example/currency-schema clarification, `.venv/Scripts/python -m pytest ticketing/tests/unit ticketing/tests/contract -q -p no:cacheprovider` passed 107 tests (exit 0); Ruff, strict OpenSpec validation and git diff --check also passed again. This contract/documentation refinement did not change deployed service code.
+
+## CI collection fix implemented (2026-11-17)
+
+The user explicitly authorized the minimum shared CI changes after reviewing the
+dependency investigation. This section supersedes the earlier CI-owner follow-up
+and statements that shared CI was unchanged for the initial feature work. The
+authentication-related feature tasks remain incomplete; their status is not changed
+by fixing collection and running all currently implemented tests.
+
+### Root cause and applied changes
+
+The backend job installed only Core requirements while collecting all service
+tests. PyYAML, jsonschema, openapi-spec-validator and the transitive referencing
+dependency were absent. Four Ticketing modules failed collection through the
+contract-helper import chain. The existing Ticketing test manifest already
+declared the required validators; neither `pyproject.toml` nor the dependency
+manifests required edits.
+
+| Modified file | Reason |
+|---|---|
+| `.github/workflows/ci-cd.yml` | Install Core, Notification and Ticketing test manifests together and run pip check. Preserve existing repository coverage and add skip reasons. Fetch the PR base history, execute the isolated real-dependency suite with the PR base SHA, and upload its logs/JUnit on failure or success. Other three jobs remain identical. |
+| `ticketing/tests/run.py` | Accept `--previous-ref`, default locally to `HEAD^`, and use the selected ref for both archive and recorded commit. CI explicitly supplies the PR base SHA, rather than incorrectly treating HEAD as a previous release. |
+| `ticketing/tests/unit/test_runner.py` | Four regression cases verify symbolic/explicit previous-reference selection, source archive/metadata consistency and CLI forwarding. Existing tests and dependency failures remain enforced. |
+| `docs/ticket-types.md` | Document the applied CI dependency/live-suite execution and explicit rollback baseline selection; remove the outdated Core-only CI description. |
+| This `review.md` | Record actual fix scope, commands, results and remaining limits. |
+
+No application handler/service/repository, API contract, migration, Core,
+Notification, Web, runtime configuration, existing dependency pin or pytest
+collection rule was changed. No existing test was removed, disabled or weakened.
+
+The ordinary coverage run reports external fixtures absent with explicit `-ra`
+reasons. The following live suite runs the same implemented Ticketing collection
+with `--ticketing-external`, making missing real dependencies fail. Its final
+JUnit contains all 36 external cases and no skips. `--independent` does not
+deselect tests: it reports success for implemented checks while preserving the
+separate `--all` incomplete-feature status for unresolved Core JWT integration.
+
+### Fresh verification of the applied files
+
+| Claim | Actual command / evidence | Exit | Verdict |
+|---|---|---:|---|
+| CI dependency installation resolves all component/test requirements | Isolated Python 3.11 environment: `python -m pip install -r core/requirements.txt -r notification/requirements.txt -r ticketing/tests/requirements.txt pytest-cov typeguard`; log `reports/ci-fix-applied/dependencies.log` | 0 | PASS |
+| Installed dependencies are consistent | `reports/ci-ticketing/venv/Scripts/python -m pip check` | 0 | PASS |
+| Existing coverage execution retains Core/Notification and collects Ticketing successfully | Clean Linux `python:3.11-slim` container: same combined install, pip check, then `python -m pytest --cov=shared --cov=core --cov=ticketing --cov=notification -ra -o cache_dir=/tmp/pytest-cache`; 120 passed, 36 explicitly external skips. Log `reports/ci-fix-applied/linux-coverage.log` | 0 | PASS |
+| All implemented Ticketing levels execute against real dependencies | `.venv/Scripts/python -m ticketing.tests.run --independent --previous-ref 49c3d7f1502a212baa8d265479a171b8d95221ac`; 148 passed, zero skips/failures/errors. Log `reports/ci-fix-applied/live-tests.log` | 0 | PASS |
+| Live suite includes the new rollback-reference regressions and every external case | Parsed `reports/ticketing/ticket-types-test-754360b56e89/results.xml`: 100 unit, 11 contract, 29 integration, 7 acceptance and 1 existing health check; asserted all failure/error/skip counts zero | 0 | PASS |
+| Static checks | `.venv/Scripts/python -m ruff check shared core ticketing notification tests` | 0 | PASS |
+| OpenSpec governance | Cached CLI `openspec validate --all --strict`: active change and both main specs pass | 0 | PASS |
+| Shared workflow change is narrowly scoped | Parsed old/new workflow; asserted same four jobs, other three jobs identical, combined manifests present and existing four-component coverage arguments retained | 0 | PASS |
+| Patch whitespace and unrelated code preservation | `git diff --check` and `git diff --exit-code` scoped to application/other-service/configuration/dependency-manifest paths | 0 | PASS |
+| Hosted GitHub Actions run and authentication-dependent full acceptance | Not triggered; user will review and push. Core JWT profile remains unresolved; no claim of completed staff JWT verification | N/A | DEFERRED |
+
+The live run built the previous image from the actual pre-feature commit
+`49c3d7f1502a212baa8d265479a171b8d95221ac`, applied migration versions 1/2, checked
+rollback and restored the new image. Exact image IDs are retained in
+`reports/ticketing/ticket-types-test-754360b56e89/images.json`. Containers and
+volumes created by the runner were cleaned up; existing user services were untouched.
+
+Local verification limitations: the coverage target was Linux Python 3.11.18;
+real-dependency orchestration ran on Windows/Python 3.13 with Linux Python 3.12
+Ticketing and PostgreSQL 17 containers. This reproduces the checks, not the full
+hosted Actions runner/action service. An initial local coverage invocation failed
+before collection because its redirected log shared the coverage-data filename
+prefix and was locked during coverage cleanup. Separate output locations and the
+clean Linux rerun resolved that tooling collision without changing any test.
+
+One primary agent, no delegated tasks. Human authorization was the user's explicit
+request to implement the CI fixes; approved tool execution was used for isolated
+dependency installs and Docker tests. No commit, push, merge or archive was performed.

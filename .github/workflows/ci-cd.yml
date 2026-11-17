@@ -16,6 +16,8 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -26,13 +28,30 @@ jobs:
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -r core/requirements.txt pytest-cov typeguard
+          python -m pip install -r core/requirements.txt -r notification/requirements.txt -r ticketing/tests/requirements.txt pytest-cov typeguard
+          python -m pip check
 
       - name: Run linter (ruff)
         run: python -m ruff check shared core ticketing notification tests
 
       - name: Run tests (pytest)
-        run: python -m pytest --cov=shared --cov=core --cov=ticketing --cov=notification
+        run: python -m pytest --cov=shared --cov=core --cov=ticketing --cov=notification -ra
+
+      - name: Run implemented Ticketing tests with real dependencies
+        env:
+          TICKETING_TEST_PREVIOUS_REF: ${{ github.event.pull_request.base.sha }}
+        run: |
+          docker version
+          docker compose version
+          python -m ticketing.tests.run --independent --previous-ref "$TICKETING_TEST_PREVIOUS_REF"
+
+      - name: Upload Ticketing verification evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ticketing-test-evidence
+          path: reports/ticketing/
+          if-no-files-found: warn
 
   frontend-build:
     name: Frontend Build & Lint

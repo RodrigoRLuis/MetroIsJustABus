@@ -44,18 +44,23 @@ retry records indefinitely in this change. Never store raw JWTs in retry records
 or logs. Corrections append revisions; future issuance must pin an immutable
 revision or snapshot, never look up issued terms through the current selection.
 
-## Verification and CI dependency
+## Verification and CI
 
-Install `ticketing/tests/requirements.txt` in a supported Python 3.11/3.12
-environment. Run unit/contract tests with `python -m pytest ticketing/tests/unit
+Install `ticketing/tests/requirements.txt` using a current Python 3.11/3.12
+patch release. Run unit/contract tests with `python -m pytest ticketing/tests/unit
 ticketing/tests/contract`. Real-dependency suites use an isolated PostgreSQL 17
 container, not SQLite. Test commands and evidence are recorded in the change's
 `review.md`. Authentication-dependent verification remains blocked, not passed
 or substituted with fake JWT verification.
 
-The shared CI workflow currently installs Core requirements only. Its owner must
-add Ticketing test dependencies and execute the service-local live suite when
-the authentication profile is resolved. No shared CI changes are included here.
+The shared CI workflow installs Core, Notification and Ticketing test requirements
+together, including PyYAML and the OpenAPI validators, and runs `pip check`.
+The existing repository-wide coverage command retains Core and Notification
+execution. Its external skips are reported with `-ra`; a subsequent isolated
+Docker suite runs every implemented Ticketing test with required real dependencies
+and no external skips. JUnit and container logs are uploaded even on failure.
+This CI integration was explicitly authorized after the initial feature work.
+The outstanding authentication agreement still limits full feature completion.
 
 ## Current integration boundary
 
@@ -87,8 +92,12 @@ remains**. This is intentional incomplete-status reporting, not a green full
 suite. Neither command silently substitutes mocks for real dependencies.
 Ordinary host pytest explicitly reports external tests as skipped without test
 URLs; `--ticketing-external` makes missing dependencies fail instead.
-The runner also builds the previous image from the committed `HEAD` versions of
-`shared/` and `ticketing/`, swaps to it with the upgraded schema retained, probes
+The runner also builds the previous image from `shared/` and `ticketing/` at
+`--previous-ref` (default `HEAD^`). CI fetches repository history and passes the
+PR base commit SHA explicitly, so the baseline is the release before the change.
+For multi-commit branches, pass the intended base commit explicitly when running
+locally; the selected Git object must be available in the checkout. The suite
+swaps to that image with the upgraded schema retained, probes
 health/version and foundation/catalogue data, then restores the new image. Source
 archive, image identifiers and the previous source commit remain in the same
 reports directory. The current image represents an uncommitted worktree, not a
