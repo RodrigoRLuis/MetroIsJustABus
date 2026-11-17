@@ -36,9 +36,7 @@ context: |
   - Every requirement must be followable along this chain: requirement ID -> proposal -> spec requirement
     (`Implements:` line) -> design decision -> task (`Refs:`) -> test name -> commit footer -> review.md ->
     image tagged with the commit SHA -> deployed `GET /version`.
-  - .ai/steering/ keeps longer rationale. If it describes a workflow that conflicts with this file, this file wins. If
-    this file conflicts with an approved spec, stop and
-    ask which one to update. If a spec turns out to be wrong, fix the spec first, never just the code.
+  - If this file conflicts with a spec in openspec/specs/, stop and ask which one to update. If a spec turns out to be wrong, fix the spec first, never just the code.
 
   # Architecture 
   Four application containers and a message broker, each in its own container. Each backend owns one PostgreSQL database.
@@ -65,8 +63,9 @@ context: |
     entered directly in notification.
   - Production observability stack, production infrastructure tooling, payment step (FR-TKT-04),
     notification channels.
-  - Policy proposals, not rules yet: fail CI below 80% line coverage on new or changed code; 1 approval per
-    gate, 2 for requirements.
+  - Policy proposals, not rules yet: fail CI below 80% line coverage on new or changed code only, so
+    scaffolding and generated code don't block merges; two approvals for changes to requirements.md.
+
 
   # Invariants
   1. Tickets, validations, subscriptions and notifications are always scoped to the authenticated account.
@@ -151,10 +150,10 @@ context: |
   - Human gate: the implementation PR needs green CI and one approval from a reviewer who is not the author. Planning
     artifacts and code may be reviewed together on the feature branch. Interface changes also need the owner of every
     touched component.
-  - Agents draft, humans approve: no agent approves a gate or merges a PR. Never approve your own gate.
+  - Agents draft, humans approve: no agent approves or merges a PR. Never approve your own PR.
   - Branch: `<type>/<change-name>`, or `<type>/<short-name>` without a change. Squash-merge to `main`.
   - Commit: `<type>(<scope>): <summary>`, imperative, lower case, no period, max 72 characters, with a footer such as
-    `Refs: FR-VAL-06, add-ticket-validation/2.1`. Types: feat, fix, spec (specs or steering), test, refactor, docs, ci,
+    `Refs: FR-VAL-06, add-ticket-validation/2.1`. Types: feat, fix, spec (specs, config or requirements), test, refactor, docs, ci,
     chore. Scope: `web`, `core`, `ticketing`, `notification`, `infra` or `spec`.
   - Project-wide technical decisions are ADRs in `docs/adr/NNN-title.md`. Change-level ones are `TD-001`... in design.md.
   - Every PR fills in the AI usage section of `.github/pull_request_template.md`.
@@ -188,7 +187,6 @@ rules:
     - "Every FR in scope gets an acceptance test carrying its ID, and every failure scenario gets a failure test. Name the test in the task's verification."
     - "Make the last tracked task: write `review.md` in the change folder and give each claim a PASS or DEFERRED verdict,
       with a reason and follow-up when deferred."
-    - "Put human approval and archiving under `## Workflow follow-up` as plain bullets, never as tracked tasks, because agents cannot complete them."
 
 operations:
   apply:
