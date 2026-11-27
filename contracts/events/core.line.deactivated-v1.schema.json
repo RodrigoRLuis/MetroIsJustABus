@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://metroisjustabus.example/contracts/events/core.line.deactivated-v1.schema.json",
+  "title": "core.line.deactivated v1",
+  "type": "object",
+  "required": ["event_id", "event_type", "event_version", "occurred_at", "producer", "correlation_id", "data"],
+  "properties": {
+    "event_id": {"type": "string", "format": "uuid"},
+    "event_type": {"const": "core.line.deactivated"},
+    "event_version": {"const": 1},
+    "occurred_at": {"type": "string", "format": "date-time"},
+    "producer": {"const": "core"},
+    "correlation_id": {"type": "string", "minLength": 1},
+    "data": {
+      "type": "object",
+      "required": ["line_id"],
+      "properties": {
+        "line_id": {"type": "string", "minLength": 1},
+        "reason": {"type": "string"}
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false
+}

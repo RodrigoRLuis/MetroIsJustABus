@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://metroisjustabus.example/contracts/events/core.line.created-v1.schema.json",
+  "title": "core.line.created v1",
+  "type": "object",
+  "required": ["event_id", "event_type", "event_version", "occurred_at", "producer", "correlation_id", "data"],
+  "properties": {
+    "event_id": {"type": "string", "format": "uuid"},
+    "event_type": {"const": "core.line.created"},
+    "event_version": {"const": 1},
+    "occurred_at": {"type": "string", "format": "date-time"},
+    "producer": {"const": "core"},
+    "correlation_id": {"type": "string", "minLength": 1},
+    "data": {
+      "type": "object",
+      "required": ["line_id", "name", "stops", "active"],
+      "properties": {
+        "line_id": {"type": "string", "minLength": 1},
+        "name": {"type": "string", "minLength": 1},
+        "stops": {
+          "type": "array",
+          "items": {"type": "string", "minLength": 1}
+        },
+        "active": {"type": "boolean"}
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false
+}

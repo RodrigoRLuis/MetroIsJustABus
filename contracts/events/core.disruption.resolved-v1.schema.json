@@ -1,0 +1,34 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://metroisjustabus.example/contracts/events/core.disruption.resolved-v1.schema.json",
+  "title": "core.disruption.resolved v1",
+  "type": "object",
+  "required": ["event_id", "event_type", "event_version", "occurred_at", "producer", "correlation_id", "data"],
+  "properties": {
+    "event_id": {"type": "string", "format": "uuid"},
+    "event_type": {"const": "core.disruption.resolved"},
+    "event_version": {"const": 1},
+    "occurred_at": {"type": "string", "format": "date-time"},
+    "producer": {"const": "core"},
+    "correlation_id": {"type": "string", "minLength": 1},
+    "data": {
+      "type": "object",
+      "required": ["disruption_id", "resolved_at", "affected_lines", "affected_stops"],
+      "properties": {
+        "disruption_id": {"type": "string", "minLength": 1},
+        "resolved_at": {"type": "string", "format": "date-time"},
+        "resolution_note": {"type": "string"},
+        "affected_lines": {
+          "type": "array",
+          "items": {"type": "string", "minLength": 1}
+        },
+        "affected_stops": {
+          "type": "array",
+          "items": {"type": "string", "minLength": 1}
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false
+}

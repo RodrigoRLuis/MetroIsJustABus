@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://metroisjustabus.example/contracts/events/core.trip.created-v1.schema.json",
+  "title": "core.trip.created v1",
+  "type": "object",
+  "required": ["event_id", "event_type", "event_version", "occurred_at", "producer", "correlation_id", "data"],
+  "properties": {
+    "event_id": {"type": "string", "format": "uuid"},
+    "event_type": {"const": "core.trip.created"},
+    "event_version": {"const": 1},
+    "occurred_at": {"type": "string", "format": "date-time"},
+    "producer": {"const": "core"},
+    "correlation_id": {"type": "string", "minLength": 1},
+    "data": {
+      "type": "object",
+      "required": ["trip_id", "line_id", "service_date", "capacity", "stops"],
+      "properties": {
+        "trip_id": {"type": "string", "minLength": 1},
+        "line_id": {"type": "string", "minLength": 1},
+        "service_date": {"type": "string"},
+        "capacity": {"type": "integer", "minimum": 0},
+        "stops": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["stop_id", "stop_sequence", "scheduled_departure"],
+            "properties": {
+              "stop_id": {"type": "string", "minLength": 1},
+              "stop_sequence": {"type": "integer", "minimum": 1},
+              "scheduled_departure": {"type": "string"},
+              "scheduled_arrival": {"type": "string"}
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false
+}

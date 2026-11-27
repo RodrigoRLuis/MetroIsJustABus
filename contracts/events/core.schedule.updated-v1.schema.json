@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://metroisjustabus.example/contracts/events/core.schedule.updated-v1.schema.json",
+  "title": "core.schedule.updated v1",
+  "type": "object",
+  "required": ["event_id", "event_type", "event_version", "occurred_at", "producer", "correlation_id", "data"],
+  "properties": {
+    "event_id": {"type": "string", "format": "uuid"},
+    "event_type": {"const": "core.schedule.updated"},
+    "event_version": {"const": 1},
+    "occurred_at": {"type": "string", "format": "date-time"},
+    "producer": {"const": "core"},
+    "correlation_id": {"type": "string", "minLength": 1},
+    "data": {
+      "type": "object",
+      "required": ["line_id", "schedule_id", "valid_from", "affected_stops"],
+      "properties": {
+        "line_id": {"type": "string", "minLength": 1},
+        "schedule_id": {"type": "string", "minLength": 1},
+        "valid_from": {"type": "string"},
+        "valid_to": {"type": ["string", "null"]},
+        "affected_stops": {
+          "type": "array",
+          "items": {"type": "string", "minLength": 1}
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false
+}

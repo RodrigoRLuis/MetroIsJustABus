@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://metroisjustabus.example/contracts/events/core.disruption.updated-v1.schema.json",
+  "title": "core.disruption.updated v1",
+  "type": "object",
+  "required": ["event_id", "event_type", "event_version", "occurred_at", "producer", "correlation_id", "data"],
+  "properties": {
+    "event_id": {"type": "string", "format": "uuid"},
+    "event_type": {"const": "core.disruption.updated"},
+    "event_version": {"const": 1},
+    "occurred_at": {"type": "string", "format": "date-time"},
+    "producer": {"const": "core"},
+    "correlation_id": {"type": "string", "minLength": 1},
+    "data": {
+      "type": "object",
+      "required": ["disruption_id"],
+      "properties": {
+        "disruption_id": {"type": "string", "minLength": 1},
+        "type": {
+          "type": "string",
+          "enum": ["delay", "cancellation", "diversion", "maintenance", "other"]
+        },
+        "title": {"type": "string"},
+        "description": {"type": "string"},
+        "start_time": {"type": "string", "format": "date-time"},
+        "end_time": {
+          "type": ["string", "null"],
+          "format": "date-time"
+        },
+        "affected_lines": {
+          "type": "array",
+          "items": {"type": "string", "minLength": 1}
+        },
+        "affected_stops": {
+          "type": "array",
+          "items": {"type": "string", "minLength": 1}
+        },
+        "affected_trips": {
+          "type": "array",
+          "items": {"type": "string", "minLength": 1}
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false
+}
