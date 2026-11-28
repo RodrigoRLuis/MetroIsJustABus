@@ -239,11 +239,21 @@ and the file was restored (checked afterwards).
   `pg_isready`, then counted the row (1) and deleted it.
 - Verdict: PASS
 
+### Pull request pipeline (2.7)
+
+- Claim: the pull request's pipeline runs the integration tests against its PostgreSQL and RabbitMQ service
+  containers and passes the deployment check that every migrate service exited with code 0.
+- Command: CI run https://github.com/RodrigoRLuis/MetroIsJustABus/actions/runs/46166900109 on PR #72 (commit
+  a1f082f), checked with `gh pr checks 72` and `gh run view 46166900109 --log`.
+- Exit code: 0. All four jobs passed. "Backend Quality & Tests" collected 215 tests and passed all 215 (none
+  skipped, so the 56 integration tests ran; with `CI=true` a missing URL would have failed them). "Container
+  Build & Development Deployment" printed `core-migrate: exited 0`, `ticketing-migrate: exited 0`,
+  `notification-migrate: exited 0`, then "All development deployment probes succeeded!".
+- Verdict: PASS
+
 ## Deferred
 
-| Task | Claim | Why deferred, and follow-up | Verdict |
-|------|-------|-----------------------------|---------|
-| 2.7 | the pull request's pipeline runs the integration tests and passes the migrate-exit check | Needs a pushed branch and a PR. The workflow's service containers and steps mirror what passed locally (`make test-integration`, the `ps -a` exit check), but the run itself has not happened. Follow-up: open the PR, then record the run link here and tick 2.7. | DEFERRED |
+Nothing in the task list is deferred. NFR-SEC-01 enforcement is deferred to FEAT-CORE-02 (see below).
 
 ## NFR-SEC-01: partly delivered
 

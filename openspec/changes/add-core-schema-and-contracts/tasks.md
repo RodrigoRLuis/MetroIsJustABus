@@ -61,7 +61,7 @@ Assumptions recorded while planning (confirm in review):
   `test_nfr_dep_08_failed_migration_leaves_no_partial_result` (non-zero exit, temporary broken migration directory)
   and `test_nfr_dep_08_concurrent_migration_runs_apply_once` (two runs started together); verify they pass for core,
   ticketing and notification. (Refs: NFR-DEP-08, NFR-REL-04, TD-015)
-- [ ] 2.7 Update `.github/workflows/ci-cd.yml`: give the test job PostgreSQL and RabbitMQ service containers and the
+- [x] 2.7 Update `.github/workflows/ci-cd.yml`: give the test job PostgreSQL and RabbitMQ service containers and the
   `TEST_*` variables, and make the deployment check assert that each migrate service exited with code 0
   (`docker compose ps -a`); verify that the pull request's pipeline runs the integration tests and passes the
   deployment check. (Refs: NFR-DEP-08, NFR-DEP-03, TD-015)
