@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Error v1",
+  "description": "Error body returned by every component. Clients branch on error.code, never on error.message.",
+  "type": "object",
+  "required": ["error"],
+  "additionalProperties": false,
+  "properties": {
+    "error": {
+      "type": "object",
+      "required": ["code", "message", "correlation_id"],
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "description": "Stable, machine-readable error code in UPPER_SNAKE_CASE.",
+          "type": "string",
+          "pattern": "^[A-Z][A-Z0-9]*(_[A-Z0-9]+)*$"
+        },
+        "message": {"description": "Human-readable explanation; may change without notice.", "type": "string", "minLength": 1},
+        "correlation_id": {"description": "The request's X-Correlation-Id.", "type": "string", "minLength": 1}
+      }
+    }
+  },
+  "examples": [
+    {
+      "error": {
+        "code": "TRIP_NOT_FOUND",
+        "message": "No trip with this id exists.",
+        "correlation_id": "6f1d0c2a-6a4e-4a43-9d1e-3c8f6b0a9e21"
+      }
+    }
+  ]
+}

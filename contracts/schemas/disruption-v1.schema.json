@@ -1,0 +1,64 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Disruption v1",
+  "description": "Full current state of one disruption with its expanded scope: the lines, stops and trips it affects (TD-008). Data of the core.disruption.* events and body of the disruption endpoints. Status is derived: planned before starts_at, active inside the window, resolved or withdrawn when set by staff.",
+  "x-consumers": ["notification", "web"],
+  "type": "object",
+  "required": [
+    "disruption_id", "type", "status", "description", "starts_at", "ends_at", "resolved_at", "withdrawn_at",
+    "delay_minutes", "delay_from_sequence", "line_ids", "stop_ids", "trip_ids", "updated_at"
+  ],
+  "properties": {
+    "disruption_id": {"$ref": "common-v1.schema.json#/$defs/uuid"},
+    "type": {"enum": ["delay", "cancellation", "diversion"]},
+    "status": {"enum": ["planned", "active", "resolved", "withdrawn"]},
+    "description": {"description": "Passenger-facing description.", "type": "string", "minLength": 1, "maxLength": 2000},
+    "starts_at": {"$ref": "common-v1.schema.json#/$defs/utc_instant"},
+    "ends_at": {"oneOf": [{"$ref": "common-v1.schema.json#/$defs/utc_instant"}, {"type": "null"}]},
+    "resolved_at": {"oneOf": [{"$ref": "common-v1.schema.json#/$defs/utc_instant"}, {"type": "null"}]},
+    "withdrawn_at": {"oneOf": [{"$ref": "common-v1.schema.json#/$defs/utc_instant"}, {"type": "null"}]},
+    "delay_minutes": {"description": "Set only for type delay.", "oneOf": [{"type": "integer", "minimum": 1}, {"type": "null"}]},
+    "delay_from_sequence": {
+      "description": "Stop sequence from which the delay applies; set only for type delay.",
+      "oneOf": [{"type": "integer", "minimum": 1}, {"type": "null"}]
+    },
+    "line_ids": {"type": "array", "uniqueItems": true, "items": {"$ref": "common-v1.schema.json#/$defs/uuid"}},
+    "stop_ids": {"type": "array", "uniqueItems": true, "items": {"$ref": "common-v1.schema.json#/$defs/uuid"}},
+    "trip_ids": {"type": "array", "uniqueItems": true, "items": {"$ref": "common-v1.schema.json#/$defs/uuid"}},
+    "updated_at": {"$ref": "common-v1.schema.json#/$defs/utc_instant"}
+  },
+  "examples": [
+    {
+      "disruption_id": "a5cd96de-1052-4648-aa35-89cd0a0574b5",
+      "type": "diversion",
+      "status": "planned",
+      "description": "Santos is not served because of road works; use Cais do Sodré.",
+      "starts_at": "2026-12-07T06:00:00Z",
+      "ends_at": "2026-12-07T20:00:00Z",
+      "resolved_at": null,
+      "withdrawn_at": null,
+      "delay_minutes": null,
+      "delay_from_sequence": null,
+      "line_ids": ["a5b13220-b950-4065-9009-2f59b6881e59"],
+      "stop_ids": ["329cf1b7-fff7-4297-bc23-5323304680bb"],
+      "trip_ids": ["5703a225-fc60-4845-a289-0cd028558b74"],
+      "updated_at": "2026-12-01T09:30:00Z"
+    },
+    {
+      "disruption_id": "734f6f30-64e5-4813-9e6e-2484779f4963",
+      "type": "delay",
+      "status": "active",
+      "description": "Line 3 trip of 07:15 is running 10 minutes late from Cais do Sodré.",
+      "starts_at": "2026-12-07T07:15:00Z",
+      "ends_at": "2026-12-07T07:45:00Z",
+      "resolved_at": null,
+      "withdrawn_at": null,
+      "delay_minutes": 10,
+      "delay_from_sequence": 2,
+      "line_ids": ["a5b13220-b950-4065-9009-2f59b6881e59"],
+      "stop_ids": [],
+      "trip_ids": ["5703a225-fc60-4845-a289-0cd028558b74"],
+      "updated_at": "2026-12-07T07:20:00Z"
+    }
+  ]
+}

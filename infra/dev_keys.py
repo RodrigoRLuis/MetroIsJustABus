@@ -1,0 +1,55 @@
+"""Write a local RS256 key pair for access tokens into a git-ignored env file (ADR-004).
+
+Development only: every other environment gets its keys injected as secrets. Usage:
+    python infra/dev_keys.py .env
+The file is created from .env.example when missing; only JWT_PRIVATE_KEY and JWT_PUBLIC_KEY change.
+"""
+
+import subprocess
+import sys
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+EXAMPLE = REPO_ROOT / ".env.example"
+
+
+def generate_key_pair() -> tuple[str, str]:
+    private = subprocess.run(
+        ["openssl", "genpkey", "-algorithm", "RSA", "-pkeyopt", "rsa_keygen_bits:2048"],
+        capture_output=True, text=True, check=True,
+    ).stdout
+    public = subprocess.run(
+        ["openssl", "pkey", "-pubout"], input=private, capture_output=True, text=True, check=True
+    ).stdout
+    return private, public
+
+
+def env_value(pem: str) -> str:
+    # One line with \n escapes inside double quotes, which docker compose expands to newlines.
+    return '"' + pem.strip().replace("\n", "\\n") + '"'
+
+
+def write_keys(target: Path) -> None:
+    if target.resolve() == EXAMPLE.resolve():
+        raise SystemExit(".env.example is committed and must hold placeholders only")
+    source = target if target.exists() else EXAMPLE
+    private, public = generate_key_pair()
+    values = {"JWT_PRIVATE_KEY": env_value(private), "JWT_PUBLIC_KEY": env_value(public)}
+
+    lines, written = [], set()
+    for line in source.read_text(encoding="utf-8").splitlines():
+        name = line.split("=", 1)[0].strip()
+        if name in values and not line.lstrip().startswith("#"):
+            lines.append(f"{name}={values[name]}")
+            written.add(name)
+        else:
+            lines.append(line)
+    lines.extend(f"{name}={value}" for name, value in values.items() if name not in written)
+
+    target.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    target.chmod(0o600)
+    print(f"Wrote JWT_PRIVATE_KEY and JWT_PUBLIC_KEY to {target}")
+
+
+if __name__ == "__main__":
+    write_keys(Path(sys.argv[1] if len(sys.argv) > 1 else ".env"))

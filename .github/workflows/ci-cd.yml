@@ -13,6 +13,28 @@ jobs:
   backend-quality-and-tests:
     name: Backend Quality & Tests
     runs-on: ubuntu-latest
+    # Real PostgreSQL and RabbitMQ for the integration tests; with CI=true a missing URL fails the run.
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres"
+          --health-interval 5s --health-timeout 3s --health-retries 20
+      rabbitmq:
+        image: rabbitmq:4-alpine
+        env:
+          RABBITMQ_DEFAULT_USER: test
+          RABBITMQ_DEFAULT_PASS: test
+        ports: ["5672:5672"]
+        options: >-
+          --health-cmd "rabbitmq-diagnostics -q check_port_connectivity"
+          --health-interval 5s --health-timeout 5s --health-retries 30
+    env:
+      TEST_POSTGRES_URL: postgresql://postgres:postgres@localhost:5432/postgres
+      TEST_RABBITMQ_URL: amqp://test:test@localhost:5672/
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -29,7 +51,7 @@ jobs:
           pip install -r core/requirements.txt pytest-cov typeguard
 
       - name: Run linter (ruff)
-        run: python -m ruff check shared core ticketing notification tests
+        run: python -m ruff check shared core ticketing notification tests testsupport conftest.py infra
 
       - name: Run tests (pytest)
         run: python -m pytest --cov=shared --cov=core --cov=ticketing --cov=notification
@@ -117,6 +139,17 @@ jobs:
               break
             fi
             sleep 3
+          done
+
+      - name: Verify migrate steps exited successfully
+        run: |
+          for service in core-migrate ticketing-migrate notification-migrate; do
+            state=$(docker compose --env-file .env.example ps -a --format '{{.State}} {{.ExitCode}}' "$service")
+            echo "$service: $state"
+            if [ "$state" != "exited 0" ]; then
+              docker compose --env-file .env.example logs "$service"
+              exit 1
+            fi
           done
 
       - name: Probe backend health and version endpoints

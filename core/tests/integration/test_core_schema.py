@@ -1,0 +1,291 @@
+"""Core's database enforces its consistency rules.
+
+Requirements: NFR-ARC-04, NFR-DEP-08; decisions TD-003 to TD-010 and TD-015.
+"""
+
+import threading
+from datetime import date, datetime, timezone
+
+import psycopg
+import pytest
+from psycopg import errors
+
+from testsupport.core_seed import (
+    insert_line,
+    insert_schedule,
+    insert_schedule_trip,
+    insert_stop,
+    insert_trip,
+    seed_trip,
+)
+from testsupport.database import applied_ids, schema_snapshot, user_tables
+
+pytestmark = pytest.mark.integration
+
+CORE_TABLES_003_TO_007 = (
+    "accounts",
+    "stops",
+    "lines",
+    "line_stops",
+    "schedules",
+    "schedule_stops",
+    "schedule_trips",
+    "schedule_trip_stop_times",
+    "trips",
+    "trip_stop_times",
+    "disruptions",
+    "disruption_lines",
+    "disruption_stops",
+    "disruption_trips",
+)
+
+
+@pytest.fixture
+def core_db(database_factory):
+    return database_factory("core")
+
+
+@pytest.fixture
+def connection(core_db):
+    with core_db.connect_owner(autocommit=True) as connection:
+        yield connection
+
+
+@pytest.fixture
+def line_id(connection):
+    stops = [insert_stop(connection, f"Stop {index}") for index in range(3)]
+    return insert_line(connection, stops)
+
+
+def insert_account(connection, email: str, role: str = "passenger") -> None:
+    connection.execute(
+        "INSERT INTO accounts (email, password_hash, role, display_name)"
+        " VALUES (%s, 'hash', %s, 'A')",
+        (email, role),
+    )
+
+
+def test_nfr_arc_04_duplicate_account_email_rejected(connection):
+    insert_account(connection, "ana@example.org")
+    with pytest.raises(errors.UniqueViolation):
+        insert_account(connection, "Ana@Example.org")
+
+
+def test_nfr_arc_04_unknown_account_role_rejected(connection):
+    insert_account(connection, "staff@example.org", role="staff")
+    with pytest.raises(errors.CheckViolation):
+        insert_account(connection, "admin@example.org", role="admin")
+
+
+def test_nfr_arc_04_overlapping_schedules_with_equal_priority_rejected(connection, line_id):
+    insert_schedule(
+        connection, line_id, status="published", days_of_week=(1, 2, 3, 4, 5),
+        valid_from=date(2026, 12, 1), valid_to=date(2026, 12, 31), priority=0,
+    )
+    holiday = {"valid_from": date(2026, 12, 20), "valid_to": date(2026, 12, 27)}
+
+    with pytest.raises(errors.ExclusionViolation):
+        insert_schedule(connection, line_id, status="published", days_of_week=(5, 6), priority=0,
+                        **holiday)
+
+    insert_schedule(connection, line_id, status="published", days_of_week=(5, 6), priority=1,
+                    **holiday)
+    insert_schedule(connection, line_id, status="published", days_of_week=(6, 7), priority=0,
+                    **holiday)
+    published = connection.execute(
+        "SELECT count(*) FROM schedules WHERE line_id = %s AND status = 'published'", (line_id,)
+    ).fetchone()[0]
+    assert published == 3
+
+
+def test_nfr_arc_04_concurrent_overlapping_publication_one_commits(core_db, connection, line_id):
+    drafts = [insert_schedule(connection, line_id, status="draft") for _ in range(2)]
+    outcomes: dict[str, str] = {}
+
+    def publish(schedule_id: str, transaction: psycopg.Connection) -> None:
+        try:
+            transaction.execute(
+                "UPDATE schedules SET status = 'published' WHERE id = %s", (schedule_id,)
+            )
+            transaction.commit()
+            outcomes[schedule_id] = "committed"
+        except errors.ExclusionViolation:
+            transaction.rollback()
+            outcomes[schedule_id] = "rejected"
+
+    with core_db.connect_owner() as first, core_db.connect_owner() as second:
+        first.execute("UPDATE schedules SET status = 'published' WHERE id = %s", (drafts[0],))
+        # The second publication starts while the first transaction is still open.
+        racer = threading.Thread(target=publish, args=(drafts[1], second))
+        racer.start()
+        first.commit()
+        outcomes[drafts[0]] = "committed"
+        racer.join(timeout=30)
+        assert not racer.is_alive()
+
+    assert sorted(outcomes.values()) == ["committed", "rejected"]
+    rejected = next(key for key, value in outcomes.items() if value == "rejected")
+    status = connection.execute(
+        "SELECT status FROM schedules WHERE id = %s", (rejected,)
+    ).fetchone()
+    assert status[0] == "draft"
+
+
+@pytest.mark.parametrize(
+    "valid_from, valid_to",
+    [(date(2026, 12, 10), date(2026, 12, 9)), (date(2026, 12, 1), date(2027, 3, 1))],
+    ids=["ends-before-start", "longer-than-90-days"],
+)
+def test_nfr_arc_04_invalid_schedule_window_rejected(connection, line_id, valid_from, valid_to):
+    with pytest.raises(errors.CheckViolation):
+        insert_schedule(connection, line_id, valid_from=valid_from, valid_to=valid_to)
+
+
+def test_nfr_arc_04_schedule_window_of_90_days_accepted(connection, line_id):
+    insert_schedule(connection, line_id, valid_from=date(2026, 12, 1), valid_to=date(2027, 2, 28))
+
+
+@pytest.mark.parametrize("local_minutes", [-1, 2880])
+def test_nfr_arc_04_template_stop_time_out_of_range_rejected(connection, line_id, local_minutes):
+    schedule_id = insert_schedule(connection, line_id)
+    schedule_trip_id = insert_schedule_trip(connection, schedule_id, local_times=("00:00", "47:59"))
+    with pytest.raises(errors.CheckViolation):
+        connection.execute(
+            "INSERT INTO schedule_trip_stop_times (schedule_trip_id, schedule_id, sequence,"
+            " local_minutes) VALUES (%s, %s, 3, %s)",
+            (schedule_trip_id, schedule_id, local_minutes),
+        )
+
+
+@pytest.mark.parametrize("capacity", [0, -5])
+def test_nfr_arc_04_template_capacity_not_positive_rejected(connection, line_id, capacity):
+    schedule_id = insert_schedule(connection, line_id)
+    with pytest.raises(errors.CheckViolation):
+        insert_schedule_trip(connection, schedule_id, capacity=capacity)
+
+
+def test_nfr_arc_04_duplicate_trip_for_template_and_day_rejected(connection):
+    seeded = seed_trip(
+        connection,
+        service_day=date(2026, 12, 7),
+        stop_times=[("07:15", "2026-12-07T07:15:00Z"), ("07:22", "2026-12-07T07:22:00Z")],
+    )
+    with pytest.raises(errors.UniqueViolation):
+        insert_trip(
+            connection,
+            schedule_trip_id=seeded.schedule_trip_id,
+            schedule_id=seeded.schedule_id,
+            line_id=seeded.line_id,
+            service_day=date(2026, 12, 7),
+            stops=[],
+        )
+
+
+@pytest.mark.parametrize("local_minutes", [-1, 2880])
+def test_nfr_arc_04_trip_stop_time_out_of_range_rejected(connection, local_minutes):
+    seeded = seed_trip(
+        connection, service_day=date(2026, 12, 7), stop_times=[("07:15", "2026-12-07T07:15:00Z")]
+    )
+    instant = datetime(2026, 12, 7, 8, 0, tzinfo=timezone.utc)
+    with pytest.raises(errors.CheckViolation):
+        connection.execute(
+            "INSERT INTO trip_stop_times (trip_id, sequence, stop_id, local_minutes, scheduled_at,"
+            " expected_at) VALUES (%s, 2, %s, %s, %s, %s)",
+            (seeded.trip_id, seeded.stop_ids[0], local_minutes, instant, instant),
+        )
+
+
+@pytest.mark.parametrize("capacity", [0, -1])
+def test_nfr_arc_04_trip_capacity_not_positive_rejected(connection, capacity):
+    seeded = seed_trip(
+        connection, service_day=date(2026, 12, 7), stop_times=[("07:15", "2026-12-07T07:15:00Z")]
+    )
+    with pytest.raises(errors.CheckViolation):
+        insert_trip(
+            connection,
+            schedule_trip_id=seeded.schedule_trip_id,
+            schedule_id=seeded.schedule_id,
+            line_id=seeded.line_id,
+            service_day=date(2026, 12, 8),
+            stops=[],
+            capacity=capacity,
+        )
+
+
+def insert_disruption(connection, kind: str, delay_minutes=None, delay_from_sequence=None) -> str:
+    row = connection.execute(
+        "INSERT INTO disruptions (type, description, starts_at, delay_minutes, delay_from_sequence)"
+        " VALUES (%s, 'Road works', '2026-12-07T06:00:00Z', %s, %s) RETURNING id",
+        (kind, delay_minutes, delay_from_sequence),
+    ).fetchone()
+    return str(row[0])
+
+
+@pytest.mark.parametrize(
+    "kind, delay_minutes, delay_from_sequence",
+    [("delay", None, 2), ("delay", 10, None), ("delay", None, None), ("diversion", 10, None)],
+    ids=["delay-without-minutes", "delay-without-sequence", "delay-without-both",
+         "diversion-with-delay-minutes"],
+)
+def test_nfr_arc_04_incomplete_delay_disruption_rejected(
+    connection, kind, delay_minutes, delay_from_sequence
+):
+    insert_disruption(connection, "delay", delay_minutes=10, delay_from_sequence=2)
+    with pytest.raises(errors.CheckViolation):
+        insert_disruption(connection, kind, delay_minutes, delay_from_sequence)
+
+
+def test_nfr_arc_04_duplicate_disruption_scope_entry_rejected(connection):
+    seeded = seed_trip(
+        connection, service_day=date(2026, 12, 7), stop_times=[("07:15", "2026-12-07T07:15:00Z")]
+    )
+    disruption_id = insert_disruption(connection, "cancellation")
+    for table, column, value in (
+        ("disruption_lines", "line_id", seeded.line_id),
+        ("disruption_stops", "stop_id", seeded.stop_ids[0]),
+        ("disruption_trips", "trip_id", seeded.trip_id),
+    ):
+        statement = f"INSERT INTO {table} (disruption_id, {column}) VALUES (%s, %s)"
+        connection.execute(statement, (disruption_id, value))
+        with pytest.raises(errors.UniqueViolation):
+            connection.execute(statement, (disruption_id, value))
+
+
+def test_nfr_dep_08_core_migrations_roll_back_cleanly(core_db):
+    with core_db.connect_owner() as connection:
+        schema_before = schema_snapshot(connection)
+
+    rolled_back = core_db.rollback()
+
+    assert rolled_back.returncode == 0, rolled_back.stderr
+    with core_db.connect_owner() as connection:
+        assert user_tables(connection) == set()
+        assert applied_ids(connection) == []
+        assert schema_snapshot(connection)[3] == []  # btree_gist and intarray dropped
+    reapplied = core_db.migrate()
+    assert reapplied.returncode == 0, reapplied.stderr
+    with core_db.connect_owner() as connection:
+        assert schema_snapshot(connection) == schema_before
+
+
+def test_nfr_arc_04_application_user_can_use_core_tables(core_db):
+    with core_db.connect_owner() as connection:
+        for table in CORE_TABLES_003_TO_007:
+            for privilege in ("SELECT", "INSERT", "UPDATE", "DELETE"):
+                held = connection.execute(
+                    "SELECT has_table_privilege('core_app', %s, %s)", (table, privilege)
+                ).fetchone()[0]
+                assert held, f"core_app lacks {privilege} on {table}"
+        tracking = connection.execute(
+            "SELECT has_table_privilege('core_app', '_yoyo_migration', 'INSERT')"
+        ).fetchone()[0]
+        assert not tracking
+
+    with core_db.connect_app(autocommit=True) as connection:
+        seeded = seed_trip(
+            connection,
+            service_day=date(2026, 12, 7),
+            stop_times=[("07:15", "2026-12-07T07:15:00Z")],
+        )
+        connection.execute("UPDATE trips SET capacity = 90 WHERE id = %s", (seeded.trip_id,))
+        assert connection.execute("SELECT count(*) FROM trips").fetchone()[0] == 1
