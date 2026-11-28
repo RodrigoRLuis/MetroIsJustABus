@@ -1,0 +1,344 @@
+# Spec Delta
+
+## MODIFIED Requirements
+
+### Requirement: Owned persistence
+
+Each backend component SHALL use only its own PostgreSQL database, with versioned migrations that are applied
+automatically before the component starts and recorded so that each runs exactly once, durable development
+storage, transaction support, separate migration and application database users, and no cross-component
+database access.
+
+Implements: NFR-ARC-04, NFR-REL-04, NFR-DEP-03, NFR-DEP-08
+
+#### Scenario: Databases are isolated
+
+- **WHEN** the local topology is inspected and each service runs its migration step
+- **THEN** core, ticketing, and notification connect to distinct database names and credentials
+- **AND** no service is configured with another service's database URL.
+
+#### Scenario: Database container restarts
+
+- **WHEN** a database container is restarted without deleting its named volume
+- **THEN** its migrated foundation data remains available after readiness is restored.
+
+#### Scenario: Migrations apply to an empty database
+
+- **WHEN** the topology starts against empty database volumes
+- **THEN** each backend's migration step applies all of that backend's migrations before the backend starts
+- **AND** each backend then becomes ready.
+
+#### Scenario: Applied migrations are not reapplied
+
+- **GIVEN** a database on which every migration has already been applied
+- **WHEN** the migration step runs again
+- **THEN** no migration is applied a second time
+- **AND** the schema and the stored data are unchanged.
+
+#### Scenario: Failed migration stops the start
+
+- **WHEN** a migration fails while the migration step runs
+- **THEN** the migration step exits with a non-zero status and leaves no partial result of that migration
+- **AND** the backend that depends on it does not start.
+
+#### Scenario: Concurrent migration runs
+
+- **WHEN** two migration steps run against the same database at the same time
+- **THEN** each migration is applied exactly once
+- **AND** both steps finish without error.
+
+#### Scenario: Application user cannot change the schema
+
+- **WHEN** a backend connected with its application database user tries to create, alter or drop a table
+- **THEN** the database rejects the statement
+- **AND** reading and writing rows in that backend's own tables succeeds with the same user.
+
+### Requirement: Versioned contracts and allowed communication
+
+The system SHALL publish machine-readable, versioned HTTP, event and token contracts, covering every core
+endpoint, a data schema per core event type and the access-token claims, and SHALL restrict communication to
+web-to-backend REST, ticketing-to-core REST backfill, and core-to-RabbitMQ events consumed by ticketing and
+notification.
+
+Implements: NFR-ARC-04, NFR-ARC-05, NFR-COM-01, NFR-COM-02, NFR-COM-03, NFR-COM-04
+
+#### Scenario: Contract artifacts are available
+
+- **WHEN** a developer checks `contracts/`
+- **THEN** `contracts/openapi/core-v1.yaml` describes every core endpoint with its parameters, request body,
+  response schemas and error responses
+- **AND** each core event type has a JSON Schema for its `data`, used inside the shared event envelope
+- **AND** the access-token claims have a JSON Schema
+- **AND** contract tests validate every contract document and every example it contains.
+
+#### Scenario: Contract example violates its schema
+
+- **WHEN** an example in a contract document does not validate against the schema it illustrates
+- **THEN** the contract tests fail and name the document and the example.
+
+#### Scenario: Implemented endpoints match their contract
+
+- **WHEN** contract tests call the implemented core endpoints
+- **THEN** every response body validates against the response schema declared for it in `core-v1.yaml`.
+
+#### Scenario: Trip events and trip endpoints share one schema
+
+- **WHEN** a developer reads the data schema of any `core.trip.*` event type
+- **THEN** it is the Trip snapshot schema returned by the trip endpoints, plus an optional `cause_disruption_id`.
+
+#### Scenario: Errors use the shared error shape
+
+- **WHEN** any core endpoint in the contract declares an error response
+- **THEN** its body is the shared error schema with `error.code`, `error.message` and `error.correlation_id`.
+
+#### Scenario: Forbidden direct call
+
+- **WHEN** notification needs core-owned information during foundation operation
+- **THEN** notification does not call core
+- **AND** the design records the event-owned data boundary for later notification capabilities.
+
+### Requirement: Resilient remote communication
+
+Every foundation remote call SHALL have a timeout, bounded retries with backoff where safe,
+correlation ID propagation, and an explicit dependency-down outcome; effectful operations SHALL
+support idempotency keys and duplicate handling.
+
+Implements: NFR-COM-05, NFR-COM-06, NFR-COM-07, NFR-REL-02
+
+#### Scenario: Core is unavailable during ticketing backfill
+
+- **WHEN** ticketing requests a missing trip from core and core times out
+- **THEN** ticketing stops after the configured bounded retry policy
+- **AND** returns a defined dependency-unavailable result without creating partial data.
+
+#### Scenario: Backfill reads the public trip endpoint
+
+- **WHEN** ticketing backfills a trip it does not hold
+- **THEN** it requests `GET /api/v1/trips/{trip_id}` from core with its `X-Correlation-Id`
+- **AND** it reads the Trip snapshot returned by core according to the Trip schema.
+
+#### Scenario: Trip unknown to core
+
+- **WHEN** core answers a backfill request with `404` and code `TRIP_NOT_FOUND`
+- **THEN** ticketing does not retry the request
+- **AND** returns a trip-not-found result that is distinct from dependency-unavailable, without creating data.
+
+#### Scenario: Duplicate event delivery
+
+- **WHEN** ticketing or notification receives the same event more than once
+- **THEN** the consumer records or applies it at most once using a durable event identity
+- **AND** acknowledges the duplicate without creating duplicate domain effects.
+
+#### Scenario: Committed core change
+
+- **WHEN** core commits a state change that produces an event
+- **THEN** the state change and outbox row commit atomically
+- **AND** a publisher can retry delivery after broker or process failure without losing the event.
+
+## ADDED Requirements
+
+### Requirement: Trip read endpoints
+
+Core SHALL serve `GET /api/v1/trips/{trip_id}` and `GET /api/v1/trips` without requiring authentication,
+returning trips as snapshots that conform to the Trip schema. The list SHALL filter by `line_id`, a service-day
+range and `updated_since`, and SHALL return pages through an opaque cursor in a stable order.
+
+Implements: NFR-COM-01, NFR-COM-03
+
+#### Scenario: Trip found
+
+- **GIVEN** a stored trip
+- **WHEN** a client without an `Authorization` header requests `GET /api/v1/trips/{trip_id}`
+- **THEN** core answers `200` with the Trip snapshot: `trip_id`, `line_id`, `schedule_id`, `service_day`,
+  `status`, `capacity`, `updated_at` and `stops` ordered by `sequence`
+- **AND** each stop has `sequence`, `stop_id`, `local_time`, `scheduled_at`, `expected_at`, `not_served` and
+  `alternative_stop_id`.
+
+#### Scenario: Trip not found
+
+- **WHEN** a client requests a well-formed `trip_id` that core does not hold
+- **THEN** core answers `404` with error code `TRIP_NOT_FOUND`.
+
+#### Scenario: Malformed request
+
+- **WHEN** a client sends a `trip_id` that is not a UUID, a service day that is not a date, or a cursor that
+  core did not issue
+- **THEN** core answers `400` with error code `VALIDATION_ERROR`.
+
+#### Scenario: Trips of a line and service-day range
+
+- **WHEN** a client requests `GET /api/v1/trips` with `line_id`, `service_day_from` and `service_day_to`
+- **THEN** core returns only trips of that line whose service day lies in that inclusive range.
+
+#### Scenario: Catching up after a gap
+
+- **WHEN** a client requests `GET /api/v1/trips` with `updated_since`
+- **THEN** core returns only trips whose `updated_at` is later than that instant, ordered by `updated_at` and
+  then `trip_id`
+- **AND** following each returned cursor until none is returned yields every such trip exactly once.
+
+#### Scenario: Trip updated while a client pages
+
+- **WHEN** a trip that was already returned on an earlier page is updated while the client is still paging
+- **THEN** the trip appears again on a later page with its newer `updated_at`
+- **AND** no other trip is skipped.
+
+#### Scenario: Trip running past midnight
+
+- **GIVEN** a trip on service day `2026-10-24` with a stop at local time `24:35`
+- **WHEN** a client requests that trip
+- **THEN** the trip shows `service_day` `2026-10-24`
+- **AND** the stop shows `local_time` `"24:35"` and `scheduled_at` `2026-10-24T23:35:00Z`.
+
+#### Scenario: Trip on a daylight-saving change day
+
+- **GIVEN** a trip on service day `2026-10-25` with stops at local times `00:50` and `01:30`, stored with their
+  first occurrence in `Europe/Lisbon`
+- **WHEN** a client requests that trip
+- **THEN** the stops show `scheduled_at` `2026-10-24T23:50:00Z` and `2026-10-25T00:30:00Z`
+- **AND** every instant in the response is in UTC and `scheduled_at` never decreases along the stops.
+
+#### Scenario: Core database unavailable
+
+- **WHEN** core cannot reach its database while serving a trip request
+- **THEN** core answers `503` with error code `DEPENDENCY_UNAVAILABLE` within its request timeout.
+
+### Requirement: Core schema enforces its consistency rules
+
+Core's database SHALL reject, through constraints, every write that breaks a uniqueness or consistency rule of
+the core data model that the database can express, independent of any check in the application.
+
+Implements: NFR-ARC-04, NFR-DEP-08
+
+#### Scenario: Duplicate trip for one template and service day
+
+- **GIVEN** a trip generated from a template trip for service day `2026-12-07`
+- **WHEN** a second trip for the same template trip and service day is inserted
+- **THEN** the database rejects the insert.
+
+#### Scenario: Overlapping schedules with equal priority
+
+- **GIVEN** a published schedule of a line with priority 0 for Monday to Friday from `2026-12-01` to `2026-12-31`
+- **WHEN** a second schedule of the same line with priority 0 that includes Friday and the dates `2026-12-20` to
+  `2026-12-27` is published
+- **THEN** the database rejects it
+- **AND** the same schedule with priority 1, or with only Saturday and Sunday, is accepted.
+
+#### Scenario: Concurrent publication of overlapping schedules
+
+- **WHEN** two transactions publish overlapping schedules of the same line with equal priority at the same time
+- **THEN** exactly one of them commits
+- **AND** the other is rejected without leaving any of its rows.
+
+#### Scenario: Invalid schedule window
+
+- **WHEN** a schedule is stored with `valid_to` before `valid_from`, or with a window of more than 90 service days
+- **THEN** the database rejects it.
+
+#### Scenario: Stop time outside the service day
+
+- **WHEN** a template or trip stop time is stored below `00:00` or above `47:59` of its service day
+- **THEN** the database rejects it.
+
+#### Scenario: Capacity not positive
+
+- **WHEN** a template trip or trip is stored with a capacity of zero or less
+- **THEN** the database rejects it.
+
+#### Scenario: Duplicate account email
+
+- **GIVEN** an account with email `ana@example.org`
+- **WHEN** another account with email `Ana@Example.org` is stored
+- **THEN** the database rejects it.
+
+#### Scenario: Unknown account role
+
+- **WHEN** an account is stored with a role other than `passenger` or `staff`
+- **THEN** the database rejects it.
+
+#### Scenario: Incomplete delay disruption
+
+- **WHEN** a disruption of type `delay` is stored without `delay_minutes` or `delay_from_sequence`
+- **THEN** the database rejects it.
+
+#### Scenario: Duplicate disruption scope entry
+
+- **WHEN** the same line, stop or trip is added twice to one disruption's scope
+- **THEN** the database rejects the second entry.
+
+### Requirement: Per-consumer event routing
+
+Core SHALL route each core event only to the consumer queues bound to its event type as listed in
+`contracts/events/`: trip events to ticketing; disruption events, trip events other than `core.trip.scheduled`,
+stop, line and schedule events and `core.account.deleted` to notification.
+
+Implements: NFR-COM-02, NFR-COM-03
+
+#### Scenario: Scheduled trip goes to ticketing only
+
+- **WHEN** core publishes `core.trip.scheduled`
+- **THEN** it is delivered to `ticketing.core-events.v1`
+- **AND** it is not delivered to `notification.core-events.v1`.
+
+#### Scenario: Trip change goes to both consumers
+
+- **WHEN** core publishes `core.trip.cancelled`
+- **THEN** it is delivered to both `ticketing.core-events.v1` and `notification.core-events.v1`.
+
+#### Scenario: Disruption goes to notification only
+
+- **WHEN** core publishes `core.disruption.registered`
+- **THEN** it is delivered to `notification.core-events.v1`
+- **AND** it is not delivered to `ticketing.core-events.v1`.
+
+#### Scenario: Consumer down while core publishes
+
+- **GIVEN** the notification consumer is stopped
+- **WHEN** core publishes `core.disruption.registered`
+- **THEN** the event waits in the durable notification queue
+- **AND** it is delivered once the consumer is running again.
+
+#### Scenario: Catch-all binding left from an earlier release
+
+- **GIVEN** a consumer queue that is still bound to the core exchange with the catch-all routing key `#`
+- **WHEN** core declares its broker topology
+- **THEN** the catch-all binding is removed and the queue receives only its listed event types
+- **AND** declaring the topology again changes nothing.
+
+### Requirement: Access token contract
+
+The contracts SHALL specify the access token core issues: a JWT signed with RS256, with claims `sub`, `role`,
+`iss`, `aud`, `iat` and `exp`, a lifetime of 30 minutes and no personal data. Backends SHALL receive the
+public verification key through configuration, never by calling core.
+
+Implements: NFR-COM-03, NFR-ARC-04, NFR-SEC-01
+
+#### Scenario: Valid claims
+
+- **WHEN** a claims set with a UUID `sub`, role `passenger`, `iss` `core`, `aud` `metroisjustabus` and `exp` 1800
+  seconds after `iat` is validated against the token claims schema
+- **THEN** it passes.
+
+#### Scenario: Personal data or unknown role in the claims
+
+- **WHEN** a claims set that adds `email`, or that has role `admin`, is validated against the token claims schema
+- **THEN** it fails.
+
+#### Scenario: Login is specified
+
+- **WHEN** a developer reads `POST /api/v1/sessions` in `core-v1.yaml`
+- **THEN** it returns the access token on valid credentials
+- **AND** it declares `401` with error code `INVALID_CREDENTIALS` for wrong credentials.
+
+#### Scenario: Protected endpoints declare the unauthorized cases
+
+- **WHEN** a developer reads any endpoint under `/api/v1/admin/` or any account-specific endpoint in `core-v1.yaml`
+- **THEN** it requires a bearer token and declares `401` with error code `AUTHENTICATION_REQUIRED`
+- **AND** each endpoint under `/api/v1/admin/` also requires role `staff` and declares `403` with error code
+  `FORBIDDEN`.
+
+#### Scenario: Keys come from configuration
+
+- **WHEN** the deployment configuration is inspected
+- **THEN** only core receives `JWT_PRIVATE_KEY`, while ticketing and notification receive `JWT_PUBLIC_KEY`
+- **AND** `.env.example` holds placeholders only and no service is configured to fetch a key from core.
