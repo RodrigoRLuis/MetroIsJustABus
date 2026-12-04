@@ -87,7 +87,7 @@
 |---|---|---|
 | FR-ACC-01 | Passengers shall be able to create an account. | Must |
 | FR-ACC-02 | Passengers and staff shall authenticate to access account-specific or staff functionality. | Must |
-| FR-ACC-03 | Passengers shall be able to manage their profile and the contact data used for notifications. | Must |
+| FR-ACC-03 | Passengers shall be able to manage their profile. | Must |
 | FR-ACC-04 | Staff functionality shall be restricted to users with a staff role. | Must |
 | FR-ACC-05 | Passengers should be able to delete their account and personal data. | Could |
 
@@ -97,11 +97,11 @@
 |---|---|---|
 | FR-SUB-01 | Passengers shall be able to subscribe to a line, a stop or a scheduled trip. | Must |
 | FR-SUB-02 | Passengers shall be able to list, modify and remove their subscriptions. | Must |
-| FR-SUB-03 | Passengers shall be able to set notification preferences: enabled channels and types of events of interest. | Must |
+| FR-SUB-03 | Passengers shall be able to set notification preferences: the types of events of interest. | Must |
 | FR-SUB-04 | Passengers should be able to restrict notifications to time windows. | Could |
 | FR-NOT-01 | When a relevant change occurs, the system shall determine the affected passengers by matching the change against subscriptions, including indirect matches. | Must |
-| FR-NOT-02 | Notifications shall be delivered through the channels chosen in the passenger's preferences. | Must |
-| FR-NOT-03 | A passenger shall receive at most one notification per relevant change and channel, even when events or deliveries are retried or duplicated. | Must |
+| FR-NOT-02 | Notifications shall be delivered in-app: stored for the passenger's account and shown in the web app. | Must |
+| FR-NOT-03 | A passenger shall receive at most one notification per relevant change, even when events or deliveries are retried or duplicated. | Must |
 | FR-NOT-04 | The delivery status of each notification shall be recorded; failed deliveries shall be retried with backoff up to a limit. | Should |
 | FR-NOT-05 | Changes that occur while the notification capability is unavailable shall not be lost and shall be notified after it recovers. | Must |
 | FR-NOT-06 | Passengers should be able to consult their notification history in the web app. | Should |
