@@ -50,7 +50,7 @@ the corresponding producer or consumer.
 ## Running migrations
 
 Each backend's migrations are plain SQL files in `<component>/migrations/`, applied by
-[yoyo-migrations](https://ollycope.com/software/yoyo/latest/) (ADR-003). Every `NNN_name.sql` has a
+[yoyo-migrations](https://ollycope.com/software/yoyo/latest/) (ADR-004). Every `NNN_name.sql` has a
 `NNN_name.rollback.sql`. The topology runs them in one-off services before the backends start:
 `core-migrate`, `ticketing-migrate` and `notification-migrate` connect with the migration user
 (`<COMPONENT>_MIGRATION_DATABASE_URL`), apply what is missing and exit. A backend starts only after its
@@ -91,7 +91,7 @@ make test-integration
 `make test` runs everything except the integration tests. Integration tests are skipped when
 `TEST_POSTGRES_URL` or `TEST_RABBITMQ_URL` is missing, and fail instead when `CI=true`.
 
-Generate a local RS256 key pair for access tokens into the git-ignored `.env` (ADR-004):
+Generate a local RS256 key pair for access tokens into the git-ignored `.env` (ADR-005):
 
 ```text
 make dev-keys

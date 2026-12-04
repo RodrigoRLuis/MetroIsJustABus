@@ -1,4 +1,4 @@
-# ADR-004: Access Tokens Signed with an RS256 Key Pair
+# ADR-005: Access Tokens Signed with an RS256 Key Pair
 
 - Status: Proposed
 - Date: 2026-11-28

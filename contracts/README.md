@@ -20,7 +20,7 @@ consumer, and coordinate breaking changes with the owner of every consumer.
 | `schemas/account-deleted-v1.schema.json` | Data of `core.account.deleted`. |
 | `events/core-event-v1.schema.json` | Shared event envelope: `event_id`, `event_type`, `event_version`, `occurred_at`, `producer`, `correlation_id`, `data`. |
 | `events/<event_type>-v1.schema.json` | One schema per event type: the envelope with a constant `event_type` and its `data` schema, the consumers (`x-consumers`), their queues (`x-queues`) and one example. |
-| `tokens/access-token-v1.schema.json` | Claims of the RS256 access token core issues (ADR-004). |
+| `tokens/access-token-v1.schema.json` | Claims of the RS256 access token core issues (ADR-005). |
 
 Each data schema is defined once in `schemas/` and referenced by relative `$ref` from both the OpenAPI
 document and the event schemas, so an endpoint and an event about the same entity cannot drift apart.

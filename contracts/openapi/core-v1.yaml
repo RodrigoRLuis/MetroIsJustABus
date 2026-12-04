@@ -51,7 +51,7 @@ paths:
       summary: Log in and receive an access token
       description: >-
         Issues an RS256-signed JWT whose claims follow contracts/tokens/access-token-v1.schema.json. The token
-        lives 30 minutes; there are no refresh tokens (ADR-004).
+        lives 30 minutes; there are no refresh tokens (ADR-005).
       x-implemented: false
       x-feature: FEAT-CORE-02
       requestBody:

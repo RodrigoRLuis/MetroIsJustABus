@@ -198,9 +198,9 @@ def test_nfr_sec_01_token_claims_reject_personal_data_and_unknown_role():
     assert contracts.errors(TOKEN_SCHEMA, token_claims(iss="ticketing"))
 
 
-def test_nfr_sec_01_token_schema_matches_adr_004():
+def test_nfr_sec_01_token_schema_matches_adr_005():
     schema = contracts.load(contracts.CONTRACTS / "tokens" / "access-token-v1.schema.json")
-    adr_path = contracts.REPO_ROOT / "docs" / "adr" / "004-token-signing.md"
+    adr_path = contracts.REPO_ROOT / "docs" / "adr" / "005-token-signing.md"
     adr = adr_path.read_text(encoding="utf-8")
     assert schema["x-jwt-header"]["alg"] == "RS256" and "RS256" in adr
     assert schema["x-lifetime-seconds"] == 1800 and "30 minutes" in adr

@@ -1,4 +1,4 @@
-"""Write a local RS256 key pair for access tokens into a git-ignored env file (ADR-004).
+"""Write a local RS256 key pair for access tokens into a git-ignored env file (ADR-005).
 
 Development only: every other environment gets its keys injected as secrets. Usage:
     python infra/dev_keys.py .env

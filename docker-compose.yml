@@ -72,7 +72,7 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
-  # One-off migration steps (ADR-003): each runs its backend's migrations as the migration user and exits.
+  # One-off migration steps (ADR-004): each runs its backend's migrations as the migration user and exits.
   # The backend starts only when its step exited with code 0.
   core-migrate:
     build:

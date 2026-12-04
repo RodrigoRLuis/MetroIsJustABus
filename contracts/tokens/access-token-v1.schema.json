@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Access token claims v1",
-  "description": "Claims of the JWT access token that core issues from POST /api/v1/sessions (ADR-004, TD-011). The token is signed with RS256 by core's private key (JWT_PRIVATE_KEY, core only); every backend verifies it locally with the public key from configuration (JWT_PUBLIC_KEY) and never calls core for it. The token lives 30 minutes: exp is iat + 1800 seconds. There are no refresh tokens. The claims carry no email, name or other personal data, because tokens end up in browsers and logs.",
+  "description": "Claims of the JWT access token that core issues from POST /api/v1/sessions (ADR-005, TD-011). The token is signed with RS256 by core's private key (JWT_PRIVATE_KEY, core only); every backend verifies it locally with the public key from configuration (JWT_PUBLIC_KEY) and never calls core for it. The token lives 30 minutes: exp is iat + 1800 seconds. There are no refresh tokens. The claims carry no email, name or other personal data, because tokens end up in browsers and logs.",
   "x-jwt-header": {"alg": "RS256", "typ": "JWT"},
   "x-lifetime-seconds": 1800,
   "x-consumers": ["core", "ticketing", "notification", "web"],

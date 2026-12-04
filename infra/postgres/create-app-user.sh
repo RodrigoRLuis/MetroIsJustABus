@@ -1,6 +1,6 @@
 #!/bin/sh
 # Creates the component's application role on the first start of an empty database volume.
-# The role gets no privileges here: the component's migrations grant data rights only (ADR-003).
+# The role gets no privileges here: the component's migrations grant data rights only (ADR-004).
 set -eu
 
 : "${APP_DB_USER:?APP_DB_USER must name the application role}"

@@ -1,4 +1,4 @@
-# ADR-003: Database Migrations with yoyo-migrations in a Separate Migrate Step
+# ADR-004: Database Migrations with yoyo-migrations in a Separate Migrate Step
 
 - Status: Proposed
 - Date: 2026-11-28
