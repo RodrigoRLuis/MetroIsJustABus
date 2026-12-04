@@ -5,10 +5,6 @@ services:
       dockerfile: web/Dockerfile
     ports: ["8080:80"]
     networks: [app]
-    depends_on:
-      core: {condition: service_healthy}
-      ticketing: {condition: service_healthy}
-      notification: {condition: service_healthy}
   core:
     build:
       context: .

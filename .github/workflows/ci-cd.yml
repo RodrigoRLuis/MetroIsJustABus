@@ -72,7 +72,10 @@ jobs:
           node-version: "20"
 
       - name: Install dependencies
-        run: npm install
+        run: npm ci
+
+      - name: Run tests
+        run: npm test
 
       - name: Typecheck and build
         run: npm run build
@@ -168,6 +171,15 @@ jobs:
 
           echo "Probing Web service..."
           curl -f -s http://localhost:8080/ > /dev/null
+          curl -f -s http://localhost:8080/health | grep '"component":"web"'
+
+          echo "Verifying graceful degradation when notification is stopped..."
+          docker compose --env-file .env.example stop notification
+          curl -f -s http://localhost:8080/ > /dev/null
+          curl -f -s http://localhost:8080/api/core/health | grep '"status":"ready"'
+          STATUS_CODE=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:8080/api/notification/health)
+          echo "Notification proxy status when stopped: $STATUS_CODE"
+          test "$STATUS_CODE" = "502"
 
           echo "All development deployment probes succeeded!"
 
