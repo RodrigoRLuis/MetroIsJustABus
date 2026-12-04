@@ -4,7 +4,7 @@
 
 The passenger web application (`web`) currently consists only of a single-file placeholder (`web/src/main.tsx`) with no routing, mobile-first layout, translation files, typed backend clients, or graceful degradation when a backend service is unavailable. Implementing the application shell and API integration foundation unblocks all passenger and staff feature screens (Issues #57–#62).
 
-Requirements: NFR-USA-01 (Must), NFR-USA-04 (Could), NFR-AVL-03 (Should)
+Requirements: NFR-USA-01 (Must), NFR-USA-04 (Could), NFR-AVL-03 (Should), NFR-COM-04 (Must), NFR-COM-05 (Must), NFR-DEP-01 (Must), NFR-DEP-03 (Must), NFR-TST-01 (Must), NFR-TST-05 (Must), NFR-TST-09 (Must)
 
 ## What Changes
 
@@ -29,4 +29,4 @@ Requirements: NFR-USA-01 (Must), NFR-USA-04 (Could), NFR-AVL-03 (Should)
 - **Owning component**: `web` (`web/src/`, `web/package.json`, `web/Dockerfile`, `web/nginx.conf`).
 - **Contracts**: Consumes existing `contracts/openapi/core-v1.yaml`, `contracts/openapi/ticketing-v1.yaml`, and `contracts/openapi/notification-v1.yaml` (`/health`, `/version`, and standard error envelope).
 - **Tests**: Frontend unit/component tests in `web/src/` (`vitest` / `@testing-library/react`), plus CI verification via `npm run build` and `npm test`.
-- **Deployment / Config**: `web/Dockerfile` (copy `nginx.conf` for SPA routing and proxy/CORS-safe runtime config) and `.env.example` / `docker-compose.yml` if backend base URLs are configured for `web`.
+- **Deployment / Config**: `web/Dockerfile` (`npm ci` + `nginx.conf`), `docker-compose.yml` (`web` starts independently of backend health), `.env.example` (`VITE_*_API_URL` build-time defaults), `.github/workflows/ci-cd.yml` (`npm test` + partial-outage probe), and `docs/adr/003-web-nginx-proxy-and-frontend-testing.md`.

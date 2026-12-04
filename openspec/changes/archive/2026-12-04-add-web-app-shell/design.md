@@ -36,21 +36,21 @@ Store translations in typed TypeScript/JSON dictionaries (`web/src/i18n/en.ts`, 
 Alternatives considered:
 - **`react-i18next`**: Powerful for pluralization/ICU, but overkill for this stage and lacks compile-time missing-key checks without extra plugins.
 
-### TD-003 — Shared Typed `BackendClient` Base with Per-Service Clients and Nginx `/api/*` or Configurable Base URLs
-Serves: NFR-AVL-03, NFR-COM-04, NFR-COM-05
+### TD-003 — Shared Typed `BackendClient` Base with Per-Service Clients and Nginx `/api/*` Reverse Proxy
+Serves: NFR-AVL-03, NFR-COM-04, NFR-COM-05, Invariant 11
 
 - **Communication**: Synchronous HTTP/REST over `fetch` (immediate UI response needed, NFR-COM-04), targeting `contracts/openapi/core-v1.yaml`, `ticketing-v1.yaml`, and `notification-v1.yaml` (`/health`, `/version`, and future `/api/v1/*` paths).
-- **Timeout & Retries**: Each request uses `AbortController` with a default 2000 ms timeout (configurable per call). Only idempotent `GET` requests are retried once (50 ms delay) on network/503 errors; non-idempotent requests are never auto-retried by the shell client (`NFR-COM-05`, `NFR-COM-06`).
+- **Timeout & Retries**: Follows the `openspec/config.yaml` consultation profile (`NFR-PRF-01` 500 ms target, Invariant 11): each request uses `AbortController` with a default 200 ms timeout (overridable per client or per call via `RequestOptions.timeoutMs`). Only idempotent `GET` requests are retried once after a 50 ms delay on network/timeout/503 errors (450 ms worst case); non-idempotent `POST` requests are never auto-retried (`NFR-COM-05`, `NFR-COM-06`).
 - **Error & Degradation**: Non-2xx responses parse `{"error": {"code", "message", "correlation_id"}}` into a typed `ApiError`. Each service (`core`, `ticketing`, `notification`) has its own independent client instance and health state in the shell, so one unreachable backend marks only its own status/section as degraded (`NFR-AVL-03`).
-- **Base URLs**: Configurable via Vite env vars (`VITE_CORE_API_URL`, `VITE_TICKETING_API_URL`, `VITE_NOTIFICATION_API_URL`) defaulting to `/api/core`, `/api/ticketing`, `/api/notification` (or `http://localhost:8000`..`8002` when configured), with `web/nginx.conf` handling SPA `try_files $uri $uri/ /index.html`.
+- **Base URLs & Dynamic Nginx Resolution**: Configurable at build time via Vite env vars (`VITE_CORE_API_URL`, `VITE_TICKETING_API_URL`, `VITE_NOTIFICATION_API_URL`, documented in `.env.example`), defaulting to `/api/core`, `/api/ticketing`, `/api/notification`. `web/nginx.conf` uses `resolver 127.0.0.11 valid=10s` with variable-based `proxy_pass` and `rewrite` so missing backends return 502 on their own prefix instead of crashing nginx at startup (documented in `docs/adr/003-web-nginx-proxy-and-frontend-testing.md`).
 
 Alternatives considered:
 - **Single monolithic API client**: Rejected because it couples error states across backends and violates per-service graceful degradation (`NFR-AVL-03`).
 
 ### TD-004 — Vitest + Testing Library for Frontend Automated Tests
-Serves: NFR-TST-01, NFR-TST-09
+Serves: NFR-TST-01, NFR-TST-05, NFR-TST-09
 
-Add `vitest`, `jsdom`, `@testing-library/react`, and `@testing-library/jest-dom` as `devDependencies` in `web/package.json` with a `"test": "vitest run"` script. Vitest integrates natively with `web/vite.config.ts` and TypeScript without separate Babel/Jest config.
+Add `vitest`, `jsdom`, `@testing-library/react`, and `@testing-library/jest-dom` as `devDependencies` in `web/package.json` with a `"test": "vitest run"` script, executed in `.github/workflows/ci-cd.yml` (`frontend-build` job) using `npm ci` against the committed `web/package-lock.json` (documented in `docs/adr/003-web-nginx-proxy-and-frontend-testing.md`). Vitest integrates natively with `web/vite.config.ts` and TypeScript without separate Babel/Jest config.
 
 ## Risks / Trade-offs
 

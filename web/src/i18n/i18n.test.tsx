@@ -1,38 +1,57 @@
-import { fireEvent, render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { App } from "../App";
+import { createServiceClients } from "../api/services";
 import { en } from "./en";
 import { pt } from "./pt";
-import { I18nProvider, useI18n } from "./index";
-
-function TestHarness() {
-  const { locale, setLocale, t } = useI18n();
-  return (
-    <div>
-      <span data-testid="locale">{locale}</span>
-      <h1 data-testid="title">{t("page.home.title")}</h1>
-      <button onClick={() => setLocale(locale === "en" ? "pt" : "en")}>
-        {t("lang.label")}
-      </button>
-    </div>
-  );
-}
+import { I18nProvider } from "./index";
 
 describe("i18n translations", () => {
-  it("test_nfr_usa_04_language_switching", () => {
+  beforeEach(() => {
+    window.history.pushState({}, "", "/");
+  });
+
+  it("test_nfr_usa_04_language_switching", async () => {
     expect(Object.keys(pt).sort()).toEqual(Object.keys(en).sort());
+
+    const fetchMock = vi.fn(async (url: RequestInfo | URL) => {
+      const target = String(url);
+      const component = target.includes("core")
+        ? "core"
+        : target.includes("ticketing")
+          ? "ticketing"
+          : "notification";
+      return new Response(JSON.stringify({ status: "ready", component }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    });
+
+    const clients = createServiceClients({
+      coreBaseUrl: "http://core",
+      ticketingBaseUrl: "http://ticketing",
+      notificationBaseUrl: "http://notification",
+      fetchImpl: fetchMock as unknown as typeof fetch,
+    });
 
     render(
       <I18nProvider>
-        <TestHarness />
+        <App clients={clients} />
       </I18nProvider>
     );
 
-    expect(screen.getByTestId("locale")).toHaveTextContent("en");
-    expect(screen.getByTestId("title")).toHaveTextContent(en["page.home.title"]);
+    expect(document.documentElement.lang).toBe("en");
+    expect(screen.getByRole("link", { name: en["nav.lines"] })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 2, name: en["page.home.title"] })).toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.getByTestId("status-core")).toHaveTextContent(en["status.ready"]);
+    });
 
-    fireEvent.click(screen.getByRole("button"));
+    fireEvent.click(screen.getByRole("button", { name: en["lang.pt"] }));
 
-    expect(screen.getByTestId("locale")).toHaveTextContent("pt");
-    expect(screen.getByTestId("title")).toHaveTextContent(pt["page.home.title"]);
+    expect(document.documentElement.lang).toBe("pt");
+    expect(screen.getByRole("link", { name: pt["nav.lines"] })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 2, name: pt["page.home.title"] })).toBeInTheDocument();
+    expect(screen.getByTestId("status-core")).toHaveTextContent(pt["status.ready"]);
   });
 });

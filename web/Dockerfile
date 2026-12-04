@@ -1,9 +1,9 @@
 FROM node:22-alpine AS build
 WORKDIR /app
-COPY web/package.json web/tsconfig.json web/vite.config.ts /app/
+COPY web/package.json web/package-lock.json web/tsconfig.json web/vite.config.ts /app/
 COPY web/src /app/src
 COPY web/index.html /app/index.html
-RUN npm install && npm run build
+RUN npm ci && npm run build
 
 FROM nginx:1.27-alpine
 COPY web/nginx.conf /etc/nginx/conf.d/default.conf

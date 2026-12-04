@@ -19,7 +19,7 @@ Implements: NFR-USA-01
 
 ### Requirement: Typed backend API clients with correlation and error-code handling
 The web application SHALL communicate with `core`, `ticketing`, and `notification` exclusively through versioned typed HTTP clients that propagate `X-Correlation-Id`, enforce request timeouts, and parse standard `error.code` envelopes.
-Implements: NFR-AVL-03
+Implements: NFR-AVL-03, NFR-COM-05
 
 #### Scenario: Successful backend call propagates correlation ID
 - **WHEN** a typed backend client issues a request to `core`, `ticketing`, or `notification`
@@ -28,6 +28,11 @@ Implements: NFR-AVL-03
 #### Scenario: Backend returns a structured error envelope
 - **WHEN** a backend responds with a non-2xx status and a JSON `{"error": {"code", "message", "correlation_id"}}` body
 - **THEN** the client raises a typed error exposing `code`, `message`, and `correlation_id` without branching on `message`
+
+#### Scenario: GET times out and retries once while POST is never retried
+- **WHEN** a `GET` request times out
+- **THEN** the client retries once after the configured backoff and fails with `REQUEST_TIMEOUT` if the retry also fails
+- **AND** a `POST` request that times out fails with `REQUEST_TIMEOUT` without retrying
 
 ### Requirement: Per-backend graceful degradation
 The web application SHALL isolate failures per backend service so that when one backend is unavailable or times out, only the UI sections depending on that backend show a degraded state while unrelated sections remain usable.

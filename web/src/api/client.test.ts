@@ -88,7 +88,15 @@ describe("BackendClient and service health isolation", () => {
       fetchImpl: timeoutFetch as unknown as typeof fetch,
     });
 
-    await expect(slowClient.post("/api/v1/tickets", { id: 1 })).rejects.toBeInstanceOf(ApiError);
+    await expect(slowClient.get("/api/v1/lines", { timeoutMs: 10 })).rejects.toMatchObject({
+      code: "REQUEST_TIMEOUT",
+    });
+    expect(timeoutFetch).toHaveBeenCalledTimes(2);
+
+    timeoutFetch.mockClear();
+    await expect(slowClient.post("/api/v1/tickets", { id: 1 })).rejects.toMatchObject({
+      code: "REQUEST_TIMEOUT",
+    });
     expect(timeoutFetch).toHaveBeenCalledTimes(1);
   });
 
