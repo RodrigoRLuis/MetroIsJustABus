@@ -1,0 +1,63 @@
+from testsupport import contracts
+from ticketing.trip_read_model import read_model_row
+
+API = contracts.CONTRACTS / "openapi/ticketing-v1.yaml"
+DOC = contracts.load(API)
+BASE = "/api/v1/"
+
+
+def test_nfr_com_03_ticketing_examples():
+    for path, _, operation in contracts.operations(DOC):
+        if not path.startswith(BASE):
+            continue
+        for response in operation["responses"].values():
+            _, resolved = contracts.response_object(DOC, response)
+            assert "example" in resolved["content"]["application/json"]
+    for location, schema, value in contracts.examples(API):
+        assert not contracts.errors(schema, value), location
+
+
+def test_nfr_com_03_ticketing_access():
+    for path, _, operation in contracts.operations(DOC):
+        if "/admin/" in path:
+            role = "staff"
+        elif path.removeprefix(BASE).split("/")[0] in {"tickets", "purchases", "validations"}:
+            role = "passenger"
+        else:
+            continue
+        assert operation["x-role"] == role
+        assert operation["security"] == [{"bearerAuth": []}]
+        assert {"401", "403"} <= operation["responses"].keys()
+
+
+def test_nfr_com_03_ticketing_retry():
+    for resource in ("purchases", "validations"):
+        operation = DOC["paths"][BASE + resource]["post"]
+        parameter = DOC["components"]["parameters"]["IdempotencyKey"]
+        assert {"$ref": "#/components/parameters/IdempotencyKey"} in operation["parameters"]
+        assert (parameter["in"], parameter["name"], parameter["required"]) == (
+            "header",
+            "Idempotency-Key",
+            True,
+        )
+        assert "original result" in operation["description"]
+        assert "409" in operation["responses"]
+
+
+def test_nfr_com_03_backfill_failure_contract():
+    operation = DOC["paths"][BASE + "validations"]["post"]
+    _, response = contracts.response_object(DOC, operation["responses"]["503"])
+    example = response["content"]["application/json"]["example"]
+    assert example["error"]["code"] == "DEPENDENCY_UNAVAILABLE"
+    assert "without consuming a journey" in operation["description"]
+
+
+def test_nfr_tst_04_ticketing_trip_contract():
+    events = sorted((contracts.CONTRACTS / "events").glob("core.trip.*.schema.json"))
+    assert events
+    for path in events:
+        event = contracts.load(path)["examples"][0]
+        assert not contracts.errors(contracts.uri(path), event)
+        snapshot = event["data"]
+        assert not contracts.validate_response("/api/v1/trips/{trip_id}", "get", 200, snapshot)
+        assert read_model_row(snapshot).trip_id == snapshot["trip_id"]
