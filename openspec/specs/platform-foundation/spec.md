@@ -45,12 +45,17 @@ Implements: NFR-ARC-04, NFR-REL-04, NFR-DEP-03
 
 ### Requirement: Versioned contracts and allowed communication
 
-The system SHALL publish machine-readable, versioned HTTP and event contracts and SHALL restrict
-communication to web-to-backend REST, ticketing-to-core REST backfill, and core-to-RabbitMQ events
-consumed by Ticketing and Notification. RabbitMQ SHALL route Core events through a versioned durable
-topic exchange to independent durable queues, with consumer-specific retry and dead-letter destinations.
+The system SHALL publish versioned machine-readable HTTP and event contracts. RabbitMQ SHALL route
+Core events through a durable, versioned topic exchange to independent durable queues with
+consumer-specific retry and dead-letter destinations.
 
 Implements: NFR-ARC-04, NFR-ARC-05, NFR-COM-01, NFR-COM-02, NFR-COM-03, NFR-COM-04, NFR-REL-02, NFR-DEP-03
+
+#### Scenario: Approved communication paths
+
+- **WHEN** foundation components exchange requests or events
+- **THEN** web uses REST to backend services, Ticketing calls Core over REST only for backfill, and Core publishes events to RabbitMQ for Ticketing and Notification
+- **AND** no other component-to-component communication path is used.
 
 #### Scenario: Contract artifacts are available
 
