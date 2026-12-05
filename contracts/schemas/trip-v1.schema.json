@@ -1,0 +1,113 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Trip snapshot v1",
+  "description": "Full current state of one trip (one scheduled run of a bus on a service day). Returned by GET /api/v1/trips and GET /api/v1/trips/{trip_id}, and the data of every core.trip.* event (TD-012, TD-014). Consumers replace their copy only when updated_at is newer. A breaking change needs a new version and the approval of every consumer.",
+  "x-consumers": ["ticketing", "web"],
+  "type": "object",
+  "required": ["trip_id", "line_id", "schedule_id", "service_day", "status", "capacity", "updated_at", "stops"],
+  "properties": {
+    "trip_id": {"$ref": "common-v1.schema.json#/$defs/uuid"},
+    "line_id": {"$ref": "common-v1.schema.json#/$defs/uuid"},
+    "schedule_id": {"$ref": "common-v1.schema.json#/$defs/uuid"},
+    "service_day": {"$ref": "common-v1.schema.json#/$defs/date"},
+    "status": {
+      "description": "withdrawn: the trip's schedule no longer applies on this service day (TD-004); cancelled: cancelled by a disruption.",
+      "enum": ["scheduled", "cancelled", "withdrawn"]
+    },
+    "capacity": {"description": "Planned passenger capacity.", "type": "integer", "minimum": 1},
+    "updated_at": {"$ref": "common-v1.schema.json#/$defs/utc_instant"},
+    "stops": {
+      "description": "The stops the trip serves, ordered by sequence. scheduled_at never decreases along the stops.",
+      "type": "array",
+      "minItems": 1,
+      "items": {"$ref": "#/$defs/trip_stop"}
+    }
+  },
+  "$defs": {
+    "trip_stop": {
+      "type": "object",
+      "required": ["sequence", "stop_id", "local_time", "scheduled_at", "expected_at", "not_served", "alternative_stop_id"],
+      "properties": {
+        "sequence": {"type": "integer", "minimum": 1},
+        "stop_id": {"$ref": "common-v1.schema.json#/$defs/uuid"},
+        "local_time": {"$ref": "common-v1.schema.json#/$defs/local_time"},
+        "scheduled_at": {"$ref": "common-v1.schema.json#/$defs/utc_instant"},
+        "expected_at": {"$ref": "common-v1.schema.json#/$defs/utc_instant"},
+        "not_served": {"description": "True when a diversion skips this stop.", "type": "boolean"},
+        "alternative_stop_id": {
+          "description": "Stop served instead when not_served is true; null otherwise or when there is none.",
+          "oneOf": [{"$ref": "common-v1.schema.json#/$defs/uuid"}, {"type": "null"}]
+        }
+      }
+    }
+  },
+  "examples": [
+    {
+      "trip_id": "efbbde42-c229-4670-9171-afb49d8643ef",
+      "line_id": "e332e556-582d-463d-96ec-ade42bb2fb14",
+      "schedule_id": "1931fc6b-1260-485d-a024-960d5ad12efe",
+      "service_day": "2026-10-24",
+      "status": "scheduled",
+      "capacity": 60,
+      "updated_at": "2026-10-01T09:00:00Z",
+      "stops": [
+        {
+          "sequence": 1,
+          "stop_id": "738985b6-f41c-4484-8e96-2bc80d79c5bf",
+          "local_time": "23:50",
+          "scheduled_at": "2026-10-24T22:50:00Z",
+          "expected_at": "2026-10-24T22:50:00Z",
+          "not_served": false,
+          "alternative_stop_id": null
+        },
+        {
+          "sequence": 2,
+          "stop_id": "ac755c98-3dba-4d79-ac7a-3a286d0e8c24",
+          "local_time": "24:35",
+          "scheduled_at": "2026-10-24T23:35:00Z",
+          "expected_at": "2026-10-24T23:35:00Z",
+          "not_served": false,
+          "alternative_stop_id": null
+        }
+      ]
+    },
+    {
+      "trip_id": "b10e9212-fa23-450c-b61d-7015633e6d7b",
+      "line_id": "e332e556-582d-463d-96ec-ade42bb2fb14",
+      "schedule_id": "1931fc6b-1260-485d-a024-960d5ad12efe",
+      "service_day": "2026-10-25",
+      "status": "scheduled",
+      "capacity": 60,
+      "updated_at": "2026-10-01T09:00:00Z",
+      "stops": [
+        {
+          "sequence": 1,
+          "stop_id": "738985b6-f41c-4484-8e96-2bc80d79c5bf",
+          "local_time": "00:50",
+          "scheduled_at": "2026-10-24T23:50:00Z",
+          "expected_at": "2026-10-24T23:50:00Z",
+          "not_served": false,
+          "alternative_stop_id": null
+        },
+        {
+          "sequence": 2,
+          "stop_id": "ac755c98-3dba-4d79-ac7a-3a286d0e8c24",
+          "local_time": "01:30",
+          "scheduled_at": "2026-10-25T00:30:00Z",
+          "expected_at": "2026-10-25T00:30:00Z",
+          "not_served": false,
+          "alternative_stop_id": null
+        },
+        {
+          "sequence": 3,
+          "stop_id": "329cf1b7-fff7-4297-bc23-5323304680bb",
+          "local_time": "02:10",
+          "scheduled_at": "2026-10-25T02:10:00Z",
+          "expected_at": "2026-10-25T02:10:00Z",
+          "not_served": false,
+          "alternative_stop_id": null
+        }
+      ]
+    }
+  ]
+}

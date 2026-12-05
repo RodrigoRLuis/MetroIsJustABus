@@ -1,0 +1,9 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Trip event data v1",
+  "description": "Data of every core.trip.* event: the Trip snapshot returned by the trip endpoints, plus an optional cause_disruption_id that links trip events to the disruption that caused them (TD-012).",
+  "allOf": [{"$ref": "trip-v1.schema.json"}],
+  "properties": {
+    "cause_disruption_id": {"$ref": "common-v1.schema.json#/$defs/uuid"}
+  }
+}

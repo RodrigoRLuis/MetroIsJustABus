@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Access token claims v1",
+  "description": "Claims of the JWT access token that core issues from POST /api/v1/sessions (ADR-005, TD-011). The token is signed with RS256 by core's private key (JWT_PRIVATE_KEY, core only); every backend verifies it locally with the public key from configuration (JWT_PUBLIC_KEY) and never calls core for it. The token lives 30 minutes: exp is iat + 1800 seconds. There are no refresh tokens. The claims carry no email, name or other personal data, because tokens end up in browsers and logs.",
+  "x-jwt-header": {"alg": "RS256", "typ": "JWT"},
+  "x-lifetime-seconds": 1800,
+  "x-consumers": ["core", "ticketing", "notification", "web"],
+  "type": "object",
+  "required": ["sub", "role", "iss", "aud", "iat", "exp"],
+  "additionalProperties": false,
+  "properties": {
+    "sub": {"description": "Account id.", "$ref": "../schemas/common-v1.schema.json#/$defs/uuid"},
+    "role": {"enum": ["passenger", "staff"]},
+    "iss": {"const": "core"},
+    "aud": {"const": "metroisjustabus"},
+    "iat": {"description": "Issued at, seconds since the Unix epoch (UTC).", "type": "integer", "minimum": 0},
+    "exp": {"description": "Expiry, seconds since the Unix epoch (UTC); iat + 1800.", "type": "integer", "minimum": 0}
+  },
+  "examples": [
+    {
+      "sub": "97da7ee2-ffc0-4e18-b65d-16c688d4609e",
+      "role": "passenger",
+      "iss": "core",
+      "aud": "metroisjustabus",
+      "iat": 1796385600,
+      "exp": 1796387400
+    }
+  ]
+}

@@ -107,15 +107,19 @@ def retry(
     operation: Callable[[], Any],
     attempts: int = 3,
     delays: tuple[float, ...] = (0.05, 0.1),
+    retry_on: tuple[type[Exception], ...] = (Exception,),
+    sleep: Callable[[float], None] | None = None,
 ) -> Any:
+    """Run operation, retrying only the given errors; any other error propagates at once."""
     import time
 
+    pause = sleep or time.sleep
     last_error: Exception | None = None
     for index in range(attempts):
         try:
             return operation()
-        except Exception as error:
+        except retry_on as error:
             last_error = error
             if index < attempts - 1:
-                time.sleep(delays[min(index, len(delays) - 1)])
+                pause(delays[min(index, len(delays) - 1)])
     raise last_error or RuntimeError("retry failed")

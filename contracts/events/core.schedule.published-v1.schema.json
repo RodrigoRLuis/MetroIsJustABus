@@ -1,0 +1,58 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "core.schedule.published v1",
+  "description": "Event core.schedule.published, version 1, inside the shared core event envelope. Data is the Schedule summary after the change (no trips; trips get their own events).",
+  "x-consumers": [
+    "notification"
+  ],
+  "x-queues": [
+    "notification.core-events.v1"
+  ],
+  "allOf": [
+    {
+      "$ref": "core-event-v1.schema.json"
+    }
+  ],
+  "properties": {
+    "event_type": {
+      "const": "core.schedule.published"
+    },
+    "event_version": {
+      "const": 1
+    },
+    "producer": {
+      "const": "core"
+    },
+    "data": {
+      "$ref": "../schemas/schedule-summary-v1.schema.json"
+    }
+  },
+  "examples": [
+    {
+      "event_id": "227ac480-21d6-5829-bcaa-ad21546908d6",
+      "event_type": "core.schedule.published",
+      "event_version": 1,
+      "occurred_at": "2026-11-20T14:00:00Z",
+      "producer": "core",
+      "correlation_id": "3c0a6f9e-2b7d-4e51-8a3f-9d6c1b2e4f70",
+      "data": {
+        "schedule_id": "b9be73fe-1927-4c26-b743-56d3b00fa720",
+        "line_id": "a5b13220-b950-4065-9009-2f59b6881e59",
+        "name": "Line 3 weekdays, December",
+        "status": "published",
+        "days_of_week": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "valid_from": "2026-12-01",
+        "valid_to": "2026-12-31",
+        "priority": 0,
+        "outdated": false,
+        "updated_at": "2026-11-20T14:00:00Z"
+      }
+    }
+  ]
+}
