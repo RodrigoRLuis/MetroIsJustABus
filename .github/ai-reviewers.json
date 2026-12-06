@@ -1,0 +1,14 @@
+{
+  "agents": {
+    "claude": { "label": "Claude Code (GitHub Action)", "model": "claude-opus-5-5" },
+    "codex": { "label": "Codex (GitHub Action)", "model": "" },
+    "gemini": { "label": "Gemini CLI (GitHub Action)", "model": "" }
+  },
+  "reviewers": {
+    "dragondann": { "name": "Daniel", "agents": ["claude"] },
+    "JSimoes04": { "name": "João Simões", "agents": ["claude"] },
+    "simaocampanudo": { "name": "Simão", "agents": ["codex"] },
+    "RodrigoRLuis": { "name": "Rodrigo", "agents": ["claude", "gemini"] },
+    "amilcarcmiranda": { "name": "Amílcar", "agents": ["gemini"] }
+  }
+}
