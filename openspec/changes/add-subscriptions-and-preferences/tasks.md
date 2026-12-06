@@ -11,7 +11,7 @@ Assumptions recorded while planning (confirm in review):
 
 ## 1. Shared foundations
 
-- [ ] 1.1 Pin `PyJWT[crypto]` and `cryptography` in `notification/requirements.txt`, and make the CI backend job
+- [x] 1.1 Pin `PyJWT[crypto]` and `cryptography` in `notification/requirements.txt`, and make the CI backend job
   install `notification/requirements.txt` next to `core/requirements.txt`. Verify: in a Python 3.11 venv,
   `pip install -r core/requirements.txt -r notification/requirements.txt` exits 0 and `python -c "import jwt"`
   exits 0. (Refs: NFR-SEC-01, NFR-CI-01, TD-008)
