@@ -61,7 +61,7 @@ Assumptions recorded while planning (confirm in review):
 
 ## 4. Subscriptions and preferences
 
-- [ ] 4.1 Add `notification/subscriptions/repository.py` and `service.py` per TD-003, TD-004, TD-006 and TD-007
+- [x] 4.1 Add `notification/subscriptions/repository.py` and `service.py` per TD-003, TD-004, TD-006 and TD-007
   (insert with the unique constraint mapped to a duplicate error, advisory lock and limit of 100, list newest
   first, update `active` and `updated_at`, delete by id and account, preferences upsert, defaults when no row).
   Verify: `notification/tests/test_subscription_service.py` passes with

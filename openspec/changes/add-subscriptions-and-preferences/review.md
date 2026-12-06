@@ -127,3 +127,22 @@ Baseline before any code change: `python -m pytest -q -m "not integration"`: 159
   was restored (`git diff --quiet` exit 0) and the run passed again (140 passed).
 - Exit code: 0 (clean runs); 1 (mutated run, as intended)
 - Verdict: PASS
+
+### 4.1 Service and repository
+
+- Claim: `SubscriptionService` applies the rules without HTTP or SQL. Defaults are all four event types when
+  nothing is stored. An empty list is kept. Event types are stored in canonical order. Subscribe takes the
+  account lock, counts, and raises `SubscriptionLimitReached` at 100 subscriptions, or
+  `SubscriptionAlreadyExists` when the target is already subscribed (so a retry of the 100th subscribe is
+  still a duplicate). Pause, resume and remove raise `SubscriptionNotFound` for a missing id or another
+  account's id. Instants are returned in UTC with `Z`. `SubscriptionRepository` holds only SQL: advisory
+  transaction lock per account, insert with `UniqueViolation` mapped to `SubscriptionAlreadyExists`, list
+  `created_at DESC, id`, update and delete scoped by account, and a preferences upsert in one statement.
+- Command: `python -m pytest -q notification/tests/test_subscription_service.py` (7 passed), covering
+  `test_fr_sub_03_passenger_without_preferences_gets_all_event_types`,
+  `test_fr_sub_01_limit_reached_raises_subscription_limit_reached`,
+  `test_fr_sub_02_missing_or_foreign_subscription_raises_not_found` and four further rule tests;
+  `python -m ruff check notification` exit 0. The repository's SQL is exercised against PostgreSQL by the
+  acceptance tests of 4.3.
+- Exit code: 0
+- Verdict: PASS
