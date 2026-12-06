@@ -216,8 +216,7 @@ describe("AccountPage flows", () => {
 
     renderAccountPage(fetchMock as unknown as typeof fetch);
 
-    await screen.findByRole("heading", { name: "Your Profile" });
-    fireEvent.click(screen.getByRole("button", { name: "Delete my account" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Delete my account" }));
     fireEvent.click(screen.getByRole("button", { name: "Confirm deletion" }));
 
     await waitFor(() => {
