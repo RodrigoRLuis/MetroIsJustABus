@@ -15,7 +15,7 @@ Assumptions recorded while planning (confirm in review):
   install `notification/requirements.txt` next to `core/requirements.txt`. Verify: in a Python 3.11 venv,
   `pip install -r core/requirements.txt -r notification/requirements.txt` exits 0 and `python -c "import jwt"`
   exits 0. (Refs: NFR-SEC-01, NFR-CI-01, TD-008)
-- [ ] 1.2 Add `shared/platform_common/auth.py`: `verify_access_token(token, public_key, now)` and the
+- [x] 1.2 Add `shared/platform_common/auth.py`: `verify_access_token(token, public_key, now)` and the
   `require_role(role)` decorator per TD-008 (RS256 only, required claims, `iss`, `aud`, `role`, `sub` as UUID,
   expiry against an injected clock, `401 AUTHENTICATION_REQUIRED`, `403 FORBIDDEN`, key read per request, token
   never logged). Verify: `tests/test_platform_auth.py` passes with

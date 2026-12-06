@@ -48,6 +48,7 @@ def configure_logging(component: str) -> None:
 def install_runtime(app: Flask, component: str, version: str, commit: str) -> None:
     configure_logging(component)
     logger = logging.getLogger(component)
+    app.config["COMPONENT"] = component
 
     @app.before_request
     def set_correlation_id() -> None:

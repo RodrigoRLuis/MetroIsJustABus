@@ -21,3 +21,23 @@ Baseline before any code change: `python -m pytest -q -m "not integration"`: 159
   pytest-cov typeguard`, then `python -c "import jwt"`.
 - Exit code: 0, 0
 - Verdict: PASS
+
+### 1.2 Access-token verification in `platform_common/auth.py`
+
+- Claim: `verify_access_token` accepts only RS256 tokens verified with the configured public key, with all
+  required claims, `iss` `core`, `aud` `metroisjustabus`, a known role, a canonical UUID `sub` and an `exp`
+  after the injected clock. `require_role` answers `401 AUTHENTICATION_REQUIRED` (with
+  `WWW-Authenticate: Bearer`) for a missing, malformed or rejected token and `403 FORBIDDEN` for another role,
+  never logs or returns the token, reads the key only when a token must be verified, and turns an unusable
+  `JWT_PUBLIC_KEY` into `500 CONFIGURATION_ERROR` while `/health` stays up. `install_runtime` now records the
+  component name in `app.config["COMPONENT"]` for these log lines.
+- Command: `python -m pytest -q tests/test_platform_auth.py` (28 passed), covering every test named in the task
+  plus `test_nfr_sec_01_public_key_with_escaped_newlines_is_accepted` and
+  `test_nfr_sec_01_account_comes_from_each_tokens_sub`. Then `python -m pytest -q -m "not integration"`
+  (187 passed) to show that the runtime change breaks nothing.
+- Independent check (NFR-TST-09): two deliberate mutations of `auth.py`, each restored afterwards. Accepting a
+  token at `now == exp` made `test_nfr_sec_01_expired_token_returns_401` and
+  `test_nfr_sec_01_token_not_logged_or_returned` fail; turning off the audience check made
+  `test_nfr_sec_01_wrong_issuer_audience_or_claims_return_401[aud=another-audience]` fail.
+- Exit code: 0 (clean runs); 1 (each mutated run, as intended)
+- Verdict: PASS
