@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { createContext, useContext, useState, type ReactNode } from "react";
 import { en, type TranslationDictionary, type TranslationKey } from "./en";
 import { pt } from "./pt";
 
@@ -22,10 +22,6 @@ export function I18nProvider({
   initialLocale?: Locale;
 }) {
   const [locale, setLocale] = useState<Locale>(initialLocale);
-
-  useEffect(() => {
-    document.documentElement.lang = locale;
-  }, [locale]);
 
   const t = (key: TranslationKey): string => dictionaries[locale][key];
 

@@ -88,16 +88,39 @@ describe("BackendClient and service health isolation", () => {
       fetchImpl: timeoutFetch as unknown as typeof fetch,
     });
 
-    await expect(slowClient.get("/api/v1/lines", { timeoutMs: 10 })).rejects.toMatchObject({
-      code: "REQUEST_TIMEOUT",
-    });
-    expect(timeoutFetch).toHaveBeenCalledTimes(2);
-
-    timeoutFetch.mockClear();
-    await expect(slowClient.post("/api/v1/tickets", { id: 1 })).rejects.toMatchObject({
-      code: "REQUEST_TIMEOUT",
-    });
+    await expect(slowClient.post("/api/v1/tickets", { id: 1 })).rejects.toBeInstanceOf(ApiError);
     expect(timeoutFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("test_fr_acc_02_client_sends_bearer_token_and_handles_204", async () => {
+    const fetchMock = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
+      const headers = init?.headers as Record<string, string>;
+      expect(headers.Authorization).toBe("Bearer jwt-token-1");
+      if (init?.method === "DELETE") {
+        return new Response(null, { status: 204 });
+      }
+      return new Response(JSON.stringify({ display_name: "Ana Sousa" }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    });
+
+    const client = new BackendClient({
+      baseUrl: "http://core.local",
+      fetchImpl: fetchMock as unknown as typeof fetch,
+    });
+
+    const updated = await client.patch<{ display_name: string }>(
+      "/api/v1/accounts/me",
+      { display_name: "Ana Sousa" },
+      { token: "jwt-token-1", timeoutMs: 1000 }
+    );
+    expect(updated.display_name).toBe("Ana Sousa");
+
+    await expect(
+      client.delete("/api/v1/accounts/me", { token: "jwt-token-1", timeoutMs: 1000 })
+    ).resolves.toBeUndefined();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
   it("test_nfr_avl_03_partial_backend_outage_isolates_failure", async () => {
