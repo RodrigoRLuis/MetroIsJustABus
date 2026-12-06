@@ -92,3 +92,21 @@ Baseline before any code change: `python -m pytest -q -m "not integration"`: 159
   that `Inbox` still works with the application role. tasks.md names the new test.
 - Exit code: 0 (clean runs); 1 (mutated run, as intended)
 - Verdict: PASS
+
+### 3.1 `notification-v1.yaml` with the six operations
+
+- Claim: `contracts/openapi/notification-v1.yaml` is OpenAPI 3.1.0 and describes `GET`/`POST
+  /api/v1/subscriptions`, `PATCH`/`DELETE /api/v1/subscriptions/{subscription_id}` and `GET`/`PUT
+  /api/v1/notification-preferences`, with `bearerAuth: [passenger]`, request and response schemas
+  (`additionalProperties: false`), the shared `uuid`, `utc_instant` and Error schemas, the error codes
+  `VALIDATION_ERROR`, `AUTHENTICATION_REQUIRED`, `FORBIDDEN`, `SUBSCRIPTION_NOT_FOUND`,
+  `SUBSCRIPTION_ALREADY_EXISTS`, `SUBSCRIPTION_LIMIT_REACHED` and `DEPENDENCY_UNAVAILABLE`, and examples.
+  `contracts/README.md` has its own row for it.
+- Command: `python -m pytest -q tests/test_contracts.py` (138 passed). The existing tests validate the document
+  with openapi-spec-validator, every `$ref`, and every example against its schema.
+- Note: the first run failed with
+  `test_nfr_com_03_contract_examples_validate[contracts/openapi/notification-v1.yaml::/components/responses/ValidationError/content/application~1json/example]`.
+  The unquoted message in a YAML flow mapping (`message: target_type must be one of line, stop, trip.`) had
+  split into extra keys. The message is now quoted. This shows that the example checks cover the new document.
+- Exit code: 0 (after the fix); 1 (first run)
+- Verdict: PASS

@@ -46,7 +46,7 @@ Assumptions recorded while planning (confirm in review):
 
 ## 3. Contract
 
-- [ ] 3.1 Rewrite `contracts/openapi/notification-v1.yaml` as OpenAPI 3.1.0 with the six operations, request and
+- [x] 3.1 Rewrite `contracts/openapi/notification-v1.yaml` as OpenAPI 3.1.0 with the six operations, request and
   response schemas, `bearerAuth` with `[passenger]`, the error responses (`VALIDATION_ERROR`,
   `AUTHENTICATION_REQUIRED`, `FORBIDDEN`, `SUBSCRIPTION_NOT_FOUND`, `SUBSCRIPTION_ALREADY_EXISTS`,
   `SUBSCRIPTION_LIMIT_REACHED`, `DEPENDENCY_UNAVAILABLE`) through the shared Error schema, and an example for
