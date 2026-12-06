@@ -1,7 +1,8 @@
 # Reusable prompt: review a teammate's PR (MetroIsJustABus)
 
-Automatic use: `.github/workflows/claude-pr-review.yml` runs this prompt with Claude Code when `dragondann` is
-requested as a reviewer, fills in the INPUTS itself and posts `review-comment.md` as a PR comment.
+Automatic use: `.github/workflows/ai-pr-review.yml` runs this prompt when a team member listed in
+`.github/ai-reviewers.json` is requested as a reviewer, with that member's own agent (Claude Code, Codex or Gemini CLI,
+with an optional fallback agent) and API key. It fills in the INPUTS itself and posts `review-comment.md` as a PR comment.
 
 Manual use: open a fresh AI session (e.g. Claude Code) **inside your local clone of the repo**, with `gh` signed in.
 Fill in the three placeholders in the INPUTS block, paste everything between the two `=====` lines, and send.
