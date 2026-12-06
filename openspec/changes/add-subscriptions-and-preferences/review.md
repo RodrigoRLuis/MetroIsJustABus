@@ -110,3 +110,20 @@ Baseline before any code change: `python -m pytest -q -m "not integration"`: 159
   split into extra keys. The message is now quoted. This shows that the example checks cover the new document.
 - Exit code: 0 (after the fix); 1 (first run)
 - Verdict: PASS
+
+### 3.2 Contract helpers beyond core and notification contract checks
+
+- Claim: `testsupport/contracts.py` takes the OpenAPI document as a parameter (default `core-v1.yaml`, so
+  existing callers are unchanged) and exposes `NOTIFICATION_OPENAPI`. `tests/test_contracts.py` checks that
+  each of notification's six `/api/v1/` operations requires `bearerAuth: [passenger]` and declares
+  `401 AUTHENTICATION_REQUIRED` and `403 FORBIDDEN`, that `/health` and `/version` stay public, and that every
+  error response of both documents uses the shared Error schema.
+- Command: `python -m pytest -q tests/test_contracts.py core/tests` (164 passed, 36 integration skipped), which
+  includes `test_nfr_sec_01_notification_endpoints_require_passenger_token`,
+  `test_nfr_com_03_notification_errors_use_shared_shape` and the unchanged core contract and endpoint tests.
+- Independent check (NFR-TST-09): with the `403` response removed from `DELETE
+  /api/v1/subscriptions/{subscription_id}` in a copy of the contract,
+  `test_nfr_sec_01_notification_endpoints_require_passenger_token` failed and named that operation; the file
+  was restored (`git diff --quiet` exit 0) and the run passed again (140 passed).
+- Exit code: 0 (clean runs); 1 (mutated run, as intended)
+- Verdict: PASS

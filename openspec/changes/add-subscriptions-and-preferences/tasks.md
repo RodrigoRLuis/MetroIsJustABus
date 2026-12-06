@@ -53,7 +53,7 @@ Assumptions recorded while planning (confirm in review):
   every body; update the notification row of `contracts/README.md`. Verify: `python -m pytest -q
   tests/test_contracts.py` passes, which validates the document and every example. (Refs: NFR-COM-03, FR-SUB-01,
   FR-SUB-02, FR-SUB-03, TD-003, TD-010)
-- [ ] 3.2 Give `testsupport/contracts.py` an OpenAPI document parameter (default `core-v1.yaml`) and add
+- [x] 3.2 Give `testsupport/contracts.py` an OpenAPI document parameter (default `core-v1.yaml`) and add
   notification checks to `tests/test_contracts.py`. Verify: `test_nfr_sec_01_notification_endpoints_require_passenger_token`
   (every `/api/v1/` operation declares `[passenger]`, `401 AUTHENTICATION_REQUIRED` and `403 FORBIDDEN`) and
   `test_nfr_com_03_notification_errors_use_shared_shape` pass, and the existing core contract tests still pass.
