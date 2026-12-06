@@ -100,6 +100,37 @@ describe("BackendClient and service health isolation", () => {
     expect(timeoutFetch).toHaveBeenCalledTimes(1);
   });
 
+  it("test_fr_acc_02_client_sends_bearer_token_and_handles_204", async () => {
+    const fetchMock = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
+      const headers = init?.headers as Record<string, string>;
+      expect(headers.Authorization).toBe("Bearer jwt-token-1");
+      if (init?.method === "DELETE") {
+        return new Response(null, { status: 204 });
+      }
+      return new Response(JSON.stringify({ display_name: "Ana Sousa" }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    });
+
+    const client = new BackendClient({
+      baseUrl: "http://core.local",
+      fetchImpl: fetchMock as unknown as typeof fetch,
+    });
+
+    const updated = await client.patch<{ display_name: string }>(
+      "/api/v1/accounts/me",
+      { display_name: "Ana Sousa" },
+      { token: "jwt-token-1", timeoutMs: 1000 }
+    );
+    expect(updated.display_name).toBe("Ana Sousa");
+
+    await expect(
+      client.delete("/api/v1/accounts/me", { token: "jwt-token-1", timeoutMs: 1000 })
+    ).resolves.toBeUndefined();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
   it("test_nfr_avl_03_partial_backend_outage_isolates_failure", async () => {
     const fetchMock = vi.fn(async (url: RequestInfo | URL) => {
       const target = String(url);
