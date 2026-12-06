@@ -4,10 +4,12 @@ on:
   pull_request:
     branches: [main]
     types: [opened, synchronize, reopened]
+  push:
+    branches: [main]
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   backend-quality-and-tests:
@@ -186,3 +188,31 @@ jobs:
       - name: Teardown deployment
         if: always()
         run: docker compose --env-file .env.example down -v
+
+  deploy-production:
+    name: Deploy to Production VM
+    runs-on: self-hosted
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [backend-quality-and-tests, frontend-build, openspec-validation]
+    steps:
+      - name: Update repository and redeploy stack
+        working-directory: /opt/metroisjustabus
+        run: |
+          git fetch origin main
+          git reset --hard origin/main
+          GIT_COMMIT=$(git rev-parse --short HEAD)
+          sed -i "s/^GIT_COMMIT=.*/GIT_COMMIT=$GIT_COMMIT/" .env
+          docker compose --env-file .env up --build -d
+          for i in $(seq 1 30); do
+            if curl -fsS http://localhost:8080/health > /dev/null && \
+               curl -fsS http://localhost:8000/health > /dev/null && \
+               curl -fsS http://localhost:8001/health > /dev/null && \
+               curl -fsS http://localhost:8002/health > /dev/null; then
+              echo "Production stack healthy at commit $GIT_COMMIT"
+              curl -fsS http://localhost:8000/version
+              exit 0
+            fi
+            sleep 2
+          done
+          docker compose --env-file .env ps
+          exit 1
