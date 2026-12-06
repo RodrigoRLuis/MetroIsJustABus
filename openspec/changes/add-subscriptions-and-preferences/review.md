@@ -64,3 +64,31 @@ Baseline before any code change: `python -m pytest -q -m "not integration"`: 159
   session therefore use the Makefile's command (`python -m pytest -m integration` with `TEST_POSTGRES_URL` and
   `TEST_RABBITMQ_URL`) against `postgres:17-alpine` and that RabbitMQ container. CI runs `make`'s images
   unchanged on Linux.
+
+### 2.1 Migration `003_subscriptions`
+
+- Claim: migration 003 creates `subscriptions` (random UUID ids, `target_type` limited to `line`, `stop`,
+  `trip`, `active` default true, UTC timestamps, `UNIQUE (account_id, target_type, target_id)`, index on the
+  target) and `notification_preferences` (one row per account; `event_types` only from the four types, without
+  NULL or repetition, checked by the immutable function `notification_event_types_valid`). The rollback drops
+  them. The existing migration tests now expect both tables, and the previous release's `processed_events`
+  and `Inbox` are unchanged.
+- Command: `python -m pytest -q notification/tests/integration/test_subscriptions_schema.py
+  tests/integration/test_migrations.py` against PostgreSQL 17 (34 passed). It covers
+  `test_fr_sub_01_database_rejects_duplicate_subscription`, `test_fr_sub_01_database_rejects_unknown_target_type`,
+  `test_fr_sub_03_database_rejects_unknown_or_repeated_event_types`,
+  `test_nfr_dep_08_previous_release_tables_unchanged_by_003`, two extra checks
+  (`test_fr_sub_01_new_subscription_is_active_with_utc_timestamps`,
+  `test_fr_sub_03_database_accepts_known_event_types`), and for notification: apply to an empty database,
+  no re-apply, failed migration without partial result, concurrent runs, the application role without DDL
+  rights, rollback then apply.
+- Independent check (NFR-TST-09): with the repetition rule and the unique constraint removed from a copy of
+  migration 003, `test_fr_sub_01_database_rejects_duplicate_subscription` and the two repetition cases of
+  `test_fr_sub_03_database_rejects_unknown_or_repeated_event_types` failed (3 failed, 12 passed); the file was
+  restored and the run passed again.
+- Deviation from the plan: the task named `test_nfr_dep_08_previous_release_serves_health_after_003`. The
+  previous release's `/health` does not touch the database, so that test would prove nothing. The test checks
+  instead that migrating from 002 to 003 keeps every column, constraint and index of the previous schema, and
+  that `Inbox` still works with the application role. tasks.md names the new test.
+- Exit code: 0 (clean runs); 1 (mutated run, as intended)
+- Verdict: PASS

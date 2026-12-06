@@ -37,7 +37,7 @@ EXPECTED_TABLES = {
         "disruption_trips",
     },
     "ticketing": {"processed_events", "trip_read_model"},
-    "notification": {"processed_events"},
+    "notification": {"processed_events", "subscriptions", "notification_preferences"},
 }
 
 # One table per backend that the application writes to, with a row it can insert.

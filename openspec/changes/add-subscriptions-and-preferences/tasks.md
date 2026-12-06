@@ -33,7 +33,7 @@ Assumptions recorded while planning (confirm in review):
 
 ## 2. Data
 
-- [ ] 2.1 Add `notification/migrations/003_subscriptions.sql` and `003_subscriptions.rollback.sql` with the tables,
+- [x] 2.1 Add `notification/migrations/003_subscriptions.sql` and `003_subscriptions.rollback.sql` with the tables,
   constraints and index of design.md (Data), and add `subscriptions` and `notification_preferences` to
   `EXPECTED_TABLES["notification"]` in `tests/integration/test_migrations.py`. Verify: `make test-integration`
   passes the existing `test_nfr_dep_08_*` and `test_nfr_arc_04_*` cases for notification, plus
@@ -41,7 +41,7 @@ Assumptions recorded while planning (confirm in review):
   `test_fr_sub_01_database_rejects_duplicate_subscription`,
   `test_fr_sub_01_database_rejects_unknown_target_type`,
   `test_fr_sub_03_database_rejects_unknown_or_repeated_event_types` and
-  `test_nfr_dep_08_previous_release_serves_health_after_003`. (Refs: FR-SUB-01, FR-SUB-03, NFR-DEP-08,
+  `test_nfr_dep_08_previous_release_tables_unchanged_by_003`. (Refs: FR-SUB-01, FR-SUB-03, NFR-DEP-08,
   NFR-DAT-01, TD-001, TD-006)
 
 ## 3. Contract
