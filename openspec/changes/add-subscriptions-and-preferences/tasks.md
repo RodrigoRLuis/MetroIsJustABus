@@ -92,7 +92,7 @@ Assumptions recorded while planning (confirm in review):
   `test_nfr_com_03_subscription_endpoints_match_contract` (every status of every operation validates against
   `notification-v1.yaml`). (Refs: FR-SUB-01, FR-SUB-02, FR-SUB-03, NFR-SEC-01, NFR-COM-03, NFR-TST-04, TD-004,
   TD-006, TD-007)
-- [ ] 4.4 Write `docs/notification.md`: the endpoints and their error codes, the four event types of interest and
+- [x] 4.4 Write `docs/notification.md`: the endpoints and their error codes, the four event types of interest and
   their intended mapping (TD-003), the data lifecycle and retention of `subscriptions` and
   `notification_preferences`, and the `JWT_PUBLIC_KEY` requirement. Verify: every operation in
   `notification-v1.yaml` and every table of migration 003 is named in the document (`grep`). (Refs: NFR-DAT-01,

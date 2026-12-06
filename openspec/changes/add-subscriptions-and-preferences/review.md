@@ -204,3 +204,14 @@ Baseline before any code change: `python -m pytest -q -m "not integration"`: 159
   test above serves passengers with tokens verified only through the configured public key.
 - Exit code: 0 (clean runs); 1 (each mutated run, as intended)
 - Verdict: PASS
+
+### 4.4 `docs/notification.md`
+
+- Claim: `docs/notification.md` documents the six operations with their success and error codes, the rules
+  clients rely on, the four event types and their intended mapping (TD-003), the lifecycle and retention of
+  `processed_events`, `subscriptions` and `notification_preferences` (NFR-DAT-01), the configuration including
+  `JWT_PUBLIC_KEY`, and how to run the tests.
+- Command: a shell loop that `grep -qF`s each of the six operations, both tables, `JWT_PUBLIC_KEY`,
+  `schedule_change` and all seven error codes in the document (missing=0).
+- Exit code: 0
+- Verdict: PASS
