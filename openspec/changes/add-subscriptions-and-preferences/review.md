@@ -41,3 +41,26 @@ Baseline before any code change: `python -m pytest -q -m "not integration"`: 159
   `test_nfr_sec_01_wrong_issuer_audience_or_claims_return_401[aud=another-audience]` fail.
 - Exit code: 0 (clean runs); 1 (each mutated run, as intended)
 - Verdict: PASS
+
+### 1.3 Database connection with timeouts in `platform_common/db.py`
+
+- Claim: `connect(url, component)` opens one connection with a 2 s connect timeout and a 150 ms statement
+  timeout and runs one transaction. Connection failures and statement timeouts become `DependencyUnavailable`
+  with a message that names the component and never contains the URL or password. `core/database.py` is
+  unchanged.
+- Command: `python -m pytest -q tests/test_platform_db.py` (2 passed:
+  `test_nfr_com_05_connection_has_connect_and_statement_timeouts`,
+  `test_nfr_com_05_unreachable_database_raises_dependency_unavailable`). Against a real PostgreSQL 17:
+  `TEST_POSTGRES_URL=... TEST_RABBITMQ_URL=... python -m pytest -q -m integration` (58 passed), which includes
+  `tests/integration/test_platform_db.py::test_nfr_com_05_slow_statement_raises_dependency_unavailable`
+  (`pg_sleep(2)` is cancelled by the statement timeout) and `test_nfr_com_05_successful_block_commits`, plus
+  the whole existing integration suite.
+- Exit code: 0, 0
+- Verdict: PASS
+- Note on the local broker: `make test-integration` starts `rabbitmq:4-alpine`, which on this machine (OrbStack)
+  exits with `Error when reading /var/lib/rabbitmq/.erlang.cookie: eacces`, as does `4-management-alpine`.
+  The same image starts when the cookie is passed as an argument
+  (`RABBITMQ_SERVER_ADDITIONAL_ERL_ARGS="-setcookie ..."` and `RABBITMQ_CTL_ERL_ARGS`). Integration runs in this
+  session therefore use the Makefile's command (`python -m pytest -m integration` with `TEST_POSTGRES_URL` and
+  `TEST_RABBITMQ_URL`) against `postgres:17-alpine` and that RabbitMQ container. CI runs `make`'s images
+  unchanged on Linux.

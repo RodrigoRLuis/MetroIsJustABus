@@ -26,7 +26,7 @@ Assumptions recorded while planning (confirm in review):
   `test_nfr_sec_01_wrong_issuer_audience_or_claims_return_401`, `test_nfr_sec_01_staff_token_returns_403`,
   `test_nfr_sec_01_token_not_logged_or_returned` and `test_nfr_sec_01_placeholder_public_key_is_configuration_error`.
   (Refs: NFR-SEC-01, TD-008)
-- [ ] 1.3 Add `connect(url, component)` and `DependencyUnavailable` to `shared/platform_common/db.py` per TD-009,
+- [x] 1.3 Add `connect(url, component)` and `DependencyUnavailable` to `shared/platform_common/db.py` per TD-009,
   without changing `core/database.py`. Verify: `tests/test_platform_db.py` passes with
   `test_nfr_com_05_connection_has_connect_and_statement_timeouts` and
   `test_nfr_com_05_unreachable_database_raises_dependency_unavailable`. (Refs: NFR-COM-05, TD-009)
