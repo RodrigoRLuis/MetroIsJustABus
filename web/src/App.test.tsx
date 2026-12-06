@@ -5,10 +5,14 @@ import { createServiceClients } from "./api/services";
 import { SESSION_STORAGE_KEY } from "./auth/AuthContext";
 import { I18nProvider } from "./i18n";
 
+// Fixed clock (config.yaml: no real clocks in tests); tokens expire 30 minutes after it.
+const NOW = Date.UTC(2026, 11, 1, 12, 0, 0) / 1000;
+const clock = () => NOW;
+
 function makeJwt(role: "passenger" | "staff"): string {
   const encode = (obj: Record<string, unknown>) =>
     btoa(JSON.stringify(obj)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-  const exp = Math.floor(Date.now() / 1000) + 1800;
+  const exp = NOW + 1800;
   return `${encode({ alg: "RS256", typ: "JWT" })}.${encode({
     sub: "97da7ee2-ffc0-4e18-b65d-16c688d4609e",
     role,
@@ -60,7 +64,7 @@ describe("App shell, routing, role gating, and graceful degradation", () => {
 
     render(
       <I18nProvider>
-        <App clients={clients} />
+        <App clients={clients} nowSeconds={clock} />
       </I18nProvider>
     );
 
@@ -95,7 +99,7 @@ describe("App shell, routing, role gating, and graceful degradation", () => {
     window.history.pushState({}, "", "/staff");
     const { unmount } = render(
       <I18nProvider>
-        <App clients={clients} />
+        <App clients={clients} nowSeconds={clock} />
       </I18nProvider>
     );
     expect(screen.queryByRole("link", { name: "Staff" })).not.toBeInTheDocument();
@@ -108,7 +112,7 @@ describe("App shell, routing, role gating, and graceful degradation", () => {
     window.sessionStorage.setItem(SESSION_STORAGE_KEY, makeJwt("passenger"));
     const { unmount: unmountPassenger } = render(
       <I18nProvider>
-        <App clients={clients} />
+        <App clients={clients} nowSeconds={clock} />
       </I18nProvider>
     );
     expect(screen.queryByRole("link", { name: "Staff" })).not.toBeInTheDocument();
@@ -121,7 +125,7 @@ describe("App shell, routing, role gating, and graceful degradation", () => {
     window.sessionStorage.setItem(SESSION_STORAGE_KEY, makeJwt("staff"));
     render(
       <I18nProvider>
-        <App clients={clients} />
+        <App clients={clients} nowSeconds={clock} />
       </I18nProvider>
     );
     expect(screen.getByRole("link", { name: "Staff" })).toBeInTheDocument();
@@ -162,7 +166,7 @@ describe("App shell, routing, role gating, and graceful degradation", () => {
 
     render(
       <I18nProvider>
-        <App clients={clients} />
+        <App clients={clients} nowSeconds={clock} />
       </I18nProvider>
     );
 

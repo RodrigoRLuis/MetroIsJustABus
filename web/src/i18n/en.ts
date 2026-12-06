@@ -45,7 +45,7 @@ export const en = {
   "page.notFound.backHome": "Return home",
   "auth.tab.signIn": "Sign in",
   "auth.tab.signUp": "Create account",
-  "auth.email": "Email (notification contact)",
+  "auth.email": "Email",
   "auth.password": "Password",
   "auth.passwordHint": "Minimum 12 characters",
   "auth.displayName": "Display name",

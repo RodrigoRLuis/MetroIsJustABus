@@ -24,7 +24,12 @@ export interface JwtClaims {
   exp: number;
 }
 
-export function decodeJwtClaims(token: string, nowSeconds = Math.floor(Date.now() / 1000)): JwtClaims | null {
+/** Current time in seconds since the epoch. Injected so tests never depend on the real clock. */
+export type Clock = () => number;
+
+export const systemClock: Clock = () => Math.floor(Date.now() / 1000);
+
+export function decodeJwtClaims(token: string, nowSeconds = systemClock()): JwtClaims | null {
   try {
     const parts = token.split(".");
     if (parts.length !== 3) {
@@ -49,13 +54,13 @@ export function decodeJwtClaims(token: string, nowSeconds = Math.floor(Date.now(
   }
 }
 
-function readStoredToken(): string | null {
+function readStoredToken(nowSeconds: number): string | null {
   try {
     const stored = window.sessionStorage.getItem(SESSION_STORAGE_KEY);
     if (!stored) {
       return null;
     }
-    if (!decodeJwtClaims(stored)) {
+    if (!decodeJwtClaims(stored, nowSeconds)) {
       window.sessionStorage.removeItem(SESSION_STORAGE_KEY);
       return null;
     }
@@ -85,11 +90,13 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 export function AuthProvider({
   children,
   accountsClient,
+  nowSeconds = systemClock,
 }: {
   children: ReactNode;
   accountsClient: CoreAccountsClient;
+  nowSeconds?: Clock;
 }) {
-  const [token, setToken] = useState<string | null>(() => readStoredToken());
+  const [token, setToken] = useState<string | null>(() => readStoredToken(nowSeconds()));
   const [account, setAccount] = useState<Account | null>(null);
   const [loading, setLoading] = useState<boolean>(false);
   const [loadError, setLoadError] = useState<ApiError | null>(null);
@@ -97,7 +104,7 @@ export function AuthProvider({
   const [reloadCount, setReloadCount] = useState(0);
   const [sessionExpired, setSessionExpired] = useState<boolean>(false);
 
-  const claims = token ? decodeJwtClaims(token) : null;
+  const claims = token ? decodeJwtClaims(token, nowSeconds()) : null;
 
   const clearSession = useCallback((expired = false) => {
     try {

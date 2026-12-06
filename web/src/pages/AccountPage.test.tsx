@@ -6,10 +6,14 @@ import { AuthProvider, SESSION_STORAGE_KEY } from "../auth/AuthContext";
 import { I18nProvider } from "../i18n";
 import { AccountPage } from "./AccountPage";
 
+// Fixed clock (config.yaml: no real clocks in tests); tokens expire 30 minutes after it.
+const NOW = Date.UTC(2026, 11, 1, 12, 0, 0) / 1000;
+const clock = () => NOW;
+
 function makeJwt(role: "passenger" | "staff"): string {
   const encode = (obj: Record<string, unknown>) =>
     btoa(JSON.stringify(obj)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-  const exp = Math.floor(Date.now() / 1000) + 1800;
+  const exp = NOW + 1800;
   return `${encode({ alg: "RS256", typ: "JWT" })}.${encode({
     sub: "97da7ee2-ffc0-4e18-b65d-16c688d4609e",
     role,
@@ -42,7 +46,7 @@ function renderAccountPage(fetchImpl: typeof fetch) {
   );
   return render(
     <I18nProvider>
-      <AuthProvider accountsClient={accountsClient}>
+      <AuthProvider accountsClient={accountsClient} nowSeconds={clock}>
         <AccountPage />
       </AuthProvider>
     </I18nProvider>
@@ -356,5 +360,18 @@ describe("AccountPage flows", () => {
     expect(deletes).toHaveLength(1);
     expect(window.sessionStorage.getItem(SESSION_STORAGE_KEY)).toBe(token);
     expect(screen.getByText("ana@example.org")).toBeInTheDocument();
+  });
+
+  it("test_fr_acc_05_staff_profile_offers_no_account_deletion", async () => {
+    window.sessionStorage.setItem(SESSION_STORAGE_KEY, makeJwt("staff"));
+    const fetchMock = vi.fn(async () =>
+      jsonResponse({ ...ACCOUNT, email: "staff@example.org", role: "staff" })
+    );
+
+    renderAccountPage(fetchMock as unknown as typeof fetch);
+
+    expect(await screen.findByText("staff@example.org")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Delete my account" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Sign out" })).toBeInTheDocument();
   });
 });

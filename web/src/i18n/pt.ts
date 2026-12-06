@@ -47,7 +47,7 @@ export const pt: TranslationDictionary = {
   "page.notFound.backHome": "Voltar ao início",
   "auth.tab.signIn": "Iniciar sessão",
   "auth.tab.signUp": "Criar conta",
-  "auth.email": "Email (contacto para notificações)",
+  "auth.email": "Email",
   "auth.password": "Palavra-passe",
   "auth.passwordHint": "Mínimo 12 caracteres",
   "auth.displayName": "Nome de apresentação",

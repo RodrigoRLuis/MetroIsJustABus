@@ -196,38 +196,43 @@ export function AccountPage() {
               </div>
             </form>
 
-            <hr className="divider" />
+            {/* FR-ACC-05 covers passengers; staff accounts are not self-deleted here. */}
+            {account.role === "passenger" && (
+              <>
+                <hr className="divider" />
 
-            <h3>{t("auth.deleteTitle")}</h3>
-            <p>{t("auth.deleteDescription")}</p>
-            {confirmingDelete ? (
-              <div className="btn-row" role="group" aria-label={t("auth.deleteTitle")}>
-                <span>{t("auth.deleteConfirmPrompt")}</span>
-                <button
-                  type="button"
-                  className="btn-danger"
-                  disabled={submitting}
-                  onClick={() => void handleDeleteAccount()}
-                >
-                  {t("auth.deleteConfirmSubmit")}
-                </button>
-                <button
-                  type="button"
-                  className="btn-secondary"
-                  disabled={submitting}
-                  onClick={() => setConfirmingDelete(false)}
-                >
-                  {t("auth.deleteCancel")}
-                </button>
-              </div>
-            ) : (
-              <button
-                type="button"
-                className="btn-danger"
-                onClick={() => setConfirmingDelete(true)}
-              >
-                {t("auth.deleteButton")}
-              </button>
+                <h3>{t("auth.deleteTitle")}</h3>
+                <p>{t("auth.deleteDescription")}</p>
+                {confirmingDelete ? (
+                  <div className="btn-row" role="group" aria-label={t("auth.deleteTitle")}>
+                    <span>{t("auth.deleteConfirmPrompt")}</span>
+                    <button
+                      type="button"
+                      className="btn-danger"
+                      disabled={submitting}
+                      onClick={() => void handleDeleteAccount()}
+                    >
+                      {t("auth.deleteConfirmSubmit")}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      disabled={submitting}
+                      onClick={() => setConfirmingDelete(false)}
+                    >
+                      {t("auth.deleteCancel")}
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn-danger"
+                    onClick={() => setConfirmingDelete(true)}
+                  >
+                    {t("auth.deleteButton")}
+                  </button>
+                )}
+              </>
             )}
           </>
         ) : loadError ? (

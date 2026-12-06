@@ -9,6 +9,10 @@ import {
   useAuth,
 } from "./AuthContext";
 
+// Fixed clock (config.yaml: no real clocks in tests); tokens expire 30 minutes after it.
+const NOW = Date.UTC(2026, 11, 1, 12, 0, 0) / 1000;
+const clock = () => NOW;
+
 function makeJwt(payload: Record<string, unknown>): string {
   const encode = (obj: Record<string, unknown>) =>
     btoa(JSON.stringify(obj)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
@@ -21,7 +25,7 @@ describe("AuthContext and JWT role decoding", () => {
   });
 
   it("test_fr_acc_04_jwt_role_decoding", () => {
-    const futureExp = Math.floor(Date.now() / 1000) + 1800;
+    const futureExp = NOW + 1800;
     const passengerJwt = makeJwt({
       sub: "97da7ee2-ffc0-4e18-b65d-16c688d4609e",
       role: "passenger",
@@ -35,17 +39,19 @@ describe("AuthContext and JWT role decoding", () => {
     const expiredJwt = makeJwt({
       sub: "97da7ee2-ffc0-4e18-b65d-16c688d4609e",
       role: "staff",
-      exp: Math.floor(Date.now() / 1000) - 10,
+      exp: NOW - 10,
     });
 
-    expect(decodeJwtClaims(passengerJwt)?.role).toBe("passenger");
-    expect(decodeJwtClaims(staffJwt)?.role).toBe("staff");
-    expect(decodeJwtClaims(expiredJwt)).toBeNull();
-    expect(decodeJwtClaims("invalid-token")).toBeNull();
+    expect(decodeJwtClaims(passengerJwt, NOW)?.role).toBe("passenger");
+    expect(decodeJwtClaims(staffJwt, NOW)?.role).toBe("staff");
+    expect(decodeJwtClaims(expiredJwt, NOW)).toBeNull();
+    // A token is expired from its exp second on, not only after it.
+    expect(decodeJwtClaims(passengerJwt, NOW + 1800)).toBeNull();
+    expect(decodeJwtClaims("invalid-token", NOW)).toBeNull();
   });
 
   it("test_fr_acc_02_session_storage_and_sign_out", async () => {
-    const futureExp = Math.floor(Date.now() / 1000) + 1800;
+    const futureExp = NOW + 1800;
     const token = makeJwt({
       sub: "97da7ee2-ffc0-4e18-b65d-16c688d4609e",
       role: "passenger",
@@ -80,7 +86,9 @@ describe("AuthContext and JWT role decoding", () => {
 
     const { result } = renderHook(() => useAuth(), {
       wrapper: ({ children }) => (
-        <AuthProvider accountsClient={accountsClient}>{children}</AuthProvider>
+        <AuthProvider accountsClient={accountsClient} nowSeconds={clock}>
+          {children}
+        </AuthProvider>
       ),
     });
 

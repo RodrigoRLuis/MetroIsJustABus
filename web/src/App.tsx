@@ -2,7 +2,7 @@ import { useMemo } from "react";
 import { CoreAccountsClient } from "./api/coreAccounts";
 import { createServiceClients, type ServiceClients, type ServiceName } from "./api/services";
 import { useServiceHealth } from "./api/useServiceHealth";
-import { AuthProvider, useAuth } from "./auth/AuthContext";
+import { AuthProvider, useAuth, type Clock } from "./auth/AuthContext";
 import { useI18n } from "./i18n";
 import type { TranslationKey } from "./i18n/en";
 import { AccountPage } from "./pages/AccountPage";
@@ -213,7 +213,7 @@ function AppShell({ clients }: { clients: ServiceClients }) {
   );
 }
 
-export function App({ clients }: { clients?: ServiceClients }) {
+export function App({ clients, nowSeconds }: { clients?: ServiceClients; nowSeconds?: Clock }) {
   const resolvedClients = useMemo(() => clients ?? createServiceClients(), [clients]);
   const accountsClient = useMemo(
     () => new CoreAccountsClient(resolvedClients.core.http),
@@ -221,7 +221,7 @@ export function App({ clients }: { clients?: ServiceClients }) {
   );
 
   return (
-    <AuthProvider accountsClient={accountsClient}>
+    <AuthProvider accountsClient={accountsClient} nowSeconds={nowSeconds}>
       <AppShell clients={resolvedClients} />
     </AuthProvider>
   );
