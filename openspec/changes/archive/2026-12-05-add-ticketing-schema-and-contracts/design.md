@@ -12,6 +12,10 @@ Deliver database migrations, versioned interfaces and independent verification f
 
 Refs: NFR-ARC-04, NFR-DEP-08. Add migration 003 with local keys and checks. A ticket type has multiple price and conditions revisions. Each purchase records its account UUID, revision, agreed price in cents and currency, request key and outcome. Each issued ticket references exactly one purchase and its purchased revision through that purchase. Keep purchase keys unique per account and enforce one ticket per purchase. Store validity instants and remaining journeys on the ticket. Validations reference tickets, trip and stop identifiers and the decision instant. Preserve validation history as append-only records. Link occupancy contributions to successful validations with a unique validation reference, and retain trip history. Keep commercial revisions referenced by purchases. Use external account UUIDs and the local trip snapshot for Core data. Cross-database joins would couple migrations and availability.
 
+### Retention in v1 (proposed for review)
+
+Under NFR-DAT-01 and FR-HIS-01, v1 retains ticket types and all revisions for the life of the system, including after deactivation. Purchases and issued tickets remain for the same period after purchase failure, expiry or exhaustion so historical issuance and retries remain traceable. Validation decisions and occupancy observations remain append-only for that period to support trip history. V1 has no scheduled purge for these six tables.
+
 ### TD-002 — Publish the web interface before its handlers
 
 Refs: NFR-COM-03, NFR-TST-04. Extend `contracts/openapi/ticketing-v1.yaml` with typed requests, responses, errors and examples. Web uses synchronous REST for reads and immediate decisions. Staff operations live under `/api/v1/admin/`. Account identity comes from the verified token. Require Idempotency-Key for purchases and validations and specify replay and conflict responses. Keep purchase data independent of payment-provider fields until the team records its payment decision. Describing routes only in handler code would leave Web without a contract before implementation.

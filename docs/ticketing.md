@@ -22,3 +22,7 @@ Keep one local snapshot per trip. Record the event ID and apply a newer snapshot
 Core account and stop identifiers are opaque UUIDs. Trip references point to Ticketing's local trip_read_model. Purchase and issuance use a transaction. Validation consumes a journey using a guarded update in the same transaction as the decision. Occupancy writers append the next version and retry on a competing (trip_id, version) insert. Read the highest version for current occupancy. Retain operational history across restarts and type changes. The model stores no passenger contact details.
 
 The existing ticketing-migrate service applies 003 through yoyo with the migration role. The application role can read and insert history but cannot update or delete revisions, validations or occupancy observations. The additive upgrade preserves the previous application's tables. For a release rollback, restore the previous image and retain the data. Use the SQL rollback on disposable databases or after an explicitly authorized data recovery procedure.
+
+### Retention in v1 (proposed for review)
+
+Under NFR-DAT-01 and FR-HIS-01, v1 retains ticket types and all revisions for the life of the system, including after deactivation. Purchases and issued tickets remain for the same period after purchase failure, expiry or exhaustion so historical issuance and retries remain traceable. Validation decisions and occupancy observations remain append-only for that period to support trip history. V1 has no scheduled purge for these six tables.

@@ -61,3 +61,20 @@ def test_nfr_tst_04_ticketing_trip_contract():
         snapshot = event["data"]
         assert not contracts.validate_response("/api/v1/trips/{trip_id}", "get", 200, snapshot)
         assert read_model_row(snapshot).trip_id == snapshot["trip_id"]
+
+
+def test_fr_val_03_expired_ticket_returns_a_rejected_decision_with_reason():
+    responses = DOC["paths"][BASE + "validations"]["post"]["responses"]
+    media = responses["200"]["content"]["application/json"]
+    schema = contracts.uri(API) + media["schema"]["$ref"]
+    accepted = media["example"]
+    expired = {**accepted, "decision": "rejected", "reason_code": "TICKET_EXPIRED"}
+    assert not contracts.errors(schema, expired)
+    assert not contracts.errors(schema, accepted)
+    assert contracts.errors(schema, {**accepted, "decision": "rejected"})
+    assert contracts.errors(schema, {**accepted, "reason_code": "TICKET_EXPIRED"})
+    assert contracts.errors(schema, {**expired, "reason_code": "ticket expired"})
+    _, undecidable = contracts.response_object(DOC, responses["422"])
+    assert undecidable["content"]["application/json"]["example"]["error"]["code"] == (
+        "STOP_OUTSIDE_TRIP"
+    )

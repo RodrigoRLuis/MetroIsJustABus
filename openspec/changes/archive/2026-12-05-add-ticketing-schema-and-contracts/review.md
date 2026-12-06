@@ -15,3 +15,13 @@ GitHub issue #33 was read before implementation. Its five acceptance criteria ma
 ## AI-assisted work and rework
 
 The user confirmed the GitHub scope and requested implementation. The agent drafted and tested the contracts, SQL and documentation. Initial sandboxed PostgreSQL test runs hit Windows temporary-directory permission errors (exit 1). The same tests then passed with temporary-directory access. Ruff identified a long line, corrected before the final run. Human PR review and hosted CI are release gates. Runtime domain routes belong to issues #34–#38.
+
+## PR review follow-up, 2026-12-06
+
+The Web owner requested a rejection reason and automated review identified overlapping 200/422 outcomes. An expired ticket now has one documented outcome, a recorded 200 rejection with TICKET_EXPIRED. A stop outside the trip returns 422 before a decision. TD-001 and the Ticketing guide record the proposed v1 retention period for team review.
+
+| Claim | Command | Exit | Verdict |
+| --- | --- | --- | --- |
+| Validation examples and conditional reason codes match the contract | python -m pytest -p no:cacheprovider -q ticketing/tests/test_ticketing_contract.py tests/test_contracts.py | 0 | PASS, 144 tests |
+| Changed test passes lint | ruff check ticketing/tests/test_ticketing_contract.py --no-cache | 0 | PASS |
+| Main specifications validate | openspec validate --all --strict | 0 | PASS, 4 specifications |

@@ -143,7 +143,7 @@ paths:
       summary: Validate a ticket owned by the verified subject
       security: [{bearerAuth: []}]
       x-role: passenger
-      description: An identical retry with the same account and key returns the original result. Reusing the key for different input returns 409. Failed trip backfill returns 503 without consuming a journey.
+      description: An identical retry with the same account and key returns the original result. Reusing the key for different input returns 409. Every completed decision returns 200. A ticket-rule rejection is recorded with its reason_code and consumes no journey. A stop outside the trip returns 422 before a validation decision is recorded. Failed trip backfill returns 503 without consuming a journey.
       parameters:
         - {$ref: '#/components/parameters/IdempotencyKey'}
       requestBody:
@@ -164,7 +164,7 @@ paths:
         '400': {$ref: '#/components/responses/INVALID_INPUT'}
         '404': {$ref: '#/components/responses/NOT_FOUND'}
         '409': {$ref: '#/components/responses/IDEMPOTENCY_CONFLICT'}
-        '422': {$ref: '#/components/responses/BUSINESS_RULE'}
+        '422': {$ref: '#/components/responses/STOP_OUTSIDE_TRIP'}
         '503': {$ref: '#/components/responses/DEPENDENCY_UNAVAILABLE'}
   /api/v1/admin/validations:
     get:
@@ -258,12 +258,18 @@ components:
         application/json:
           schema: {$ref: '../schemas/error-v1.schema.json'}
           example: {"error":{"code":"IDEMPOTENCY_CONFLICT","message":"Key already used for a different request","correlation_id":"95b07318-6370-46eb-a53b-e8bd957c5295"}}
+    STOP_OUTSIDE_TRIP:
+      description: The specified stop does not belong to the trip.
+      content:
+        application/json:
+          schema: {$ref: '../schemas/error-v1.schema.json'}
+          example: {"error":{"code":"STOP_OUTSIDE_TRIP","message":"The stop is outside the trip","correlation_id":"95b07318-6370-46eb-a53b-e8bd957c5295"}}
     BUSINESS_RULE:
       description: Operation rejected by a business rule
       content:
         application/json:
           schema: {$ref: '../schemas/error-v1.schema.json'}
-          example: {"error":{"code":"TICKET_EXPIRED","message":"Operation rejected by a business rule","correlation_id":"95b07318-6370-46eb-a53b-e8bd957c5295"}}
+          example: {"error":{"code":"TICKET_TYPE_UNAVAILABLE","message":"The ticket type is unavailable for purchase","correlation_id":"95b07318-6370-46eb-a53b-e8bd957c5295"}}
     DEPENDENCY_UNAVAILABLE:
       description: Required dependency unavailable
       content:
@@ -347,6 +353,13 @@ components:
         stop_id: {type: string, format: uuid}
         validated_at: {type: string, format: date-time}
         decision: {type: string, enum: [accepted, rejected]}
+        reason_code: {type: string, pattern: '^[A-Z][A-Z0-9]*(_[A-Z0-9]+)*$'}
+      if:
+        properties: {decision: {const: rejected}}
+      then:
+        required: [reason_code]
+      else:
+        not: {required: [reason_code]}
     History:
       type: object
       additionalProperties: false
