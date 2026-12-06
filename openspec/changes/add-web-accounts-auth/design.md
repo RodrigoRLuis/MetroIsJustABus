@@ -15,7 +15,7 @@
 **Non-Goals:**
 - Staff account registration UI (staff accounts cannot self-register per `core-v1.yaml` TD-010).
 - Token refresh flow (there are no refresh tokens per ADR-005; tokens expire after 30 minutes).
-- Notification channel preference or extra contact fields not present in `core-v1.yaml` `Account` / `AccountUpdate` (`email` and `display_name` are the Core account fields).
+- Notification channel preference or extra contact fields not present in `core-v1.yaml` `Account` / `AccountUpdate` (`email` and `display_name` are the Core account fields). Where FR-ACC-03 "contact data used for notifications" lives is an open team decision in the project context (core `Account` versus `notification`); it is DEFERRED in `review.md` with a follow-up issue rather than assumed here.
 
 ## Decisions
 
@@ -45,6 +45,15 @@ Hide the `Staff` navigation link unless `session?.role === "staff"`. When an una
 
 Alternatives considered:
 - **Redirect silently to `/`**: Confusing when testing deep links to `/staff`; showing an explicit access-denied message is clearer and testable.
+
+### TD-004 — Explicit Profile Load Failure State with Manual Retry
+Serves: FR-ACC-03, NFR-AVL-03, NFR-COM-05
+
+When `GET /api/v1/accounts/me` fails with anything other than `401` (`DEPENDENCY_UNAVAILABLE`, `REQUEST_TIMEOUT` after the single consultation retry), `AuthProvider` keeps the token and exposes the `ApiError` as `loadError` plus a `reloadAccount()` action. `AccountPage` renders the translated message with `correlation_id`, a retry button, and the sign-out button, which is rendered outside the loaded-profile branch so it is always reachable while a token is held. `created_at` is formatted with `Intl.DateTimeFormat(locale, { timeZone: "Europe/Lisbon" })`.
+
+Alternatives considered:
+- **Automatic retry loop**: Rejected; the `BackendClient` already retries once, and repeated polling adds load to a struggling Core while hiding the failure from the user.
+- **Sign the user out on any load failure**: Rejected; the token is still valid, and a temporary Core outage should not discard the session (NFR-AVL-03).
 
 ## Risks / Trade-offs
 

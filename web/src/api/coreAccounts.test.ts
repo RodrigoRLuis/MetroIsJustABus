@@ -71,4 +71,41 @@ describe("CoreAccountsClient", () => {
       auth: "Bearer token-abc",
     });
   });
+
+  it("test_fr_acc_03_get_and_update_own_account_api_calls", async () => {
+    const account = {
+      account_id: "97da7ee2-ffc0-4e18-b65d-16c688d4609e",
+      email: "ana@example.org",
+      display_name: "Ana",
+      role: "passenger",
+      created_at: "2026-11-01T10:00:00Z",
+    };
+    const fetchMock = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
+      const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
+      return new Response(JSON.stringify({ ...account, ...body }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    });
+    const accounts = new CoreAccountsClient(
+      new BackendClient({
+        baseUrl: "http://core.local",
+        fetchImpl: fetchMock as unknown as typeof fetch,
+      })
+    );
+
+    const loaded = await accounts.getOwnAccount("token-abc");
+    expect(loaded.display_name).toBe("Ana");
+
+    const updated = await accounts.updateOwnAccount("token-abc", { display_name: "Ana Sousa" });
+    expect(updated.display_name).toBe("Ana Sousa");
+
+    const [getCall, patchCall] = fetchMock.mock.calls;
+    expect(String(getCall[0])).toBe("http://core.local/api/v1/accounts/me");
+    expect(getCall[1]?.method).toBe("GET");
+    expect((getCall[1]?.headers as Record<string, string>).Authorization).toBe("Bearer token-abc");
+    expect(patchCall[1]?.method).toBe("PATCH");
+    expect(JSON.parse(String(patchCall[1]?.body))).toEqual({ display_name: "Ana Sousa" });
+    expect((patchCall[1]?.headers as Record<string, string>).Authorization).toBe("Bearer token-abc");
+  });
 });

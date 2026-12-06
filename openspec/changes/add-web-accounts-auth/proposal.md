@@ -4,7 +4,7 @@
 
 Issue #57 requires passenger sign-up, sign-in, sign-out, profile management, account deletion, JWT storage/header propagation, and staff-role route gating in the web application (`web`). Core already defines the v1 account and session contracts in `contracts/openapi/core-v1.yaml` and `contracts/tokens/access-token-v1.schema.json`, so `web` can now implement these screens against the versioned contract.
 
-Requirements: FR-ACC-01 (Must), FR-ACC-02 (Must), FR-ACC-03 (Must), FR-ACC-04 (Must), FR-ACC-05 (Could), NFR-USA-01 (Must), NFR-USA-04 (Could), NFR-AVL-03 (Should), NFR-TST-01 (Must), NFR-TST-05 (Must), NFR-TST-09 (Must)
+Requirements: FR-ACC-01 (Must), FR-ACC-02 (Must), FR-ACC-03 (Must), FR-ACC-04 (Must), FR-ACC-05 (Could), NFR-USA-01 (Must), NFR-USA-04 (Could), NFR-AVL-03 (Should), NFR-COM-04 (Must), NFR-COM-05 (Must), NFR-COM-06 (Must), NFR-TST-01 (Must), NFR-TST-05 (Must), NFR-TST-09 (Must)
 
 ## What Changes
 

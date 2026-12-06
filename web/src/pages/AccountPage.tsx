@@ -32,12 +32,25 @@ function translateAuthError(error: unknown, t: (key: TranslationKey) => string):
   return t("auth.error.generic");
 }
 
+// Instants arrive in UTC; the UI shows them in Europe/Lisbon (config.yaml, Values).
+function formatInstant(iso: string, locale: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) {
+    return iso;
+  }
+  return new Intl.DateTimeFormat(locale === "pt" ? "pt-PT" : "en-GB", {
+    dateStyle: "long",
+    timeZone: "Europe/Lisbon",
+  }).format(date);
+}
+
 export function AccountPage() {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const {
     token,
     account,
-    loading,
+    loadError,
+    reloadAccount,
     sessionExpired,
     signIn,
     register,
@@ -143,9 +156,7 @@ export function AccountPage() {
           </div>
         )}
 
-        {loading && !account ? (
-          <p>{t("status.checking")}</p>
-        ) : account ? (
+        {account ? (
           <>
             <dl className="profile-list">
               <dt>{t("auth.email")}</dt>
@@ -157,7 +168,11 @@ export function AccountPage() {
                 {account.role === "staff" ? t("auth.role.staff") : t("auth.role.passenger")}
               </dd>
               <dt>{t("auth.profileCreatedAt")}</dt>
-              <dd>{account.created_at}</dd>
+              <dd>
+                <time dateTime={account.created_at}>
+                  {formatInstant(account.created_at, locale)}
+                </time>
+              </dd>
             </dl>
 
             <form className="form-stack" onSubmit={(e) => void handleUpdateProfile(e)}>
@@ -177,9 +192,6 @@ export function AccountPage() {
               <div className="btn-row">
                 <button type="submit" className="btn-primary" disabled={submitting}>
                   {t("auth.updateProfileSubmit")}
-                </button>
-                <button type="button" className="btn-secondary" onClick={signOut}>
-                  {t("auth.signOut")}
                 </button>
               </div>
             </form>
@@ -218,7 +230,22 @@ export function AccountPage() {
               </button>
             )}
           </>
-        ) : null}
+        ) : loadError ? (
+          <div className="feedback-error" role="alert">
+            <p>{translateAuthError(loadError, t)}</p>
+            <button type="button" className="btn-secondary" onClick={reloadAccount}>
+              {t("status.retry")}
+            </button>
+          </div>
+        ) : (
+          <p>{t("status.checking")}</p>
+        )}
+
+        <hr className="divider" />
+        {/* Outside the profile branch so sign-out stays reachable when loading fails (TD-004). */}
+        <button type="button" className="btn-secondary" onClick={signOut}>
+          {t("auth.signOut")}
+        </button>
       </section>
     );
   }

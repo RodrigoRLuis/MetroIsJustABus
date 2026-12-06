@@ -24,7 +24,18 @@ export function generateCorrelationId(): string {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
     return crypto.randomUUID();
   }
-  return `cid-${Date.now()}-${Math.random().toString(16).slice(2, 10)}`;
+  const bytes = new Uint8Array(16);
+  if (typeof crypto !== "undefined" && typeof crypto.getRandomValues === "function") {
+    crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < bytes.length; i += 1) {
+      bytes[i] = Math.floor(Math.random() * 256);
+    }
+  }
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
 export interface BackendClientOptions {
@@ -48,6 +59,7 @@ export class BackendClient {
 
   constructor(options: BackendClientOptions) {
     this.baseUrl = options.baseUrl.replace(/\/+$/, "");
+    // Default to consultation profile (config.yaml): 200 ms timeout, 1 retry after 50 ms.
     this.timeoutMs = options.timeoutMs ?? 200;
     this.retryDelayMs = options.retryDelayMs ?? 50;
     this.fetchImpl = options.fetchImpl ?? ((input, init) => fetch(input, init));

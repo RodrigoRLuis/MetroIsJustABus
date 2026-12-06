@@ -70,6 +70,8 @@ interface AuthContextValue {
   claims: JwtClaims | null;
   account: Account | null;
   loading: boolean;
+  loadError: ApiError | null;
+  reloadAccount: () => void;
   sessionExpired: boolean;
   signIn: (input: CreateSessionInput) => Promise<void>;
   register: (input: RegisterAccountInput) => Promise<Account>;
@@ -90,6 +92,9 @@ export function AuthProvider({
   const [token, setToken] = useState<string | null>(() => readStoredToken());
   const [account, setAccount] = useState<Account | null>(null);
   const [loading, setLoading] = useState<boolean>(false);
+  const [loadError, setLoadError] = useState<ApiError | null>(null);
+  // Bumped by reloadAccount() so the profile effect re-runs without changing the token.
+  const [reloadCount, setReloadCount] = useState(0);
   const [sessionExpired, setSessionExpired] = useState<boolean>(false);
 
   const claims = token ? decodeJwtClaims(token) : null;
@@ -102,6 +107,7 @@ export function AuthProvider({
     }
     setToken(null);
     setAccount(null);
+    setLoadError(null);
     setSessionExpired(expired);
   }, []);
 
@@ -112,6 +118,7 @@ export function AuthProvider({
     }
     let cancelled = false;
     setLoading(true);
+    setLoadError(null);
     accountsClient
       .getOwnAccount(token)
       .then((loaded) => {
@@ -121,9 +128,19 @@ export function AuthProvider({
         }
       })
       .catch((error) => {
-        if (!cancelled && error instanceof ApiError && error.status === 401) {
-          clearSession(true);
+        if (cancelled) {
+          return;
         }
+        if (error instanceof ApiError && error.status === 401) {
+          clearSession(true);
+          return;
+        }
+        // Keep the still-valid token on outages so the user can retry (TD-004, NFR-AVL-03).
+        setLoadError(
+          error instanceof ApiError
+            ? error
+            : new ApiError("DEPENDENCY_UNAVAILABLE", String(error), "", 0)
+        );
       })
       .finally(() => {
         if (!cancelled) {
@@ -133,7 +150,9 @@ export function AuthProvider({
     return () => {
       cancelled = true;
     };
-  }, [token, accountsClient, clearSession]);
+  }, [token, accountsClient, clearSession, reloadCount]);
+
+  const reloadAccount = useCallback(() => setReloadCount((n) => n + 1), []);
 
   const signIn = useCallback(
     async (input: CreateSessionInput) => {
@@ -199,6 +218,8 @@ export function AuthProvider({
         claims,
         account,
         loading,
+        loadError,
+        reloadAccount,
         sessionExpired,
         signIn,
         register,
