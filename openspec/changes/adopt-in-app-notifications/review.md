@@ -22,6 +22,8 @@ checks and `openspec validate`. Every command below was run while applying the c
   `docs/adr/007-in-app-notifications-only.md`, and its title and every reference in this change and in
   `openspec/config.yaml` say ADR-007. ADR-008 is taken by `add-accounts-and-authentication` (deployment
   secrets), which merges after this change. See "Recheck after renumbering to ADR-007".
+- On 2026-12-06, after the notification and core owners approved it on PR #80, ADR-007 was set to
+  `Status: Accepted` (see "ADR-007 approval and requirement edit approval").
 
 ## Claims
 
@@ -207,11 +209,12 @@ NFR-SEC-06 — Password hashing and GDPR-compliant personal data.
 
 - Claim: the notification and core owners approve ADR-007, and the team approves the four requirement rows.
 - Command: none. Approval is a human action.
-- Verdict: DEFERRED
-- Rationale and follow-up: the PR review is the approval gate (decided by the user while applying). ADR-007
-  stays `Status: Proposed` until the notification and core owners approve it on the PR. Then it is set to
-  Accepted in the same PR. If a reviewer rejects a row, the proposal, ADR-007 and this review are revised
-  before merge.
+- Verdict: PASS
+- Evidence: on PR #80, JSimoes04 (notification owner) approved on 2026-12-06 at `d631ee5`, and Daniel Ferreira
+  (core owner, PR author) confirmed the core owner's approval on 2026-12-06. ADR-007 is now
+  `Status: Accepted`. No requirement row was rejected.
+- Follow-up: the push of the renumbering (`b78eba7`) dismissed the approval at `d631ee5`. The merge still needs
+  one approval of the final head by a reviewer who is not the author (human gate in `openspec/config.yaml`).
 
 ### Recheck after rebase
 

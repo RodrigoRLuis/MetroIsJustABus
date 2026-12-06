@@ -1,6 +1,6 @@
 # ADR-007: In-App Notifications Only
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-01
 
 ## Context
@@ -47,8 +47,8 @@ WebSockets (invariant 8). The team decided on the channel in issue #73.
   the passenger. After deletion nobody can read them, and subscriptions show where a person travels.
 - No new communication path is needed: web -> notification (REST) and core -> broker -> notification
   (events) already exist.
-- The decision affects notification, core and web. The notification and core owners must approve it before
-  this ADR becomes Accepted.
+- The decision affects notification, core and web. The notification and core owners approved it on PR #80
+  (2026-12-06).
 
 ## Alternatives
 
