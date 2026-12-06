@@ -127,3 +127,21 @@ def test_nfr_arc_04_occupancy_records_only_accepted_boardings_once(database_fact
                     conn.execute(insert, (trip, 2, INSTANT, validation))
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
             conn.execute("DELETE FROM validations")
+
+
+def test_fr_val_03_rejected_validation_requires_contract_reason_code(database_factory):
+    db = database_factory("ticketing")
+    with db.connect_app(autocommit=True) as conn:
+        purchase_row = issued_purchase(conn)
+        ticket = issue(conn, purchase_row)
+        trip = uuid4()
+        conn.execute("INSERT INTO trip_read_model VALUES (%s, '{}', %s)", (trip, INSTANT))
+        insert = (
+            "INSERT INTO validations (ticket_id, account_id, idempotency_key, trip_id,"
+            " stop_id, line_id, validated_at, decision, reason_code)"
+            " VALUES (%s, %s, 'boarding', %s, %s, %s, %s, 'rejected', %s)"
+        )
+        fields = (ticket, purchase_row[1], trip, uuid4(), uuid4(), INSTANT)
+        with pytest.raises(psycopg.errors.CheckViolation):
+            conn.execute(insert, (*fields, "ticket expired"))
+        conn.execute(insert, (*fields, "TICKET_EXPIRED"))

@@ -55,7 +55,8 @@ CREATE TABLE validations (
     decision TEXT NOT NULL CHECK (decision IN ('accepted', 'rejected')),
     reason_code TEXT,
     CHECK ((decision = 'accepted' AND reason_code IS NULL) OR
-           (decision = 'rejected' AND reason_code IS NOT NULL AND btrim(reason_code) <> '')),
+           (decision = 'rejected' AND reason_code IS NOT NULL AND
+            reason_code ~ '^[A-Z][A-Z0-9]*(_[A-Z0-9]+)*$')),
     FOREIGN KEY (ticket_id, account_id) REFERENCES tickets (ticket_id, account_id),
     UNIQUE (account_id, idempotency_key),
     UNIQUE (validation_id, trip_id, decision)

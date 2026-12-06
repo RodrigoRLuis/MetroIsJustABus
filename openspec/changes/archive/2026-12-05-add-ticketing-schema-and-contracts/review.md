@@ -25,3 +25,14 @@ The Web owner requested a rejection reason and automated review identified overl
 | Validation examples and conditional reason codes match the contract | python -m pytest -p no:cacheprovider -q ticketing/tests/test_ticketing_contract.py tests/test_contracts.py | 0 | PASS, 144 tests |
 | Changed test passes lint | ruff check ticketing/tests/test_ticketing_contract.py --no-cache | 0 | PASS |
 | Main specifications validate | openspec validate --all --strict | 0 | PASS, 4 specifications |
+
+## Database rejection code follow-up
+
+Rodrigo identified that a stored rejection could violate the OpenAPI pattern. The new PostgreSQL regression uses the application role to insert a rejected validation with a lowercase, space-separated reason, then retries with TICKET_EXPIRED.
+
+| Command | Exit | Verdict |
+| --- | --- | --- |
+| python -m pytest -p no:cacheprovider -q ticketing/tests/test_ticketing_schema.py -k rejected_validation_requires_contract_reason_code | 1 before the fix, 0 after | PASS. After retrying an initial local connection error, the test reproduced the missing constraint on migration 003. With the corrected migration PostgreSQL rejected the malformed value and accepted the contract value. |
+| python -m pytest -p no:cacheprovider -q ticketing/tests/test_ticketing_contract.py tests/test_contracts.py | 0 | PASS, 144 tests |
+| ruff check ticketing/tests/test_ticketing_schema.py --no-cache | 0 | PASS |
+| openspec validate --all --strict | 0 | PASS, 4 specifications |
