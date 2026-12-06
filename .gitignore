@@ -6,6 +6,9 @@
 *.key
 secrets/
 
+# Production deploy state on the VM: last commit that passed the probes (ADR-006).
+.last-healthy-commit
+
 # Python (core, ticketing, notification)
 __pycache__/
 *.py[cod]
