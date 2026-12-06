@@ -215,3 +215,62 @@ Baseline before any code change: `python -m pytest -q -m "not integration"`: 159
   `schedule_change` and all seven error codes in the document (missing=0).
 - Exit code: 0
 - Verdict: PASS
+
+### 5.1 Full validation and compose smoke check
+
+- Claim: the CI gates pass on the branch, and the built notification image migrates its database and serves
+  the new endpoints with real RS256 tokens.
+- Commands and results:
+  - `python -m ruff check shared core ticketing notification tests testsupport conftest.py infra`: exit 0.
+  - `python -m pytest -q -m "not integration"`: 270 passed, exit 0.
+  - `python -m pytest -q -m integration` with `TEST_POSTGRES_URL` and `TEST_RABBITMQ_URL` (the Makefile's
+    command, see the broker note under 1.3): 89 passed, exit 0.
+  - CI's command, `CI=true python -m pytest --cov=shared --cov=core --cov=ticketing --cov=notification`: 359
+    passed, exit 0. Line coverage: `notification/subscriptions/api.py`, `repository.py` and `service.py` 100%,
+    `platform_common/auth.py` 99%, total 98%.
+  - `openspec validate --all --strict`: 4 passed, 0 failed, exit 0.
+  - `docker compose --env-file .env.example config`: exit 0.
+  - Compose smoke, in a separate project (`-p claude-notif-smoke`) so that no developer volume is touched,
+    with an env file written by `python infra/dev_keys.py` into the session scratchpad and a local override
+    that passes the Erlang cookie to RabbitMQ: `up -d --build notification`. `notification-migrate` exited 0
+    and `_yoyo_migration` lists `001_foundation`, `002_application_privileges`, `003_subscriptions`.
+    `GET :8002/health` answered `{"component":"notification","status":"ready"}`, and
+    `GET :8002/api/v1/subscriptions` without a token answered `401 AUTHENTICATION_REQUIRED`. A script signing
+    tokens with the env file's private key then got, in order: subscribe 201, same subscribe 409, list 200,
+    default preferences 200 (all four), `PUT` preferences 200, staff 403, pause 200, another passenger's delete
+    404, delete 204, delete again 404 (exit 0). The container logs are JSON lines and contain no token (`grep
+    -c eyJ` = 0). Then `down -v` removed the smoke project.
+- Exit code: 0 for every command above
+- Verdict: PASS
+- Observation outside this change: Werkzeug's access-log lines carry `"component":"unknown"`, because
+  `platform_common.runtime.configure_logging` sets the component only through `extra`. This was already the
+  case before this change and holds for every backend; it is reported here, not fixed.
+
+### Deferred claims
+
+| Claim | Why deferred | Follow-up |
+|---|---|---|
+| End-to-end with a token issued by core's `POST /api/v1/sessions` | Core does not issue tokens yet (FEAT-CORE-02, #49). Tests and the smoke check sign tokens with the claims of `access-token-v1.schema.json` and a generated RS256 pair. | When #49 merges: log in through core and call `GET /api/v1/subscriptions` with that token (end-to-end tests, #62). |
+| Subscriptions and preferences removed on `core.account.deleted` (ADR-006) | Needs the event consumer, which this change does not build. | #42 (FEAT-NOT-03). |
+| FR-SUB-03 wording without channels in `requirements.md` | The rewording is in the change `adopt-in-app-notifications` (ADR-006), which is not on `main`. | Merge `adopt-in-app-notifications` before this change. The PR states the order. |
+| `make test-integration` itself on this machine | Its RabbitMQ container exits with an `.erlang.cookie` eacces error under OrbStack (see 1.3). The same command ran against equivalent containers. | CI runs `make`'s images unchanged on Linux; the PR's CI run is the evidence. |
+
+## Summary
+
+| Task | Verdict |
+|---|---|
+| 1.1 Dependencies and CI install | PASS |
+| 1.2 Token verification | PASS |
+| 1.3 Database connection with timeouts | PASS |
+| 2.1 Migration 003 | PASS |
+| 3.1 Contract | PASS |
+| 3.2 Contract helpers and checks | PASS |
+| 4.1 Service and repository | PASS |
+| 4.2 Handlers and app wiring | PASS |
+| 4.3 Acceptance tests | PASS |
+| 4.4 Documentation | PASS |
+| 5.1 Full validation and compose smoke | PASS |
+| End-to-end with core's token, account-deletion cleanup, ADR-006 merge, local `make test-integration` | DEFERRED (follow-ups above) |
+
+Requirements delivered: FR-SUB-01, FR-SUB-02, FR-SUB-03, NFR-SEC-01, NFR-SEC-08, NFR-COM-03, NFR-COM-05,
+NFR-DAT-01, NFR-DEP-08.

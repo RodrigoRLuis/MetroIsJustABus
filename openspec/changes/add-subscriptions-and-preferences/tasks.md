@@ -100,13 +100,13 @@ Assumptions recorded while planning (confirm in review):
 
 ## 5. Integration checks
 
-- [ ] 5.1 Run the full validation as CI does, plus a compose smoke check. Verify: `python -m ruff check shared
+- [x] 5.1 Run the full validation as CI does, plus a compose smoke check. Verify: `python -m ruff check shared
   core ticketing notification tests testsupport conftest.py infra`, `python -m pytest -m "not integration"`,
   `make test-integration`, `openspec validate --all --strict` and `docker compose --env-file .env.example config`
   all exit 0; with the compose topology up, `notification-migrate` exits 0, `GET :8002/health` is ready and
   `GET :8002/api/v1/subscriptions` without a token answers `401 AUTHENTICATION_REQUIRED`. (Refs: NFR-CI-01,
   NFR-TST-02, NFR-DEP-08, NFR-SEC-01)
-- [ ] 5.2 Write `openspec/changes/add-subscriptions-and-preferences/review.md`: one entry per claim with the
+- [x] 5.2 Write `openspec/changes/add-subscriptions-and-preferences/review.md`: one entry per claim with the
   command, exit code and a PASS or DEFERRED verdict. Mark DEFERRED, with follow-ups: the end-to-end check with a
   token issued by core (#49), the removal on `core.account.deleted` (#42), and the merge of
   `adopt-in-app-notifications`. Verify: `openspec validate add-subscriptions-and-preferences --strict` exits 0.
