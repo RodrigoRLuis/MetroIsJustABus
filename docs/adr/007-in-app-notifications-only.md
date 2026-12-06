@@ -1,4 +1,4 @@
-# ADR-006: In-App Notifications Only
+# ADR-007: In-App Notifications Only
 
 - Status: Proposed
 - Date: 2026-12-01

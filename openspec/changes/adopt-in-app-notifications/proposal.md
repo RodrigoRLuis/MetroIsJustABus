@@ -17,7 +17,7 @@ listed under Impact.
 
 ## What Changes
 
-- Add ADR-006 "In-app notifications only": notification stores each notification per account in its own
+- Add ADR-007 "In-app notifications only": notification stores each notification per account in its own
   database and web shows it by polling notification's API. There is no email, push or SMS. Notifications
   are addressed by account id (`sub` claim, ADR-005), so notification needs no passenger contact data and
   core events carry none. Web polling keeps the feature working without WebSockets (invariant 8). Delivery
@@ -54,10 +54,10 @@ requirements.
 
 - **notification** (owner of the decision, and of subscriptions, preferences, delivery and history): no code
   change. #41 drops channel preferences, #44 delivers into the in-app store and no longer has to choose
-  channels, and #45 is the API that web polls. The notification owner must approve ADR-006.
+  channels, and #45 is the API that web polls. The notification owner must approve ADR-007.
 - **core** (owner of FR-ACC): no code change. `accounts` gets no contact columns, so TD-010 of
   `add-core-schema-and-contracts` stays valid. `core.account.deleted` already carries only `account_id`.
-  The core owner must approve ADR-006.
+  The core owner must approve ADR-007.
 - **web**: no code change now. #60 shows notifications by polling notification's API.
 - **ticketing**: not affected.
 - **contracts/**: unchanged. `contracts/openapi/notification-v1.yaml` gains the notification endpoints in
@@ -65,7 +65,7 @@ requirements.
 - **Events**: unchanged. `core.account.deleted` is consumed by notification for cleanup.
 - **Migrations, deployment configuration, tests**: none. Acceptance tests for the reworded FRs come with
   their implementing features.
-- **Documents**: `docs/adr/006-in-app-notifications-only.md` (new), `requirements.md` (four rows),
+- **Documents**: `docs/adr/007-in-app-notifications-only.md` (new), `requirements.md` (four rows),
   `openspec/config.yaml` (open decisions).
 - **Outside this change**: the text of issues #41, #44 and #49 has to be updated, and #73 closed when this
   change merges.

@@ -19,7 +19,7 @@ facts constrain the wording:
 
 **Goals:**
 
-- Record the decision and its rationale as ADR-006, so that each student can defend it.
+- Record the decision and its rationale as ADR-007, so that each student can defend it.
 - Make requirements.md describe in-app delivery, with each requirement ID and priority unchanged.
 - Close the open decisions in `openspec/config.yaml` that this decision answers.
 
@@ -33,12 +33,12 @@ facts constrain the wording:
 
 ## Decisions
 
-### TD-001: Record the channel decision as ADR-006
+### TD-001: Record the channel decision as ADR-007
 
 Serves: FR-NOT-02, NFR-COM-04, NFR-ARC-05.
 
 Notification channels are listed as an open, project-wide decision in the project context, and the decision
-affects notification, core and web. That makes it an ADR (`docs/adr/006-in-app-notifications-only.md`,
+affects notification, core and web. That makes it an ADR (`docs/adr/007-in-app-notifications-only.md`,
 status Proposed until the notification and core owners approve), not a change-level TD. The ADR follows the
 format of ADR-004 and ADR-005: Context, Decision, Consequences, Alternatives. It covers these alternatives:
 
@@ -99,7 +99,7 @@ Serves: NFR-MNT-02.
 `openspec/config.yaml` lists "notification channels" and "how notification gets passenger contact data" as
 open. Agents read this file before every change. If it is not updated, the next change would have to ask
 again. The edit removes notification channels from the list, removes the contact-data part of the first open
-decision with a reference to ADR-006, and keeps the question about line, stop and trip relations.
+decision with a reference to ADR-007, and keeps the question about line, stop and trip relations.
 
 ## Cross-component interactions
 
@@ -123,7 +123,7 @@ whether history also gets a time-based limit.
 ## Risks / Trade-offs
 
 - [Passengers see notifications only while the web app is open] → This is accepted for the final delivery and
-  stated in ADR-006. The demo and end-to-end tests check the in-app list. A later channel needs its own ADR.
+  stated in ADR-007. The demo and end-to-end tests check the in-app list. A later channel needs its own ADR.
 - [The polling interval adds to the delay the passenger notices] → NFR-PRF-03 is measured until the
   notification can be read through the API, and #60 chooses an interval that leaves the passenger-visible
   delay close to 60 s.
@@ -136,4 +136,4 @@ whether history also gets a time-based limit.
 ## Migration Plan
 
 This change touches only documents. To roll it back, revert the squash-merge commit. That restores the
-previous requirement text and open decisions, and removes ADR-006.
+previous requirement text and open decisions, and removes ADR-007.
