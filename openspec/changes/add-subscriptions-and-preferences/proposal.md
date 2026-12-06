@@ -64,10 +64,13 @@ tables and endpoints under those rules without changing them.
 - **Migrations**: `003_subscriptions`, additive. The previous release keeps working against it.
 - **Tests**: unit tests (validation, token rules, service rules), integration tests against a real PostgreSQL
   (endpoints, constraints, concurrency, migrations), contract tests (`tests/test_contracts.py`,
-  `testsupport/contracts.py` generalised beyond core).
+  `testsupport/contracts.py` generalised beyond core), and `testsupport/tokens.py`, which signs RS256 test
+  tokens with a key pair generated per test run.
 - **CI**: the backend job also installs `notification/requirements.txt`, because notification tests now
   import PyJWT.
-- **Deployment configuration**: none. Compose already passes `JWT_PUBLIC_KEY` and `NOTIFICATION_DATABASE_URL`
-  to notification, and `notification-migrate` applies the new migration.
+- **Deployment configuration**: `notification/Dockerfile` starts the app as a module (`python -m
+  notification.app`, `PYTHONPATH=/app/shared:/app`), as `core/Dockerfile` does, so the app can import its own
+  package. Compose already passes `JWT_PUBLIC_KEY` and `NOTIFICATION_DATABASE_URL` to notification, and
+  `notification-migrate` applies the new migration.
 - **Documents**: `docs/notification.md` (endpoints, event types of interest, data retention),
   `contracts/README.md` (notification row).

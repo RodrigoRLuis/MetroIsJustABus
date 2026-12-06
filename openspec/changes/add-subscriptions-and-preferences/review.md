@@ -146,3 +146,32 @@ Baseline before any code change: `python -m pytest -q -m "not integration"`: 159
   acceptance tests of 4.3.
 - Exit code: 0
 - Verdict: PASS
+
+### 4.2 Handlers and app wiring
+
+- Claim: `notification/subscriptions/api.py` serves the six operations. Every route verifies the passenger
+  token first (`require_role("passenger")`), then validates every input: canonical lower-case UUIDs, the
+  exact set of body fields, the target type, a boolean `active`, and event types that are known and not
+  repeated. Only then does it open the database. Errors map to `400 VALIDATION_ERROR`,
+  `404 SUBSCRIPTION_NOT_FOUND`, `409 SUBSCRIPTION_ALREADY_EXISTS`, `422 SUBSCRIPTION_LIMIT_REACHED` and
+  `503 DEPENDENCY_UNAVAILABLE`, with no URL or password in the answer. `create_app` takes the database URL,
+  public key and clock as arguments. `testsupport/tokens.py` signs test tokens with a generated key pair.
+- Command: `python -m pytest -q notification/tests/test_subscription_api.py` (49 passed), covering
+  `test_nfr_sec_01_every_subscription_route_requires_passenger_token` (6 operations: no token, expired token,
+  staff, and a malformed body without a token is still 401), `test_fr_sub_01_malformed_subscription_returns_400`
+  (15 bodies), `test_fr_sub_01_body_that_is_not_json_returns_400`, `test_fr_sub_02_malformed_update_returns_400`
+  (10 cases), `test_fr_sub_03_malformed_preferences_returns_400` (10 bodies, including a `channels` field),
+  `test_nfr_com_05_notification_database_unavailable_returns_503` (6 operations) and
+  `test_nfr_com_03_implemented_routes_match_contract`. Every error body is validated against
+  `notification-v1.yaml`. Then the full gate as in CI: `python -m ruff check shared core ticketing notification
+  tests testsupport conftest.py infra` (exit 0) and `python -m pytest -q -m "not integration"` (270 passed).
+- Independent check (NFR-TST-09): removing `@require_role` from `DELETE` failed the `delete` case of
+  `test_nfr_sec_01_every_subscription_route_requires_passenger_token`; removing the boolean check of `active`
+  failed three cases of `test_fr_sub_02_malformed_update_returns_400`. The file was restored (`cmp` exit 0) and
+  49 passed again.
+- Deviation from the proposal: `notification/Dockerfile` had to change. It started `notification/app.py` as a
+  script with `PYTHONPATH=/app/shared:/app/notification`, which cannot import the package
+  `notification.subscriptions`. It now runs `python -m notification.app` with `PYTHONPATH=/app/shared:/app`,
+  like `core/Dockerfile`. proposal.md (Impact) is updated. The container start is verified in 5.1.
+- Exit code: 0 (clean runs); 1 (each mutated run, as intended)
+- Verdict: PASS

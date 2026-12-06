@@ -69,7 +69,7 @@ Assumptions recorded while planning (confirm in review):
   `test_fr_sub_01_limit_reached_raises_subscription_limit_reached` and
   `test_fr_sub_02_missing_or_foreign_subscription_raises_not_found`. (Refs: FR-SUB-01, FR-SUB-02, FR-SUB-03,
   TD-003, TD-004, TD-006, TD-007)
-- [ ] 4.2 Add `notification/subscriptions/api.py` and wire it into `create_app` (injectable database URL, public
+- [x] 4.2 Add `notification/subscriptions/api.py` and wire it into `create_app` (injectable database URL, public
   key and clock; `DependencyUnavailable` mapped to 503). Every route checks the token first, then validates every
   input. Verify: `notification/tests/test_subscription_api.py` passes without a database, with
   `test_nfr_sec_01_every_subscription_route_requires_passenger_token` (401 without a token and 403 for staff on

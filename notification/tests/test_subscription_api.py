@@ -1,0 +1,183 @@
+"""Subscription and preference endpoints without a database: authentication before anything else,
+input validation, dependency failure and the route list (FR-SUB-01, FR-SUB-02, FR-SUB-03,
+NFR-SEC-01, NFR-SEC-08, NFR-COM-03, NFR-COM-05; TD-008, TD-009, TD-010 of
+add-subscriptions-and-preferences).
+
+The database URL points at a port where nothing listens. An answer other than 503 therefore proves
+that the request was decided before any database access."""
+
+import uuid
+
+import pytest
+
+from notification.app import create_app
+from testsupport import contracts
+from testsupport.tokens import NOW, signer
+
+UNREACHABLE = "postgresql://notification_app:unused@127.0.0.1:1/notification_db"
+LIST = "/api/v1/subscriptions"
+ONE = "/api/v1/subscriptions/{subscription_id}"
+PREFERENCES = "/api/v1/notification-preferences"
+SOME_ID = "2b0d7f5e-9c1a-4c55-8f0e-6a3b1d2c4e5f"
+
+# (method, contract path, URL, a valid body)
+OPERATIONS = [
+    ("get", LIST, LIST, None),
+    ("post", LIST, LIST, {"target_type": "line", "target_id": SOME_ID}),
+    ("patch", ONE, f"{LIST}/{SOME_ID}", {"active": False}),
+    ("delete", ONE, f"{LIST}/{SOME_ID}", None),
+    ("get", PREFERENCES, PREFERENCES, None),
+    ("put", PREFERENCES, PREFERENCES, {"event_types": ["delay"]}),
+]
+
+
+@pytest.fixture
+def client():
+    return create_app(
+        database_url=UNREACHABLE, public_key=signer().public_pem, clock=lambda: NOW
+    ).test_client()
+
+
+def send(client, method, url, body=None, headers=None, **kwargs):
+    headers = {"X-Correlation-Id": "api-test", **(headers or {})}
+    return client.open(url, method=method.upper(), json=body, headers=headers, **kwargs)
+
+
+def passenger() -> dict[str, str]:
+    return signer().headers(uuid.uuid4())
+
+
+def assert_error(response, status, code, method, path) -> None:
+    assert response.status_code == status, response.get_data(as_text=True)
+    assert response.json["error"]["code"] == code
+    assert response.json["error"]["correlation_id"] == "api-test"
+    problems = contracts.validate_response(
+        path, method, status, response.json, openapi=contracts.NOTIFICATION_OPENAPI
+    )
+    assert problems == [], problems
+
+
+@pytest.mark.parametrize("method,path,url,body", OPERATIONS, ids=lambda value: str(value))
+def test_nfr_sec_01_every_subscription_route_requires_passenger_token(
+    client, method, path, url, body
+):
+    no_token = send(client, method, url, body)
+    assert_error(no_token, 401, "AUTHENTICATION_REQUIRED", method, path)
+    assert no_token.headers["WWW-Authenticate"] == "Bearer"
+
+    expired = {"Authorization": f"Bearer {signer().token(uuid.uuid4(), exp=NOW)}"}
+    assert_error(send(client, method, url, body, expired), 401, "AUTHENTICATION_REQUIRED",
+                 method, path)
+
+    staff = signer().headers(uuid.uuid4(), role="staff")
+    assert_error(send(client, method, url, body, staff), 403, "FORBIDDEN", method, path)
+
+    # The token is checked before the body: a malformed body without a token is still a 401.
+    if body is not None:
+        assert_error(send(client, method, url, {"junk": 1}), 401, "AUTHENTICATION_REQUIRED",
+                     method, path)
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {},
+        {"target_type": "line"},
+        {"target_id": SOME_ID},
+        {"target_type": "route", "target_id": SOME_ID},
+        {"target_type": "LINE", "target_id": SOME_ID},
+        {"target_type": None, "target_id": SOME_ID},
+        {"target_type": ["line"], "target_id": SOME_ID},
+        {"target_type": "line", "target_id": "not-a-uuid"},
+        {"target_type": "line", "target_id": SOME_ID.upper()},
+        {"target_type": "line", "target_id": SOME_ID.replace("-", "")},
+        {"target_type": "line", "target_id": 42},
+        {"target_type": "line", "target_id": SOME_ID, "account_id": SOME_ID},
+        ["line", SOME_ID],
+        "line",
+        None,
+    ],
+    ids=repr,
+)
+def test_fr_sub_01_malformed_subscription_returns_400(client, body):
+    response = send(client, "post", LIST, body, passenger())
+
+    assert_error(response, 400, "VALIDATION_ERROR", "post", LIST)
+
+
+def test_fr_sub_01_body_that_is_not_json_returns_400(client):
+    bodies = (("{not json", "application/json"), ("target_type=line", "text/plain"))
+    for data, content_type in bodies:
+        response = client.post(
+            LIST, data=data, content_type=content_type,
+            headers={"X-Correlation-Id": "api-test", **passenger()},
+        )
+        assert_error(response, 400, "VALIDATION_ERROR", "post", LIST)
+
+
+@pytest.mark.parametrize(
+    "method,subscription_id,body",
+    [
+        ("patch", "not-a-uuid", {"active": False}),
+        ("patch", SOME_ID.upper(), {"active": False}),
+        ("delete", "123", None),
+        ("delete", f"{{{SOME_ID}}}", None),
+        ("patch", SOME_ID, {}),
+        ("patch", SOME_ID, {"active": "false"}),
+        ("patch", SOME_ID, {"active": 0}),
+        ("patch", SOME_ID, {"active": None}),
+        ("patch", SOME_ID, {"active": True, "target_id": SOME_ID}),
+        ("patch", SOME_ID, [True]),
+    ],
+    ids=repr,
+)
+def test_fr_sub_02_malformed_update_returns_400(client, method, subscription_id, body):
+    response = send(client, method, f"{LIST}/{subscription_id}", body, passenger())
+
+    assert_error(response, 400, "VALIDATION_ERROR", method, ONE)
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {},
+        {"event_types": "delay"},
+        {"event_types": None},
+        {"event_types": ["alert"]},
+        {"event_types": ["Delay"]},
+        {"event_types": ["delay", "delay"]},
+        {"event_types": [None]},
+        {"event_types": [["delay"]]},
+        {"event_types": ["delay"], "channels": ["in_app"]},
+        [],
+    ],
+    ids=repr,
+)
+def test_fr_sub_03_malformed_preferences_returns_400(client, body):
+    response = send(client, "put", PREFERENCES, body, passenger())
+
+    assert_error(response, 400, "VALIDATION_ERROR", "put", PREFERENCES)
+
+
+@pytest.mark.parametrize("method,path,url,body", OPERATIONS, ids=lambda value: str(value))
+def test_nfr_com_05_notification_database_unavailable_returns_503(
+    client, method, path, url, body
+):
+    response = send(client, method, url, body, passenger())
+
+    assert_error(response, 503, "DEPENDENCY_UNAVAILABLE", method, path)
+    assert "unused" not in response.get_data(as_text=True)  # no password or URL in the answer
+
+
+def test_nfr_com_03_implemented_routes_match_contract():
+    app = create_app(database_url=UNREACHABLE, public_key=signer().public_pem)
+    implemented = {
+        (rule.rule.replace("<", "{").replace(">", "}"), method.lower())
+        for rule in app.url_map.iter_rules()
+        if rule.endpoint != "static"
+        for method in rule.methods - {"HEAD", "OPTIONS"}
+    }
+    document = contracts.load(contracts.NOTIFICATION_OPENAPI)
+    documented = {(path, method) for path, method, _ in contracts.operations(document)}
+
+    assert implemented == documented
