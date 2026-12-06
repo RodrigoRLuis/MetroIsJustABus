@@ -20,7 +20,7 @@ context: |
   If you are uncertain whether something is in scope, it is not. Raise it instead of building it.
 
   # Course constraints
-  University team project (5 students), brief in docs/Automated_Software_Development_Project_Complete.v1.0.pdf.
+  University team project (5 students), brief in docs/Automated_Software_Development_Project_Complete.v1.1.pdf.
   - Milestone 2, 2026-11-17: automatic build from the repository, automated tests, basic quality checks,
     containerized application, deployable version produced, deployed to the development environment.
   - Final delivery, 2026-12-11: running in production, plus report, demo video and development evidence.
