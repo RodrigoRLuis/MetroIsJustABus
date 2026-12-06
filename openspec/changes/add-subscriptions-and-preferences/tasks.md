@@ -79,7 +79,7 @@ Assumptions recorded while planning (confirm in review):
   `test_nfr_com_05_notification_database_unavailable_returns_503` and
   `test_nfr_com_03_implemented_routes_match_contract`. (Refs: FR-SUB-01, FR-SUB-02, FR-SUB-03, NFR-SEC-01,
   NFR-SEC-08, NFR-COM-05, NFR-COM-03, TD-008, TD-009, TD-010)
-- [ ] 4.3 Add acceptance tests against a real migrated database in
+- [x] 4.3 Add acceptance tests against a real migrated database in
   `notification/tests/integration/test_subscription_endpoints.py`. Verify: `make test-integration` passes
   `test_fr_sub_01_passenger_subscribes_to_line_stop_and_trip`, `test_fr_sub_01_repeated_subscription_returns_409`,
   `test_fr_sub_01_concurrent_subscriptions_store_one`, `test_fr_sub_01_two_passengers_subscribe_to_same_trip`,

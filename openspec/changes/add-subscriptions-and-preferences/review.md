@@ -175,3 +175,32 @@ Baseline before any code change: `python -m pytest -q -m "not integration"`: 159
   like `core/Dockerfile`. proposal.md (Impact) is updated. The container start is verified in 5.1.
 - Exit code: 0 (clean runs); 1 (each mutated run, as intended)
 - Verdict: PASS
+
+### 4.3 Acceptance tests against a real database
+
+- Claim: against a fresh migrated notification database, reached with `notification_app` and with core not
+  running, a passenger subscribes to a line, a stop and a trip. A repeated subscribe answers 409 and leaves
+  one row. Eight concurrent identical subscribes store one row (one 201, seven 409). Six concurrent subscribes
+  to different targets at 98 subscriptions stop at exactly 100 (two 201, four 422). Two passengers can follow
+  the same trip. At 100 the next subscribe is 422, while a retry of the last one is 409. A malformed request
+  stores nothing. The list holds only one's own subscriptions, newest first. Pause and resume change `active`
+  and move `updated_at` forward. Removal deletes the row, and a repeated removal is 404. Another passenger's
+  id answers the same 404 as a missing id and changes nothing. Preferences default to all four types, can be
+  replaced or emptied, keep one row under a repeated `PUT`, are unchanged by a rejected `PUT`, and are
+  independent per passenger. Every status of every operation (200, 201, 204, 400, 401, 403, 404, 409, 422,
+  503) validates against `notification-v1.yaml`.
+- Command: `TEST_POSTGRES_URL=... python -m pytest -q notification/tests/integration/test_subscription_endpoints.py`
+  (16 passed). These are the 13 tests named in the task plus `test_fr_sub_01_concurrent_subscriptions_never_pass_limit`,
+  `test_fr_sub_01_malformed_subscription_stores_nothing` and
+  `test_fr_sub_03_malformed_preferences_leave_stored_unchanged`, which cover spec scenarios (limit under
+  concurrency, "nothing is stored", "stored preferences are unchanged") that the task list did not name. The
+  two concurrency tests passed 5 runs out of 5.
+- Independent check (NFR-TST-09), on copies of `repository.py`, each restored (`cmp` exit 0, then 16 passed):
+  without the advisory lock, `test_fr_sub_01_concurrent_subscriptions_never_pass_limit` failed in 3 runs out of 3;
+  with `DELETE` not scoped to the account, `test_fr_sub_02_other_passengers_subscription_returns_404` and
+  `test_nfr_com_03_subscription_endpoints_match_contract` failed; listing oldest first failed
+  `test_fr_sub_02_list_returns_only_own_subscriptions_newest_first`.
+- Spec scenario "Token accepted without core": no test starts core or configures a core URL. Every integration
+  test above serves passengers with tokens verified only through the configured public key.
+- Exit code: 0 (clean runs); 1 (each mutated run, as intended)
+- Verdict: PASS
