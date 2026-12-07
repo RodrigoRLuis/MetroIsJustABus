@@ -2,7 +2,7 @@ import base64
 import json
 import os
 import time
-from typing import Any, Protocol
+from typing import Any, Callable, Protocol
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, unquote, urlsplit
 from urllib.request import Request, urlopen
@@ -57,10 +57,20 @@ class ManagementApi(Protocol):
 
 
 class RabbitMQManagementApi:
-    def __init__(self, base_url: str, username: str, password: str):
+    def __init__(
+        self,
+        base_url: str,
+        username: str,
+        password: str,
+        *,
+        urlopen_fn: Callable[..., Any] = urlopen,
+        sleep_fn: Callable[[float], None] = time.sleep,
+    ):
         self.base_url = base_url.rstrip("/")
         token = base64.b64encode(f"{username}:{password}".encode("utf-8")).decode("ascii")
         self.authorization = f"Basic {token}"
+        self._urlopen = urlopen_fn
+        self._sleep = sleep_fn
 
     @classmethod
     def from_environment(cls) -> "RabbitMQManagementApi":
@@ -123,7 +133,7 @@ class RabbitMQManagementApi:
         last_error: Exception | None = None
         for attempt in range(3):
             try:
-                with urlopen(request, timeout=5) as response:
+                with self._urlopen(request, timeout=5) as response:
                     response_body = response.read()
                 return json.loads(response_body) if response_body else None
             except HTTPError as error:
@@ -139,7 +149,7 @@ class RabbitMQManagementApi:
                 last_error = error
 
             if attempt < 2:
-                time.sleep(0.25 * (2**attempt))
+                self._sleep(0.25 * (2**attempt))
 
         raise RuntimeError(
             f"RabbitMQ Management API request {method} {path} failed after 3 attempts"
