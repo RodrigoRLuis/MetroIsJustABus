@@ -34,7 +34,7 @@ def event(event_type: str) -> dict:
 
 @pytest.fixture
 def broker_url(rabbitmq_url):
-    """A broker without core's exchange and queues, before and after each test."""
+    """A clean broker before and after each test."""
 
     def reset() -> None:
         connection = pika.BlockingConnection(pika.URLParameters(rabbitmq_url))
@@ -68,11 +68,6 @@ def broker_url(rabbitmq_url):
         connection.close()
 
     reset()
-    connection = pika.BlockingConnection(pika.URLParameters(rabbitmq_url))
-    try:
-        EventPublisher(connection).declare_topology()
-    finally:
-        connection.close()
     yield rabbitmq_url
     reset()
 

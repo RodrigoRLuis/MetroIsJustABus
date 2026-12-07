@@ -104,3 +104,21 @@
 - Command: `docker compose --env-file .env.example -p broker-topology-test exec rabbitmq rabbitmqctl list_exchanges -p / name type durable`; `docker compose --env-file .env.example -p broker-topology-test exec rabbitmq rabbitmqctl list_queues -p / name durable arguments messages_ready messages_unacknowledged`; `docker compose --env-file .env.example -p broker-topology-test exec rabbitmq rabbitmqctl list_bindings -p / source_name source_kind destination_name destination_kind routing_key arguments`
 - Exit code: 0 for each command
 - Verdict: PASS
+
+## Hosted CI follow-up (2026-12-07)
+
+- Attempt: GitHub Actions run [#64](https://github.com/RodrigoRLuis/MetroIsJustABus/actions/runs/47900589367) failed with 252 passed, 1 failed, and 1 skipped. `test_nfr_dep_03_incompatible_legacy_queue_fails_without_data_loss` failed during setup: the `broker_url` fixture had already declared the primary queue without arguments, so the test could not redeclare it with `x-dead-letter-exchange`. RabbitMQ returned `PRECONDITION_FAILED` before the topology compatibility check ran.
+- Change: the broker fixture now leaves the Core topology undeclared after reset. Each test initializes the topology through the operation it exercises, allowing the legacy-queue test to create its incompatible queue independently.
+- Command: `docker compose --env-file .env.example -f docker-compose.yml -f docker-compose.integration.yml -p broker-topology-test up --detach --wait --wait-timeout 90 rabbitmq`
+- Exit code: 0
+- Verdict: PASS (RabbitMQ became healthy)
+- Command: `$env:TEST_RABBITMQ_URL = 'amqp://metro:metro_dev_password@127.0.0.1:5673/'; $env:RABBITMQ_URL = $env:TEST_RABBITMQ_URL; $env:RABBITMQ_MANAGEMENT_URL = 'http://127.0.0.1:15673/api'; $env:RABBITMQ_TEST_COMPOSE_PROJECT = 'broker-topology-test'; python -m pytest -q core/tests/integration/test_event_routing.py`
+- Exit code: 0
+- Verdict: PASS (8 real-broker integration tests passed; one Pika datetime deprecation warning)
+- Command: `docker compose --env-file .env.example -f docker-compose.yml -f docker-compose.integration.yml -p broker-topology-test down`
+- Exit code: 0
+- Verdict: PASS
+- Claim: GitHub-hosted CI passes with the fixture correction.
+- Command: Not run; push the correction and wait for the pull-request workflow.
+- Exit code: N/A
+- Verdict: DEFERRED — local real-broker tests pass; hosted CI must be rerun before merge.
