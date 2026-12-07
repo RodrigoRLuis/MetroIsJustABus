@@ -1,12 +1,12 @@
 # ADR-008: Simulated payment for ticket purchases
 
-- Status: Accepted for the project delivery
+- Status: Accepted
 - Date: 2026-12-07
 - Scope: FR-TKT-04, issue #35
 
 ## Context
 
-The purchase flow needs a payment decision before ticket issuance. The Ticketing owner confirmed simulated payment for this delivery.
+The purchase flow needs a payment decision before ticket issuance. On 2026-12-07, Simão (@simaocampanudo), the Ticketing owner, confirmed that the project team had agreed to simulate payment for this delivery.
 
 ## Decision
 
