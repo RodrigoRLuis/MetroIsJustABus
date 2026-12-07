@@ -108,6 +108,21 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
 
+      # The development stack is torn down at the end of the job, so its access-token key pair is generated
+      # here and thrown away with it (ADR-008, TD-010). Shell variables take priority over --env-file values
+      # in docker compose, so these replace the placeholders of .env.example. The key is never printed.
+      - name: Generate a throwaway access-token key pair
+        run: |
+          set -euo pipefail
+          private=$(openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048)
+          public=$(printf '%s\n' "$private" | openssl pkey -pubout)
+          delimiter="KEY_$(openssl rand -hex 16)"
+          {
+            printf 'JWT_PRIVATE_KEY<<%s\n%s\n%s\n' "$delimiter" "$private" "$delimiter"
+            printf 'JWT_PUBLIC_KEY<<%s\n%s\n%s\n' "$delimiter" "$public" "$delimiter"
+          } >> "$GITHUB_ENV"
+          echo "Generated an RSA 2048 key pair for this run."
+
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
@@ -184,6 +199,36 @@ jobs:
           test "$STATUS_CODE" = "502"
 
           echo "All development deployment probes succeeded!"
+
+      - name: Smoke-check registration, login and token use
+        run: |
+          set -euo pipefail
+          EMAIL="smoke-$(cat /proc/sys/kernel/random/uuid)@example.org"
+          PASSWORD="$(openssl rand -hex 16)"
+          echo "::add-mask::$PASSWORD"
+
+          echo "Registering a passenger..."
+          curl -f -s -o /dev/null -X POST http://localhost:8000/api/v1/accounts \
+            -H 'Content-Type: application/json' \
+            -d "{\"email\":\"$EMAIL\",\"password\":\"$PASSWORD\",\"display_name\":\"Smoke\"}"
+          echo "Registration succeeded."
+
+          echo "Logging in..."
+          TOKEN=$(curl -f -s -X POST http://localhost:8000/api/v1/sessions \
+            -H 'Content-Type: application/json' \
+            -d "{\"email\":\"$EMAIL\",\"password\":\"$PASSWORD\"}" \
+            | python3 -c 'import json, sys; print(json.load(sys.stdin)["access_token"])')
+          echo "::add-mask::$TOKEN"
+          echo "Login succeeded."
+
+          echo "Reading GET /api/v1/accounts/me with the issued token..."
+          curl -f -s http://localhost:8000/api/v1/accounts/me -H "Authorization: Bearer $TOKEN" \
+            | grep -q '"role":"passenger"'
+          echo "Account smoke check passed."
+
+      - name: Show service logs on failure
+        if: failure()
+        run: docker compose --env-file .env.example logs core core-migrate
 
       - name: Teardown deployment
         if: always()

@@ -17,13 +17,22 @@ backend-to-backend path is ticketing's bounded trip backfill request to core.
 
 ## Local development
 
-Copy `.env.example` to `.env` when local overrides are required. The checked-in example contains
-development-only values and must not be used for production secrets.
+The checked-in `.env.example` contains development-only values and placeholders, and must not be
+used for production secrets. Core refuses to start with its placeholder signing key, so create a
+git-ignored `.env` with a local RS256 key pair first (ADR-005):
+
+```text
+make dev-keys
+```
+
+`make dev-keys` creates `.env` from `.env.example` only when it is missing. When `.env.example` gains a
+variable later, for example the database and broker passwords of ADR-006, copy the new lines into your
+`.env`; docker compose names any variable that is still missing.
 
 Start the complete local topology:
 
 ```text
-docker compose --env-file .env.example up --build
+docker compose --env-file .env up --build
 ```
 
 Check `http://localhost:8000/health`, `http://localhost:8001/health`, and
@@ -40,7 +49,7 @@ docker compose --env-file .env.example config
 To discard local database and broker state, stop the topology and remove its named volumes:
 
 ```text
-docker compose --env-file .env.example down -v
+docker compose --env-file .env down -v
 ```
 
 Migrations in each backend's `migrations/` directory are additive and must not be edited after
@@ -61,21 +70,21 @@ The database containers create the application users on the first start of an em
 pulling this change, reset your development volumes once:
 
 ```text
-docker compose --env-file .env.example down -v
-docker compose --env-file .env.example up --build -d
+docker compose --env-file .env down -v
+docker compose --env-file .env up --build -d
 ```
 
 Check that every migrate service exited with code 0:
 
 ```text
-docker compose --env-file .env.example ps -a core-migrate ticketing-migrate notification-migrate
-docker compose --env-file .env.example logs core-migrate
+docker compose --env-file .env ps -a core-migrate ticketing-migrate notification-migrate
+docker compose --env-file .env logs core-migrate
 ```
 
 Re-run the migrations of one backend, for example after adding a migration file:
 
 ```text
-docker compose --env-file .env.example run --rm core-migrate
+docker compose --env-file .env run --rm core-migrate
 ```
 
 A new migration gets the next number and a rollback file, and must stay compatible with the previous
@@ -91,8 +100,43 @@ make test-integration
 `make test` runs everything except the integration tests. Integration tests are skipped when
 `TEST_POSTGRES_URL` or `TEST_RABBITMQ_URL` is missing, and fail instead when `CI=true`.
 
-Generate a local RS256 key pair for access tokens into the git-ignored `.env` (ADR-005):
+## Accounts and access tokens
+
+Core registers passengers, logs them in and issues RS256 access tokens that live 30 minutes
+(ADR-005). Core signs with `JWT_PRIVATE_KEY`; ticketing and notification verify with
+`JWT_PUBLIC_KEY` through `platform_common.auth`. Core checks its key at startup and exits with an
+error naming `JWT_PRIVATE_KEY`, without printing the value, when it is missing or not an RSA private
+key of at least 2048 bits. Both a multi-line PEM and the one-line `\n`-escaped form that
+`make dev-keys` writes are accepted.
+
+### First staff account
+
+Registration only creates passengers. Create the first staff account once per environment with the
+email and password in `STAFF_BOOTSTRAP_EMAIL` and `STAFF_BOOTSTRAP_PASSWORD` (set them in `.env`;
+never pass them as arguments, which end up in shell history):
 
 ```text
-make dev-keys
+set -a; . ./.env; set +a
+docker compose --env-file .env run --rm -e STAFF_BOOTSTRAP_EMAIL -e STAFF_BOOTSTRAP_PASSWORD \
+  core python -m core.accounts.bootstrap_staff
 ```
+
+Running it again changes nothing. It fails without changes when the email belongs to a passenger,
+because it never promotes an account, and when a variable is missing.
+
+### Signing keys per environment (ADR-008)
+
+- Local: `make dev-keys` writes a pair into your git-ignored `.env`.
+- CI development deployment: the deploy job of `.github/workflows/ci-cd.yml` generates a fresh pair
+  in its first step and passes it to docker compose as shell variables, which override the
+  placeholders of `.env.example`. The stack and the key are thrown away at the end of the job, so
+  there is nothing to set up in GitHub, and pull requests from forks deploy the same way.
+- Production (the university VM, deployed by `deploy-production` on pushes to `main`, ADR-006): the
+  keys live only in the git-ignored `/opt/metroisjustabus/.env` on the VM. Before this change reaches
+  `main`, a VM administrator adds a fresh pair there with
+  `python infra/dev_keys.py /opt/metroisjustabus/.env`, which changes only the two key lines, and then
+  runs the staff bootstrap command once. To rotate, run the same command and redeploy; tokens signed
+  with the old key stop verifying and users log in again.
+
+A missing or invalid key makes core exit at startup with an error naming `JWT_PRIVATE_KEY`, without
+printing the value, so the deployment fails its health checks.

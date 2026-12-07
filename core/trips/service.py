@@ -1,10 +1,10 @@
 """Trip snapshots (TD-012, TD-014): no HTTP, no SQL."""
 
 import uuid
-from datetime import datetime, timezone
 from typing import Any, Protocol
 
 from core.trips.model import Position, TripFilter
+from platform_common.runtime import utc_instant as utc
 
 
 class TripNotFound(LookupError):
@@ -19,10 +19,6 @@ class TripStore(Protocol):
     ) -> list[dict[str, Any]]: ...
 
     def stops_of(self, trip_ids: list[uuid.UUID]) -> dict[uuid.UUID, list[dict[str, Any]]]: ...
-
-
-def utc(value: datetime) -> str:
-    return value.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
 
 
 def local_time(local_minutes: int) -> str:

@@ -1,6 +1,7 @@
-"""Write a local RS256 key pair for access tokens into a git-ignored env file (ADR-005).
+"""Write a fresh RS256 key pair for access tokens into a git-ignored env file (ADR-005, ADR-008).
 
-Development only: every other environment gets its keys injected as secrets. Usage:
+Used for a local `.env` and, on the production VM, for `/opt/metroisjustabus/.env`. CI development
+deployments generate a throwaway pair in the deploy job instead (ADR-008). Usage:
     python infra/dev_keys.py .env
 The file is created from .env.example when missing; only JWT_PRIVATE_KEY and JWT_PUBLIC_KEY change.
 """
