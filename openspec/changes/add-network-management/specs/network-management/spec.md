@@ -2,9 +2,9 @@
 
 ## Purpose
 
-Lets staff build and maintain the bus network (stops, lines and their ordered stop sequence), keeps network data
-consistent, protects existing schedules and trips from network edits, and records every network change as an
-event for passengers' notifications.
+Lets staff build and maintain the bus network (stops, lines with their ordered stop sequence and the travel time
+to each stop), keeps network data consistent, keeps past trips referring to the stops they served, and records
+every network change as an event for passengers' notifications.
 
 ## ADDED Requirements
 
@@ -144,25 +144,26 @@ Implements: FR-NET-01, FR-NET-05, NFR-DAT-03
 - **WHEN** the only diversion naming the stop as alternative stop is resolved, withdrawn, or ended before now
 - **THEN** the diversion does not keep the stop in use.
 
-### Requirement: Staff create lines with a stop sequence
+### Requirement: Staff create lines with a stop sequence and travel times
 
-Core SHALL let staff create a line from a code, a name and an ordered list of at least two stop ids, numbering the
-sequence from 1. Core SHALL trim code and name, reject blank values, and store the code as entered. The line is
-created `active`.
+Core SHALL let staff create a line from a code, a name and an ordered list of at least two stops, each given as a
+stop id and `travel_minutes`, the minutes from the line's first stop, numbering the sequence from 1. Core SHALL
+trim code and name, reject blank values, and store the code as entered. The line is created `active`.
 
 Implements: FR-NET-02, FR-NET-05, NFR-SEC-01
 
 #### Scenario: Staff create a line
 
 - **WHEN** staff send `POST /api/v1/admin/lines` with code ` 15E `, name `Praça do Comércio - Algés` and three
-  active stop ids
-- **THEN** core answers `201` with code `15E`, status `active` and stops with sequence `1`, `2`, `3` in the order
-  sent
+  active stops with `travel_minutes` `0`, `4` and `9`
+- **THEN** core answers `201` with code `15E`, status `active` and stops with sequence `1`, `2`, `3` and
+  `travel_minutes` `0`, `4`, `9` in the order sent
 - **AND** the body validates against the Line schema.
 
 #### Scenario: Invalid line input
 
-- **WHEN** staff create a line with a blank code, a blank name, one stop id, or a value that is not a UUID
+- **WHEN** staff create a line with a blank code, a blank name, one stop, a stop without `travel_minutes`, or a
+  stop id that is not a UUID
 - **THEN** core answers `400` with error code `VALIDATION_ERROR`
 - **AND** no line is created.
 
@@ -206,25 +207,45 @@ Implements: FR-NET-02, FR-NET-05
 
 #### Scenario: Stop repeated in a row
 
-- **WHEN** staff create or update a line with stop ids `A, B, B, C`
+- **WHEN** staff create or update a line with stops `A, B, B, C`
 - **THEN** core answers `400` with error code `VALIDATION_ERROR`.
 
 #### Scenario: Circular and out-and-back lines
 
-- **WHEN** staff create a line with stop ids `A, B, C, A`, and another with `A, B, C, B, D`
-- **THEN** core answers `201` for both, with every stop at its own sequence number.
+- **WHEN** staff create a line with stops `A, B, C, A`, and another with `A, B, C, B, D`
+- **THEN** core answers `201` for both, with every stop at its own sequence number and travel time.
 
 #### Scenario: Unknown or deactivated stop
 
-- **WHEN** staff create or update a line whose stop ids include a deactivated stop or an id that names no stop
+- **WHEN** staff create or update a line whose stops include a deactivated stop or an id that names no stop
 - **THEN** core answers `422` with error code `STOP_NOT_ACTIVE`
 - **AND** the line and its sequence are unchanged.
 
+### Requirement: Travel times are consistent
+
+Core SHALL reject with `400 VALIDATION_ERROR` a `travel_minutes` that is not an integer, a first stop whose
+`travel_minutes` is not `0`, and a later stop whose `travel_minutes` is below the previous stop's. Equal travel
+times of consecutive stops SHALL be accepted.
+
+Implements: FR-NET-02, FR-NET-05
+
+#### Scenario: Invalid travel times
+
+- **WHEN** staff create or update a line with `travel_minutes` `2, 5, 9` (first not `0`), `0, 5, 3` (decreasing),
+  `0, 2.5, 6`, `0, "4", 6` or `0, true, 6` (not an integer)
+- **THEN** core answers `400` with error code `VALIDATION_ERROR`
+- **AND** no line is created, or the line and its sequence are unchanged.
+
+#### Scenario: Two stops in the same minute
+
+- **WHEN** staff create a line with `travel_minutes` `0, 3, 3, 7`
+- **THEN** core answers `201` with those travel times.
+
 ### Requirement: Staff update active lines
 
-Core SHALL let staff change the code, name or stop sequence of an active line, with the rules of creation. An
-update of a deactivated line SHALL be rejected with `422 LINE_NOT_ACTIVE`, and an unknown line with `404
-LINE_NOT_FOUND`.
+Core SHALL let staff change the code, name or stops (sequence and travel times) of an active line, with the rules
+of creation. An update of a deactivated line SHALL be rejected with `422 LINE_NOT_ACTIVE`, and an unknown line
+with `404 LINE_NOT_FOUND`.
 
 Implements: FR-NET-02, FR-NET-05, NFR-SEC-01
 
@@ -235,8 +256,15 @@ Implements: FR-NET-02, FR-NET-05, NFR-SEC-01
 
 #### Scenario: Replace the stop sequence
 
-- **WHEN** staff update a line's `stop_ids` from `A, B, C` to `A, D, C`
-- **THEN** core answers `200` with stops `A`, `D`, `C` at sequence `1`, `2`, `3`.
+- **WHEN** staff update a line's `stops` from `A 0, B 4, C 9` to `A 0, D 5, C 9` (stop and `travel_minutes`)
+- **THEN** core answers `200` with stops `A`, `D`, `C` at sequence `1`, `2`, `3` with `travel_minutes` `0`, `5`,
+  `9`.
+
+#### Scenario: Change only travel times
+
+- **WHEN** staff update a line's `stops` from `A 0, B 4, C 9` to `A 0, B 6, C 11`
+- **THEN** core answers `200` with the new travel times, the same stops and a later `updated_at`
+- **AND** the outbox holds exactly one `core.line.updated` event for it.
 
 #### Scenario: Deactivated or unknown line
 
@@ -248,31 +276,6 @@ Implements: FR-NET-02, FR-NET-05, NFR-SEC-01
 
 - **WHEN** a passenger sends `PATCH /api/v1/admin/lines/{line_id}`
 - **THEN** core answers `403 FORBIDDEN` and the line is unchanged.
-
-### Requirement: Sequence changes mark schedules outdated
-
-When a line's stop sequence changes, core SHALL set each of the line's schedules as outdated exactly when its
-copied sequence differs from the new one, in the same transaction. Core SHALL change no schedule, trip or stop time
-otherwise.
-
-Implements: FR-NET-02, FR-NET-07
-
-#### Scenario: Existing schedule no longer matches
-
-- **WHEN** a line with a published schedule copied from `A, B, C` gets the sequence `A, D, C`
-- **THEN** the schedule is marked outdated
-- **AND** its stops, template trips, generated trips and their stop times are unchanged
-- **AND** no schedule or trip event is written.
-
-#### Scenario: Sequence reverted
-
-- **WHEN** the same line's sequence is changed back to `A, B, C`
-- **THEN** the schedule is no longer marked outdated.
-
-#### Scenario: Update without a sequence change
-
-- **WHEN** staff change only the line's name
-- **THEN** the outdated marks of its schedules are unchanged.
 
 ### Requirement: Line deactivation is permanent and refused while trips remain
 
@@ -375,7 +378,8 @@ Implements: FR-NET-06, NFR-REL-02
 
 #### Scenario: Update that changes nothing
 
-- **WHEN** staff send an update whose trimmed values equal the stop's or line's current values
+- **WHEN** staff send an update whose trimmed values equal the stop's or line's current values, for a line its
+  stops with their travel times included
 - **THEN** core answers `200` with the current snapshot and unchanged `updated_at`
 - **AND** no event is written.
 
@@ -393,18 +397,26 @@ Implements: FR-NET-06, NFR-REL-02
 ### Requirement: Network data rules hold in the database
 
 Core's database SHALL itself reject line codes that differ from another line's code only in case, stop and line
-names or line codes with surrounding spaces, and stops without latitude or longitude, whoever writes them.
+names or line codes with surrounding spaces, stops without latitude or longitude, and line stops without a travel
+time or with a negative one, whoever writes them. Rolling back the network migration of this change SHALL never
+discard travel times.
 
 Implements: FR-NET-05, NFR-ARC-04
 
 #### Scenario: Direct write bypassing the service
 
-- **WHEN** a statement inserts line `15e` while `15E` exists, a stop named `" Rossio"`, or a stop with a `NULL`
-  latitude
+- **WHEN** a statement inserts line `15e` while `15E` exists, a stop named `" Rossio"`, a stop with a `NULL`
+  latitude, or a line stop with `travel_minutes` `NULL` or `-1`
 - **THEN** the database rejects the statement and stores nothing.
 
 #### Scenario: Migration rolled back
 
 - **WHEN** the network migration of this change is rolled back and applied again on a database holding valid
-  stops and lines
-- **THEN** both steps succeed and the stops and lines are unchanged.
+  stops and no line stops
+- **THEN** both steps succeed and the stops are unchanged.
+
+#### Scenario: Rollback refused while lines have stops
+
+- **WHEN** the network migration's rollback runs on a database where a line has a stop sequence
+- **THEN** the rollback fails and changes nothing
+- **AND** the migration stays applied and the travel times are kept.

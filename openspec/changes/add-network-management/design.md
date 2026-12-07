@@ -5,11 +5,14 @@
 See proposal.md - Why. The current state that shapes the approach:
 
 - `004_network.sql` (on `main`, so not editable) has `stops`, `lines` and `line_stops (line_id, sequence,
-  stop_id)`. `lines_code_key UNIQUE (code)` is case-sensitive; stop coordinates are nullable; names and codes are
-  only checked to be non-blank.
+  stop_id)` without travel times. `lines_code_key UNIQUE (code)` is case-sensitive; stop coordinates are
+  nullable; names and codes are only checked to be non-blank.
 - Schedules copy the line's sequence into `schedule_stops` when created and carry an `outdated` flag (TD-005 of
   `add-core-schema-and-contracts`). Trips are materialised with UTC `scheduled_at` and `expected_at` per stop;
-  diversions set `not_served` and `alternative_stop_id` on trip stops (TD-008 of that change).
+  diversions set `not_served` and `alternative_stop_id` on trip stops (TD-008 of that change). The exploration
+  for FEAT-CORE-04 (#51) replaced this schedule model: schedules will hold only departure times, and a trip's
+  stop times are its departure plus the line's travel times (TD-008 below). FEAT-CORE-04 builds that; nothing on
+  `main` writes schedules yet.
 - `core-v1.yaml` specifies the six admin operations (`x-feature: FEAT-CORE-03`). Event schemas for
   `core.stop.*` and `core.line.*` exist; `core/messaging.py` already routes them to notification only.
 - FEAT-CORE-02 provides `require_auth("staff")` and `Outbox.append` on the caller's connection. Core follows
@@ -19,15 +22,18 @@ See proposal.md - Why. The current state that shapes the approach:
 
 **Goals:**
 
-- Every network consistency rule that spans one table is a database constraint; every rule that spans tables
-  holds under concurrent requests.
-- Network changes never alter past trips or existing schedules beyond the `outdated` flag.
+- Every network consistency rule the database can express on its own is a constraint; the others (a line's
+  stops are active, travel times never decrease along a sequence) are enforced by the service and hold under
+  concurrent requests.
+- This change writes no schedule, trip or stop time. How a line edit reaches future trips is FEAT-CORE-04's
+  (TD-008); past trips are never rewritten.
 - Each committed change has exactly one event in the outbox; retries and no-op requests add none.
 
 **Non-Goals:**
 
-- Versioned or effective-dated stops and lines: names and coordinates are labels on stable IDs, and history of
-  sequences lives in schedule copies (TD-005 of `add-core-schema-and-contracts`).
+- Versioned or effective-dated stops and lines: names and coordinates are labels on stable IDs, and past trips
+  keep their own stop ids and times in `trip_stop_times`, so they need no history of sequences or travel times.
+- Recomputing trips after a line edit: FEAT-CORE-04 (TD-008).
 - Pagination or search on the admin lists: the network has hundreds of stops at most.
 - Audit trail of who changed what (FEAT-CORE-08).
 
@@ -76,7 +82,7 @@ Serves: FR-NET-01, FR-NET-02, FR-NET-05, NFR-DAT-03.
 uses the existing index `trip_stop_times_stop_expected_idx (stop_id, expected_at)`.
 
 - Rejected: trips only, as the contract text said. An active line without a published schedule could keep a
-  deactivated stop, and its next schedule would copy it.
+  deactivated stop, and the trips of its next schedule would be generated with it.
 - Rejected: `service_day >= today`. A trip of yesterday's service day still running after midnight would not
   count.
 - Rejected: only stops on active lines count for alternatives. An alternative stop is usually off the diverted
@@ -152,27 +158,47 @@ last write wins.
 - Rejected: optimistic locking with `If-Match`. The project requires it only for tickets and occupancy; it can be
   added later without changing these rules.
 
-### TD-008: Sequence changes recompute the outdated flag
+### TD-008: Line stops carry travel times
 
-Serves: FR-NET-02, FR-NET-07.
+Serves: FR-NET-02, FR-NET-05, FR-NET-07.
 
-When an update changes `stop_ids`, the line's `line_stops` rows are replaced, and in the same transaction every
-schedule of the line gets `outdated = (its schedule_stops sequence <> the new line sequence)`. Recomputing
-instead of only setting `true` means reverting a sequence clears the flag again. No schedule, template or trip
-is changed otherwise. The flag is for staff; passengers see no change until staff publish a new schedule, so no
-schedule event is written for it.
+Each stop of a line holds `travel_minutes`, the minutes from the line's first stop. Decided in the exploration
+for FEAT-CORE-04 (#51): schedules will hold only departure times, and a trip's stop times are its departure plus
+the line's travel times. A line change then flows into schedules: FEAT-CORE-04 recomputes future trips that have
+not started, and trips already running or past keep their stop times (FR-NET-07). This change only stores and
+validates the travel times. It writes no schedule or trip.
 
-- Rejected: only ever set `true`. A reverted mistake would leave schedules flagged with no way to clear them.
-- Rejected: rewrite existing schedules to the new sequence. Contradicts TD-002's principle and would change
-  trips passengers hold tickets for.
+- **Input.** `LineInput` and `LineUpdate` take `stops: [{stop_id, travel_minutes}]` instead of `stop_ids`; the
+  Line snapshot's stops gain a required `travel_minutes`. No client sends lines yet, so the new input is
+  coordinated in this change, as with stop coordinates (TD-006). The `core.line.*` events keep `event_version` 1,
+  because none has been published.
+- **Rule.** `travel_minutes` is an integer (not a decimal, string or boolean). The first stop has `0`, and each
+  later stop has at least the previous stop's value. Equal values are allowed: two stops reached in the same minute.
+  A repeated stop on a circular line has its own value at each sequence number. Anything else is `400
+  VALIDATION_ERROR`.
+- **Where it holds.** Migration `008` adds `line_stops.travel_minutes INTEGER NOT NULL CHECK (travel_minutes >=
+  0)`, the part a row can check. The ordering spans rows, so the service enforces it. A line's stops are written
+  in one transaction, of a new line or under the line's `FOR UPDATE` lock (TD-007), so no concurrent write can
+  break the order.
+- **Events.** A change of travel times only is an update: `line_stops` is replaced and one `core.line.updated` is
+  written. The no-op comparison (TD-009) includes the travel times.
+
+- Rejected: schedules with a time at every stop, marked outdated when the line's sequence changes (the earlier
+  TD-008 of this change, built on TD-005 of `add-core-schema-and-contracts`). Such a schedule cannot absorb a new
+  stop, so a line edit could only flag schedules for staff to rebuild by hand, never flow into them.
+- Rejected: minutes from the previous stop. Holds the same information, but every stop time would need a running
+  sum, and a timetable states minutes from the start of the trip.
+- Rejected: the ordering rule as a constraint trigger. Hides a business rule in SQL, away from the service tests
+  (as in TD-007).
 
 ### TD-009: One snapshot event per committed change
 
 Serves: FR-NET-06, NFR-REL-02.
 
 Each create, update or deactivation appends one `core.stop.*` or `core.line.*` event with the full Stop or Line
-snapshot through `Outbox.append`, in the same transaction as the change. An update that changes nothing and a
-repeated deactivation return `200` with the current snapshot, leave `updated_at` alone and append nothing.
+snapshot through `Outbox.append`, in the same transaction as the change. An update that changes nothing (for a
+line: code, name, and stops with their travel times) and a repeated deactivation return `200` with the current
+snapshot, leave `updated_at` alone and append nothing.
 Publishing stays with FEAT-CORE-07.
 
 - Rejected: events written by FEAT-CORE-07 later. Every service would be reopened, and changes made before then
@@ -202,8 +228,10 @@ and Line schemas.
 ### Data
 
 Owned by core. Lifecycle and retention are unchanged from TD-016 of `add-core-schema-and-contracts`: stops,
-lines and `line_stops` are active or deactivated, never deleted; `line_stops` holds only the current sequence.
-Migration `008` is additive for the previous release, which never writes stops or lines.
+lines and `line_stops` are active or deactivated, never deleted; `line_stops` holds only the current sequence
+with its travel times. Migration `008` is additive for the previous release, which never writes stops, lines or
+`line_stops`, so `travel_minutes` needs no backfill. This change no longer writes `schedules.outdated`; whether it
+and `schedule_stops` stay is decided in FEAT-CORE-04, and dropping them would be a later-release removal.
 
 ## Risks / Trade-offs
 
@@ -213,17 +241,25 @@ Migration `008` is additive for the previous release, which never writes stops o
   an integration test covers `15E` against `15e`.
 - [A stop deactivation waits while a line write holding `FOR SHARE` on it is open] → Line writes are single short
   transactions; no remote call happens inside them.
-- [Snapshots in `core.stop.*` change shape with non-nullable coordinates] → No event of these types has been
-  published; the schema change lands before the relay (FEAT-CORE-07).
+- [Snapshots in `core.stop.*` and `core.line.*` change shape: non-nullable coordinates, `travel_minutes` on line
+  stops] → No event of these types has been published; the schema change lands before the relay (FEAT-CORE-07).
+- [Travel times that push a trip's last stop past `47:59` of its service day] → Only known once a departure is
+  given, so it is FEAT-CORE-04's check; the stop time constraint of `006_trips.sql` already rejects such a trip.
+- [FEAT-CORE-04 changes rules recorded for `platform-foundation`: `scheduled_at` of future, unstarted trips will
+  change after a line edit] → Recorded in this proposal's Impact, to be noted on #51.
 - [FEAT-CORE-04 forgets the line lock when publishing, or FEAT-CORE-06 the alternative stop lock] → Recorded in
   this proposal's Impact, to be noted on their issues (#51, #53).
 
 ## Migration Plan
 
-1. Update `core-v1.yaml`, `stop-v1.schema.json` and the contract tests first.
-2. Add migration `008` with its rollback file; prove it on an empty and on an already-migrated database.
+1. Update `core-v1.yaml`, `stop-v1.schema.json`, `line-v1.schema.json` and the contract tests first.
+2. Add migration `008` with its rollback file; prove it on an empty and on an already-migrated database, and
+   prove that the rollback refuses while a line has stops.
 3. Deploy core; the migrate step applies `008` before core starts.
 
-Rollback: redeploy the previous core image (it never writes stops or lines, and reads nothing `008` changes),
-then apply `008`'s rollback to drop the index and constraints. Stops and lines created meanwhile stay valid for
-both releases.
+Rollback: redeploy the previous core image and keep `008` applied. The previous release never writes stops,
+lines or `line_stops`, and it reads nothing `008` changes, so it runs unchanged on the new schema. `008`'s
+rollback drops the index, the constraints and `travel_minutes`. It refuses with an error and changes nothing
+while any line has a stop sequence, because dropping the column would discard travel times that cannot be
+recovered, and applying `008` again would then fail on `NOT NULL`. On a database with stops but no line stops
+it rolls back and re-applies cleanly.
