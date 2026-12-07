@@ -1,0 +1,89 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "core.trip.cancelled v1",
+  "description": "Event core.trip.cancelled, version 1, inside the shared core event envelope. Data is the Trip snapshot after the change, as returned by GET /api/v1/trips/{trip_id}, plus an optional cause_disruption_id. occurred_at equals data.updated_at.",
+  "x-consumers": [
+    "ticketing",
+    "notification"
+  ],
+  "x-queues": [
+    "ticketing.core-events.v1",
+    "notification.core-events.v1"
+  ],
+  "allOf": [
+    {
+      "$ref": "core-event-v1.schema.json"
+    }
+  ],
+  "properties": {
+    "event_type": {
+      "const": "core.trip.cancelled"
+    },
+    "event_version": {
+      "const": 1
+    },
+    "producer": {
+      "const": "core"
+    },
+    "data": {
+      "$ref": "../schemas/trip-event-data-v1.schema.json"
+    }
+  },
+  "examples": [
+    {
+      "event_id": "8dca6e6c-2adb-58d6-a932-2b1d61161c09",
+      "event_type": "core.trip.cancelled",
+      "event_version": 1,
+      "occurred_at": "2026-12-06T18:00:00Z",
+      "producer": "core",
+      "correlation_id": "3c0a6f9e-2b7d-4e51-8a3f-9d6c1b2e4f70",
+      "data": {
+        "trip_id": "5703a225-fc60-4845-a289-0cd028558b74",
+        "line_id": "a5b13220-b950-4065-9009-2f59b6881e59",
+        "schedule_id": "b9be73fe-1927-4c26-b743-56d3b00fa720",
+        "service_day": "2026-12-07",
+        "status": "cancelled",
+        "capacity": 80,
+        "updated_at": "2026-12-06T18:00:00Z",
+        "stops": [
+          {
+            "sequence": 1,
+            "stop_id": "738985b6-f41c-4484-8e96-2bc80d79c5bf",
+            "local_time": "07:15",
+            "scheduled_at": "2026-12-07T07:15:00Z",
+            "expected_at": "2026-12-07T07:15:00Z",
+            "not_served": false,
+            "alternative_stop_id": null
+          },
+          {
+            "sequence": 2,
+            "stop_id": "ac755c98-3dba-4d79-ac7a-3a286d0e8c24",
+            "local_time": "07:22",
+            "scheduled_at": "2026-12-07T07:22:00Z",
+            "expected_at": "2026-12-07T07:22:00Z",
+            "not_served": false,
+            "alternative_stop_id": null
+          },
+          {
+            "sequence": 3,
+            "stop_id": "329cf1b7-fff7-4297-bc23-5323304680bb",
+            "local_time": "07:28",
+            "scheduled_at": "2026-12-07T07:28:00Z",
+            "expected_at": "2026-12-07T07:28:00Z",
+            "not_served": false,
+            "alternative_stop_id": null
+          },
+          {
+            "sequence": 4,
+            "stop_id": "5960491c-bd51-4170-a4c9-ecfb884e5a97",
+            "local_time": "07:35",
+            "scheduled_at": "2026-12-07T07:35:00Z",
+            "expected_at": "2026-12-07T07:35:00Z",
+            "not_served": false,
+            "alternative_stop_id": null
+          }
+        ]
+      }
+    }
+  ]
+}

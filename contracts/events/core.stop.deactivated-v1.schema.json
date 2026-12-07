@@ -1,0 +1,48 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "core.stop.deactivated v1",
+  "description": "Event core.stop.deactivated, version 1, inside the shared core event envelope. Data is the Stop snapshot after the change.",
+  "x-consumers": [
+    "notification"
+  ],
+  "x-queues": [
+    "notification.core-events.v1"
+  ],
+  "allOf": [
+    {
+      "$ref": "core-event-v1.schema.json"
+    }
+  ],
+  "properties": {
+    "event_type": {
+      "const": "core.stop.deactivated"
+    },
+    "event_version": {
+      "const": 1
+    },
+    "producer": {
+      "const": "core"
+    },
+    "data": {
+      "$ref": "../schemas/stop-v1.schema.json"
+    }
+  },
+  "examples": [
+    {
+      "event_id": "ba454787-8000-5a86-ab4d-909a658735dd",
+      "event_type": "core.stop.deactivated",
+      "event_version": 1,
+      "occurred_at": "2026-11-02T08:00:00Z",
+      "producer": "core",
+      "correlation_id": "3c0a6f9e-2b7d-4e51-8a3f-9d6c1b2e4f70",
+      "data": {
+        "stop_id": "738985b6-f41c-4484-8e96-2bc80d79c5bf",
+        "name": "Praça do Comércio",
+        "latitude": 38.707751,
+        "longitude": -9.136592,
+        "status": "deactivated",
+        "updated_at": "2026-11-02T08:00:00Z"
+      }
+    }
+  ]
+}

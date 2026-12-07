@@ -1,15 +1,42 @@
-.PHONY: test lint validate compose-up compose-down
+.PHONY: test test-integration lint validate compose-up compose-down dev-keys
+
+PYTHON_SOURCES := shared core ticketing notification tests testsupport conftest.py infra
+
+# Throwaway containers for `make test-integration`; host ports avoid clashing with the compose topology.
+TEST_PG_CONTAINER ?= metro-test-postgres
+TEST_MQ_CONTAINER ?= metro-test-rabbitmq
+TEST_PG_PORT ?= 55432
+TEST_MQ_PORT ?= 55672
 
 test:
-	python -m pytest
+	python -m pytest -m "not integration"
+
+test-integration:
+	@set -e; \
+	trap 'docker rm -f $(TEST_PG_CONTAINER) $(TEST_MQ_CONTAINER) >/dev/null 2>&1 || true' EXIT; \
+	docker run -d --rm --name $(TEST_PG_CONTAINER) -e POSTGRES_PASSWORD=postgres \
+	  -p 127.0.0.1:$(TEST_PG_PORT):5432 postgres:17-alpine >/dev/null; \
+	docker run -d --rm --name $(TEST_MQ_CONTAINER) -e RABBITMQ_DEFAULT_USER=test \
+	  -e RABBITMQ_DEFAULT_PASS=test -p 127.0.0.1:$(TEST_MQ_PORT):5672 rabbitmq:4-alpine >/dev/null; \
+	for i in $$(seq 60); do \
+	  docker exec $(TEST_PG_CONTAINER) pg_isready -h 127.0.0.1 -U postgres >/dev/null 2>&1 && break; \
+	  [ $$i -eq 60 ] && { echo "PostgreSQL did not become ready"; exit 1; }; sleep 1; \
+	done; \
+	for i in $$(seq 60); do \
+	  docker exec $(TEST_MQ_CONTAINER) rabbitmq-diagnostics -q check_port_connectivity >/dev/null 2>&1 && break; \
+	  [ $$i -eq 60 ] && { echo "RabbitMQ did not become ready"; exit 1; }; sleep 1; \
+	done; \
+	TEST_POSTGRES_URL=postgresql://postgres:postgres@127.0.0.1:$(TEST_PG_PORT)/postgres \
+	TEST_RABBITMQ_URL=amqp://test:test@127.0.0.1:$(TEST_MQ_PORT)/ \
+	python -m pytest -m integration
 
 lint:
-	python -m ruff check shared core ticketing notification tests
+	python -m ruff check $(PYTHON_SOURCES)
 	cd web && npm install && npm run build
 
 validate:
-	python -m pytest
-	python -m ruff check shared core ticketing notification tests
+	python -m pytest -m "not integration"
+	python -m ruff check $(PYTHON_SOURCES)
 	docker compose --env-file .env.example config
 
 compose-up:
@@ -17,3 +44,7 @@ compose-up:
 
 compose-down:
 	docker compose --env-file .env.example down
+
+# Writes a local RS256 key pair into the git-ignored .env (created from .env.example if missing).
+dev-keys:
+	python infra/dev_keys.py .env

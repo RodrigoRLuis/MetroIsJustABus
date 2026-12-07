@@ -1,0 +1,62 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "core.disruption.registered v1",
+  "description": "Event core.disruption.registered, version 1, inside the shared core event envelope. Data is the Disruption with its expanded line_ids, stop_ids and trip_ids after the change.",
+  "x-consumers": [
+    "notification"
+  ],
+  "x-queues": [
+    "notification.core-events.v1"
+  ],
+  "allOf": [
+    {
+      "$ref": "core-event-v1.schema.json"
+    }
+  ],
+  "properties": {
+    "event_type": {
+      "const": "core.disruption.registered"
+    },
+    "event_version": {
+      "const": 1
+    },
+    "producer": {
+      "const": "core"
+    },
+    "data": {
+      "$ref": "../schemas/disruption-v1.schema.json"
+    }
+  },
+  "examples": [
+    {
+      "event_id": "9f39482f-1ef3-55e5-b03c-9fbdd86da084",
+      "event_type": "core.disruption.registered",
+      "event_version": 1,
+      "occurred_at": "2026-12-01T09:30:00Z",
+      "producer": "core",
+      "correlation_id": "3c0a6f9e-2b7d-4e51-8a3f-9d6c1b2e4f70",
+      "data": {
+        "disruption_id": "a5cd96de-1052-4648-aa35-89cd0a0574b5",
+        "type": "diversion",
+        "status": "planned",
+        "description": "Santos is not served because of road works; use Cais do Sodré.",
+        "starts_at": "2026-12-07T06:00:00Z",
+        "ends_at": "2026-12-07T20:00:00Z",
+        "resolved_at": null,
+        "withdrawn_at": null,
+        "delay_minutes": null,
+        "delay_from_sequence": null,
+        "line_ids": [
+          "a5b13220-b950-4065-9009-2f59b6881e59"
+        ],
+        "stop_ids": [
+          "329cf1b7-fff7-4297-bc23-5323304680bb"
+        ],
+        "trip_ids": [
+          "5703a225-fc60-4845-a289-0cd028558b74"
+        ],
+        "updated_at": "2026-12-01T09:30:00Z"
+      }
+    }
+  ]
+}

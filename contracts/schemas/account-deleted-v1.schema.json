@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Account deleted data v1",
+  "description": "Data of core.account.deleted. Carries only the account id, so consumers can remove or anonymise what they hold for that account (TD-010).",
+  "x-consumers": ["notification"],
+  "type": "object",
+  "required": ["account_id"],
+  "properties": {
+    "account_id": {"$ref": "common-v1.schema.json#/$defs/uuid"}
+  },
+  "examples": [{"account_id": "97da7ee2-ffc0-4e18-b65d-16c688d4609e"}]
+}

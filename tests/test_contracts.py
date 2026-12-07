@@ -1,9 +1,214 @@
-import json
-from pathlib import Path
+"""Contract documents in contracts/ are valid and their examples match them.
+
+Requirements: NFR-COM-03, NFR-SEC-01.
+"""
+
+import copy
+import re
+
+import pytest
+from jsonschema import Draft202012Validator
+from openapi_spec_validator import validate as validate_openapi
+
+from testsupport import contracts
+
+DOCUMENTS = contracts.documents()
+EXAMPLES = [
+    (contracts.relative(path), example_id, schema_uri, instance)
+    for path in DOCUMENTS
+    for example_id, schema_uri, instance in contracts.examples(path)
+]
+
+# Event catalogue of TD-012.
+EVENT_TYPES = {
+    "core.stop.created",
+    "core.stop.updated",
+    "core.stop.deactivated",
+    "core.line.created",
+    "core.line.updated",
+    "core.line.deactivated",
+    "core.schedule.published",
+    "core.schedule.withdrawn",
+    "core.trip.scheduled",
+    "core.trip.updated",
+    "core.trip.delayed",
+    "core.trip.cancelled",
+    "core.trip.diverted",
+    "core.trip.withdrawn",
+    "core.trip.reinstated",
+    "core.disruption.registered",
+    "core.disruption.updated",
+    "core.disruption.resolved",
+    "core.disruption.withdrawn",
+    "core.account.deleted",
+}
+ENVELOPE = contracts.CONTRACTS / "events" / "core-event-v1.schema.json"
+TRIP_SCHEMA = contracts.uri(contracts.CONTRACTS / "schemas" / "trip-v1.schema.json")
+ERROR_SCHEMA = contracts.uri(contracts.CONTRACTS / "schemas" / "error-v1.schema.json")
+TOKEN_SCHEMA = contracts.uri(contracts.CONTRACTS / "tokens" / "access-token-v1.schema.json")
 
 
-def test_event_contract_is_valid_json_schema_document():
-    path = Path("contracts/events/core-event-v1.schema.json")
-    document = json.loads(path.read_text(encoding="utf-8"))
-    assert document["$id"].endswith("core-event-v1.schema.json")
-    assert "event_id" in document["required"]
+def event_schemas() -> dict[str, tuple]:
+    found = {}
+    for path in sorted((contracts.CONTRACTS / "events").glob("*.schema.json")):
+        if path == ENVELOPE:
+            continue
+        document = contracts.load(path)
+        found[document["properties"]["event_type"]["const"]] = (path, document)
+    return found
+
+
+def expected_consumers(event_type: str) -> list[str]:
+    # TD-013: ticketing gets trip events; notification gets everything except core.trip.scheduled.
+    if event_type == "core.trip.scheduled":
+        return ["ticketing"]
+    if event_type.startswith("core.trip."):
+        return ["ticketing", "notification"]
+    return ["notification"]
+
+
+@pytest.mark.parametrize("path", DOCUMENTS, ids=[contracts.relative(p) for p in DOCUMENTS])
+def test_nfr_com_03_contract_documents_are_valid(path):
+    document = contracts.load(path)
+    if contracts.is_openapi(document):
+        validate_openapi(document, base_uri=contracts.uri(path))
+    else:
+        Draft202012Validator.check_schema(document)
+    base = contracts.uri(path)
+    for pointer, reference in contracts.references(document):
+        try:
+            contracts.resolve(reference, base)
+        except Exception as error:  # noqa: BLE001 - report every unresolved reference by location
+            where = f"{contracts.relative(path)}#{pointer}"
+            pytest.fail(f"{where}: cannot resolve {reference}: {error}")
+
+
+@pytest.mark.parametrize(
+    "document, example_id, schema_uri, instance",
+    EXAMPLES,
+    ids=[f"{document}::{example_id}" for document, example_id, _, _ in EXAMPLES],
+)
+def test_nfr_com_03_contract_examples_validate(document, example_id, schema_uri, instance):
+    problems = contracts.errors(schema_uri, instance)
+    assert not problems, f"{document} example {example_id} is invalid: {problems}"
+
+
+def test_nfr_com_03_every_event_type_has_schema():
+    schemas = event_schemas()
+    assert set(schemas) == EVENT_TYPES
+    for event_type, (path, document) in schemas.items():
+        assert path.name == f"{event_type}-v1.schema.json"
+        assert {"$ref": "core-event-v1.schema.json"} in document["allOf"], event_type
+        assert document["properties"]["event_version"] == {"const": 1}, event_type
+        assert document["properties"]["data"]["$ref"].startswith("../schemas/"), event_type
+        assert document["x-consumers"] == expected_consumers(event_type), event_type
+        assert len(document["examples"]) == 1, event_type
+        assert document["examples"][0]["event_type"] == event_type
+
+
+def test_nfr_com_03_trip_events_share_trip_schema():
+    for event_type, (path, document) in event_schemas().items():
+        if not event_type.startswith("core.trip."):
+            continue
+        data_uri, data_schema = contracts.resolve(
+            document["properties"]["data"]["$ref"], contracts.uri(path)
+        )
+        assert [contracts.resolve(item["$ref"], data_uri)[0] for item in data_schema["allOf"]] == [
+            TRIP_SCHEMA
+        ], event_type
+        assert set(data_schema.get("properties", {})) == {"cause_disruption_id"}, event_type
+        assert "cause_disruption_id" not in data_schema.get("required", [])
+
+    openapi = contracts.load(contracts.CORE_OPENAPI)
+    base = contracts.uri(contracts.CORE_OPENAPI)
+    single = openapi["paths"]["/api/v1/trips/{trip_id}"]["get"]["responses"]["200"]
+    assert contracts.resolve(single["content"]["application/json"]["schema"]["$ref"], base)[0] == (
+        TRIP_SCHEMA
+    )
+    page = openapi["components"]["schemas"]["TripPage"]["properties"]["items"]["items"]
+    assert contracts.resolve(page["$ref"], base)[0] == TRIP_SCHEMA
+
+
+def test_nfr_com_03_errors_use_shared_shape():
+    document = contracts.load(contracts.CORE_OPENAPI)
+    base = contracts.uri(contracts.CORE_OPENAPI)
+    for path, method, operation in contracts.operations(document):
+        for status, response in operation["responses"].items():
+            if int(status) < 400:
+                continue
+            _, resolved = contracts.response_object(document, response)
+            media = resolved["content"]["application/json"]
+            where = f"{method.upper()} {path} {status}"
+            assert contracts.resolve(media["schema"]["$ref"], base)[0] == ERROR_SCHEMA, where
+            assert re.fullmatch(r"[A-Z][A-Z0-9_]*", media["example"]["error"]["code"]), where
+
+
+def test_nfr_sec_01_protected_endpoints_declare_unauthorized_cases():
+    document = contracts.load(contracts.CORE_OPENAPI)
+    checked = 0
+    for path, method, operation in contracts.operations(document):
+        admin = path.startswith("/api/v1/admin/")
+        account_specific = path.startswith("/api/v1/accounts/me")
+        where = f"{method.upper()} {path}"
+        security = operation.get("security", document.get("security", []))
+        if not (admin or account_specific):
+            assert security == [], f"{where} is public and must not require a token"
+            continue
+
+        checked += 1
+        assert security == [{"bearerAuth": ["staff"] if admin else []}], where
+        assert error_code(document, operation, "401") == "AUTHENTICATION_REQUIRED", where
+        if admin:
+            assert error_code(document, operation, "403") == "FORBIDDEN", where
+    assert checked > 0
+
+
+def error_code(document: dict, operation: dict, status: str) -> str | None:
+    response = operation["responses"].get(status)
+    if response is None:
+        return None
+    _, resolved = contracts.response_object(document, response)
+    return resolved["content"]["application/json"]["example"]["error"]["code"]
+
+
+def test_nfr_com_03_login_declares_invalid_credentials():
+    document = contracts.load(contracts.CORE_OPENAPI)
+    login = document["paths"]["/api/v1/sessions"]["post"]
+    assert error_code(document, login, "401") == "INVALID_CREDENTIALS"
+    assert "200" in login["responses"]
+
+
+def token_claims(**changes) -> dict:
+    schema = contracts.load(contracts.CONTRACTS / "tokens" / "access-token-v1.schema.json")
+    claims = copy.deepcopy(schema["examples"][0])
+    claims.update(changes)
+    return claims
+
+
+def test_nfr_sec_01_token_claims_accept_valid_claims():
+    claims = token_claims(role="passenger", iat=1796385600, exp=1796385600 + 1800)
+    assert contracts.errors(TOKEN_SCHEMA, claims) == []
+    assert contracts.errors(TOKEN_SCHEMA, token_claims(role="staff")) == []
+
+
+def test_nfr_sec_01_token_claims_reject_personal_data_and_unknown_role():
+    assert contracts.errors(TOKEN_SCHEMA, token_claims(email="ana@example.org"))
+    assert contracts.errors(TOKEN_SCHEMA, token_claims(name="Ana"))
+    assert contracts.errors(TOKEN_SCHEMA, token_claims(role="admin"))
+    assert contracts.errors(TOKEN_SCHEMA, token_claims(iss="ticketing"))
+
+
+def test_nfr_sec_01_token_schema_matches_adr_005():
+    schema = contracts.load(contracts.CONTRACTS / "tokens" / "access-token-v1.schema.json")
+    adr_path = contracts.REPO_ROOT / "docs" / "adr" / "005-token-signing.md"
+    adr = adr_path.read_text(encoding="utf-8")
+    assert schema["x-jwt-header"]["alg"] == "RS256" and "RS256" in adr
+    assert schema["x-lifetime-seconds"] == 1800 and "30 minutes" in adr
+    assert set(schema["required"]) == {"sub", "role", "iss", "aud", "iat", "exp"}
+    for claim in schema["required"]:
+        assert f"`{claim}`" in adr, claim
+    assert schema["properties"]["iss"] == {"const": "core"} and "(`core`)" in adr
+    assert schema["properties"]["aud"] == {"const": "metroisjustabus"}
+    assert "(`metroisjustabus`)" in adr
+    assert schema["properties"]["role"] == {"enum": ["passenger", "staff"]}
+    assert schema["additionalProperties"] is False

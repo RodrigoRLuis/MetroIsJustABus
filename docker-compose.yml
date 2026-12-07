@@ -1,11 +1,21 @@
+# Application images are tagged with the commit they were built from (GIT_COMMIT), so the production deploy can
+# return to the last healthy tag (ADR-006). Credentials come from the environment file, never from this file.
 services:
   web:
+    image: metroisjustabus/web:${GIT_COMMIT:-local}
     build:
       context: .
       dockerfile: web/Dockerfile
     ports: ["8080:80"]
     networks: [app]
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/health > /dev/null || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
   core:
+    image: metroisjustabus/core:${GIT_COMMIT:-local}
     build:
       context: .
       dockerfile: core/Dockerfile
@@ -15,10 +25,12 @@ services:
       PORT: 8000
       CORE_DATABASE_URL: ${CORE_DATABASE_URL}
       RABBITMQ_URL: ${RABBITMQ_URL}
+      JWT_PRIVATE_KEY: ${JWT_PRIVATE_KEY}
     ports: ["8000:8000"]
     networks: [app]
+    restart: unless-stopped
     depends_on:
-      core-db: {condition: service_healthy}
+      core-migrate: {condition: service_completed_successfully}
       rabbitmq: {condition: service_healthy}
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
@@ -26,6 +38,7 @@ services:
       timeout: 3s
       retries: 10
   ticketing:
+    image: metroisjustabus/ticketing:${GIT_COMMIT:-local}
     build:
       context: .
       dockerfile: ticketing/Dockerfile
@@ -35,10 +48,12 @@ services:
       PORT: 8001
       TICKETING_DATABASE_URL: ${TICKETING_DATABASE_URL}
       CORE_INTERNAL_URL: ${CORE_INTERNAL_URL}
+      JWT_PUBLIC_KEY: ${JWT_PUBLIC_KEY}
     ports: ["8001:8001"]
     networks: [app]
+    restart: unless-stopped
     depends_on:
-      ticketing-db: {condition: service_healthy}
+      ticketing-migrate: {condition: service_completed_successfully}
       core: {condition: service_healthy}
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8001/health')"]
@@ -46,6 +61,7 @@ services:
       timeout: 3s
       retries: 10
   notification:
+    image: metroisjustabus/notification:${GIT_COMMIT:-local}
     build:
       context: .
       dockerfile: notification/Dockerfile
@@ -55,48 +71,100 @@ services:
       PORT: 8002
       NOTIFICATION_DATABASE_URL: ${NOTIFICATION_DATABASE_URL}
       RABBITMQ_URL: ${RABBITMQ_URL}
+      JWT_PUBLIC_KEY: ${JWT_PUBLIC_KEY}
     ports: ["8002:8002"]
     networks: [app]
+    restart: unless-stopped
     depends_on:
-      notification-db: {condition: service_healthy}
+      notification-migrate: {condition: service_completed_successfully}
       rabbitmq: {condition: service_healthy}
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8002/health')"]
       interval: 5s
       timeout: 3s
       retries: 10
+  # One-off migration steps (ADR-004): each runs its backend's migrations as the migration user and exits.
+  # The backend starts only when its step exited with code 0.
+  core-migrate:
+    image: metroisjustabus/core:${GIT_COMMIT:-local}
+    build:
+      context: .
+      dockerfile: core/Dockerfile
+    command: ["sh", "-c", "exec yoyo apply --batch --no-config-file --database \"$$CORE_MIGRATION_DATABASE_URL\" core/migrations"]
+    environment:
+      CORE_MIGRATION_DATABASE_URL: ${CORE_MIGRATION_DATABASE_URL}
+    networks: [app]
+    depends_on:
+      core-db: {condition: service_healthy}
+  ticketing-migrate:
+    image: metroisjustabus/ticketing:${GIT_COMMIT:-local}
+    build:
+      context: .
+      dockerfile: ticketing/Dockerfile
+    command: ["sh", "-c", "exec yoyo apply --batch --no-config-file --database \"$$TICKETING_MIGRATION_DATABASE_URL\" ticketing/migrations"]
+    environment:
+      TICKETING_MIGRATION_DATABASE_URL: ${TICKETING_MIGRATION_DATABASE_URL}
+    networks: [app]
+    depends_on:
+      ticketing-db: {condition: service_healthy}
+  notification-migrate:
+    image: metroisjustabus/notification:${GIT_COMMIT:-local}
+    build:
+      context: .
+      dockerfile: notification/Dockerfile
+    command: ["sh", "-c", "exec yoyo apply --batch --no-config-file --database \"$$NOTIFICATION_MIGRATION_DATABASE_URL\" notification/migrations"]
+    environment:
+      NOTIFICATION_MIGRATION_DATABASE_URL: ${NOTIFICATION_MIGRATION_DATABASE_URL}
+    networks: [app]
+    depends_on:
+      notification-db: {condition: service_healthy}
   core-db:
     image: postgres:17-alpine
     environment:
       POSTGRES_DB: core_db
       POSTGRES_USER: core
-      POSTGRES_PASSWORD: core_dev_password
-    volumes: [core-data:/var/lib/postgresql/data]
+      POSTGRES_PASSWORD: ${CORE_DB_PASSWORD:?set CORE_DB_PASSWORD in the env file}
+      APP_DB_USER: core_app
+      APP_DB_PASSWORD: ${CORE_APP_DB_PASSWORD}
+    volumes:
+      - core-data:/var/lib/postgresql/data
+      - ./infra/postgres/create-app-user.sh:/docker-entrypoint-initdb.d/create-app-user.sh:ro
     networks: [app]
+    restart: unless-stopped
     healthcheck: {test: ["CMD-SHELL", "pg_isready -U core -d core_db"], interval: 5s, timeout: 3s, retries: 10}
   ticketing-db:
     image: postgres:17-alpine
     environment:
       POSTGRES_DB: ticketing_db
       POSTGRES_USER: ticketing
-      POSTGRES_PASSWORD: ticketing_dev_password
-    volumes: [ticketing-data:/var/lib/postgresql/data]
+      POSTGRES_PASSWORD: ${TICKETING_DB_PASSWORD:?set TICKETING_DB_PASSWORD in the env file}
+      APP_DB_USER: ticketing_app
+      APP_DB_PASSWORD: ${TICKETING_APP_DB_PASSWORD}
+    volumes:
+      - ticketing-data:/var/lib/postgresql/data
+      - ./infra/postgres/create-app-user.sh:/docker-entrypoint-initdb.d/create-app-user.sh:ro
     networks: [app]
+    restart: unless-stopped
     healthcheck: {test: ["CMD-SHELL", "pg_isready -U ticketing -d ticketing_db"], interval: 5s, timeout: 3s, retries: 10}
   notification-db:
     image: postgres:17-alpine
     environment:
       POSTGRES_DB: notification_db
       POSTGRES_USER: notification
-      POSTGRES_PASSWORD: notification_dev_password
-    volumes: [notification-data:/var/lib/postgresql/data]
+      POSTGRES_PASSWORD: ${NOTIFICATION_DB_PASSWORD:?set NOTIFICATION_DB_PASSWORD in the env file}
+      APP_DB_USER: notification_app
+      APP_DB_PASSWORD: ${NOTIFICATION_APP_DB_PASSWORD}
+    volumes:
+      - notification-data:/var/lib/postgresql/data
+      - ./infra/postgres/create-app-user.sh:/docker-entrypoint-initdb.d/create-app-user.sh:ro
     networks: [app]
+    restart: unless-stopped
     healthcheck: {test: ["CMD-SHELL", "pg_isready -U notification -d notification_db"], interval: 5s, timeout: 3s, retries: 10}
   rabbitmq:
     image: rabbitmq:4-management-alpine
     environment:
       RABBITMQ_DEFAULT_USER: ${RABBITMQ_DEFAULT_USER}
-      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_DEFAULT_PASS}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?set RABBITMQ_PASSWORD in the env file}
     volumes:
       - rabbitmq-data:/var/lib/rabbitmq
       - ./broker/rabbitmq.conf:/etc/rabbitmq/rabbitmq.conf:ro
@@ -104,6 +172,7 @@ services:
       - ./broker/start-with-user.sh:/etc/rabbitmq/start-with-user.sh:ro
     command: ["/bin/sh", "/etc/rabbitmq/start-with-user.sh"]
     networks: [app]
+    restart: unless-stopped
     healthcheck:
       test: ["CMD-SHELL", "rabbitmq-diagnostics -q check_running && rabbitmqctl list_permissions -p / --no-table-headers | awk -v user=\"$$RABBITMQ_DEFAULT_USER\" '$$1 == user { found=1 } END { exit !found }'"]
       interval: 5s

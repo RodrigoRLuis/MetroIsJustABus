@@ -1,7 +1,10 @@
 [tool.pytest.ini_options]
 testpaths = ["tests", "core/tests", "ticketing/tests", "notification/tests"]
-pythonpath = ["shared", "core", "ticketing", "notification"]
+pythonpath = [".", "shared", "core", "ticketing", "notification"]
 addopts = ["--import-mode=importlib"]
+markers = [
+    "integration: needs real PostgreSQL and RabbitMQ containers (TEST_POSTGRES_URL, TEST_RABBITMQ_URL)",
+]
 
 [tool.ruff]
 line-length = 100
@@ -10,4 +13,4 @@ line-length = 100
 select = ["E", "F", "I"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["core", "notification", "platform_common", "ticketing"]
+known-first-party = ["core", "notification", "platform_common", "testsupport", "ticketing"]

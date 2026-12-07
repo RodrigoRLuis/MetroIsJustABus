@@ -15,19 +15,19 @@ export interface VersionResponse {
 
 export class ServiceClient {
   readonly name: ServiceName;
-  protected readonly client: BackendClient;
+  readonly http: BackendClient;
 
   constructor(name: ServiceName, client: BackendClient) {
     this.name = name;
-    this.client = client;
+    this.http = client;
   }
 
   getHealth(correlationId?: string): Promise<HealthResponse> {
-    return this.client.get<HealthResponse>("/health", correlationId);
+    return this.http.get<HealthResponse>("/health", correlationId);
   }
 
   getVersion(correlationId?: string): Promise<VersionResponse> {
-    return this.client.get<VersionResponse>("/version", correlationId);
+    return this.http.get<VersionResponse>("/version", correlationId);
   }
 }
 

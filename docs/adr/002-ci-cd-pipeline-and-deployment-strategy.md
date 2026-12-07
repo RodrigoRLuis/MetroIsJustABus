@@ -2,6 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-11-14
+- Extended by: ADR-006 (production deployment to the VM on pushes to `main`)
 
 ## Context
 

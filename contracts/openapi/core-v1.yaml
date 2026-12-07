@@ -1,12 +1,31 @@
-openapi: 3.0.3
+openapi: 3.1.0
 info:
   title: MetroIsJustABus Core API
   version: 1.0.0
+  description: >-
+    Core owns the network (stops, lines), schedules, trips, disruptions and accounts. Data schemas live
+    once under contracts/schemas/ and are shared with the event contracts in contracts/events/.
+    Every request may carry X-Correlation-Id; core creates one when it is missing and returns it on
+    every response. Every error body is the shared Error schema; clients branch on error.code.
+    Operations marked x-implemented false are specified here first and implemented by the feature named
+    in x-feature. Endpoints without a security requirement need no account (FR-INF-09).
 servers:
   - url: http://core:8000
+security: []
+tags:
+  - name: runtime
+  - name: sessions
+  - name: accounts
+  - name: network
+  - name: trips
+  - name: disruptions
+  - name: admin
 paths:
   /health:
     get:
+      tags: [runtime]
+      operationId: getHealth
+      x-implemented: true
       responses:
         "200":
           description: Ready
@@ -15,20 +34,962 @@ paths:
               schema: {$ref: "#/components/schemas/Health"}
   /version:
     get:
+      tags: [runtime]
+      operationId: getVersion
+      x-implemented: true
       responses:
         "200":
           description: Version
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Version"}
-  /internal/v1/trips/{trip_id}:
-    get:
-      parameters:
-        - {name: trip_id, in: path, required: true, schema: {type: string, format: uuid}}
+
+  /api/v1/sessions:
+    post:
+      tags: [sessions]
+      operationId: createSession
+      summary: Log in and receive an access token
+      description: >-
+        Issues an RS256-signed JWT whose claims follow contracts/tokens/access-token-v1.schema.json. The token
+        lives 30 minutes; there are no refresh tokens (ADR-005).
+      x-implemented: false
+      x-feature: FEAT-CORE-02
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/SessionRequest"}
+            example: {email: ana@example.org, password: correct-horse-battery}
       responses:
-        "200": {description: Trip read model}
-        "503": {description: Core unavailable}
+        "200":
+          description: Credentials accepted
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/AccessToken"}
+              example:
+                access_token: eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiI5N2RhN2VlMiJ9.c2lnbmF0dXJl
+                token_type: Bearer
+                expires_in: 1800
+        "400": {$ref: "#/components/responses/ValidationError"}
+        "401": {$ref: "#/components/responses/InvalidCredentials"}
+        "503": {$ref: "#/components/responses/DependencyUnavailable"}
+
+  /api/v1/accounts:
+    post:
+      tags: [accounts]
+      operationId: registerAccount
+      summary: Register a passenger account
+      description: Creates an account with role passenger. Staff accounts cannot self-register (TD-010).
+      x-implemented: false
+      x-feature: FEAT-CORE-02
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/AccountRegistration"}
+            example: {email: ana@example.org, password: correct-horse-battery, display_name: Ana}
+      responses:
+        "201":
+          description: Account created
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Account"}
+        "400": {$ref: "#/components/responses/ValidationError"}
+        "409": {$ref: "#/components/responses/EmailAlreadyRegistered"}
+        "503": {$ref: "#/components/responses/DependencyUnavailable"}
+
+  /api/v1/accounts/me:
+    get:
+      tags: [accounts]
+      operationId: getOwnAccount
+      summary: Read the authenticated account's profile
+      x-implemented: false
+      x-feature: FEAT-CORE-02
+      security: [{bearerAuth: []}]
+      responses:
+        "200":
+          description: The account
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Account"}
+              example:
+                account_id: 97da7ee2-ffc0-4e18-b65d-16c688d4609e
+                email: ana@example.org
+                display_name: Ana
+                role: passenger
+                created_at: "2026-11-01T10:00:00Z"
+        "401": {$ref: "#/components/responses/AuthenticationRequired"}
+        "503": {$ref: "#/components/responses/DependencyUnavailable"}
+    patch:
+      tags: [accounts]
+      operationId: updateOwnAccount
+      summary: Update the authenticated account's profile
+      x-implemented: false
+      x-feature: FEAT-CORE-02
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/AccountUpdate"}
+            example: {display_name: Ana Sousa}
+      responses:
+        "200":
+          description: The updated account
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Account"}
+        "400": {$ref: "#/components/responses/ValidationError"}
+        "401": {$ref: "#/components/responses/AuthenticationRequired"}
+        "503": {$ref: "#/components/responses/DependencyUnavailable"}
+    delete:
+      tags: [accounts]
+      operationId: deleteOwnAccount
+      summary: Delete the authenticated account and its personal data
+      description: >-
+        Anonymises the account: personal fields are cleared and the id is kept, because other components
+        reference it in their history (TD-010). Publishes core.account.deleted.
+      x-implemented: false
+      x-feature: FEAT-CORE-02
+      security: [{bearerAuth: []}]
+      responses:
+        "204": {description: Account deleted}
+        "401": {$ref: "#/components/responses/AuthenticationRequired"}
+        "503": {$ref: "#/components/responses/DependencyUnavailable"}
+
+  /api/v1/stops:
+    get:
+      tags: [network]
+      operationId: listStops
+      summary: List or search active stops
+      x-implemented: false
+      x-feature: FEAT-CORE-05
+      parameters:
+        - name: name
+          in: query
+          description: Case-insensitive part of the stop name.
+          schema: {type: string, minLength: 1, maxLength: 200}
+      responses:
+        "200":
+          description: Stops ordered by name
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/StopList"}
+        "400": {$ref: "#/components/responses/ValidationError"}
+        "503": {$ref: "#/components/responses/DependencyUnavailable"}
+
+  /api/v1/stops/{stop_id}:
+    get:
+      tags: [network]
+      operationId: getStop
+      summary: Read a stop and the lines that serve it
+      x-implemented: false
+      x-feature: FEAT-CORE-05
+      parameters:
+        - $ref: "#/components/parameters/StopId"
+      responses:
+        "200":
+          description: The stop
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/StopDetail"}
+        "400": {$ref: "#/components/responses/ValidationError"}
+        "404": {$ref: "#/components/responses/StopNotFound"}
+        "503": {$ref: "#/components/responses/DependencyUnavailable"}
+
+  /api/v1/stops/{stop_id}/departures:
+    get:
+      tags: [trips]
+      operationId: listStopDepartures
+      summary: Next departures at a stop across all lines
+      description: >-
+        Answers "what is actually running" (TD-007): expected times, cancelled trips and stops not served,
+        ordered by expected_at.
+      x-implemented: false
+      x-feature: FEAT-CORE-05
+      parameters:
+        - $ref: "#/components/parameters/StopId"
+        - name: from
+          in: query
+          description: Earliest expected departure; defaults to now.
+          schema: {$ref: "../schemas/common-v1.schema.json#/$defs/utc_instant"}
+        - name: limit
+          in: query
+          schema: {type: integer, minimum: 1, maximum: 50, default: 10}
+      responses:
+        "200":
+          description: Departures ordered by expected_at
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/DepartureList"}
+        "400": {$ref: "#/components/responses/ValidationError"}
+        "404": {$ref: "#/components/responses/StopNotFound"}
+        "503": {$ref: "#/components/responses/DependencyUnavailable"}
+
+  /api/v1/lines:
+    get:
+      tags: [network]
+      operationId: listLines
+      summary: List the active lines of the network
+      x-implemented: false
+      x-feature: FEAT-CORE-05
+      responses:
+        "200":
+          description: Lines ordered by code
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/LineList"}
+        "503": {$ref: "#/components/responses/DependencyUnavailable"}
+
+  /api/v1/lines/{line_id}:
+    get:
+      tags: [network]
+      operationId: getLine
+      summary: Read a line with its ordered stop sequence
+      x-implemented: false
+      x-feature: FEAT-CORE-05
+      parameters:
+        - $ref: "#/components/parameters/LineId"
+      responses:
+        "200":
+          description: The line
+          content:
+            application/json:
+              schema: {$ref: "../schemas/line-v1.schema.json"}
+        "400": {$ref: "#/components/responses/ValidationError"}
+        "404": {$ref: "#/components/responses/LineNotFound"}
+        "503": {$ref: "#/components/responses/DependencyUnavailable"}
+
+  /api/v1/lines/{line_id}/timetable:
+    get:
+      tags: [network]
+      operationId: getLineTimetable
+      summary: Planned timetable of a line for a date
+      description: >-
+        Answers "what is planned" (TD-007): the template trips of the schedule that applies on that date
+        (highest priority, TD-004) in local times, and the disruptions whose scope covers the line and date
+        as notices (FR-INF-07). schedule_id is null and trips is empty when no published schedule applies.
+      x-implemented: false
+      x-feature: FEAT-CORE-05
+      parameters:
+        - $ref: "#/components/parameters/LineId"
+        - name: date
+          in: query
+          required: true
+          schema: {$ref: "../schemas/common-v1.schema.json#/$defs/date"}
+      responses:
+        "200":
+          description: The timetable
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Timetable"}
+        "400": {$ref: "#/components/responses/ValidationError"}
+        "404": {$ref: "#/components/responses/LineNotFound"}
+        "503": {$ref: "#/components/responses/DependencyUnavailable"}
+
+  /api/v1/disruptions:
+    get:
+      tags: [disruptions]
+      operationId: listDisruptions
+      summary: Active and planned disruptions, optionally filtered by line or stop
+      x-implemented: false
+      x-feature: FEAT-CORE-05
+      parameters:
+        - name: line_id
+          in: query
+          schema: {$ref: "../schemas/common-v1.schema.json#/$defs/uuid"}
+        - name: stop_id
+          in: query
+          schema: {$ref: "../schemas/common-v1.schema.json#/$defs/uuid"}
+      responses:
+        "200":
+          description: Disruptions ordered by starts_at
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/DisruptionList"}
+        "400": {$ref: "#/components/responses/ValidationError"}
+        "503": {$ref: "#/components/responses/DependencyUnavailable"}
+
+  /api/v1/trips:
+    get:
+      tags: [trips]
+      operationId: listTrips
+      summary: List trip snapshots
+      description: >-
+        Returns trips ordered by updated_at and then trip_id, in pages linked by an opaque cursor. With
+        updated_since, only trips updated after that instant are returned, so a client can catch up after a
+        gap (TD-014). A trip updated while a client pages appears again on a later page with its newer
+        updated_at. next_cursor is null on the last page.
+      x-implemented: true
+      x-feature: FEAT-CORE-01
+      x-consumers: [ticketing, web]
+      parameters:
+        - name: line_id
+          in: query
+          schema: {$ref: "../schemas/common-v1.schema.json#/$defs/uuid"}
+        - name: service_day_from
+          in: query
+          description: First service day, inclusive.
+          schema: {$ref: "../schemas/common-v1.schema.json#/$defs/date"}
+        - name: service_day_to
+          in: query
+          description: Last service day, inclusive.
+          schema: {$ref: "../schemas/common-v1.schema.json#/$defs/date"}
+        - name: updated_since
+          in: query
+          description: Only trips whose updated_at is later than this instant.
+          schema: {type: string, format: date-time}
+          example: "2026-11-20T14:00:00Z"
+        - name: cursor
+          in: query
+          description: Opaque value of next_cursor from the previous page.
+          schema: {type: string, minLength: 1}
+        - name: limit
+          in: query
+          schema: {type: integer, minimum: 1, maximum: 500, default: 100}
+      responses:
+        "200":
+          description: One page of trips
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/TripPage"}
+        "400": {$ref: "#/components/responses/ValidationError"}
+        "503": {$ref: "#/components/responses/DependencyUnavailable"}
+
+  /api/v1/trips/{trip_id}:
+    get:
+      tags: [trips]
+      operationId: getTrip
+      summary: Read one trip snapshot
+      x-implemented: true
+      x-feature: FEAT-CORE-01
+      x-consumers: [ticketing, web]
+      parameters:
+        - $ref: "#/components/parameters/TripId"
+      responses:
+        "200":
+          description: The trip
+          content:
+            application/json:
+              schema: {$ref: "../schemas/trip-v1.schema.json"}
+        "400": {$ref: "#/components/responses/ValidationError"}
+        "404": {$ref: "#/components/responses/TripNotFound"}
+        "503": {$ref: "#/components/responses/DependencyUnavailable"}
+
+  /api/v1/admin/stops:
+    post:
+      tags: [admin]
+      operationId: createStop
+      x-implemented: false
+      x-feature: FEAT-CORE-03
+      security: [{bearerAuth: [staff]}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/StopInput"}
+            example: {name: Praça do Comércio, latitude: 38.707751, longitude: -9.136592}
+      responses:
+        "201":
+          description: Stop created
+          content:
+            application/json:
+              schema: {$ref: "../schemas/stop-v1.schema.json"}
+        "400": {$ref: "#/components/responses/ValidationError"}
+        "401": {$ref: "#/components/responses/AuthenticationRequired"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "503": {$ref: "#/components/responses/DependencyUnavailable"}
+
+  /api/v1/admin/stops/{stop_id}:
+    patch:
+      tags: [admin]
+      operationId: updateStop
+      x-implemented: false
+      x-feature: FEAT-CORE-03
+      security: [{bearerAuth: [staff]}]
+      parameters:
+        - $ref: "#/components/parameters/StopId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/StopUpdate"}
+      responses:
+        "200":
+          description: Stop updated
+          content:
+            application/json:
+              schema: {$ref: "../schemas/stop-v1.schema.json"}
+        "400": {$ref: "#/components/responses/ValidationError"}
+        "401": {$ref: "#/components/responses/AuthenticationRequired"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/StopNotFound"}
+        "503": {$ref: "#/components/responses/DependencyUnavailable"}
+
+  /api/v1/admin/stops/{stop_id}/deactivation:
+    post:
+      tags: [admin]
+      operationId: deactivateStop
+      description: >-
+        Deactivates the stop; it is never deleted. Rejected with STOP_IN_USE while future trips still serve
+        it; temporary closures use a diversion instead (TD-005).
+      x-implemented: false
+      x-feature: FEAT-CORE-03
+      security: [{bearerAuth: [staff]}]
+      parameters:
+        - $ref: "#/components/parameters/StopId"
+      responses:
+        "200":
+          description: Stop deactivated
+          content:
+            application/json:
+              schema: {$ref: "../schemas/stop-v1.schema.json"}
+        "400": {$ref: "#/components/responses/ValidationError"}
+        "401": {$ref: "#/components/responses/AuthenticationRequired"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/StopNotFound"}
+        "422": {$ref: "#/components/responses/StopInUse"}
+        "503": {$ref: "#/components/responses/DependencyUnavailable"}
+
+  /api/v1/admin/lines:
+    post:
+      tags: [admin]
+      operationId: createLine
+      x-implemented: false
+      x-feature: FEAT-CORE-03
+      security: [{bearerAuth: [staff]}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/LineInput"}
+            example:
+              code: "3"
+              name: Praça do Comércio - Alcântara
+              stop_ids: [738985b6-f41c-4484-8e96-2bc80d79c5bf, ac755c98-3dba-4d79-ac7a-3a286d0e8c24]
+      responses:
+        "201":
+          description: Line created
+          content:
+            application/json:
+              schema: {$ref: "../schemas/line-v1.schema.json"}
+        "400": {$ref: "#/components/responses/ValidationError"}
+        "401": {$ref: "#/components/responses/AuthenticationRequired"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "409": {$ref: "#/components/responses/LineCodeTaken"}
+        "422": {$ref: "#/components/responses/StopNotActive"}
+        "503": {$ref: "#/components/responses/DependencyUnavailable"}
+
+  /api/v1/admin/lines/{line_id}:
+    patch:
+      tags: [admin]
+      operationId: updateLine
+      description: >-
+        Updates code, name or the stop sequence. A new sequence affects only schedules created afterwards;
+        existing schedules whose sequence no longer matches are marked outdated (TD-005).
+      x-implemented: false
+      x-feature: FEAT-CORE-03
+      security: [{bearerAuth: [staff]}]
+      parameters:
+        - $ref: "#/components/parameters/LineId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/LineUpdate"}
+      responses:
+        "200":
+          description: Line updated
+          content:
+            application/json:
+              schema: {$ref: "../schemas/line-v1.schema.json"}
+        "400": {$ref: "#/components/responses/ValidationError"}
+        "401": {$ref: "#/components/responses/AuthenticationRequired"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/LineNotFound"}
+        "409": {$ref: "#/components/responses/LineCodeTaken"}
+        "422": {$ref: "#/components/responses/StopNotActive"}
+        "503": {$ref: "#/components/responses/DependencyUnavailable"}
+
+  /api/v1/admin/lines/{line_id}/deactivation:
+    post:
+      tags: [admin]
+      operationId: deactivateLine
+      x-implemented: false
+      x-feature: FEAT-CORE-03
+      security: [{bearerAuth: [staff]}]
+      parameters:
+        - $ref: "#/components/parameters/LineId"
+      responses:
+        "200":
+          description: Line deactivated
+          content:
+            application/json:
+              schema: {$ref: "../schemas/line-v1.schema.json"}
+        "400": {$ref: "#/components/responses/ValidationError"}
+        "401": {$ref: "#/components/responses/AuthenticationRequired"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/LineNotFound"}
+        "503": {$ref: "#/components/responses/DependencyUnavailable"}
+
+  /api/v1/admin/schedules:
+    get:
+      tags: [admin]
+      operationId: listSchedules
+      summary: List schedules of every status
+      x-implemented: false
+      x-feature: FEAT-CORE-04
+      security: [{bearerAuth: [staff]}]
+      parameters:
+        - name: line_id
+          in: query
+          schema: {$ref: "../schemas/common-v1.schema.json#/$defs/uuid"}
+      responses:
+        "200":
+          description: Schedules
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ScheduleList"}
+        "400": {$ref: "#/components/responses/ValidationError"}
+        "401": {$ref: "#/components/responses/AuthenticationRequired"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "503": {$ref: "#/components/responses/DependencyUnavailable"}
+    post:
+      tags: [admin]
+      operationId: createSchedule
+      summary: Create a draft schedule
+      description: >-
+        Creates a draft with its template trips. The line's current stop sequence is copied into the
+        schedule (TD-005); stop times refer to that copy by sequence. valid_to is required and the window is
+        at most 90 days (TD-003).
+      x-implemented: false
+      x-feature: FEAT-CORE-04
+      security: [{bearerAuth: [staff]}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/ScheduleInput"}
+            example:
+              line_id: a5b13220-b950-4065-9009-2f59b6881e59
+              name: Line 3 weekdays, December
+              days_of_week: [1, 2, 3, 4, 5]
+              valid_from: "2026-12-01"
+              valid_to: "2026-12-31"
+              priority: 0
+              trips:
+                - capacity: 80
+                  stop_times:
+                    - {sequence: 1, local_time: "07:15"}
+                    - {sequence: 2, local_time: "07:22"}
+      responses:
+        "201":
+          description: Draft schedule created
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ScheduleDetail"}
+        "400": {$ref: "#/components/responses/ValidationError"}
+        "401": {$ref: "#/components/responses/AuthenticationRequired"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/LineNotFound"}
+        "422": {$ref: "#/components/responses/InvalidSchedule"}
+        "503": {$ref: "#/components/responses/DependencyUnavailable"}
+
+  /api/v1/admin/schedules/{schedule_id}:
+    get:
+      tags: [admin]
+      operationId: getSchedule
+      x-implemented: false
+      x-feature: FEAT-CORE-04
+      security: [{bearerAuth: [staff]}]
+      parameters:
+        - $ref: "#/components/parameters/ScheduleId"
+      responses:
+        "200":
+          description: The schedule with its stops and template trips
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ScheduleDetail"}
+        "400": {$ref: "#/components/responses/ValidationError"}
+        "401": {$ref: "#/components/responses/AuthenticationRequired"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/ScheduleNotFound"}
+        "503": {$ref: "#/components/responses/DependencyUnavailable"}
+
+  /api/v1/admin/schedules/{schedule_id}/publication:
+    post:
+      tags: [admin]
+      operationId: publishSchedule
+      description: >-
+        Publishes a draft and generates its trips for the whole window (TD-003). Future, unstarted trips of
+        schedules that lose a day to it are withdrawn (TD-004). Rejected with SCHEDULE_CONFLICT when a
+        published schedule of the same line with the same priority shares a day.
+      x-implemented: false
+      x-feature: FEAT-CORE-04
+      security: [{bearerAuth: [staff]}]
+      parameters:
+        - $ref: "#/components/parameters/ScheduleId"
+      responses:
+        "200":
+          description: Schedule published
+          content:
+            application/json:
+              schema: {$ref: "../schemas/schedule-summary-v1.schema.json"}
+        "400": {$ref: "#/components/responses/ValidationError"}
+        "401": {$ref: "#/components/responses/AuthenticationRequired"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/ScheduleNotFound"}
+        "409": {$ref: "#/components/responses/ScheduleConflict"}
+        "422": {$ref: "#/components/responses/ScheduleStateInvalid"}
+        "503": {$ref: "#/components/responses/DependencyUnavailable"}
+
+  /api/v1/admin/schedules/{schedule_id}/withdrawal:
+    post:
+      tags: [admin]
+      operationId: withdrawSchedule
+      description: >-
+        Withdraws a published schedule. Its future, unstarted trips are withdrawn, and trips of the schedules
+        it had overridden are reinstated with their original trip_id (TD-004).
+      x-implemented: false
+      x-feature: FEAT-CORE-04
+      security: [{bearerAuth: [staff]}]
+      parameters:
+        - $ref: "#/components/parameters/ScheduleId"
+      responses:
+        "200":
+          description: Schedule withdrawn
+          content:
+            application/json:
+              schema: {$ref: "../schemas/schedule-summary-v1.schema.json"}
+        "400": {$ref: "#/components/responses/ValidationError"}
+        "401": {$ref: "#/components/responses/AuthenticationRequired"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/ScheduleNotFound"}
+        "422": {$ref: "#/components/responses/ScheduleStateInvalid"}
+        "503": {$ref: "#/components/responses/DependencyUnavailable"}
+
+  /api/v1/admin/trips/{trip_id}/capacity:
+    put:
+      tags: [admin]
+      operationId: overrideTripCapacity
+      description: Overrides the planned capacity of one trip (TD-009) and publishes core.trip.updated.
+      x-implemented: false
+      x-feature: FEAT-CORE-04
+      security: [{bearerAuth: [staff]}]
+      parameters:
+        - $ref: "#/components/parameters/TripId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/CapacityOverride"}
+            example: {capacity: 100}
+      responses:
+        "200":
+          description: The trip with its new capacity
+          content:
+            application/json:
+              schema: {$ref: "../schemas/trip-v1.schema.json"}
+        "400": {$ref: "#/components/responses/ValidationError"}
+        "401": {$ref: "#/components/responses/AuthenticationRequired"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/TripNotFound"}
+        "503": {$ref: "#/components/responses/DependencyUnavailable"}
+
+  /api/v1/admin/disruptions:
+    post:
+      tags: [admin]
+      operationId: registerDisruption
+      description: >-
+        Registers a disruption and applies its effects to existing trips; trips generated later get them
+        too (TD-008). A delay names one trip, its starting stop sequence and the minutes; a cancellation
+        names lines and a window or specific trips; a diversion names lines and the stops not served, each
+        with an optional alternative.
+      x-implemented: false
+      x-feature: FEAT-CORE-06
+      security: [{bearerAuth: [staff]}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/DisruptionInput"}
+            example:
+              type: diversion
+              description: Santos is not served because of road works; use Cais do Sodré.
+              starts_at: "2026-12-07T06:00:00Z"
+              ends_at: "2026-12-07T20:00:00Z"
+              line_ids: [a5b13220-b950-4065-9009-2f59b6881e59]
+              stops:
+                - {stop_id: 329cf1b7-fff7-4297-bc23-5323304680bb, alternative_stop_id: ac755c98-3dba-4d79-ac7a-3a286d0e8c24}
+      responses:
+        "201":
+          description: Disruption registered
+          content:
+            application/json:
+              schema: {$ref: "../schemas/disruption-v1.schema.json"}
+        "400": {$ref: "#/components/responses/ValidationError"}
+        "401": {$ref: "#/components/responses/AuthenticationRequired"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "422": {$ref: "#/components/responses/InvalidDisruptionScope"}
+        "503": {$ref: "#/components/responses/DependencyUnavailable"}
+
+  /api/v1/admin/disruptions/preview:
+    post:
+      tags: [admin]
+      operationId: previewDisruption
+      summary: Preview the trips a disruption would affect
+      description: >-
+        Takes the same body as registration and returns the trips that would be affected. This operation has
+        no side effects: it stores nothing, changes no trip and publishes no event (TD-008).
+      x-implemented: false
+      x-feature: FEAT-CORE-06
+      x-side-effects: false
+      security: [{bearerAuth: [staff]}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/DisruptionInput"}
+      responses:
+        "200":
+          description: The trips that would be affected
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/DisruptionPreview"}
+        "400": {$ref: "#/components/responses/ValidationError"}
+        "401": {$ref: "#/components/responses/AuthenticationRequired"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "422": {$ref: "#/components/responses/InvalidDisruptionScope"}
+        "503": {$ref: "#/components/responses/DependencyUnavailable"}
+
+  /api/v1/admin/disruptions/{disruption_id}:
+    patch:
+      tags: [admin]
+      operationId: updateDisruption
+      x-implemented: false
+      x-feature: FEAT-CORE-06
+      security: [{bearerAuth: [staff]}]
+      parameters:
+        - $ref: "#/components/parameters/DisruptionId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/DisruptionUpdate"}
+            example: {ends_at: "2026-12-07T22:00:00Z"}
+      responses:
+        "200":
+          description: Disruption updated
+          content:
+            application/json:
+              schema: {$ref: "../schemas/disruption-v1.schema.json"}
+        "400": {$ref: "#/components/responses/ValidationError"}
+        "401": {$ref: "#/components/responses/AuthenticationRequired"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/DisruptionNotFound"}
+        "422": {$ref: "#/components/responses/DisruptionClosed"}
+        "503": {$ref: "#/components/responses/DependencyUnavailable"}
+
+  /api/v1/admin/disruptions/{disruption_id}/resolution:
+    post:
+      tags: [admin]
+      operationId: resolveDisruption
+      description: Marks the disruption resolved; it stays available as history (FR-DIS-02).
+      x-implemented: false
+      x-feature: FEAT-CORE-06
+      security: [{bearerAuth: [staff]}]
+      parameters:
+        - $ref: "#/components/parameters/DisruptionId"
+      responses:
+        "200":
+          description: Disruption resolved
+          content:
+            application/json:
+              schema: {$ref: "../schemas/disruption-v1.schema.json"}
+        "400": {$ref: "#/components/responses/ValidationError"}
+        "401": {$ref: "#/components/responses/AuthenticationRequired"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/DisruptionNotFound"}
+        "422": {$ref: "#/components/responses/DisruptionClosed"}
+        "503": {$ref: "#/components/responses/DependencyUnavailable"}
+
+  /api/v1/admin/disruptions/{disruption_id}/withdrawal:
+    post:
+      tags: [admin]
+      operationId: withdrawDisruption
+      description: Withdraws a disruption registered by mistake and reverts its effects on trips.
+      x-implemented: false
+      x-feature: FEAT-CORE-06
+      security: [{bearerAuth: [staff]}]
+      parameters:
+        - $ref: "#/components/parameters/DisruptionId"
+      responses:
+        "200":
+          description: Disruption withdrawn
+          content:
+            application/json:
+              schema: {$ref: "../schemas/disruption-v1.schema.json"}
+        "400": {$ref: "#/components/responses/ValidationError"}
+        "401": {$ref: "#/components/responses/AuthenticationRequired"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/DisruptionNotFound"}
+        "422": {$ref: "#/components/responses/DisruptionClosed"}
+        "503": {$ref: "#/components/responses/DependencyUnavailable"}
+
 components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: >-
+        Access token from POST /api/v1/sessions (contracts/tokens/access-token-v1.schema.json). A security
+        requirement listing a role (for example [staff]) requires that role claim; an empty list accepts any
+        authenticated account.
+
+  parameters:
+    TripId:
+      name: trip_id
+      in: path
+      required: true
+      schema: {$ref: "../schemas/common-v1.schema.json#/$defs/uuid"}
+    StopId:
+      name: stop_id
+      in: path
+      required: true
+      schema: {$ref: "../schemas/common-v1.schema.json#/$defs/uuid"}
+    LineId:
+      name: line_id
+      in: path
+      required: true
+      schema: {$ref: "../schemas/common-v1.schema.json#/$defs/uuid"}
+    ScheduleId:
+      name: schedule_id
+      in: path
+      required: true
+      schema: {$ref: "../schemas/common-v1.schema.json#/$defs/uuid"}
+    DisruptionId:
+      name: disruption_id
+      in: path
+      required: true
+      schema: {$ref: "../schemas/common-v1.schema.json#/$defs/uuid"}
+
+  responses:
+    ValidationError:
+      description: The request is malformed (path, query or body)
+      content:
+        application/json:
+          schema: {$ref: "../schemas/error-v1.schema.json"}
+          example: {error: {code: VALIDATION_ERROR, message: trip_id must be a UUID., correlation_id: 6f1d0c2a-6a4e-4a43-9d1e-3c8f6b0a9e21}}
+    AuthenticationRequired:
+      description: No valid access token was sent
+      content:
+        application/json:
+          schema: {$ref: "../schemas/error-v1.schema.json"}
+          example: {error: {code: AUTHENTICATION_REQUIRED, message: A valid access token is required., correlation_id: 6f1d0c2a-6a4e-4a43-9d1e-3c8f6b0a9e21}}
+    InvalidCredentials:
+      description: Email or password is wrong
+      content:
+        application/json:
+          schema: {$ref: "../schemas/error-v1.schema.json"}
+          example: {error: {code: INVALID_CREDENTIALS, message: Email or password is wrong., correlation_id: 6f1d0c2a-6a4e-4a43-9d1e-3c8f6b0a9e21}}
+    Forbidden:
+      description: The token's role does not allow this operation
+      content:
+        application/json:
+          schema: {$ref: "../schemas/error-v1.schema.json"}
+          example: {error: {code: FORBIDDEN, message: This operation requires role staff., correlation_id: 6f1d0c2a-6a4e-4a43-9d1e-3c8f6b0a9e21}}
+    TripNotFound:
+      description: No trip with this id
+      content:
+        application/json:
+          schema: {$ref: "../schemas/error-v1.schema.json"}
+          example: {error: {code: TRIP_NOT_FOUND, message: No trip with this id exists., correlation_id: 6f1d0c2a-6a4e-4a43-9d1e-3c8f6b0a9e21}}
+    StopNotFound:
+      description: No stop with this id
+      content:
+        application/json:
+          schema: {$ref: "../schemas/error-v1.schema.json"}
+          example: {error: {code: STOP_NOT_FOUND, message: No stop with this id exists., correlation_id: 6f1d0c2a-6a4e-4a43-9d1e-3c8f6b0a9e21}}
+    LineNotFound:
+      description: No line with this id
+      content:
+        application/json:
+          schema: {$ref: "../schemas/error-v1.schema.json"}
+          example: {error: {code: LINE_NOT_FOUND, message: No line with this id exists., correlation_id: 6f1d0c2a-6a4e-4a43-9d1e-3c8f6b0a9e21}}
+    ScheduleNotFound:
+      description: No schedule with this id
+      content:
+        application/json:
+          schema: {$ref: "../schemas/error-v1.schema.json"}
+          example: {error: {code: SCHEDULE_NOT_FOUND, message: No schedule with this id exists., correlation_id: 6f1d0c2a-6a4e-4a43-9d1e-3c8f6b0a9e21}}
+    DisruptionNotFound:
+      description: No disruption with this id
+      content:
+        application/json:
+          schema: {$ref: "../schemas/error-v1.schema.json"}
+          example: {error: {code: DISRUPTION_NOT_FOUND, message: No disruption with this id exists., correlation_id: 6f1d0c2a-6a4e-4a43-9d1e-3c8f6b0a9e21}}
+    EmailAlreadyRegistered:
+      description: An account with this email exists (compared case-insensitively)
+      content:
+        application/json:
+          schema: {$ref: "../schemas/error-v1.schema.json"}
+          example: {error: {code: EMAIL_ALREADY_REGISTERED, message: An account with this email exists., correlation_id: 6f1d0c2a-6a4e-4a43-9d1e-3c8f6b0a9e21}}
+    LineCodeTaken:
+      description: Another line uses this code
+      content:
+        application/json:
+          schema: {$ref: "../schemas/error-v1.schema.json"}
+          example: {error: {code: LINE_CODE_TAKEN, message: Another line uses this code., correlation_id: 6f1d0c2a-6a4e-4a43-9d1e-3c8f6b0a9e21}}
+    ScheduleConflict:
+      description: A published schedule of the same line with the same priority shares a day (TD-004)
+      content:
+        application/json:
+          schema: {$ref: "../schemas/error-v1.schema.json"}
+          example: {error: {code: SCHEDULE_CONFLICT, message: A published schedule with the same priority shares a day., correlation_id: 6f1d0c2a-6a4e-4a43-9d1e-3c8f6b0a9e21}}
+    StopInUse:
+      description: Future trips still serve the stop (TD-005)
+      content:
+        application/json:
+          schema: {$ref: "../schemas/error-v1.schema.json"}
+          example: {error: {code: STOP_IN_USE, message: Future trips still serve this stop., correlation_id: 6f1d0c2a-6a4e-4a43-9d1e-3c8f6b0a9e21}}
+    StopNotActive:
+      description: The stop sequence names a stop that does not exist or is deactivated
+      content:
+        application/json:
+          schema: {$ref: "../schemas/error-v1.schema.json"}
+          example: {error: {code: STOP_NOT_ACTIVE, message: Every stop of a line must exist and be active., correlation_id: 6f1d0c2a-6a4e-4a43-9d1e-3c8f6b0a9e21}}
+    InvalidSchedule:
+      description: The schedule breaks a consistency rule (for example stop times that decrease along a trip)
+      content:
+        application/json:
+          schema: {$ref: "../schemas/error-v1.schema.json"}
+          example: {error: {code: INVALID_SCHEDULE, message: Stop times must not decrease along a trip., correlation_id: 6f1d0c2a-6a4e-4a43-9d1e-3c8f6b0a9e21}}
+    ScheduleStateInvalid:
+      description: The schedule is not in a status that allows this transition
+      content:
+        application/json:
+          schema: {$ref: "../schemas/error-v1.schema.json"}
+          example: {error: {code: SCHEDULE_STATE_INVALID, message: Only a draft schedule can be published., correlation_id: 6f1d0c2a-6a4e-4a43-9d1e-3c8f6b0a9e21}}
+    InvalidDisruptionScope:
+      description: The scope does not fit the disruption type (TD-008)
+      content:
+        application/json:
+          schema: {$ref: "../schemas/error-v1.schema.json"}
+          example: {error: {code: INVALID_DISRUPTION_SCOPE, message: A delay names exactly one trip., correlation_id: 6f1d0c2a-6a4e-4a43-9d1e-3c8f6b0a9e21}}
+    DisruptionClosed:
+      description: The disruption is already resolved or withdrawn
+      content:
+        application/json:
+          schema: {$ref: "../schemas/error-v1.schema.json"}
+          example: {error: {code: DISRUPTION_CLOSED, message: The disruption is already resolved or withdrawn., correlation_id: 6f1d0c2a-6a4e-4a43-9d1e-3c8f6b0a9e21}}
+    DependencyUnavailable:
+      description: Core's database is unavailable or did not answer in time
+      content:
+        application/json:
+          schema: {$ref: "../schemas/error-v1.schema.json"}
+          example: {error: {code: DEPENDENCY_UNAVAILABLE, message: The core database is unavailable., correlation_id: 6f1d0c2a-6a4e-4a43-9d1e-3c8f6b0a9e21}}
+
   schemas:
     Health:
       type: object
@@ -36,6 +997,8 @@ components:
       properties:
         status: {type: string, enum: [ready]}
         component: {type: string, const: core}
+      examples:
+        - {status: ready, component: core}
     Version:
       type: object
       required: [version, commit, component]
@@ -43,3 +1006,314 @@ components:
         version: {type: string}
         commit: {type: string}
         component: {type: string, const: core}
+      examples:
+        - {version: 0.1.0, commit: 3f9c2ab, component: core}
+
+    SessionRequest:
+      type: object
+      required: [email, password]
+      additionalProperties: false
+      properties:
+        email: {type: string, format: email, maxLength: 320}
+        password: {type: string, minLength: 1, maxLength: 200}
+    AccessToken:
+      type: object
+      required: [access_token, token_type, expires_in]
+      properties:
+        access_token: {type: string, description: Compact JWS, RS256.}
+        token_type: {const: Bearer}
+        expires_in: {const: 1800, description: Seconds until exp.}
+
+    AccountRegistration:
+      type: object
+      required: [email, password, display_name]
+      additionalProperties: false
+      properties:
+        email: {type: string, format: email, maxLength: 320}
+        password: {type: string, minLength: 12, maxLength: 200}
+        display_name: {type: string, minLength: 1, maxLength: 100}
+    AccountUpdate:
+      type: object
+      minProperties: 1
+      additionalProperties: false
+      properties:
+        display_name: {type: string, minLength: 1, maxLength: 100}
+    Account:
+      type: object
+      required: [account_id, email, display_name, role, created_at]
+      properties:
+        account_id: {$ref: "../schemas/common-v1.schema.json#/$defs/uuid"}
+        email: {type: string, format: email}
+        display_name: {type: string}
+        role: {enum: [passenger, staff]}
+        created_at: {$ref: "../schemas/common-v1.schema.json#/$defs/utc_instant"}
+
+    StopInput:
+      type: object
+      required: [name]
+      additionalProperties: false
+      properties:
+        name: {type: string, minLength: 1, maxLength: 200}
+        latitude: {type: [number, "null"], minimum: -90, maximum: 90}
+        longitude: {type: [number, "null"], minimum: -180, maximum: 180}
+    StopUpdate:
+      type: object
+      minProperties: 1
+      additionalProperties: false
+      properties:
+        name: {type: string, minLength: 1, maxLength: 200}
+        latitude: {type: [number, "null"], minimum: -90, maximum: 90}
+        longitude: {type: [number, "null"], minimum: -180, maximum: 180}
+    StopDetail:
+      description: A stop and the active lines that serve it (FR-INF-03).
+      allOf:
+        - $ref: "../schemas/stop-v1.schema.json"
+      required: [line_ids]
+      properties:
+        line_ids:
+          type: array
+          items: {$ref: "../schemas/common-v1.schema.json#/$defs/uuid"}
+    StopList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: {$ref: "../schemas/stop-v1.schema.json"}
+
+    LineInput:
+      type: object
+      required: [code, name, stop_ids]
+      additionalProperties: false
+      properties:
+        code: {type: string, minLength: 1, maxLength: 20}
+        name: {type: string, minLength: 1, maxLength: 200}
+        stop_ids:
+          description: The stop sequence in order; sequence numbers are assigned from 1.
+          type: array
+          minItems: 2
+          items: {$ref: "../schemas/common-v1.schema.json#/$defs/uuid"}
+    LineUpdate:
+      type: object
+      minProperties: 1
+      additionalProperties: false
+      properties:
+        code: {type: string, minLength: 1, maxLength: 20}
+        name: {type: string, minLength: 1, maxLength: 200}
+        stop_ids:
+          type: array
+          minItems: 2
+          items: {$ref: "../schemas/common-v1.schema.json#/$defs/uuid"}
+    LineList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: {$ref: "../schemas/line-v1.schema.json"}
+
+    TemplateStopTime:
+      type: object
+      required: [sequence, local_time]
+      properties:
+        sequence: {type: integer, minimum: 1}
+        local_time: {$ref: "../schemas/common-v1.schema.json#/$defs/local_time"}
+    TemplateTrip:
+      type: object
+      required: [schedule_trip_id, capacity, stop_times]
+      properties:
+        schedule_trip_id: {$ref: "../schemas/common-v1.schema.json#/$defs/uuid"}
+        capacity: {type: integer, minimum: 1}
+        stop_times:
+          type: array
+          minItems: 1
+          items: {$ref: "#/components/schemas/TemplateStopTime"}
+    ScheduleInput:
+      type: object
+      required: [line_id, name, days_of_week, valid_from, valid_to, priority, trips]
+      additionalProperties: false
+      properties:
+        line_id: {$ref: "../schemas/common-v1.schema.json#/$defs/uuid"}
+        name: {type: string, minLength: 1, maxLength: 200}
+        days_of_week: {$ref: "../schemas/common-v1.schema.json#/$defs/days_of_week"}
+        valid_from: {$ref: "../schemas/common-v1.schema.json#/$defs/date"}
+        valid_to: {$ref: "../schemas/common-v1.schema.json#/$defs/date"}
+        priority: {type: integer, minimum: 0}
+        trips:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            required: [capacity, stop_times]
+            additionalProperties: false
+            properties:
+              capacity: {type: integer, minimum: 1}
+              stop_times:
+                type: array
+                minItems: 1
+                items: {$ref: "#/components/schemas/TemplateStopTime"}
+    ScheduleDetail:
+      description: A schedule with its copied stop sequence and template trips.
+      allOf:
+        - $ref: "../schemas/schedule-summary-v1.schema.json"
+      required: [stops, trips]
+      properties:
+        stops:
+          type: array
+          items:
+            type: object
+            required: [sequence, stop_id]
+            properties:
+              sequence: {type: integer, minimum: 1}
+              stop_id: {$ref: "../schemas/common-v1.schema.json#/$defs/uuid"}
+        trips:
+          type: array
+          items: {$ref: "#/components/schemas/TemplateTrip"}
+    ScheduleList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: {$ref: "../schemas/schedule-summary-v1.schema.json"}
+    Timetable:
+      type: object
+      required: [line_id, date, schedule_id, trips, notices]
+      properties:
+        line_id: {$ref: "../schemas/common-v1.schema.json#/$defs/uuid"}
+        date: {$ref: "../schemas/common-v1.schema.json#/$defs/date"}
+        schedule_id:
+          oneOf:
+            - $ref: "../schemas/common-v1.schema.json#/$defs/uuid"
+            - type: "null"
+        trips:
+          type: array
+          items: {$ref: "#/components/schemas/TemplateTrip"}
+        notices:
+          description: Disruptions whose declared scope covers this line and date.
+          type: array
+          items: {$ref: "../schemas/disruption-v1.schema.json"}
+      examples:
+        - line_id: a5b13220-b950-4065-9009-2f59b6881e59
+          date: "2026-12-07"
+          schedule_id: b9be73fe-1927-4c26-b743-56d3b00fa720
+          trips:
+            - schedule_trip_id: be9cf72e-1232-464f-aa8c-d252ae80e51b
+              capacity: 80
+              stop_times:
+                - {sequence: 1, local_time: "07:15"}
+                - {sequence: 2, local_time: "07:22"}
+          notices: []
+
+    Departure:
+      type: object
+      required: [trip_id, line_id, sequence, local_time, scheduled_at, expected_at, status, not_served, alternative_stop_id]
+      properties:
+        trip_id: {$ref: "../schemas/common-v1.schema.json#/$defs/uuid"}
+        line_id: {$ref: "../schemas/common-v1.schema.json#/$defs/uuid"}
+        sequence: {type: integer, minimum: 1}
+        local_time: {$ref: "../schemas/common-v1.schema.json#/$defs/local_time"}
+        scheduled_at: {$ref: "../schemas/common-v1.schema.json#/$defs/utc_instant"}
+        expected_at: {$ref: "../schemas/common-v1.schema.json#/$defs/utc_instant"}
+        status: {enum: [scheduled, cancelled]}
+        not_served: {type: boolean}
+        alternative_stop_id:
+          oneOf:
+            - $ref: "../schemas/common-v1.schema.json#/$defs/uuid"
+            - type: "null"
+    DepartureList:
+      type: object
+      required: [stop_id, items]
+      properties:
+        stop_id: {$ref: "../schemas/common-v1.schema.json#/$defs/uuid"}
+        items:
+          type: array
+          items: {$ref: "#/components/schemas/Departure"}
+
+    TripPage:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items: {$ref: "../schemas/trip-v1.schema.json"}
+        next_cursor:
+          description: Pass as cursor to read the next page; null on the last page.
+          type: [string, "null"]
+    CapacityOverride:
+      type: object
+      required: [capacity]
+      additionalProperties: false
+      properties:
+        capacity: {type: integer, minimum: 1}
+
+    DisruptionInput:
+      type: object
+      required: [type, description, starts_at]
+      additionalProperties: false
+      properties:
+        type: {enum: [delay, cancellation, diversion]}
+        description: {type: string, minLength: 1, maxLength: 2000}
+        starts_at: {$ref: "../schemas/common-v1.schema.json#/$defs/utc_instant"}
+        ends_at:
+          oneOf:
+            - $ref: "../schemas/common-v1.schema.json#/$defs/utc_instant"
+            - type: "null"
+        line_ids:
+          type: array
+          uniqueItems: true
+          items: {$ref: "../schemas/common-v1.schema.json#/$defs/uuid"}
+        trip_ids:
+          type: array
+          uniqueItems: true
+          items: {$ref: "../schemas/common-v1.schema.json#/$defs/uuid"}
+        stops:
+          description: Diversion only. Stops not served, each with an optional alternative.
+          type: array
+          items:
+            type: object
+            required: [stop_id]
+            additionalProperties: false
+            properties:
+              stop_id: {$ref: "../schemas/common-v1.schema.json#/$defs/uuid"}
+              alternative_stop_id:
+                oneOf:
+                  - $ref: "../schemas/common-v1.schema.json#/$defs/uuid"
+                  - type: "null"
+        delay_minutes: {type: integer, minimum: 1}
+        delay_from_sequence: {type: integer, minimum: 1}
+    DisruptionUpdate:
+      type: object
+      minProperties: 1
+      additionalProperties: false
+      properties:
+        description: {type: string, minLength: 1, maxLength: 2000}
+        ends_at:
+          oneOf:
+            - $ref: "../schemas/common-v1.schema.json#/$defs/utc_instant"
+            - type: "null"
+        delay_minutes: {type: integer, minimum: 1}
+    DisruptionPreview:
+      type: object
+      required: [line_ids, stop_ids, trip_ids]
+      properties:
+        line_ids:
+          type: array
+          items: {$ref: "../schemas/common-v1.schema.json#/$defs/uuid"}
+        stop_ids:
+          type: array
+          items: {$ref: "../schemas/common-v1.schema.json#/$defs/uuid"}
+        trip_ids:
+          type: array
+          items: {$ref: "../schemas/common-v1.schema.json#/$defs/uuid"}
+      examples:
+        - line_ids: [a5b13220-b950-4065-9009-2f59b6881e59]
+          stop_ids: [329cf1b7-fff7-4297-bc23-5323304680bb]
+          trip_ids: [5703a225-fc60-4845-a289-0cd028558b74]
+    DisruptionList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: {$ref: "../schemas/disruption-v1.schema.json"}

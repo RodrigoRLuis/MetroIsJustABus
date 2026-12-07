@@ -1,8 +1,11 @@
 import { useMemo } from "react";
+import { CoreAccountsClient } from "./api/coreAccounts";
 import { createServiceClients, type ServiceClients, type ServiceName } from "./api/services";
 import { useServiceHealth } from "./api/useServiceHealth";
+import { AuthProvider, useAuth, type Clock } from "./auth/AuthContext";
 import { useI18n } from "./i18n";
 import type { TranslationKey } from "./i18n/en";
+import { AccountPage } from "./pages/AccountPage";
 import { NavLink, useRouter } from "./router";
 
 const SERVICE_LABEL_KEY: Record<ServiceName, TranslationKey> = {
@@ -11,12 +14,13 @@ const SERVICE_LABEL_KEY: Record<ServiceName, TranslationKey> = {
   notification: "service.notification",
 };
 
-export function App({ clients }: { clients?: ServiceClients }) {
+function AppShell({ clients }: { clients: ServiceClients }) {
   const { locale, setLocale, t } = useI18n();
   const { path, navigate } = useRouter();
-  const resolvedClients = useMemo(() => clients ?? createServiceClients(), [clients]);
-  const { health, refresh } = useServiceHealth(resolvedClients);
+  const { health, refresh } = useServiceHealth(clients);
+  const { claims } = useAuth();
 
+  const isStaff = claims?.role === "staff";
   const isStaffArea = path.startsWith("/staff");
   const degradedServices = (Object.keys(health) as ServiceName[]).filter(
     (name) => health[name].status === "degraded"
@@ -53,13 +57,25 @@ export function App({ clients }: { clients?: ServiceClients }) {
           </section>
         );
       case "/account":
-        return (
-          <section className="card" aria-labelledby="page-heading">
-            <h2 id="page-heading">{t("page.account.title")}</h2>
-            <p>{t("page.account.description")}</p>
-          </section>
-        );
+        return <AccountPage />;
       case "/staff":
+        if (!isStaff) {
+          return (
+            <section className="card" aria-labelledby="page-heading">
+              <h2 id="page-heading">{t("page.staff.deniedTitle")}</h2>
+              <p role="alert">{t("page.staff.deniedDescription")}</p>
+              {!claims && (
+                <button
+                  type="button"
+                  className="btn-primary"
+                  onClick={() => navigate("/account")}
+                >
+                  {t("page.staff.signInCta")}
+                </button>
+              )}
+            </section>
+          );
+        }
         return (
           <section className="card" aria-labelledby="page-heading">
             <h2 id="page-heading">{t("page.staff.title")}</h2>
@@ -87,7 +103,7 @@ export function App({ clients }: { clients?: ServiceClients }) {
           <div>
             <h1 className="app-brand">{t("app.name")}</h1>
             <span className="area-badge" data-testid="area-badge">
-              {isStaffArea ? t("nav.areaStaff") : t("nav.areaPassenger")}
+              {isStaffArea && isStaff ? t("nav.areaStaff") : t("nav.areaPassenger")}
             </span>
           </div>
 
@@ -132,9 +148,11 @@ export function App({ clients }: { clients?: ServiceClients }) {
           <NavLink to="/account" currentPath={path} onNavigate={navigate} className="nav-link">
             {t("nav.account")}
           </NavLink>
-          <NavLink to="/staff" currentPath={path} onNavigate={navigate} className="nav-link">
-            {t("nav.staff")}
-          </NavLink>
+          {isStaff && (
+            <NavLink to="/staff" currentPath={path} onNavigate={navigate} className="nav-link">
+              {t("nav.staff")}
+            </NavLink>
+          )}
         </nav>
       </header>
 
@@ -192,5 +210,19 @@ export function App({ clients }: { clients?: ServiceClients }) {
         </section>
       </main>
     </div>
+  );
+}
+
+export function App({ clients, nowSeconds }: { clients?: ServiceClients; nowSeconds?: Clock }) {
+  const resolvedClients = useMemo(() => clients ?? createServiceClients(), [clients]);
+  const accountsClient = useMemo(
+    () => new CoreAccountsClient(resolvedClients.core.http),
+    [resolvedClients]
+  );
+
+  return (
+    <AuthProvider accountsClient={accountsClient} nowSeconds={nowSeconds}>
+      <AppShell clients={resolvedClients} />
+    </AuthProvider>
   );
 }
