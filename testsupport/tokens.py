@@ -1,19 +1,22 @@
 """RS256 access tokens for tests, signed with a key pair generated per test run (ADR-005).
 
-No key is committed; core does not issue tokens yet, so tests sign their own with the claims of
-contracts/tokens/access-token-v1.schema.json.
+No key is committed. Notification's tests sign their own tokens with the claims of
+contracts/tokens/access-token-v1.schema.json, so they do not depend on core's login.
 """
 
 import uuid
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from functools import lru_cache
 
 import jwt
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 
-# A fixed "now" for the injected clock: 2026-12-01T00:00:00Z.
+# A fixed "now" for the injected clock: 2026-12-01T00:00:00Z, in epoch seconds for the claims and as
+# the instant the token verifier's clock returns.
 NOW = 1_796_083_200
+NOW_AT = datetime.fromtimestamp(NOW, timezone.utc)
 
 
 @dataclass(frozen=True)

@@ -52,7 +52,7 @@ paths:
       description: >-
         Issues an RS256-signed JWT whose claims follow contracts/tokens/access-token-v1.schema.json. The token
         lives 30 minutes; there are no refresh tokens (ADR-005).
-      x-implemented: false
+      x-implemented: true
       x-feature: FEAT-CORE-02
       requestBody:
         required: true
@@ -80,7 +80,7 @@ paths:
       operationId: registerAccount
       summary: Register a passenger account
       description: Creates an account with role passenger. Staff accounts cannot self-register (TD-010).
-      x-implemented: false
+      x-implemented: true
       x-feature: FEAT-CORE-02
       requestBody:
         required: true
@@ -103,7 +103,7 @@ paths:
       tags: [accounts]
       operationId: getOwnAccount
       summary: Read the authenticated account's profile
-      x-implemented: false
+      x-implemented: true
       x-feature: FEAT-CORE-02
       security: [{bearerAuth: []}]
       responses:
@@ -124,7 +124,7 @@ paths:
       tags: [accounts]
       operationId: updateOwnAccount
       summary: Update the authenticated account's profile
-      x-implemented: false
+      x-implemented: true
       x-feature: FEAT-CORE-02
       security: [{bearerAuth: []}]
       requestBody:
@@ -148,13 +148,17 @@ paths:
       summary: Delete the authenticated account and its personal data
       description: >-
         Anonymises the account: personal fields are cleared and the id is kept, because other components
-        reference it in their history (TD-010). Publishes core.account.deleted.
-      x-implemented: false
+        reference it in their history (TD-010). Publishes core.account.deleted. Repeating the request after
+        a successful deletion answers 204 again without a second event.
+      x-implemented: true
       x-feature: FEAT-CORE-02
       security: [{bearerAuth: []}]
       responses:
         "204": {description: Account deleted}
         "401": {$ref: "#/components/responses/AuthenticationRequired"}
+        "403":
+          $ref: "#/components/responses/Forbidden"
+          description: Staff accounts cannot be deleted this way; only a passenger deletes their own account.
         "503": {$ref: "#/components/responses/DependencyUnavailable"}
 
   /api/v1/stops:

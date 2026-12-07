@@ -21,7 +21,7 @@ from notification.subscriptions.service import (
     SubscriptionNotFound,
     SubscriptionService,
 )
-from platform_common.auth import require_role
+from platform_common.auth import require_auth
 from platform_common.db import connect
 from platform_common.runtime import error_response, required_env
 
@@ -82,59 +82,59 @@ def service(connection: Any) -> SubscriptionService:
 
 
 @blueprint.get("/api/v1/subscriptions")
-@require_role("passenger")
+@require_auth("passenger")
 def list_subscriptions() -> Any:
     with connect(database_url(), "notification") as connection:
-        items = service(connection).list_subscriptions(g.account_id)
+        items = service(connection).list_subscriptions(g.principal.account_id)
     return jsonify({"items": items})
 
 
 @blueprint.post("/api/v1/subscriptions")
-@require_role("passenger")
+@require_auth("passenger")
 def create_subscription() -> Any:
     body = json_object({"target_type", "target_id"})
     target_type = parse_target_type(body["target_type"])
     target_id = parse_uuid("target_id", body["target_id"])
     with connect(database_url(), "notification") as connection:
-        created = service(connection).subscribe(g.account_id, target_type, target_id)
+        created = service(connection).subscribe(g.principal.account_id, target_type, target_id)
     return jsonify(created), 201
 
 
 @blueprint.patch("/api/v1/subscriptions/<subscription_id>")
-@require_role("passenger")
+@require_auth("passenger")
 def update_subscription(subscription_id: str) -> Any:
     subscription_uuid = parse_uuid("subscription_id", subscription_id)
     active = json_object({"active"})["active"]
     if not isinstance(active, bool):
         raise RequestInvalid("active must be true or false.")
     with connect(database_url(), "notification") as connection:
-        updated = service(connection).set_active(g.account_id, subscription_uuid, active)
+        updated = service(connection).set_active(g.principal.account_id, subscription_uuid, active)
     return jsonify(updated)
 
 
 @blueprint.delete("/api/v1/subscriptions/<subscription_id>")
-@require_role("passenger")
+@require_auth("passenger")
 def delete_subscription(subscription_id: str) -> Any:
     subscription_uuid = parse_uuid("subscription_id", subscription_id)
     with connect(database_url(), "notification") as connection:
-        service(connection).remove(g.account_id, subscription_uuid)
+        service(connection).remove(g.principal.account_id, subscription_uuid)
     return "", 204
 
 
 @blueprint.get("/api/v1/notification-preferences")
-@require_role("passenger")
+@require_auth("passenger")
 def get_preferences() -> Any:
     with connect(database_url(), "notification") as connection:
-        stored = service(connection).get_preferences(g.account_id)
+        stored = service(connection).get_preferences(g.principal.account_id)
     return jsonify(stored)
 
 
 @blueprint.put("/api/v1/notification-preferences")
-@require_role("passenger")
+@require_auth("passenger")
 def replace_preferences() -> Any:
     event_types = parse_event_types(json_object({"event_types"})["event_types"])
     with connect(database_url(), "notification") as connection:
-        stored = service(connection).replace_preferences(g.account_id, event_types)
+        stored = service(connection).replace_preferences(g.principal.account_id, event_types)
     return jsonify(stored)
 
 

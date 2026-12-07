@@ -39,11 +39,13 @@ validate:
 	python -m ruff check $(PYTHON_SOURCES)
 	docker compose --env-file .env.example config
 
+# Core refuses to start with the placeholder signing key of .env.example (TD-009): run
+# `make dev-keys` once to create .env with a local key pair.
 compose-up:
-	docker compose --env-file .env.example up --build -d
+	docker compose --env-file .env up --build -d
 
 compose-down:
-	docker compose --env-file .env.example down
+	docker compose --env-file .env down
 
 # Writes a local RS256 key pair into the git-ignored .env (created from .env.example if missing).
 dev-keys:

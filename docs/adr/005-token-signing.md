@@ -1,6 +1,6 @@
 # ADR-005: Access Tokens Signed with an RS256 Key Pair
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-11-28
 
 ## Context

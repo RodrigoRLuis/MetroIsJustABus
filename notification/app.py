@@ -1,11 +1,11 @@
 import logging
 import os
-from collections.abc import Callable
 from typing import Any
 
 from flask import Flask, g
 
 from notification.subscriptions.api import blueprint as subscriptions_blueprint
+from platform_common.auth import Clock, TokenVerifier, install_auth, load_public_key, utc_clock
 from platform_common.db import DependencyUnavailable
 from platform_common.runtime import error_response, install_runtime
 
@@ -13,22 +13,25 @@ from platform_common.runtime import error_response, install_runtime
 def create_app(
     database_url: str | None = None,
     public_key: str | None = None,
-    clock: Callable[[], float] | None = None,
+    clock: Clock | None = None,
 ) -> Flask:
-    """Arguments override the environment; tests pass them instead of setting variables."""
+    """Arguments override the environment; tests pass them instead of setting variables.
+
+    The public key is checked here, as core checks its own (ADR-005): a missing or placeholder
+    JWT_PUBLIC_KEY stops notification at startup instead of failing every request with a token.
+    """
     app = Flask(__name__)
     app.config["NOTIFICATION_DATABASE_URL"] = database_url or os.getenv(
         "NOTIFICATION_DATABASE_URL"
     )
-    app.config["JWT_PUBLIC_KEY"] = public_key or os.getenv("JWT_PUBLIC_KEY")
-    if clock is not None:
-        app.config["CLOCK"] = clock
     install_runtime(
         app,
         "notification",
         os.getenv("APP_VERSION", "0.1.0"),
         os.getenv("GIT_COMMIT", "local"),
     )
+    key = load_public_key("JWT_PUBLIC_KEY", public_key or os.getenv("JWT_PUBLIC_KEY"))
+    install_auth(app, TokenVerifier(key, clock or utc_clock))
     app.register_blueprint(subscriptions_blueprint)
 
     @app.errorhandler(DependencyUnavailable)

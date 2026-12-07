@@ -3,6 +3,7 @@
 - Status: Proposed
 - Date: 2026-12-06
 - Extends: ADR-002 (which covers only the development deployment on pull requests)
+- Extended by: ADR-008 (where the development deployment gets its secrets, and rules for both environments)
 
 ## Context
 

@@ -6,13 +6,15 @@ add-subscriptions-and-preferences).
 The database URL points at a port where nothing listens. An answer other than 503 therefore proves
 that the request was decided before any database access."""
 
+import logging
 import uuid
 
 import pytest
 
 from notification.app import create_app
+from platform_common.runtime import ConfigurationError
 from testsupport import contracts
-from testsupport.tokens import NOW, signer
+from testsupport.tokens import NOW, NOW_AT, signer
 
 UNREACHABLE = "postgresql://notification_app:unused@127.0.0.1:1/notification_db"
 LIST = "/api/v1/subscriptions"
@@ -34,7 +36,7 @@ OPERATIONS = [
 @pytest.fixture
 def client():
     return create_app(
-        database_url=UNREACHABLE, public_key=signer().public_pem, clock=lambda: NOW
+        database_url=UNREACHABLE, public_key=signer().public_pem, clock=lambda: NOW_AT
     ).test_client()
 
 
@@ -168,6 +170,36 @@ def test_nfr_com_05_notification_database_unavailable_returns_503(
     assert_error(response, 503, "DEPENDENCY_UNAVAILABLE", method, path)
     assert "unused" not in response.get_data(as_text=True)  # no password or URL in the answer
 
+
+def test_nfr_sec_01_token_not_logged_or_returned(client, caplog):
+    rejected = signer().token(uuid.uuid4(), aud="someone-else")
+    accepted = signer().token(uuid.uuid4())
+
+    with caplog.at_level(logging.DEBUG):
+        responses = [
+            send(client, "get", LIST, headers={"Authorization": f"Bearer {token}"})
+            for token in (rejected, accepted)
+        ]
+
+    assert [response.status_code for response in responses] == [401, 503]
+    for token, response in zip((rejected, accepted), responses):
+        assert token not in response.get_data(as_text=True)
+        assert token not in caplog.text
+
+# The placeholder of .env.example: notification must refuse it at startup, as core refuses its own.
+PLACEHOLDER_KEY = "replace-with-rs256-public-key-pem"
+
+
+@pytest.mark.parametrize("key", [None, PLACEHOLDER_KEY], ids=["missing", "placeholder"])
+def test_nfr_sec_01_missing_or_placeholder_public_key_stops_startup(monkeypatch, key):
+    monkeypatch.delenv("JWT_PUBLIC_KEY", raising=False)
+    if key is not None:
+        monkeypatch.setenv("JWT_PUBLIC_KEY", key)
+
+    with pytest.raises(ConfigurationError, match="JWT_PUBLIC_KEY") as error:
+        create_app(database_url=UNREACHABLE)
+
+    assert PLACEHOLDER_KEY not in str(error.value)  # the variable is named, never its value
 
 def test_nfr_com_03_implemented_routes_match_contract():
     app = create_app(database_url=UNREACHABLE, public_key=signer().public_pem)
