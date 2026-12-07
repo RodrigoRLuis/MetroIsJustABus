@@ -70,16 +70,41 @@ services:
       GIT_COMMIT: ${GIT_COMMIT}
       PORT: 8002
       NOTIFICATION_DATABASE_URL: ${NOTIFICATION_DATABASE_URL}
-      RABBITMQ_URL: ${RABBITMQ_URL}
       JWT_PUBLIC_KEY: ${JWT_PUBLIC_KEY}
     ports: ["8002:8002"]
+    networks: [app]
+    restart: unless-stopped
+    # The passenger API never uses the broker, so a broker outage must not keep it from starting
+    # (NFR-AVL-01). Core events go to notification-worker.
+    depends_on:
+      notification-migrate: {condition: service_completed_successfully}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8002/health')"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+  # Consumes core events from notification's queue (add-core-event-consumer). Same image as the API.
+  # It exits when its retries run out, and the restart policy starts it again; the events wait in the
+  # durable queue meanwhile.
+  notification-worker:
+    image: metroisjustabus/notification:${GIT_COMMIT:-local}
+    build:
+      context: .
+      dockerfile: notification/Dockerfile
+    command: ["python", "-m", "notification.worker"]
+    environment:
+      APP_VERSION: ${APP_VERSION}
+      GIT_COMMIT: ${GIT_COMMIT}
+      NOTIFICATION_DATABASE_URL: ${NOTIFICATION_DATABASE_URL}
+      RABBITMQ_URL: ${RABBITMQ_URL}
     networks: [app]
     restart: unless-stopped
     depends_on:
       notification-migrate: {condition: service_completed_successfully}
       rabbitmq: {condition: service_healthy}
+    # Healthy only while it consumes: its heartbeat file changed in the last 15 s.
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8002/health')"]
+      test: ["CMD", "python", "-m", "notification.worker", "--healthcheck"]
       interval: 5s
       timeout: 3s
       retries: 10

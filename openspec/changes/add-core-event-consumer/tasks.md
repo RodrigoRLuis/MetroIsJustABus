@@ -95,7 +95,7 @@ Assumptions recorded while planning (confirm in review):
 
 ## 5. Deployment and documentation
 
-- [ ] 5.1 Add the `notification-worker` service to `docker-compose.yml` (notification image and build,
+- [x] 5.1 Add the `notification-worker` service to `docker-compose.yml` (notification image and build,
   `python -m notification.worker`, `APP_VERSION`, `GIT_COMMIT`, `NOTIFICATION_DATABASE_URL`, `RABBITMQ_URL`,
   waits for `notification-migrate` and a healthy `rabbitmq`, `restart: unless-stopped`, heartbeat
   healthcheck), and remove `RABBITMQ_URL` and the `rabbitmq` dependency from the `notification` service.

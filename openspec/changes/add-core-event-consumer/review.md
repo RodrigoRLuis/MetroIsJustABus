@@ -192,3 +192,22 @@ Baseline before any code change: CI's command on `a6ba56c`, `CI=true python -m p
     wraps the channel and fails on a second rejection, and the mutation then failed 1 test without hanging.
 - Exit code: 0, 0 (ruff first reported line-length errors in the new test files, fixed before the commit)
 - Verdict: PASS
+
+### 5.1 Compose service
+
+- Claim: `docker-compose.yml` has a `notification-worker` service:
+  - the notification image and build, running `python -m notification.worker`;
+  - `APP_VERSION`, `GIT_COMMIT`, `NOTIFICATION_DATABASE_URL` and `RABBITMQ_URL` only, and no port;
+  - it waits for `notification-migrate` and a healthy `rabbitmq`, with `restart: unless-stopped`;
+  - its healthcheck is `python -m notification.worker --healthcheck`.
+
+  The `notification` service no longer receives `RABBITMQ_URL` and no longer waits for `rabbitmq`. No module of
+  the API imports `pika` or reads `RABBITMQ_URL`. The existing deployment checks still pass unchanged
+  (`JWT_PUBLIC_KEY` goes to ticketing and notification only, migration credentials go to the migrate step
+  only).
+- Command: `python -m pytest -q tests/test_notification_deployment.py tests/test_deployment_config.py` (4 passed),
+  `docker compose --env-file .env.example config --quiet` (and `--services` lists `notification-worker`), ruff.
+- Independent check (mutations, restored afterwards): putting back the API's dependency on `rabbitmq` failed 1
+  test, and running the API command in the worker service failed 1 test.
+- Exit code: 0, 0, 0
+- Verdict: PASS. The healthcheck and the restart behaviour in running containers are checked in 6.1.
