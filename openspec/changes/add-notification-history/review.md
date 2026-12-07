@@ -277,3 +277,20 @@ Validation of this record: `openspec validate add-notification-history --strict`
   `notification_app` listed and read with core's snapshot, the same event again and an `UPDATE` refused,
   another passenger `404`, staff `403`, `limit=0` `400`); no token fragment in the logs. `down -v` removed the
   project and the env file was deleted. Verdict: PASS.
+
+## Update after merging #81's branch again (2026-12-07)
+
+- `main` gained #85 (ticket type management), which conflicted with #81 in the CI install line. #81 resolved it
+  and also corrected its planning documents after the core owner's review. #81's branch (`625cec6`) was merged
+  into this one, without a rebase and without conflicts. `EXPECTED_TABLES` has the ticketing tables exactly as
+  on `main` plus the four notification tables, and the install line covers core, ticketing and notification.
+  Afterwards the branch differs from `main` only in the files of #81 and this change.
+- Re-validation on the merged branch, against new PostgreSQL 17 and RabbitMQ 4 containers:
+  - `python -m ruff check shared core ticketing notification tests testsupport conftest.py infra`: exit 0;
+  - `CI=true python -m pytest --cov=shared --cov=core --cov=ticketing --cov=notification`: 505 passed (131
+    integration), exit 0;
+  - `openspec validate --all --strict`: 7 passed, exit 0;
+  - `docker compose --env-file .env.example config`: exit 0.
+
+  #85 changed neither the compose file nor the notification image, so the compose smoke of 5.1 was not run
+  again. Verdict: PASS.
