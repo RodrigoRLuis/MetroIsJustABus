@@ -1,12 +1,19 @@
 import { useMemo } from "react";
 import { CoreAccountsClient } from "./api/coreAccounts";
+import { CoreNetworkClient } from "./api/coreNetwork";
 import { createServiceClients, type ServiceClients, type ServiceName } from "./api/services";
 import { useServiceHealth } from "./api/useServiceHealth";
-import { AuthProvider, useAuth, type Clock } from "./auth/AuthContext";
+import { AuthProvider, systemClock, useAuth, type Clock } from "./auth/AuthContext";
+import { DisruptionsPage } from "./consultation/DisruptionsPage";
+import { LinePage } from "./consultation/LinePage";
+import { LinesPage } from "./consultation/LinesPage";
+import { ConsultationProvider } from "./consultation/shared";
+import { StopPage } from "./consultation/StopPage";
+import { TripPage } from "./consultation/TripPage";
 import { useI18n } from "./i18n";
 import type { TranslationKey } from "./i18n/en";
 import { AccountPage } from "./pages/AccountPage";
-import { NavLink, useRouter } from "./router";
+import { matchRoute, NavLink, useRouter } from "./router";
 
 const SERVICE_LABEL_KEY: Record<ServiceName, TranslationKey> = {
   core: "service.core",
@@ -14,11 +21,12 @@ const SERVICE_LABEL_KEY: Record<ServiceName, TranslationKey> = {
   notification: "service.notification",
 };
 
-function AppShell({ clients }: { clients: ServiceClients }) {
+function AppShell({ clients, nowSeconds }: { clients: ServiceClients; nowSeconds: Clock }) {
   const { locale, setLocale, t } = useI18n();
   const { path, navigate } = useRouter();
   const { health, refresh } = useServiceHealth(clients);
   const { claims } = useAuth();
+  const network = useMemo(() => new CoreNetworkClient(clients.core.http), [clients]);
 
   const isStaff = claims?.role === "staff";
   const isStaffArea = path.startsWith("/staff");
@@ -27,6 +35,20 @@ function AppShell({ clients }: { clients: ServiceClients }) {
   );
 
   const renderPage = () => {
+    // Detail pages carry an id in the path; the key remounts the page when the id changes.
+    const line = matchRoute("/lines/:lineId", path);
+    if (line) {
+      return <LinePage key={line.lineId} lineId={line.lineId} />;
+    }
+    const stop = matchRoute("/stops/:stopId", path);
+    if (stop) {
+      return <StopPage key={stop.stopId} stopId={stop.stopId} />;
+    }
+    const trip = matchRoute("/trips/:tripId", path);
+    if (trip) {
+      return <TripPage key={trip.tripId} tripId={trip.tripId} />;
+    }
+
     switch (path) {
       case "/":
         return (
@@ -36,12 +58,9 @@ function AppShell({ clients }: { clients: ServiceClients }) {
           </section>
         );
       case "/lines":
-        return (
-          <section className="card" aria-labelledby="page-heading">
-            <h2 id="page-heading">{t("page.lines.title")}</h2>
-            <p>{t("page.lines.description")}</p>
-          </section>
-        );
+        return <LinesPage />;
+      case "/disruptions":
+        return <DisruptionsPage />;
       case "/tickets":
         return (
           <section className="card" aria-labelledby="page-heading">
@@ -134,6 +153,14 @@ function AppShell({ clients }: { clients: ServiceClients }) {
           <NavLink to="/lines" currentPath={path} onNavigate={navigate} className="nav-link">
             {t("nav.lines")}
           </NavLink>
+          <NavLink
+            to="/disruptions"
+            currentPath={path}
+            onNavigate={navigate}
+            className="nav-link"
+          >
+            {t("nav.disruptions")}
+          </NavLink>
           <NavLink to="/tickets" currentPath={path} onNavigate={navigate} className="nav-link">
             {t("nav.tickets")}
           </NavLink>
@@ -180,7 +207,9 @@ function AppShell({ clients }: { clients: ServiceClients }) {
           </div>
         )}
 
-        {renderPage()}
+        <ConsultationProvider network={network} navigate={navigate} nowSeconds={nowSeconds}>
+          {renderPage()}
+        </ConsultationProvider>
 
         <section className="card" aria-labelledby="status-heading">
           <h2 id="status-heading">{t("status.title")}</h2>
@@ -222,7 +251,7 @@ export function App({ clients, nowSeconds }: { clients?: ServiceClients; nowSeco
 
   return (
     <AuthProvider accountsClient={accountsClient} nowSeconds={nowSeconds}>
-      <AppShell clients={resolvedClients} />
+      <AppShell clients={resolvedClients} nowSeconds={nowSeconds ?? systemClock} />
     </AuthProvider>
   );
 }

@@ -3,6 +3,10 @@ import { useCallback, useEffect, useState, type MouseEvent, type ReactNode } fro
 export const PASSENGER_ROUTES = [
   "/",
   "/lines",
+  "/lines/:lineId",
+  "/stops/:stopId",
+  "/trips/:tripId",
+  "/disruptions",
   "/tickets",
   "/subscriptions",
   "/account",
@@ -13,6 +17,29 @@ export const STAFF_ROUTES = ["/staff"] as const;
 export type KnownRoute =
   | (typeof PASSENGER_ROUTES)[number]
   | (typeof STAFF_ROUTES)[number];
+
+/** Matches "/lines/:lineId" style patterns; returns the decoded parameters or null. */
+export function matchRoute(pattern: string, path: string): Record<string, string> | null {
+  const patternParts = pattern.split("/").filter(Boolean);
+  const pathParts = path.split("/").filter(Boolean);
+  if (patternParts.length !== pathParts.length) {
+    return null;
+  }
+  const params: Record<string, string> = {};
+  for (let i = 0; i < patternParts.length; i += 1) {
+    const expected = patternParts[i];
+    if (expected.startsWith(":")) {
+      try {
+        params[expected.slice(1)] = decodeURIComponent(pathParts[i]);
+      } catch {
+        return null;
+      }
+    } else if (expected !== pathParts[i]) {
+      return null;
+    }
+  }
+  return params;
+}
 
 export function useRouter() {
   const [path, setPath] = useState<string>(() => window.location.pathname || "/");
@@ -46,7 +73,8 @@ export function NavLink({
   children: ReactNode;
   className?: string;
 }) {
-  const isActive = currentPath === to;
+  // A section stays highlighted on its detail pages ("/lines" while on "/lines/:lineId").
+  const isActive = currentPath === to || (to !== "/" && currentPath.startsWith(`${to}/`));
 
   const handleClick = (event: MouseEvent<HTMLAnchorElement>) => {
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
