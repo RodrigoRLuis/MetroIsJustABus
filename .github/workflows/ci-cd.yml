@@ -4,10 +4,12 @@ on:
   pull_request:
     branches: [main]
     types: [opened, synchronize, reopened]
+  push:
+    branches: [main]
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   backend-quality-and-tests:
@@ -186,3 +188,85 @@ jobs:
       - name: Teardown deployment
         if: always()
         run: docker compose --env-file .env.example down -v
+
+  deploy-production:
+    name: Deploy to Production VM
+    runs-on: self-hosted
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    # Only a stack that already started and passed the probes on a clean runner reaches production (ADR-002, ADR-006).
+    needs: [container-build-and-deploy-check]
+    # Deploys never overlap; a newer push waits for the running deploy instead of cancelling it.
+    concurrency:
+      group: production-deploy
+      cancel-in-progress: false
+    steps:
+      - name: Deploy, verify and roll back on failure
+        working-directory: /opt/metroisjustabus
+        run: |
+          set -euo pipefail
+
+          set_commit() {
+            if grep -q '^GIT_COMMIT=' .env; then
+              sed -i "s/^GIT_COMMIT=.*/GIT_COMMIT=$1/" .env
+            else
+              echo "GIT_COMMIT=$1" >> .env
+            fi
+          }
+
+          # Healthy means: web answers, every backend is ready and every backend reports the expected commit.
+          probe() {
+            for _ in $(seq 1 30); do
+              ok=true
+              curl -fsS --max-time 3 http://localhost:8080/health > /dev/null || ok=false
+              for port in 8000 8001 8002; do
+                curl -fsS --max-time 3 "http://localhost:$port/health" | grep -q '"status":"ready"' || ok=false
+                curl -fsS --max-time 3 "http://localhost:$port/version" | grep -q "\"commit\":\"$1\"" || ok=false
+              done
+              if [ "$ok" = true ]; then return 0; fi
+              sleep 2
+            done
+            return 1
+          }
+
+          show_versions() {
+            for port in 8000 8001 8002; do curl -fsS --max-time 3 "http://localhost:$port/version"; echo; done
+          }
+
+          previous=$(cat .last-healthy-commit 2>/dev/null || true)
+
+          # Deploy the commit that triggered this run, so the run, the image tags and GET /version agree.
+          git fetch origin
+          git reset --hard "$GITHUB_SHA"
+          commit=$(git rev-parse --short HEAD)
+          set_commit "$commit"
+          docker compose --env-file .env up --build -d
+
+          if probe "$commit"; then
+            git rev-parse HEAD > .last-healthy-commit
+            echo "Production stack healthy at commit $commit"
+            show_versions
+            exit 0
+          fi
+
+          echo "::error::Deployment of $commit failed its probes."
+          docker compose --env-file .env ps
+          docker compose --env-file .env logs --tail 100
+          if [ -z "$previous" ]; then
+            echo "::error::No previous healthy commit recorded; recover by hand (docs/adr/006-production-deployment.md)."
+            exit 1
+          fi
+
+          # Roll back to the last healthy commit: its compose file and its images, which are still tagged locally.
+          git reset --hard "$previous"
+          previous_short=$(git rev-parse --short HEAD)
+          set_commit "$previous_short"
+          docker compose --env-file .env up -d --no-build || docker compose --env-file .env up -d --build
+          if probe "$previous_short"; then
+            echo "::warning::Rolled back production to the last healthy commit $previous_short."
+            show_versions
+          else
+            echo "::error::Rollback to $previous_short also failed; recover by hand (docs/adr/006-production-deployment.md)."
+            docker compose --env-file .env ps
+          fi
+          # The run still fails: the pushed commit is not what production runs.
+          exit 1

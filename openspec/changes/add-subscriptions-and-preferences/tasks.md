@@ -2,7 +2,7 @@
 
 Assumptions recorded while planning (confirm in review):
 
-- `adopt-in-app-notifications` (ADR-006, FR-SUB-03 without channels) merges before this change (TD-002).
+- `adopt-in-app-notifications` (ADR-007, FR-SUB-03 without channels) merges before this change (TD-002).
 - Core does not issue tokens yet (#49). Tests sign RS256 tokens with a key pair generated inside the test run;
   no key is committed.
 - Integration tests use the existing harness: a real PostgreSQL 17 through `TEST_POSTGRES_URL`

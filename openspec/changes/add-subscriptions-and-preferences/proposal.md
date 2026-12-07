@@ -10,7 +10,7 @@ still open. This change implements issue #41 (FEAT-NOT-02).
 Requirements: FR-SUB-01 (Must), FR-SUB-02 (Must), FR-SUB-03 (Must), NFR-SEC-01 (Must), NFR-SEC-08 (Must),
 NFR-COM-03 (Must), NFR-COM-05 (Must), NFR-DAT-01 (Must), NFR-DEP-08 (Should)
 
-FR-SUB-03 is implemented with the wording proposed by the change `adopt-in-app-notifications` (ADR-006, team
+FR-SUB-03 is implemented with the wording proposed by the change `adopt-in-app-notifications` (ADR-007, team
 decision in issue #73): preferences hold the types of events of interest and no channels. That change must
 merge first. Until then `requirements.md` on `main` still mentions channels.
 
@@ -60,7 +60,7 @@ tables and endpoints under those rules without changing them.
 - **contracts/**: `contracts/openapi/notification-v1.yaml` moves to OpenAPI 3.1.0 and gains the six
   operations. No event or token schema changes.
 - **Events**: none produced or consumed. Removing subscriptions and preferences on `core.account.deleted`
-  (ADR-006) belongs to the consumer feature #42.
+  (ADR-007) belongs to the consumer feature #42.
 - **Migrations**: `003_subscriptions`, additive. The previous release keeps working against it.
 - **Tests**: unit tests (validation, token rules, service rules), integration tests against a real PostgreSQL
   (endpoints, constraints, concurrency, migrations), contract tests (`tests/test_contracts.py`,

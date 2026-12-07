@@ -1,7 +1,7 @@
 # Notification service
 
 Notification owns passengers' subscriptions, notification preferences, the matching of core changes to
-subscribers, delivery and notification history (FR-SUB, FR-NOT). Delivery is in-app only (ADR-006).
+subscribers, delivery and notification history (FR-SUB, FR-NOT). Delivery is in-app only (ADR-007).
 Notification never calls core (ADR-001). It learns about changes only from core events, and it verifies access
 tokens itself with core's public key (ADR-005).
 
@@ -102,7 +102,7 @@ are applied by the one-off `notification-migrate` step (ADR-004).
 | `notification_preferences` | One row per account that has set preferences | Until the account is deleted; replacing overwrites the row. No row means all four event types. |
 | `notifications` | One row per delivered notification: account, core event, event and change type, instants, snapshot. At most one per account and core event (unique constraint) | From delivery (#44) until the account is deleted. Never updated: the application role has no `UPDATE` right, so history cannot be rewritten. No time-based limit. |
 
-When an account is deleted, its subscriptions, preferences and notifications are deleted too (ADR-006). The
+When an account is deleted, its subscriptions, preferences and notifications are deleted too (ADR-007). The
 consumer of `core.account.deleted` does this (#42). Snapshots hold core's public network data; the only
 personal data in these tables is the account id.
 

@@ -36,7 +36,10 @@ EXPECTED_TABLES = {
         "disruption_stops",
         "disruption_trips",
     },
-    "ticketing": {"processed_events", "trip_read_model"},
+    "ticketing": {
+        "processed_events", "trip_read_model", "ticket_types", "ticket_type_revisions",
+        "purchases", "tickets", "validations", "trip_occupancy_observations",
+    },
     "notification": {
         "processed_events",
         "subscriptions",

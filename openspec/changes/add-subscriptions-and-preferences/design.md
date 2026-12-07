@@ -14,7 +14,7 @@ See proposal.md (Why). The current state that shapes the approach:
 - Notification never calls core (ADR-001). It has no copy of lines, stops or trips. How it gets the relations
   it needs for indirect matching is an open decision that belongs to #43.
 - The team decided on in-app delivery only (issue #73). The change `adopt-in-app-notifications` records it as
-  ADR-006 and rewords FR-SUB-03 to "the types of events of interest", without channels. That change is not on
+  ADR-007 and rewords FR-SUB-03 to "the types of events of interest", without channels. That change is not on
   `main` yet.
 - `core/trips` is the reference for the layering: handler (`api.py`) → service (no HTTP, no SQL) →
   repository (SQL only), with database failures mapped to `503 DEPENDENCY_UNAVAILABLE`.
@@ -31,7 +31,7 @@ See proposal.md (Why). The current state that shapes the approach:
 
 - Matching events to subscriptions, including the mapping of core event types to event types of interest
   (#43). TD-003 records the intended mapping so that the categories make sense, but #43 implements it.
-- Removing subscriptions and preferences on `core.account.deleted` (ADR-006). It needs the event consumer (#42).
+- Removing subscriptions and preferences on `core.account.deleted` (ADR-007). It needs the event consumer (#42).
 - Time windows (FR-SUB-04, #46). They will be an optional field of the preferences.
 - Checking that a target exists in core (TD-005).
 - Moving core's own `core/database.py` to the shared `connect` (TD-009). That is a refactor for the core owner.
@@ -55,9 +55,9 @@ yet. Each feature adds the tables it uses. #40 keeps the `notifications` table a
 Serves: FR-SUB-03, FR-NOT-02.
 
 Preferences are `{"event_types": [...]}`. There is no channel field, because delivery is in-app only (issue
-#73, ADR-006). This change depends on `adopt-in-app-notifications` merging first.
+#73, ADR-007). This change depends on `adopt-in-app-notifications` merging first.
 
-- **A channel list with the single value `in_app`.** Rejected for the reason ADR-006 gives: unsubscribing or
+- **A channel list with the single value `in_app`.** Rejected for the reason ADR-007 gives: unsubscribing or
   selecting no event type already stops notifications, so the field would have no behaviour behind it. If the
   team ever adds a channel, an optional `channels` field can be added to the same version.
 
@@ -233,14 +233,14 @@ Lifecycle and retention (NFR-DAT-01):
   the row. Subscriptions are current choices, not history, and FR-HIS-01 does not list them. Pausing keeps the
   row.
 - Preferences live until the account is deleted. Replacing them overwrites the row.
-- Account deletion removes both (ADR-006), implemented with the event consumer in #42.
+- Account deletion removes both (ADR-007), implemented with the event consumer in #42.
 - A subscription to a trip that has run stays until removed. Expiring it needs trip times, which notification
   learns only once #43 decides how it gets network data.
 
 ## Risks / Trade-offs
 
-- [ADR-006 and the FR-SUB-03 rewording are not merged] → The PR states the merge order. If the team rejects
-  ADR-006, channels come back as an optional field of the preferences (TD-002), which is backward compatible.
+- [ADR-007 and the FR-SUB-03 rewording are not merged] → The PR states the merge order. If the team rejects
+  ADR-007, channels come back as an optional field of the preferences (TD-002), which is backward compatible.
 - [Stored target ids may not exist in core] → They never match an event, so the only effect is a useless
   subscription. Web offers only ids it got from core. #43 can add a check (TD-005).
 - [Core does not issue tokens yet (#49)] → Tests sign their own RS256 tokens with a key pair generated in the
