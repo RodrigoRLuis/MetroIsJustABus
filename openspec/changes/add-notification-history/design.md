@@ -9,12 +9,12 @@ See proposal.md (Why). The current state that shapes the approach:
   and a 150 ms statement timeout, `503 DEPENDENCY_UNAVAILABLE`, `notification-v1.yaml` in OpenAPI 3.1.0, and
   `testsupport/tokens.py` for test tokens. Its migration is `003_subscriptions`. That change is not on `main`
   yet, so this branch starts from its branch.
-- ADR-006 (PR #80, approved by the notification owner, not merged yet) decides that delivery is in-app only:
+- ADR-007 (PR #80, approved by the notification owner, not merged yet) decides that delivery is in-app only:
   a notification is delivered when notification stores it for the account, web reads it through notification's
   REST API by polling, the web list is also the history (FR-NOT-06), and an account's notifications are
   deleted with the account. Its design leaves a time-based retention limit for history to #45.
 - `add-subscriptions-and-preferences` TD-001 deferred the `notifications` table because its delivery status
-  and deduplication key were still open. ADR-006 has since settled delivery, which TD-001 below relies on.
+  and deduplication key were still open. ADR-007 has since settled delivery, which TD-001 below relies on.
 - Core events carry full snapshots: every `core.trip.*` event the trip (`trip-event-data-v1`), every
   `core.disruption.*` event the disruption with its scope and passenger-facing `description`, and the line,
   stop and schedule events their line, stop and schedule summary. Instants are UTC with a `Z` suffix, and
@@ -35,9 +35,9 @@ See proposal.md (Why). The current state that shapes the approach:
 **Non-Goals:**
 
 - Writing notifications: matching (#43), delivery and its retries (#44). Tests insert rows directly.
-- Deleting notifications on `core.account.deleted` (ADR-006). It needs the event consumer (#42).
+- Deleting notifications on `core.account.deleted` (ADR-007). It needs the event consumer (#42).
 - Read or unread state, deleting single notifications, or filtering the list. No requirement asks for them.
-- Push to the browser (WebSocket or SSE). ADR-006 makes polling the baseline.
+- Push to the browser (WebSocket or SSE). ADR-007 makes polling the baseline.
 
 ## Decisions
 
@@ -45,7 +45,7 @@ See proposal.md (Why). The current state that shapes the approach:
 
 Serves: FR-NOT-06, FR-HIS-01, NFR-DEP-08.
 
-Migration `004_notifications` creates the table that #44 will write and this change reads. Under ADR-006 a
+Migration `004_notifications` creates the table that #44 will write and this change reads. Under ADR-007 a
 stored notification is a delivered one, so the table holds what the passenger reads plus the key that stops
 duplicates (TD-005). It has no status or attempt columns: a write that fails leaves no row, and its retries
 happen before the row exists (#44). Anything else #44 needs comes in its own additive migration.
@@ -59,7 +59,7 @@ happen before the row exists (#44). Anything else #44 needs comes in its own add
 
 Serves: FR-NOT-06, NFR-DAT-01.
 
-Issue #45 asks for a notification "with its delivery status". Under ADR-006 every notification that a passenger
+Issue #45 asks for a notification "with its delivery status". Under ADR-007 every notification that a passenger
 can read was delivered when it was stored, so the status the passenger can see is when: `delivered_at`, set by
 the database when the row is inserted.
 
@@ -100,7 +100,7 @@ never notify anyone.
 Serves: FR-HIS-01, NFR-DAT-01.
 
 Migration `004_notifications` revokes `UPDATE` on `notifications` from `notification_app`, which keeps
-`SELECT`, `INSERT` (#44) and `DELETE` (account deletion, ADR-006, #42). A later change to the same trip creates
+`SELECT`, `INSERT` (#44) and `DELETE` (account deletion, ADR-007, #42). A later change to the same trip creates
 a new notification. The earlier one cannot be overwritten, by mistake or otherwise (invariant 9).
 
 - **Rely on the code never updating.** Rejected: one `REVOKE` makes the rule hold for every future code path,
@@ -125,7 +125,7 @@ caused by one disruption, it adds that rule in its own change. This constraint s
 Serves: NFR-DAT-01, FR-HIS-01.
 
 A notification lives from delivery until the account is deleted, when the consumer of `core.account.deleted`
-deletes it (ADR-006, #42). There is no time-based limit.
+deletes it (ADR-007, #42). There is no time-based limit.
 
 - **A time limit (90 days, one year).** Rejected for the final delivery: FR-HIS-01 asks to retain notifications,
   volume is small in this project, and a limit needs a scheduled cleanup that the platform does not have yet.
@@ -186,7 +186,7 @@ against the schema of its change type.
   attempt, one retry after 50 ms (`web-app-shell` spec). Both operations are reads, so retries are safe
   (NFR-COM-06). When notification or its database is down, web gets a network error or
   `503 DEPENDENCY_UNAVAILABLE` and shows only the notification screen as unavailable (NFR-AVL-01, NFR-AVL-03).
-  Polling interval: #60's, per ADR-006. No operation spans components, so no consistency mechanism is needed
+  Polling interval: #60's, per ADR-007. No operation spans components, so no consistency mechanism is needed
   (NFR-COM-07).
 - **core → notification.** No runtime interaction in this change. The contract references core's v1 data
   schemas. A breaking change to one of them needs a new event version anyway (contract rule), and from now on
@@ -209,21 +209,21 @@ Compatibility: the previous release never touches `notifications`, so it keeps w
 database.
 
 Lifecycle and retention (NFR-DAT-01): created by delivery (#44), never updated, deleted only with the account
-(ADR-006, #42). No time limit (TD-006). A notification holds no personal data beyond the account id: snapshots
+(ADR-007, #42). No time limit (TD-006). A notification holds no personal data beyond the account id: snapshots
 are core's public network data.
 
 ## Risks / Trade-offs
 
-- [ADR-006 and `add-subscriptions-and-preferences` are not merged] → The PR states the merge order (#80, #81,
+- [ADR-007 and `add-subscriptions-and-preferences` are not merged] → The PR states the merge order (#80, #81,
   then this). This branch starts from #81's branch and is rebased onto `main` once #81 is squash-merged.
 - [Nothing writes notifications until #44] → In a deployed system both endpoints return an empty history.
   Tests insert rows, and the end-to-end check from a core change to the passenger's list is deferred to #44.
-- [The table is designed before #44] → Its columns are the ones ADR-006 fixes. #44 adds anything else with its
+- [The table is designed before #44] → Its columns are the ones ADR-007 fixes. #44 adds anything else with its
   own migration. Because history rows cannot be updated (TD-004), #44 cannot keep a delivery state in them,
   which matches TD-002.
 - [Notification's contract now depends on core's v1 data schemas] → Stated in proposal Impact. The core owner
   reviews it.
-- [FR-HIS-01 says notifications are retained, ADR-006 deletes them with the account] → Accepted with ADR-006
+- [FR-HIS-01 says notifications are retained, ADR-007 deletes them with the account] → Accepted with ADR-007
   (its Consequences). The retention rule is documented in `docs/notification.md`.
 - [Snapshots make list pages larger] → At most 100 notifications per page, 20 by default. Each snapshot is a
   few kilobytes at most.

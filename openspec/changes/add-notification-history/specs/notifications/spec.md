@@ -3,7 +3,7 @@
 ## Purpose
 
 Keeps the notifications delivered to each passenger and lets the passenger read them in the web app, as their
-notification history. Under ADR-006 a notification is delivered when notification stores it for the account.
+notification history. Under ADR-007 a notification is delivered when notification stores it for the account.
 
 ## ADDED Requirements
 

@@ -276,7 +276,7 @@ paths:
       operationId: getNotification
       summary: Read one of the passenger's notifications
       description: >-
-        A notification is delivered when notification stores it for the account (ADR-006), so delivered_at is
+        A notification is delivered when notification stores it for the account (ADR-007), so delivered_at is
         its delivery status (TD-002). A notification never changes after delivery. A notification of another
         account answers 404, exactly like one that does not exist.
       x-implemented: true
@@ -521,7 +521,7 @@ components:
           description: When the change happened in core (the event's occurred_at).
           $ref: "../schemas/common-v1.schema.json#/$defs/utc_instant"
         delivered_at:
-          description: When notification delivered the notification by storing it for the passenger (ADR-006).
+          description: When notification delivered the notification by storing it for the passenger (ADR-007).
           $ref: "../schemas/common-v1.schema.json#/$defs/utc_instant"
         snapshot:
           description: >-

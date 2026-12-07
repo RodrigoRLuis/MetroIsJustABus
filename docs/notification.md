@@ -58,7 +58,7 @@ notifications.
 
 ## Notifications
 
-Under ADR-006 delivery is in-app: a notification is delivered when notification stores it for the account, and
+Under ADR-007 delivery is in-app: a notification is delivered when notification stores it for the account, and
 web shows it by polling `GET /api/v1/notifications`. That list is also the passenger's notification history
 (FR-NOT-06). A notification never changes after delivery: a later change to the same trip, for example, is a
 new notification.

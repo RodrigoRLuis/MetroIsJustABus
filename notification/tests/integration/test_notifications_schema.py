@@ -64,7 +64,7 @@ def test_fr_his_01_application_role_cannot_update_notifications(notification_db)
 
 
 def test_fr_his_01_application_role_can_insert_read_and_delete_notifications(notification_db):
-    # Insert is delivery (#44), delete is account deletion (ADR-006, #42).
+    # Insert is delivery (#44), delete is account deletion (ADR-007, #42).
     account = uuid.uuid4()
     with notification_db.connect_app(autocommit=True) as connection:
         insert_notification(connection, account, DELIVERED)

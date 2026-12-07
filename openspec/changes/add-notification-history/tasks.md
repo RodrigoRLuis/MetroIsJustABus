@@ -2,7 +2,7 @@
 
 Assumptions recorded while planning (confirm in review):
 
-- `adopt-in-app-notifications` (#80, ADR-006) and `add-subscriptions-and-preferences` (#81) merge before this
+- `adopt-in-app-notifications` (#80, ADR-007) and `add-subscriptions-and-preferences` (#81) merge before this
   change. This branch starts from #81's branch and is rebased onto `main` once #81 is squash-merged.
 - No application code writes notifications until #44. Tests insert rows with SQL through the application role,
   which is the role #44 will use.

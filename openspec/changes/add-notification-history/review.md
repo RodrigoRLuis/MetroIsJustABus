@@ -230,9 +230,9 @@ Deferred claims:
 | Claim | Why it is deferred | Follow-up |
 |---|---|---|
 | End to end: a core change reaches the passenger's history through the broker | Nothing writes notifications yet. Matching (#43) needs the ADR on line, stop and trip relations, and delivery (#44) builds on it and on the consumer (#42). | #44 inserts into `notifications` and adds the end-to-end test from a core event to `GET /api/v1/notifications`. |
-| An account's notifications are deleted on `core.account.deleted` (ADR-006) | Needs the event consumer. The table already allows the application role to delete. | #42, together with subscriptions and preferences. |
+| An account's notifications are deleted on `core.account.deleted` (ADR-007) | Needs the event consumer. The table already allows the application role to delete. | #42, together with subscriptions and preferences. |
 | A token issued by core's login is accepted | Core does not issue tokens yet; tests and the smoke sign their own RS256 tokens with the same claims (ADR-005). | #49, as for `add-subscriptions-and-preferences`. |
-| `ADR-006` and `add-subscriptions-and-preferences` are on `main` | PR #80 is approved but not merged; PR #81 is open. This branch starts from #81's branch. | Merge #80, then #81, then rebase this branch onto `main` and re-run CI before merging. |
+| `ADR-007` and `add-subscriptions-and-preferences` are on `main` | PR #80 is approved but not merged; PR #81 is open. This branch starts from #81's branch. | Merge #80, then #81, then rebase this branch onto `main` and re-run CI before merging. |
 | `make test-integration` itself | Under OrbStack RabbitMQ needs its Erlang cookie passed as an argument, which the Makefile does not do; the same pytest command ran against equivalent containers. | This PR's CI job on Linux runs the integration suite. |
 
 Verdicts: 1.1 PASS, 2.1 PASS, 3.1 PASS, 4.1 PASS, 4.2 PASS, 4.3 PASS, 4.4 PASS, 5.1 PASS. The deferred claims
@@ -252,3 +252,21 @@ NFR-SEC-01, NFR-SEC-08, NFR-COM-03, NFR-COM-05, NFR-DAT-01, NFR-DAT-03, NFR-DEP-
 
 Validation of this record: `openspec validate add-notification-history --strict` (exit 0) with every task in
 `tasks.md` marked done.
+
+## Update after merging `main` (2026-12-07)
+
+- `adopt-in-app-notifications` (#80) is on `main`, recorded as ADR-007, because ADR-006 went to production
+  deployment (#78) first. Every reference in this change's files (migration `004_notifications.sql`, its schema
+  test, `notification-v1.yaml`, `docs/notification.md` and the planning and review artifacts) now says ADR-007.
+  The deferred claim about #80 is closed. #81 is still open, so that half of the claim stays deferred.
+- `main` reached this branch through #81's branch, which merged `main` first. Both are merges, not rebases, so
+  the published history is unchanged. The conflicts were `EXPECTED_TABLES` in
+  `tests/integration/test_migrations.py`, where the ticketing tables were kept exactly as on `main` (#76) and
+  `notifications` was added to the notification set, and the account-deletion sentence in
+  `docs/notification.md`. Afterwards the branch differs from #81's branch only in this change's files.
+- Re-validation on the merged branch, with core, notification and ticketing requirements installed and the
+  same PostgreSQL 17 and RabbitMQ containers: `python -m ruff check shared core ticketing notification tests
+  testsupport conftest.py infra` exit 0; `CI=true python -m pytest --cov=shared --cov=core --cov=ticketing
+  --cov=notification` 477 passed (119 integration), exit 0, with `notification/notifications/` and
+  `notification/api_support.py` still at 100% line coverage; `openspec validate --all --strict` 7 passed,
+  exit 0; `docker compose --env-file .env.example config` exit 0. Verdict: PASS.

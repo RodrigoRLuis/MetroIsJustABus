@@ -1,5 +1,5 @@
 -- Delivered notifications, kept as each passenger's history (add-notification-history, TD-001 to TD-007).
--- Under ADR-006 a notification is delivered when this row exists. The account id comes from core and the
+-- Under ADR-007 a notification is delivered when this row exists. The account id comes from core and the
 -- snapshot is core's published data, so there are no foreign keys (NFR-ARC-04).
 CREATE TABLE notifications (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -33,5 +33,5 @@ CREATE INDEX notifications_account_delivered_idx
     ON notifications (account_id, delivered_at DESC, id DESC);
 
 -- History is append-only (TD-004): the application inserts (#44), reads, and deletes with the account
--- (ADR-006, #42), but never rewrites a delivered notification.
+-- (ADR-007, #42), but never rewrites a delivered notification.
 REVOKE UPDATE ON notifications FROM notification_app;

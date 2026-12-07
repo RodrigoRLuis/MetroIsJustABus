@@ -3,7 +3,7 @@
 ## Why
 
 Passengers can subscribe and choose event types of interest (`add-subscriptions-and-preferences`, #41), but
-notification has nowhere to keep the notifications it delivers and no way to show them. Under ADR-006 a
+notification has nowhere to keep the notifications it delivers and no way to show them. Under ADR-007 a
 notification is delivered by storing it for the passenger's account, and web shows it by reading
 notification's REST API, so this store and its read API are what "delivered" and "shown in the web app" mean.
 The web notification screen (#60) needs this contract, and the delivery feature (#44) needs the table to write
@@ -11,7 +11,7 @@ to. Neither depends on the matching decision that #43 still has to make with the
 implements issue #45 (FEAT-NOT-06) and the `notifications` table of #40.
 
 This change builds on `add-subscriptions-and-preferences` (token verification, database `connect`, the
-notification contract) and on ADR-006 (`adopt-in-app-notifications`). Both must merge first. FR-NOT-03 is
+notification contract) and on ADR-007 (`adopt-in-app-notifications`). Both must merge first. FR-NOT-03 is
 covered here only by its database guarantee. The delivery behaviour that relies on it is #44's.
 
 Requirements: FR-NOT-06 (Should), FR-HIS-01 (Must), FR-NOT-03 (Must), NFR-SEC-01 (Must), NFR-SEC-08 (Must),
@@ -62,7 +62,7 @@ capabilities use, without changing behaviour.
 - **contracts/**: `contracts/openapi/notification-v1.yaml` gains two operations and the schemas `Notification`
   and `NotificationPage`. `contracts/README.md` lists the new operations. No event or token schema changes.
 - **Events**: none produced or consumed. Deleting an account's notifications on `core.account.deleted`
-  (ADR-006) belongs to the consumer feature #42, together with subscriptions and preferences.
+  (ADR-007) belongs to the consumer feature #42, together with subscriptions and preferences.
 - **Migrations**: `004_notifications`, additive. The previous release keeps working against it.
 - **Tests**: unit tests (input validation, cursor, service paging), integration tests against a real
   PostgreSQL (endpoints, paging, constraints, privileges, migrations), and contract tests (document, examples,
