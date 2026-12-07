@@ -172,12 +172,17 @@ validates the travel times. It writes no schedule or trip.
   Line snapshot's stops gain a required `travel_minutes`. No client sends lines yet, so the new input is
   coordinated in this change, as with stop coordinates (TD-006). The `core.line.*` events keep `event_version` 1,
   because none has been published.
-- **Rule.** `travel_minutes` is an integer (not a decimal, string or boolean). The first stop has `0`, and each
-  later stop has at least the previous stop's value. Equal values are allowed: two stops reached in the same minute.
+- **Rule.** `travel_minutes` is an integer (not a decimal, string or boolean) from `0` to `1440`. The first stop
+  has `0`, and each later stop has at least the previous stop's value. Equal values are allowed: two stops reached in the same minute.
   A repeated stop on a circular line has its own value at each sequence number. Anything else is `400
   VALIDATION_ERROR`.
-- **Where it holds.** Migration `008` adds `line_stops.travel_minutes INTEGER NOT NULL CHECK (travel_minutes >=
-  0)`, the part a row can check. The ordering spans rows, so the service enforces it. A line's stops are written
+- **Upper bound.** At most `1440` (24 hours), decided in the exploration for FEAT-CORE-04 (#51) together with
+  departures limited to `00:00`-`23:59` of the service day. Departure plus travel time then never exceeds `47:59`,
+  the bound of `trip_stop_times.local_minutes` (`0`-`2879`) in `006_trips.sql`, so every trip of a valid line with
+  a valid departure can be stored. `1440` is the largest bound that gives this guarantee.
+- **Where it holds.** Migration `008` adds `line_stops.travel_minutes INTEGER NOT NULL` with `CHECK (travel_minutes
+  BETWEEN 0 AND 1440)` named `line_stops_travel_minutes_check`, the part a row can check; the rollback drops it by
+  that name. The ordering spans rows, so the service enforces it. A line's stops are written
   in one transaction, of a new line or under the line's `FOR UPDATE` lock (TD-007), so no concurrent write can
   break the order.
 - **Events.** A change of travel times only is an update: `line_stops` is replaced and one `core.line.updated` is
@@ -188,6 +193,10 @@ validates the travel times. It writes no schedule or trip.
   stop, so a line edit could only flag schedules for staff to rebuild by hand, never flow into them.
 - Rejected: minutes from the previous stop. Holds the same information, but every stop time would need a running
   sum, and a timetable states minutes from the start of the trip.
+- Rejected: no upper bound, leaving the `47:59` check to FEAT-CORE-04. Staff would find out about a wrong travel
+  time only when publishing a schedule, through a database constraint error, far from the line edit that caused it.
+- Rejected: a tighter bound, such as 4 hours for a realistic bus line. No requirement gives a number, so it would
+  be a guess, and `1440` already guarantees the trip fits.
 - Rejected: the ordering rule as a constraint trigger. Hides a business rule in SQL, away from the service tests
   (as in TD-007).
 
@@ -243,8 +252,9 @@ and `schedule_stops` stay is decided in FEAT-CORE-04, and dropping them would be
   transactions; no remote call happens inside them.
 - [Snapshots in `core.stop.*` and `core.line.*` change shape: non-nullable coordinates, `travel_minutes` on line
   stops] → No event of these types has been published; the schema change lands before the relay (FEAT-CORE-07).
-- [Travel times that push a trip's last stop past `47:59` of its service day] → Only known once a departure is
-  given, so it is FEAT-CORE-04's check; the stop time constraint of `006_trips.sql` already rejects such a trip.
+- [The `47:59` guarantee of TD-008 also needs departures within `00:00`-`23:59`] → FEAT-CORE-04 enforces that
+  range, decided in the same exploration and noted on #51. The stop time constraint of `006_trips.sql` still
+  rejects any stop time past `47:59`.
 - [FEAT-CORE-04 changes rules recorded for `platform-foundation`: `scheduled_at` of future, unstarted trips will
   change after a line edit] → Recorded in this proposal's Impact, to be noted on #51.
 - [FEAT-CORE-04 forgets the line lock when publishing, or FEAT-CORE-06 the alternative stop lock] → Recorded in

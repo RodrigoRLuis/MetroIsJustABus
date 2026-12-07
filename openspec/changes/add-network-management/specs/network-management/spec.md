@@ -223,7 +223,8 @@ Implements: FR-NET-02, FR-NET-05
 
 ### Requirement: Travel times are consistent
 
-Core SHALL reject with `400 VALIDATION_ERROR` a `travel_minutes` that is not an integer, a first stop whose
+Core SHALL reject with `400 VALIDATION_ERROR` a `travel_minutes` that is not an integer or is above `1440` (24
+hours), a first stop whose
 `travel_minutes` is not `0`, and a later stop whose `travel_minutes` is below the previous stop's. Equal travel
 times of consecutive stops SHALL be accepted.
 
@@ -235,6 +236,17 @@ Implements: FR-NET-02, FR-NET-05
   `0, 2.5, 6`, `0, "4", 6` or `0, true, 6` (not an integer)
 - **THEN** core answers `400` with error code `VALIDATION_ERROR`
 - **AND** no line is created, or the line and its sequence are unchanged.
+
+#### Scenario: Travel time above 24 hours
+
+- **WHEN** staff create or update a line with `travel_minutes` `0, 30, 1441`
+- **THEN** core answers `400` with error code `VALIDATION_ERROR`
+- **AND** no line is created, or the line and its sequence are unchanged.
+
+#### Scenario: Travel time of exactly 24 hours
+
+- **WHEN** staff create a line with `travel_minutes` `0, 30, 1440`
+- **THEN** core answers `201` with those travel times.
 
 #### Scenario: Two stops in the same minute
 
@@ -398,7 +410,7 @@ Implements: FR-NET-06, NFR-REL-02
 
 Core's database SHALL itself reject line codes that differ from another line's code only in case, stop and line
 names or line codes with surrounding spaces, stops without latitude or longitude, and line stops without a travel
-time or with a negative one, whoever writes them. Rolling back the network migration of this change SHALL never
+time or with one below `0` or above `1440`, whoever writes them. Rolling back the network migration of this change SHALL never
 discard travel times.
 
 Implements: FR-NET-05, NFR-ARC-04
@@ -406,7 +418,7 @@ Implements: FR-NET-05, NFR-ARC-04
 #### Scenario: Direct write bypassing the service
 
 - **WHEN** a statement inserts line `15e` while `15E` exists, a stop named `" Rossio"`, a stop with a `NULL`
-  latitude, or a line stop with `travel_minutes` `NULL` or `-1`
+  latitude, or a line stop with `travel_minutes` `NULL`, `-1` or `1441`
 - **THEN** the database rejects the statement and stores nothing.
 
 #### Scenario: Migration rolled back

@@ -36,8 +36,9 @@ NFR-SEC-01 (Must), NFR-REL-02 (Must)
   - a sequence may not name the same stop twice in a row; non-adjacent repeats (circular and out-and-back lines)
     are accepted;
   - every stop of a sequence exists and is active;
-  - every stop of a sequence has an integer `travel_minutes`: `0` for the first stop, and for each later stop at
-    least the previous stop's value (equal is allowed). Otherwise `400 VALIDATION_ERROR`.
+  - every stop of a sequence has an integer `travel_minutes` from `0` to `1440` (24 h): `0` for the first stop, and
+    for each later stop at least the previous stop's value (equal is allowed). Otherwise `400 VALIDATION_ERROR`.
+    The upper bound keeps a departure (`00:00`-`23:59`, FEAT-CORE-04) plus travel time within `47:59`.
 - A stop is in use, and cannot be deactivated (`422 STOP_IN_USE`), while it is in the sequence of an active line,
   a scheduled trip still has to serve it or use it as an alternative stop, or a planned or active disruption
   names it as an alternative stop.
@@ -81,7 +82,7 @@ None. The rules in `platform-foundation` (database constraints, per-event-type s
   in `core/app.py`, reusing `require_auth("staff")` and `Outbox.append`.
 - **Migration**: `008` adds a unique index on `lower(code)` of `lines`, CHECK constraints that names and codes are
   stored trimmed, `NOT NULL` on stop latitude and longitude, and `line_stops.travel_minutes INTEGER NOT NULL CHECK
-  (travel_minutes >= 0)`. The rule that travel times never decrease along a sequence spans rows, so the service
+  (travel_minutes BETWEEN 0 AND 1440)`. The rule that travel times never decrease along a sequence spans rows, so the service
   enforces it. Additive for the previous release, which never writes stops, lines or `line_stops`, so no backfill
   is needed. The rollback file drops all of them, and it refuses to run while any line has a stop sequence,
   because dropping `travel_minutes` would lose data. The recovery path keeps `008` applied (design, Migration
@@ -89,8 +90,8 @@ None. The rules in `platform-foundation` (database constraints, per-event-type s
 - **contracts/**: `openapi/core-v1.yaml` (six operations implemented, `LINE_IN_USE`, `LINE_NOT_ACTIVE`,
   `STOP_NOT_ACTIVE` on `updateStop`, two admin list operations,
   `StopInput` requires coordinates, `STOP_IN_USE` description, `LineInput` and `LineUpdate` take `stops` with
-  `travel_minutes`, `updateLine` no longer mentions outdated schedules); `schemas/stop-v1.schema.json` coordinates
-  no longer nullable; `schemas/line-v1.schema.json` stops require `travel_minutes`. Event schemas of `core.stop.*`
+  `travel_minutes` (integer, 0 to 1440), `updateLine` no longer mentions outdated schedules); `schemas/stop-v1.schema.json` coordinates
+  no longer nullable; `schemas/line-v1.schema.json` stops require `travel_minutes` (integer, 0 to 1440). Event schemas of `core.stop.*`
   and `core.line.*` reference the Stop and Line schemas and change with them; their `event_version`
   stays 1 because no event of these types has been published yet.
 - **Events**: `core.stop.created`, `.updated`, `.deactivated`; `core.line.created`, `.updated`, `.deactivated`
@@ -99,12 +100,13 @@ None. The rules in `platform-foundation` (database constraints, per-event-type s
 - **notification**: no code change; it binds network events and receives them once the relay exists. Owner is
   informed of the non-nullable coordinates and of `travel_minutes` in line snapshots.
 - **web**: no code change; FEAT-WEB-06 (#61) builds the staff network screens against these endpoints. Its line
-  form needs a travel time for each stop (`0` for the first, never decreasing) and sends `stops` instead of
+  form needs a travel time for each stop (`0` for the first, never decreasing, at most `1440`) and sends `stops` instead of
   `stop_ids`. Suggested for web: ask staff to confirm before saving a sequence that repeats a stop.
 - **FEAT-CORE-04**: publishing a schedule must lock its line and check that it is active, so a line cannot be
   deactivated while one of its schedules is being published. Schedules hold only departure times; trips are
   generated from departure plus the line's travel times, and a line edit recomputes future trips that have not
-  started. That modifies the rule recorded with `platform-foundation` that a trip's `scheduled_at` never changes
+  started. Departures are limited to `00:00`-`23:59` of the service day; with travel times of at most `1440`,
+  every stop time stays within `47:59`, the bound of `trip_stop_times.local_minutes` in `006_trips.sql`. That modifies the rule recorded with `platform-foundation` that a trip's `scheduled_at` never changes
   (TD-008 of `add-core-schema-and-contracts`, comment in `006_trips.sql`). It also decides what becomes of
   `schedule_stops` and `schedules.outdated` (TD-005 of that change), which this change no longer writes.
 - **FEAT-CORE-06**: registering or updating a diversion must lock its alternative stops and check that they are
