@@ -1,0 +1,152 @@
+# Tasks
+
+Test names below are the names the acceptance and failure tests carry. Unit tests of the network service live in
+`core/tests/test_network_service.py`, endpoint tests against real PostgreSQL in
+`core/tests/integration/test_network_endpoints.py`, database rule tests in
+`core/tests/integration/test_core_schema.py`, contract tests in `tests/test_contracts.py`. Tests inject the clock;
+none sleeps or reads the real clock. Concurrency tests reuse the `in_parallel` helper pattern of
+`core/tests/integration/test_accounts.py`.
+
+## 1. Contracts
+
+- [x] 1.1 Make stop coordinates required: in `contracts/schemas/stop-v1.schema.json` drop `null` from `latitude` and
+  `longitude`; in `contracts/openapi/core-v1.yaml` add both to `StopInput.required` and drop `"null"` from their
+  types in `StopInput` and `StopUpdate`. Add `test_fr_net_01_stop_contract_requires_coordinates` (a `StopInput`
+  without `latitude` and one with `longitude: null` are rejected, the Stop schema rejects `null` coordinates), and
+  verify `python -m pytest tests/test_contracts.py` passes, including the `core.stop.*` event examples.
+  (Refs: FR-NET-01, FR-NET-05, NFR-COM-08, TD-006)
+- [x] 1.2 In `core-v1.yaml`, add responses `LineInUse` (`LINE_IN_USE`) and `LineNotActive` (`LINE_NOT_ACTIVE`);
+  give `deactivateLine` `422 LineInUse`; give `updateStop` `422 StopNotActive`; make `updateLine`'s `422`
+  describe both `STOP_NOT_ACTIVE` and `LINE_NOT_ACTIVE` with an example of each; reword the `StopInUse`
+  description and `deactivateStop` description to the TD-003 rule; describe on all three deactivations that a
+  repeat answers `200` with the current state. Add `test_fr_net_02_line_operations_declare_in_use_and_not_active`
+  and `test_fr_net_01_update_stop_declares_stop_not_active`, and verify `tests/test_contracts.py` passes.
+  (Refs: FR-NET-01, FR-NET-02, FR-NET-05, TD-001, TD-002, TD-003)
+- [x] 1.3 Add `listAdminStops` (`GET /api/v1/admin/stops`) and `listAdminLines` (`GET /api/v1/admin/lines`) with
+  `bearerAuth: [staff]`, an optional `status` query parameter (`active`, `deactivated`), responses `200`
+  (`StopList`, `LineList`), `400`, `401`, `403`, `503`, `x-feature: FEAT-CORE-03`; set `x-implemented: true` on
+  these two and on `createStop`, `updateStop`, `deactivateStop`, `createLine`, `updateLine`, `deactivateLine`.
+  Add `test_fr_net_01_admin_network_operations_implemented_and_staff_only` (all eight implemented, each declares
+  `bearerAuth: [staff]`, `401` and `403`), and verify `tests/test_contracts.py` and
+  `test_nfr_sec_01_protected_endpoints_declare_unauthorized_cases` pass. (Refs: FR-NET-01, FR-NET-02, NFR-SEC-01,
+  TD-010)
+
+## 2. Database rules
+
+- [x] 2.1 Add `core/migrations/008_network_rules.sql` and `008_network_rules.rollback.sql`: unique index
+  `lines_code_lower_key ON lines (lower(code))`, CHECKs `code = btrim(code)` and `name = btrim(name)` on `lines`
+  and `name = btrim(name)` on `stops`, `latitude` and `longitude` `NOT NULL`; the rollback drops exactly these.
+  Update fixtures in `core/tests/integration/` that insert stops without coordinates. Verify
+  `test_fr_net_05_line_code_unique_regardless_of_case_in_database`,
+  `test_fr_net_05_untrimmed_names_and_codes_rejected_in_database`,
+  `test_fr_net_05_stop_without_coordinates_rejected_in_database`,
+  `test_fr_net_05_migration_008_rollback_keeps_valid_network` and the existing
+  `test_nfr_dep_08_core_migrations_roll_back_cleanly` pass with `make test-integration`. (Refs: FR-NET-05,
+  NFR-ARC-04, NFR-DEP-08, TD-005, TD-006)
+
+## 3. Stops
+
+- [x] 3.1 Add `core/network/` (`model.py`, `repository.py`, `service.py`, `api.py`) following `core/accounts/`:
+  thin handler with `require_auth("staff")` and full input validation, service with the injected clock and no
+  SQL, repository with SQL only; register the blueprint in `core/app.py`. Implement `createStop` (trim name,
+  write `core.stop.created` through `Outbox.append` in the same transaction, using
+  `platform_common.events.event_envelope` with the request's correlation id). Verify unit
+  `test_fr_net_01_create_stop_trims_name` and integration `test_fr_net_01_staff_create_stop` (body and event data
+  validate against the Stop and `core.stop.created` v1 schemas),
+  `test_fr_net_05_blank_name_or_missing_coordinates_rejected`,
+  `test_nfr_sec_01_passenger_or_anonymous_cannot_create_stop`,
+  `test_fr_net_01_database_down_create_stop_unavailable` and
+  `test_nfr_rel_02_outbox_failure_rolls_back_stop_creation` pass. (Refs: FR-NET-01, FR-NET-05, FR-NET-06,
+  NFR-SEC-01, NFR-REL-02, TD-006, TD-009)
+- [x] 3.2 Implement `updateStop`: lock the stop `FOR UPDATE`, `404 STOP_NOT_FOUND`, `422 STOP_NOT_ACTIVE` for a
+  deactivated stop, no-op returns the current snapshot with no event and unchanged `updated_at`, otherwise one
+  `core.stop.updated` event. Verify unit `test_fr_net_06_stop_update_without_change_writes_no_event` and
+  integration `test_fr_net_01_staff_rename_stop_trip_stop_times_unchanged`,
+  `test_fr_net_01_update_deactivated_or_unknown_stop_rejected`, `test_fr_net_05_invalid_stop_update_rejected`
+  and `test_nfr_sec_01_passenger_cannot_update_stop` pass. (Refs: FR-NET-01, FR-NET-05, FR-NET-06, FR-NET-07,
+  NFR-SEC-01, TD-001, TD-009)
+- [x] 3.3 Implement `deactivateStop`: lock the stop `FOR UPDATE`, then check "in use" per TD-003 against the
+  injected `now` (active line sequence, `scheduled` trip stop times at or naming it as alternative with
+  `expected_at >= now`, open diversions naming it as alternative), answer `422 STOP_IN_USE`, repeat returns the
+  current snapshot without event, otherwise one `core.stop.deactivated` event. Verify unit
+  `test_fr_net_01_repeated_stop_deactivation_writes_no_event` and integration
+  `test_fr_net_01_deactivate_unused_stop`, `test_fr_net_05_stop_on_active_line_in_use`,
+  `test_fr_net_05_stop_only_on_deactivated_line_can_be_deactivated`,
+  `test_nfr_dat_03_trip_after_midnight_keeps_stop_in_use`,
+  `test_nfr_dat_03_trip_after_dst_change_keeps_stop_in_use`,
+  `test_fr_net_05_passed_cancelled_or_withdrawn_trips_do_not_keep_stop_in_use`,
+  `test_fr_net_05_alternative_stop_of_open_diversion_or_future_trip_in_use`,
+  `test_fr_net_05_alternative_stop_of_closed_diversion_not_in_use`,
+  `test_nfr_sec_01_passenger_or_anonymous_cannot_deactivate_stop` and
+  `test_nfr_rel_02_outbox_failure_keeps_stop_active` pass. (Refs: FR-NET-01, FR-NET-05, FR-NET-06, FR-NET-07,
+  NFR-DAT-03, NFR-REL-02, TD-001, TD-003, TD-007, TD-009)
+- [x] 3.4 Implement `listAdminStops` ordered by name with the optional `status` filter. Verify integration
+  `test_fr_net_01_staff_list_stops_includes_deactivated`, `test_fr_net_01_staff_list_stops_filtered_by_status`,
+  `test_fr_net_01_invalid_status_filter_rejected` and `test_nfr_sec_01_passenger_or_anonymous_cannot_list_admin_stops`
+  pass, with every item validating against the Stop schema. (Refs: FR-NET-01, NFR-SEC-01, TD-010)
+
+## 4. Lines
+
+- [x] 4.1 Implement `createLine`: trim code and name, reject adjacent repeated stops with `400 VALIDATION_ERROR`,
+  lock the named stops `FOR SHARE` and answer `422 STOP_NOT_ACTIVE` if any is missing or deactivated, insert the
+  line and `line_stops` numbered from 1, map the `lines_code_lower_key` violation to `409 LINE_CODE_TAKEN`, write
+  one `core.line.created` event. Verify unit `test_fr_net_05_adjacent_repeated_stop_rejected` and
+  `test_fr_net_05_circular_and_out_and_back_sequences_accepted`, and integration
+  `test_fr_net_02_staff_create_line_with_sequence` (body and event validate against the Line and
+  `core.line.created` v1 schemas), `test_fr_net_05_invalid_line_input_rejected`,
+  `test_fr_net_05_line_code_taken_in_other_case`, `test_fr_net_05_concurrent_line_creation_one_code_one_event`,
+  `test_fr_net_05_unknown_or_deactivated_stop_in_sequence_rejected`,
+  `test_nfr_sec_01_passenger_cannot_create_line` and `test_fr_net_02_database_down_create_line_unavailable` pass.
+  (Refs: FR-NET-02, FR-NET-05, FR-NET-06, NFR-SEC-01, NFR-ARC-04, TD-004, TD-005, TD-007, TD-009)
+- [x] 4.2 Implement `updateLine`: lock the line `FOR UPDATE`, `404 LINE_NOT_FOUND`, `422 LINE_NOT_ACTIVE`, the
+  sequence rules of 4.1, replace `line_stops` when `stop_ids` changes and in the same transaction set every
+  schedule's `outdated` to whether its `schedule_stops` differ from the new sequence; no-op without event,
+  otherwise one `core.line.updated` event. Verify unit `test_fr_net_06_line_update_without_change_writes_no_event`
+  and integration `test_fr_net_02_staff_rename_line`, `test_fr_net_02_replace_stop_sequence`,
+  `test_fr_net_02_update_deactivated_or_unknown_line_rejected`,
+  `test_fr_net_07_sequence_change_marks_schedule_outdated_trips_unchanged` (no schedule or trip event, stop times
+  unchanged), `test_fr_net_07_reverted_sequence_clears_outdated`,
+  `test_fr_net_07_rename_keeps_outdated_marks` and `test_nfr_sec_01_passenger_cannot_update_line` pass.
+  (Refs: FR-NET-02, FR-NET-05, FR-NET-06, FR-NET-07, NFR-SEC-01, TD-001, TD-007, TD-008, TD-009)
+- [x] 4.3 Implement `deactivateLine`: lock the line `FOR UPDATE`, answer `422 LINE_IN_USE` while a `scheduled`
+  trip of the line has a stop time with `expected_at >= now`, repeat returns the current snapshot without event,
+  otherwise one `core.line.deactivated` event; keep `line_stops`, schedules and trips. Verify integration
+  `test_fr_net_02_deactivate_line_without_remaining_trips`, `test_fr_net_02_line_with_trips_to_run_in_use`,
+  `test_nfr_dat_03_trip_of_previous_service_day_keeps_line_in_use`,
+  `test_fr_net_02_repeated_line_deactivation_writes_no_event` and
+  `test_nfr_sec_01_passenger_or_anonymous_cannot_deactivate_line` pass. (Refs: FR-NET-02, FR-NET-05, FR-NET-07,
+  NFR-DAT-03, NFR-SEC-01, TD-001, TD-002, TD-003, TD-009)
+- [x] 4.4 Implement `listAdminLines` ordered by code with the optional `status` filter. Verify integration
+  `test_fr_net_02_staff_list_lines_filtered_by_status` and
+  `test_nfr_sec_01_passenger_or_anonymous_cannot_list_admin_lines` pass, with every item validating against the
+  Line schema. (Refs: FR-NET-02, NFR-SEC-01, TD-010)
+- [x] 4.5 Add the race tests for TD-007 with two connections ordered by a barrier, not by sleeping: verify
+  `test_fr_net_05_stop_deactivation_races_line_update_no_deactivated_stop_on_active_line` (both orders: exactly
+  one succeeds with the other answering `STOP_IN_USE` or `STOP_NOT_ACTIVE`, and afterwards no active line holds a
+  deactivated stop) and `test_fr_net_02_concurrent_edits_of_one_line_last_write_wins_two_events` pass.
+  (Refs: FR-NET-05, NFR-REL-03, TD-007)
+- [x] 4.6 Add a README section on managing the network as staff: the eight endpoints, required coordinates,
+  case-insensitive line codes, permanent deactivation, `STOP_IN_USE` and `LINE_IN_USE` and how to resolve them
+  (withdraw schedules first, use a diversion for a temporary closure), outdated schedules after a sequence change.
+  Verify each documented request runs as written against `make compose-up` with a staff token from
+  `core.accounts.bootstrap_staff`. (Refs: FR-NET-01, FR-NET-02, FR-NET-07, NFR-MNT-01)
+
+## 5. Integration and review
+
+- [x] 5.1 Run `make lint`, `make test`, `make test-integration` and
+  `openspec validate add-network-management --strict`; verify all exit 0. (Refs: NFR-TST-01, NFR-TST-02,
+  NFR-TST-05)
+- [x] 5.2 Write `review.md` in this change folder with Claim, Command, Exit code and Verdict (PASS or DEFERRED) for
+  each requirement and task. Expected DEFERRED claims, each with a follow-up: publishing network events from the
+  outbox (FEAT-CORE-07 relay), the line lock when publishing a schedule (FEAT-CORE-04, #51), the alternative stop
+  lock when saving a diversion (FEAT-CORE-06, #53), staff network screens (FEAT-WEB-06, #61). (Refs: NFR-MNT-01,
+  NFR-TST-09)
+
+## Workflow follow-up
+
+- Inform the notification and web owners in the pull request that stop coordinates are now required and that
+  `LINE_IN_USE` and `LINE_NOT_ACTIVE` are new error codes; interface changes need their approval.
+- Note on #51 that publishing a schedule must lock its line `FOR SHARE` and check it is active, and on #53 that
+  registering or updating a diversion must lock its alternative stops `FOR SHARE` and check they are active.
+- Note on #61 that web should ask staff to confirm before saving a sequence that repeats a stop.
+- Archive the change as the last commit of the implementation pull request, after a human asks.

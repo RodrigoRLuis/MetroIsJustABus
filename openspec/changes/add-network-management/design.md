@@ -1,0 +1,229 @@
+# Design
+
+## Context
+
+See proposal.md - Why. The current state that shapes the approach:
+
+- `004_network.sql` (on `main`, so not editable) has `stops`, `lines` and `line_stops (line_id, sequence,
+  stop_id)`. `lines_code_key UNIQUE (code)` is case-sensitive; stop coordinates are nullable; names and codes are
+  only checked to be non-blank.
+- Schedules copy the line's sequence into `schedule_stops` when created and carry an `outdated` flag (TD-005 of
+  `add-core-schema-and-contracts`). Trips are materialised with UTC `scheduled_at` and `expected_at` per stop;
+  diversions set `not_served` and `alternative_stop_id` on trip stops (TD-008 of that change).
+- `core-v1.yaml` specifies the six admin operations (`x-feature: FEAT-CORE-03`). Event schemas for
+  `core.stop.*` and `core.line.*` exist; `core/messaging.py` already routes them to notification only.
+- FEAT-CORE-02 provides `require_auth("staff")` and `Outbox.append` on the caller's connection. Core follows
+  handler -> service -> repository per module (`core/trips/`, `core/accounts/`) and injects its clock.
+
+## Goals / Non-Goals
+
+**Goals:**
+
+- Every network consistency rule that spans one table is a database constraint; every rule that spans tables
+  holds under concurrent requests.
+- Network changes never alter past trips or existing schedules beyond the `outdated` flag.
+- Each committed change has exactly one event in the outbox; retries and no-op requests add none.
+
+**Non-Goals:**
+
+- Versioned or effective-dated stops and lines: names and coordinates are labels on stable IDs, and history of
+  sequences lives in schedule copies (TD-005 of `add-core-schema-and-contracts`).
+- Pagination or search on the admin lists: the network has hundreds of stops at most.
+- Audit trail of who changed what (FEAT-CORE-08).
+
+## Decisions
+
+### TD-001: Deactivation is permanent retirement
+
+Serves: FR-NET-01, FR-NET-02, FR-NET-07.
+
+Deactivation means the stop or line has left the network for good (a stop demolished, a line discontinued).
+There is no reactivation, and an update of a deactivated stop or line is rejected with `422 STOP_NOT_ACTIVE` or
+`422 LINE_NOT_ACTIVE`. A temporary closure is a diversion (FEAT-CORE-06): the stop stays active and its trips get
+`not_served` and an alternative stop for the disruption's window. Repeating a deactivation returns `200` with
+the current snapshot and writes no event, so a client retry is safe.
+
+- Rejected: deactivated items stay editable. Changes nothing passengers see, emits events for retired data, and
+  lets a retired stop's name drift away from what its last trips showed.
+- Rejected: reversible deactivation (`/reactivation`). Duplicates what a diversion already expresses, and adds two
+  endpoints, two event types and a notification binding.
+
+### TD-002: Lines in use cannot be deactivated
+
+Serves: FR-NET-02, FR-NET-05, FR-NET-07.
+
+`deactivateLine` returns `422 LINE_IN_USE` while the line is in use (TD-003). Staff withdraw its schedules first
+(FEAT-CORE-04), which withdraws the trips through the one path that already reconciles trips and emits trip
+events. Schedule planning happens outside the system and is its source of truth, so core never withdraws or
+generates schedules on its own.
+
+- Rejected: cascade. Deactivation would withdraw schedules and trips itself, duplicating FEAT-CORE-04's logic
+  before it exists and removing trips passengers hold tickets for as a side effect.
+- Rejected: deactivate and keep the trips. Passengers would see trips of a line that no longer exists.
+
+### TD-003: "In use" is decided by active lines and trips still to run
+
+Serves: FR-NET-01, FR-NET-02, FR-NET-05, NFR-DAT-03.
+
+- A **stop** is in use while it is in the sequence of an active line, or while a trip with status `scheduled`
+  still has a stop time at it, or naming it as `alternative_stop_id`, with `expected_at >= now`, or while a
+  disruption that is neither resolved nor withdrawn, and whose `ends_at` is unset or after `now`, names it as an
+  alternative stop in `disruption_stops`.
+- A **line** is in use while one of its trips with status `scheduled` has a stop time with `expected_at >= now`.
+
+`now` is the injected clock. Comparing UTC instants instead of service days covers trips that run past midnight
+(service day `2026-12-07`, stop at `24:35`) and daylight-saving changes without special cases. The stop check
+uses the existing index `trip_stop_times_stop_expected_idx (stop_id, expected_at)`.
+
+- Rejected: trips only, as the contract text said. An active line without a published schedule could keep a
+  deactivated stop, and its next schedule would copy it.
+- Rejected: `service_day >= today`. A trip of yesterday's service day still running after midnight would not
+  count.
+- Rejected: only stops on active lines count for alternatives. An alternative stop is usually off the diverted
+  line, often on no line at all.
+- Rejected: only trips count for alternatives. Trips generated later pick up diversions already registered
+  (TD-008 of `add-core-schema-and-contracts`), so a planned diversion for a period without trips yet would hand
+  a deactivated stop to the trips of the next published schedule.
+
+### TD-004: Repeated stops in a sequence
+
+Serves: FR-NET-02, FR-NET-05.
+
+A sequence naming the same stop twice in a row is rejected with `400 VALIDATION_ERROR`. Non-adjacent repeats are
+accepted, because circular (`A,B,C,A`) and out-and-back (`A,B,C,B,D`) lines exist; stop times are keyed by
+sequence number, so a repeated stop is unambiguous. Asking staff to confirm a repeat is a client concern: the
+note for FEAT-WEB-06 (#61) is to warn before saving.
+
+- Rejected: reject every repeat. Rules out circular lines.
+- Rejected: an `allow_repeated_stops` confirmation flag in the API. Moves a UI dialog into the contract; a
+  repeat is valid data either way.
+
+### TD-005: Case-insensitive line codes and trimmed text in the database
+
+Serves: FR-NET-05, NFR-ARC-04.
+
+Migration `008` adds `CREATE UNIQUE INDEX lines_code_lower_key ON lines (lower(code))` and CHECK constraints
+`code = btrim(code)` and `name = btrim(name)` on `lines` and `name = btrim(name)` on `stops`. The handler trims
+input first, so staff never see an error for surrounding spaces; the constraints stop any other writer. The
+code is stored as entered ("15E") and compared without case. A unique violation is mapped to `409
+LINE_CODE_TAKEN`, so concurrent creates need no pre-check. `lines_code_key` stays: dropping it would be a removal
+for a later release, and it rejects nothing the new index allows.
+
+- Rejected: `citext` column. Changes the column type and adds an extension for the same result.
+- Rejected: normalise codes to upper case. Changes what staff typed.
+- Rejected: case-insensitive check in the service only. Any other writer, or two concurrent requests, would get
+  past it.
+
+### TD-006: Stop coordinates are required
+
+Serves: FR-NET-01, FR-NET-05, NFR-COM-08.
+
+Migration `008` sets `latitude` and `longitude` `NOT NULL`. `StopInput` requires both and `stop-v1.schema.json`
+drops `null`. Narrowing a response field is backward-compatible for consumers. Narrowing the request is not, but
+no client creates stops yet, so it is coordinated in this change instead of versioning the operation; the
+notification and web owners are informed. The event schemas of `core.stop.*` and `core.line.*` keep
+`event_version` 1 because no event of these types has been published.
+
+- Rejected: both or neither. Every stop needs a position for the staff and passenger screens.
+- Rejected: keep coordinates optional. Same reason.
+
+### TD-007: Row locks for rules across tables
+
+Serves: FR-NET-05, NFR-REL-03.
+
+"A line's stops are active" spans `stops` and `line_stops`, so no single constraint expresses it. Under READ
+COMMITTED, a stop deactivation and a line write can both pass their checks and both commit. Locks order them:
+
+| Operation                          | Lock                                                             |
+|------------------------------------|------------------------------------------------------------------|
+| create or update a line            | `FOR UPDATE` on the line (update); `FOR SHARE` on every stop of the new sequence, then check they are active |
+| deactivate a stop                  | `FOR UPDATE` on the stop, then check TD-003                      |
+| deactivate a line                  | `FOR UPDATE` on the line, then check TD-003                      |
+| publish a schedule (FEAT-CORE-04)  | `FOR SHARE` on the line, then check it is active                 |
+| register or update a diversion (FEAT-CORE-06) | `FOR SHARE` on every alternative stop, then check they are active |
+
+Whichever transaction locks first wins; the other waits, then re-checks against committed data and gets
+`STOP_IN_USE` or `STOP_NOT_ACTIVE`. `FOR SHARE` lets line writes that use the same stop run side by side.
+Deactivation locks one row, so no lock cycle is possible. Two edits of one line run one after the other; the
+last write wins.
+
+- Rejected: SERIALIZABLE isolation. Correct, but every endpoint needs a retry loop for serialization failures.
+- Rejected: a trigger. Hides a business rule in SQL, away from the service tests.
+- Rejected: optimistic locking with `If-Match`. The project requires it only for tickets and occupancy; it can be
+  added later without changing these rules.
+
+### TD-008: Sequence changes recompute the outdated flag
+
+Serves: FR-NET-02, FR-NET-07.
+
+When an update changes `stop_ids`, the line's `line_stops` rows are replaced, and in the same transaction every
+schedule of the line gets `outdated = (its schedule_stops sequence <> the new line sequence)`. Recomputing
+instead of only setting `true` means reverting a sequence clears the flag again. No schedule, template or trip
+is changed otherwise. The flag is for staff; passengers see no change until staff publish a new schedule, so no
+schedule event is written for it.
+
+- Rejected: only ever set `true`. A reverted mistake would leave schedules flagged with no way to clear them.
+- Rejected: rewrite existing schedules to the new sequence. Contradicts TD-002's principle and would change
+  trips passengers hold tickets for.
+
+### TD-009: One snapshot event per committed change
+
+Serves: FR-NET-06, NFR-REL-02.
+
+Each create, update or deactivation appends one `core.stop.*` or `core.line.*` event with the full Stop or Line
+snapshot through `Outbox.append`, in the same transaction as the change. An update that changes nothing and a
+repeated deactivation return `200` with the current snapshot, leave `updated_at` alone and append nothing.
+Publishing stays with FEAT-CORE-07.
+
+- Rejected: events written by FEAT-CORE-07 later. Every service would be reopened, and changes made before then
+  would have no events.
+- Rejected: an event for every request. Retries and no-ops would notify passengers of changes that did not
+  happen.
+
+### TD-010: Separate staff lists
+
+Serves: FR-NET-01, FR-NET-02, NFR-SEC-01.
+
+`GET /api/v1/admin/stops` (ordered by name) and `GET /api/v1/admin/lines` (ordered by code) require the staff
+role, take an optional `status` (`active` or `deactivated`) and return all matching items with the existing Stop
+and Line schemas.
+
+- Rejected: a `status` parameter on the public lists. Passengers could list retired stops and the public
+  endpoints would need role checks.
+- Rejected: implement the public lists here. Moves FEAT-CORE-05's scope and still hides deactivated items.
+
+### Interactions across components
+
+| Interaction                                   | Mode, and why                                                     | Contract                                         | Timeout / retries                                 | Dependency down                                       | Duplicates                                                         | Consistency                                       |
+|-----------------------------------------------|-------------------------------------------------------------------|--------------------------------------------------|---------------------------------------------------|-------------------------------------------------------|--------------------------------------------------------------------|---------------------------------------------------|
+| core -> broker -> notification: network events | async: notification must not slow down or block staff edits (NFR-COM-04) | `contracts/events/core.stop.*`, `core.line.*` | relay retries from the outbox (FEAT-CORE-07)     | broker down: events wait in the outbox; staff edits succeed | no event for no-ops or repeated deactivations; consumers dedupe on `event_id` and ignore stale `updated_at` | outbox row in the change's transaction (invariant 6) |
+| web -> core: admin endpoints                  | sync: staff need the result to continue                           | `contracts/openapi/core-v1.yaml`                 | client side, per web's shell                     | core database down: `503 DEPENDENCY_UNAVAILABLE`      | deactivation idempotent; create is not retried by the client      | single database transaction                      |
+
+### Data
+
+Owned by core. Lifecycle and retention are unchanged from TD-016 of `add-core-schema-and-contracts`: stops,
+lines and `line_stops` are active or deactivated, never deleted; `line_stops` holds only the current sequence.
+Migration `008` is additive for the previous release, which never writes stops or lines.
+
+## Risks / Trade-offs
+
+- [Requiring coordinates is a stricter request contract] → No client creates stops yet; web and notification
+  owners are informed in the PR.
+- [`lower()` follows the database collation for non-ASCII codes] → Line codes are short ASCII in practice;
+  an integration test covers `15E` against `15e`.
+- [A stop deactivation waits while a line write holding `FOR SHARE` on it is open] → Line writes are single short
+  transactions; no remote call happens inside them.
+- [Snapshots in `core.stop.*` change shape with non-nullable coordinates] → No event of these types has been
+  published; the schema change lands before the relay (FEAT-CORE-07).
+- [FEAT-CORE-04 forgets the line lock when publishing, or FEAT-CORE-06 the alternative stop lock] → Recorded in
+  this proposal's Impact, to be noted on their issues (#51, #53).
+
+## Migration Plan
+
+1. Update `core-v1.yaml`, `stop-v1.schema.json` and the contract tests first.
+2. Add migration `008` with its rollback file; prove it on an empty and on an already-migrated database.
+3. Deploy core; the migrate step applies `008` before core starts.
+
+Rollback: redeploy the previous core image (it never writes stops or lines, and reads nothing `008` changes),
+then apply `008`'s rollback to drop the index and constraints. Stops and lines created meanwhile stay valid for
+both releases.
