@@ -62,10 +62,13 @@ context: |
     matching (FR-NOT-01): carried in core events, kept as a local copy fed by events, or entered directly in
     notification. Notification needs no passenger contact data, because delivery is in-app only and addressed
     by account id (ADR-007).
-  - Production observability stack, production infrastructure tooling, payment step (FR-TKT-04).
+  - Production observability stack, production infrastructure tooling.
   - Policy proposals, not rules yet: fail CI below 80% line coverage on new or changed code only, so
     scaffolding and generated code don't block merges; two approvals for changes to requirements.md.
 
+
+  # Payment decision
+  - Ticketing simulates payment locally for FR-TKT-04 (ADR-008).
 
   # Invariants
   1. Tickets, validations, subscriptions and notifications are always scoped to the authenticated account.

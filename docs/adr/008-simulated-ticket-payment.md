@@ -1,0 +1,17 @@
+# ADR-008: Simulated payment for ticket purchases
+
+- Status: Accepted for the project delivery
+- Date: 2026-12-07
+- Scope: FR-TKT-04, issue #35
+
+## Context
+
+The purchase flow needs a payment decision before ticket issuance. The Ticketing owner confirmed simulated payment for this delivery.
+
+## Decision
+
+Ticketing simulates approval or decline locally using the price and currency of the selected catalogue revision. An approval permits issuance. A decline leaves a failed purchase and issues zero tickets. The same purchase intent retains its original outcome on retry. Web submits the existing purchase request and collects no payment credentials.
+
+## Consequences
+
+The system moves no money and needs no provider account, network call or payment secrets. The local simulation can participate in the same transaction as the purchase and ticket. A real payment provider would introduce an external side effect and require a separate decision on integration, retries and reconciliation.

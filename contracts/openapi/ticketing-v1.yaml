@@ -2,7 +2,7 @@ openapi: 3.1.0
 info:
   title: MetroIsJustABus Ticketing API
   version: 1.0.0
-  description: Ticket type operations are available. Purchase, ticket, validation and occupancy operations are planned.
+  description: Ticket type and purchase operations are available. Ticket lookup, validation and occupancy operations are planned.
 servers: [{url: 'http://ticketing:8001'}]
 paths:
   /health:
@@ -92,7 +92,7 @@ paths:
       summary: Purchase a ticket for the verified subject
       security: [{bearerAuth: []}]
       x-role: passenger
-      description: An identical retry with the same account and key returns the original result. Reusing the key for different input returns 409.
+      description: Simulated approval issues a ticket at the current revision's price. An identical retry with the same account and key returns the original result, including a payment decline. Reusing the key for another type returns 409. Retry a lost response or 503 with the same key.
       parameters:
         - {$ref: '#/components/parameters/IdempotencyKey'}
       requestBody:
@@ -273,11 +273,15 @@ components:
           schema: {$ref: '../schemas/error-v1.schema.json'}
           example: {"error":{"code":"STOP_OUTSIDE_TRIP","message":"The stop is outside the trip","correlation_id":"95b07318-6370-46eb-a53b-e8bd957c5295"}}
     BUSINESS_RULE:
-      description: Operation rejected by a business rule
+      description: The selected type is unavailable or simulated payment was declined.
       content:
         application/json:
           schema: {$ref: '../schemas/error-v1.schema.json'}
-          example: {"error":{"code":"TICKET_TYPE_UNAVAILABLE","message":"The ticket type is unavailable for purchase","correlation_id":"95b07318-6370-46eb-a53b-e8bd957c5295"}}
+          examples:
+            unavailable:
+              value: {"error":{"code":"TICKET_TYPE_UNAVAILABLE","message":"The ticket type is unavailable for purchase","correlation_id":"95b07318-6370-46eb-a53b-e8bd957c5295"}}
+            declined:
+              value: {"error":{"code":"PAYMENT_DECLINED","message":"Simulated payment declined","correlation_id":"95b07318-6370-46eb-a53b-e8bd957c5295"}}
     DEPENDENCY_UNAVAILABLE:
       description: Required dependency unavailable
       content:
