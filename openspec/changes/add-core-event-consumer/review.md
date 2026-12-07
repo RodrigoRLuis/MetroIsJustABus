@@ -355,3 +355,39 @@ Validation of this record: `openspec validate add-core-event-consumer --strict` 
 
   #85 changed neither the compose file nor the notification image, so the compose smoke of 6.1 was not run
   again. Verdict: PASS.
+
+## Update after merging #84's branch with core's auth module (2026-12-07)
+
+- #83 merged into `main`, #81 adopted core's `shared/platform_common/auth.py`, and #84 followed (see their
+  review.md). #84's branch (`2b45a0a`) was merged into this one, without a rebase. The only conflict was
+  `docs/notification.md`: the resolution keeps #84's `JWT_PUBLIC_KEY` row (checked at startup), this change's
+  `RABBITMQ_URL` row (`notification-worker` only), and this change's test commands, with `tests/test_auth.py`
+  in place of the removed `tests/test_platform_auth.py`. This change's code needed no change: the worker does
+  not import the Flask app, so it does not need `JWT_PUBLIC_KEY`.
+- #83 also makes core write `core.account.deleted` to its outbox, in the transaction that anonymises the account.
+  The event has `{"account_id": ...}` as data, which matches `core.account.deleted-v1.schema.json` that this
+  worker validates. Nothing relays core's outbox to the broker yet (FEAT-CORE-07), so the deferred claim "A real
+  `core.account.deleted` from core" stays deferred, now with that follow-up.
+- Compose check, isolated project `metro-e2e86`, with a key pair from `infra/dev_keys.py` in a temporary env
+  file, and `docker compose up --build -d core notification notification-worker`:
+  - `notification-worker` became healthy with no restart.
+  - Core's and notification's `/health` were ready, and `notification-migrate` exited 0.
+  - A passenger registered and logged in through core. That token read the subscription list (`200`) and the
+    notification history (`200`), and created a subscription (`201`), stored for the account of core's
+    `GET /api/v1/accounts/me`.
+  - With no token, the lists answered `401`, and so did the subscription list with the signature changed.
+  - Neither the token nor the password appeared in the logs.
+  - With the placeholder `JWT_PUBLIC_KEY`, the API container exited 1 naming the variable, not its value.
+  - `down -v` removed the project, and the env file was deleted.
+
+  Command: a scratchpad script (`e2e86.zsh`), exit 0. Verdict: PASS.
+- Re-validation on the merged branch, against PostgreSQL 17 and RabbitMQ 4 containers:
+  - `python -m ruff check shared core ticketing notification tests testsupport conftest.py infra`: exit 0;
+  - `CI=true python -m pytest --cov=shared --cov=core --cov=ticketing --cov=notification`: 679 passed (186
+    integration), exit 0, with `notification/events/` at 100% and `notification/worker.py` at 99% line
+    coverage;
+  - `openspec validate --all --strict`: 10 passed, exit 0;
+  - `docker compose --env-file .env.example config`: exit 0.
+
+  Verdict: PASS.
+
