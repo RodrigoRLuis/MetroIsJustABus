@@ -132,6 +132,6 @@ generate their own RSA key pair; none sleeps or reads the real clock.
 
 - The pull request needs approval from the ticketing, notification and infra owners for
   `shared/platform_common/auth.py` and ADR-008, and from a reviewer who is not the author.
-- Open the login rate limiting issue (NFR-SEC-08) and link its number in `review.md`.
+- Open the login rate limiting issue (NFR-SEC-08) and link its number in `review.md`: done, issue #92.
 - Update issue #49's acceptance criterion on contact data to match #73.
 - Archive the change as the last commit of the implementation pull request, after a human asks.

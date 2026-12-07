@@ -280,14 +280,14 @@ plus those changes. The 2026-12-06 numbers (224 passed, 89 deselected; 89 passed
 | NFR-SEC-01 (Must) | 3.2, 4.1, 4.2, 5.4, 5.5 in core | PASS for core; other backends DEFERRED (see below) |
 | NFR-SEC-02 (Must) | 1.2, 3.2, 6.2, 7.1, 7.3; CI run 7.2 | PASS; key masking in the CI log DEFERRED to the next run (7.1) |
 | NFR-SEC-06 (Must) | 5.1, 5.6, 5.2 (no hash in responses), 5.5 (anonymisation) | PASS |
-| NFR-SEC-08 | 5.2 validation; login rate limiting missing | DEFERRED in part (see below) |
+| NFR-SEC-08 | 5.2 validation; login rate limiting missing | DEFERRED in part (issue #92) |
 | NFR-REL-02 | 5.5 (event written in the deletion's transaction; rollback on failure) | PASS |
 
 ## Deferred claims expected by the design
 
 - **Login rate limiting (NFR-SEC-08).** Login has no rate limit or lockout. argon2id makes each guess expensive
-  (TD-001), but repeated guessing is not slowed down further. Follow-up: the team opens an issue for rate
-  limiting on `POST /api/v1/sessions`. The agent did not open it.
+  (TD-001), but repeated guessing is not slowed down further. Follow-up: issue #92 (rate limiting on
+  `POST /api/v1/sessions`), opened on 2026-12-07 at the human's request.
 - **Token checks in ticketing and notification (NFR-SEC-01).** `platform_common.auth` is ready for them
   (`load_public_key`, `TokenVerifier`, `install_auth`, `require_auth`), but they have no protected endpoints
   yet. Follow-up: their feature changes adopt the module with `JWT_PUBLIC_KEY`.
