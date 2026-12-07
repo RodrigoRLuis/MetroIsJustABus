@@ -78,7 +78,7 @@ Assumptions recorded while planning (confirm in review):
   `test_nfr_avl_04_sigterm_stops_after_current_event`. (Refs: FR-NOT-05, NFR-COM-05, NFR-COM-06,
   NFR-SEC-08, NFR-AVL-04, NFR-OBS-01, NFR-OBS-03, NFR-OBS-04, NFR-SEC-06, TD-002, TD-003, TD-005, TD-007,
   TD-009)
-- [ ] 4.2 Add acceptance and failure tests against a real RabbitMQ and PostgreSQL in
+- [x] 4.2 Add acceptance and failure tests against a real RabbitMQ and PostgreSQL in
   `notification/tests/integration/test_event_worker.py`, and an end-to-end test in
   `tests/integration/test_core_to_notification_events.py`. Verify: the integration suite passes
   `test_fr_not_05_events_published_while_worker_stopped_are_processed`,

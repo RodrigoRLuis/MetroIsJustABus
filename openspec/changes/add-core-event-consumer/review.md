@@ -152,3 +152,43 @@ Baseline before any code change: CI's command on `a6ba56c`, `CI=true python -m p
   fails a test after 200 idle waits, and that mutation then failed the test without hanging.
 - Exit code: 0, 0 (ruff first reported line-length errors in the new files, fixed before the commit)
 - Verdict: PASS
+
+### 4.2 Acceptance and failure tests with the real broker
+
+- Claim: against RabbitMQ 4 and PostgreSQL 17, each test on its own queue:
+  - three events published while no worker runs wait in the durable queue and are all processed when the worker
+    starts;
+  - a worker stopped after two of five events leaves three in the queue, and the next worker processes exactly
+    those three;
+  - with the database unreachable, the worker retries after 1, 2, 4 and 8 s, exits with status 1, and leaves the
+    event in the queue. The log does not contain the database password. A worker with the database back then
+    processes the event;
+  - the same event published twice is `accepted` once and then a `duplicate`;
+  - a real connection closed after the commit and before the acknowledgement makes the broker redeliver the
+    event, which the new connection takes as a `duplicate` and acknowledges, with one processed record and one
+    `latest_changes` row;
+  - a cancellation at 10:05 followed by a delay at 10:00 for the same trip gives `accepted`, then `stale`, and
+    the newest change stays the cancellation;
+  - a message that is not JSON, between two valid events, is rejected once without requeue, and both valid
+    events are processed;
+  - `core.account.deleted` through the queue deletes one passenger's subscription, preferences and notification,
+    keeps the other passenger's, and the log holds counts, not the account id.
+
+  End to end: the worker starts first and declares `notification.core-events.v1`. Core's `EventPublisher` then
+  declares its topology on the same queue without conflict and publishes four events. The worker processes the
+  three routed to notification, and not `core.trip.scheduled`. The worker's queue (from the contracts) equals
+  core's `NOTIFICATION_QUEUE`.
+- Command: `python -m pytest -q notification/tests/integration/test_event_worker.py
+  tests/integration/test_core_to_notification_events.py core/tests/integration/test_event_routing.py` (14 passed:
+  8 worker tests, the end-to-end test, and core's 5 routing tests, which still pass beside them), then ruff
+  over CI's paths.
+- Independent check (mutations, each in a subprocess with a time limit, restored afterwards):
+  - acknowledging before handling: 4 failed;
+  - no duplicate check: 2 failed;
+  - a non-durable queue: 8 failed;
+  - declaring the queue with an argument core does not use: the end-to-end test failed, as core's declaration
+    then conflicts;
+  - requeueing a malformed message: the integration test first hung (the message came straight back). It now
+    wraps the channel and fails on a second rejection, and the mutation then failed 1 test without hanging.
+- Exit code: 0, 0 (ruff first reported line-length errors in the new test files, fixed before the commit)
+- Verdict: PASS
