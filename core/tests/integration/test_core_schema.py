@@ -23,15 +23,14 @@ from testsupport.database import applied_ids, schema_snapshot, user_tables
 
 pytestmark = pytest.mark.integration
 
+# Without the tables that 009 retires (schedule stops, template stop times): unused by core.
 CORE_TABLES_003_TO_007 = (
     "accounts",
     "stops",
     "lines",
     "line_stops",
     "schedules",
-    "schedule_stops",
     "schedule_trips",
-    "schedule_trip_stop_times",
     "trips",
     "trip_stop_times",
     "disruptions",
@@ -146,23 +145,34 @@ def test_nfr_arc_04_schedule_window_of_90_days_accepted(connection, line_id):
     insert_schedule(connection, line_id, valid_from=date(2026, 12, 1), valid_to=date(2027, 2, 28))
 
 
-@pytest.mark.parametrize("local_minutes", [-1, 2880])
-def test_nfr_arc_04_template_stop_time_out_of_range_rejected(connection, line_id, local_minutes):
+@pytest.mark.parametrize(
+    "departure_minutes, valid",
+    [(None, False), (-1, False), (1440, False), (0, True), (1439, True)],
+    ids=["null", "negative", "24:00", "00:00", "23:59"],
+)
+def test_fr_net_05_template_trip_departure_rules_in_database(
+    connection, line_id, departure_minutes, valid
+):
     schedule_id = insert_schedule(connection, line_id)
-    schedule_trip_id = insert_schedule_trip(connection, schedule_id, local_times=("00:00", "47:59"))
-    with pytest.raises(errors.CheckViolation):
-        connection.execute(
-            "INSERT INTO schedule_trip_stop_times (schedule_trip_id, schedule_id, sequence,"
-            " local_minutes) VALUES (%s, %s, 3, %s)",
-            (schedule_trip_id, schedule_id, local_minutes),
-        )
+    statement = (
+        "INSERT INTO schedule_trips (schedule_id, departure_minutes, capacity) VALUES (%s, %s, 80)"
+    )
+    if valid:
+        connection.execute(statement, (schedule_id, departure_minutes))
+        stored = connection.execute("SELECT departure_minutes FROM schedule_trips").fetchall()
+        assert stored == [(departure_minutes,)]
+        return
+    expected = errors.NotNullViolation if departure_minutes is None else errors.CheckViolation
+    with pytest.raises(expected):
+        connection.execute(statement, (schedule_id, departure_minutes))
+    assert connection.execute("SELECT count(*) FROM schedule_trips").fetchone()[0] == 0
 
 
 @pytest.mark.parametrize("capacity", [0, -5])
 def test_nfr_arc_04_template_capacity_not_positive_rejected(connection, line_id, capacity):
     schedule_id = insert_schedule(connection, line_id)
     with pytest.raises(errors.CheckViolation):
-        insert_schedule_trip(connection, schedule_id, capacity=capacity)
+        insert_schedule_trip(connection, schedule_id, departure="07:15", capacity=capacity)
 
 
 def test_nfr_arc_04_duplicate_trip_for_template_and_day_rejected(connection):
@@ -394,3 +404,57 @@ def test_fr_net_05_migration_008_rollback_refused_while_lines_have_stops(core_db
         assert network_rows(connection) == rows_before
         times = connection.execute("SELECT travel_minutes FROM line_stops ORDER BY sequence")
         assert [row[0] for row in times] == [0, 4, 9]
+
+
+def schedule_rows(connection) -> list:
+    return [
+        connection.execute(f"SELECT * FROM {table} ORDER BY 1").fetchall()
+        for table in ("schedules", "schedule_trips")
+    ]
+
+
+def test_fr_net_05_migration_009_rollback_reapplies_without_template_trips(core_db):
+    # A schedule, but no template trip: the only state in which 009 may be rolled back.
+    with core_db.connect_owner(autocommit=True) as connection:
+        stops = [insert_stop(connection, f"Stop {index}") for index in range(2)]
+        insert_schedule(connection, insert_line(connection, stops, code="15E"))
+        schema_before = schema_snapshot(connection)
+        rows_before = schedule_rows(connection)
+
+    rolled_back = core_db.rollback(revision="009_schedule_departures")
+    assert rolled_back.returncode == 0, rolled_back.stderr
+    with core_db.connect_owner() as connection:
+        assert "009_schedule_departures" not in applied_ids(connection)
+        assert "008_network_rules" in applied_ids(connection)
+        columns = connection.execute(
+            "SELECT column_name FROM information_schema.columns"
+            " WHERE table_name = 'schedule_trips'"
+        )
+        assert "departure_minutes" not in {row[0] for row in columns}
+        assert schedule_rows(connection) == rows_before
+
+    reapplied = core_db.migrate()
+    assert reapplied.returncode == 0, reapplied.stderr
+    with core_db.connect_owner() as connection:
+        assert schema_snapshot(connection) == schema_before
+        assert schedule_rows(connection) == rows_before
+
+
+def test_fr_net_05_migration_009_rollback_refused_with_template_trips(core_db):
+    with core_db.connect_owner(autocommit=True) as connection:
+        stops = [insert_stop(connection, f"Stop {index}") for index in range(2)]
+        schedule_id = insert_schedule(connection, insert_line(connection, stops, code="15E"))
+        insert_schedule_trip(connection, schedule_id, departure="23:30")
+        schema_before = schema_snapshot(connection)
+        rows_before = schedule_rows(connection)
+
+    rolled_back = core_db.rollback(revision="009_schedule_departures")
+
+    assert rolled_back.returncode != 0
+    assert "schedule_trips holds departures" in rolled_back.stderr + rolled_back.stdout
+    with core_db.connect_owner() as connection:
+        assert "009_schedule_departures" in applied_ids(connection)
+        assert schema_snapshot(connection) == schema_before
+        assert schedule_rows(connection) == rows_before
+        departures = connection.execute("SELECT departure_minutes FROM schedule_trips")
+        assert departures.fetchall() == [(1410,)]

@@ -50,7 +50,6 @@
         "valid_from": "2026-12-01",
         "valid_to": "2026-12-31",
         "priority": 0,
-        "outdated": false,
         "updated_at": "2026-11-25T10:00:00Z"
       }
     }

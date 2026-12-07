@@ -6,31 +6,37 @@ import threading
 import uuid
 from datetime import date, datetime, timezone
 
-import psycopg
 import pytest
 
 from core.app import create_app
 from core.network.repository import NetworkRepository
 from core.network.service import NetworkService
 from core.outbox import Outbox
-from platform_common.runtime import utc_instant
-from testsupport import contracts
+from core.schedules.planner import TripPlanner
+from core.schedules.repository import ScheduleRepository
+from testsupport import contracts, core_api
 from testsupport.clock import FixedClock
+from testsupport.core_api import (
+    CORRELATION_ID,
+    LINES,
+    STOPS,
+    assert_error,
+    count,
+    event_schema,
+    events,
+    new_line,
+    new_stop,
+    new_stops,
+    timed,
+)
 from testsupport.core_seed import instant, seed_trip
 
 pytestmark = pytest.mark.integration
 
 NOW = datetime(2026, 12, 7, 10, 0, tzinfo=timezone.utc)
-STOPS = "/api/v1/admin/stops"
-LINES = "/api/v1/admin/lines"
 UNREACHABLE = "postgresql://core_app:unused@127.0.0.1:1/core_db"
-CORRELATION_ID = "3c0a6f9e-2b7d-4e51-8a3f-9d6c1b2e4f70"
 STOP_SCHEMA = contracts.uri(contracts.CONTRACTS / "schemas" / "stop-v1.schema.json")
 LINE_SCHEMA = contracts.uri(contracts.CONTRACTS / "schemas" / "line-v1.schema.json")
-
-
-def event_schema(event_type: str) -> str:
-    return contracts.uri(contracts.CONTRACTS / "events" / f"{event_type}-v1.schema.json")
 
 
 @pytest.fixture
@@ -81,37 +87,6 @@ def passenger(token):
     return token("passenger")
 
 
-def assert_error(response, status, code):
-    assert response.status_code == status, response.get_data(as_text=True)
-    assert response.json["error"]["code"] == code
-
-
-def events(owner, event_type: str | None = None) -> list[dict]:
-    rows = owner.execute(
-        "SELECT event_id, event_type, event_version, occurred_at, producer, correlation_id, data"
-        " FROM outbox_events"
-        + (" WHERE event_type = %s" if event_type else "")
-        + " ORDER BY occurred_at, event_type",
-        (event_type,) if event_type else (),
-    ).fetchall()
-    return [
-        {
-            "event_id": str(row[0]),
-            "event_type": row[1],
-            "event_version": row[2],
-            "occurred_at": utc_instant(row[3]),
-            "producer": row[4],
-            "correlation_id": row[5],
-            "data": row[6],
-        }
-        for row in rows
-    ]
-
-
-def count(owner, table: str) -> int:
-    return owner.execute(f"SELECT count(*) FROM {table}").fetchone()[0]
-
-
 def rows(owner, table: str) -> list:
     return owner.execute(f"SELECT * FROM {table} ORDER BY 1, 2").fetchall()
 
@@ -140,42 +115,12 @@ def line_travel_times(owner, line_id) -> list[int]:
     return [row[0] for row in result]
 
 
-def timed(stop_ids, minutes=None) -> list[dict]:
-    """Stops of a line request, 5 minutes apart unless travel times are given."""
-    minutes = minutes or [5 * index for index in range(len(stop_ids))]
-    return [
-        {"stop_id": stop_id, "travel_minutes": value} for stop_id, value in zip(stop_ids, minutes)
-    ]
-
-
 def snapshot_stops(stop_ids, minutes) -> list[dict]:
     """Stops of a Line snapshot: the request's stops numbered from 1."""
     return [
         {"sequence": sequence, **stop}
         for sequence, stop in enumerate(timed(stop_ids, minutes), start=1)
     ]
-
-
-def new_stop(client, headers, name="Rossio", latitude=38.714, longitude=-9.139) -> str:
-    response = client.post(
-        STOPS, json={"name": name, "latitude": latitude, "longitude": longitude}, headers=headers
-    )
-    assert response.status_code == 201, response.json
-    return response.json["stop_id"]
-
-
-def new_stops(client, headers, count: int) -> list[str]:
-    return [new_stop(client, headers, f"Stop {index}") for index in range(count)]
-
-
-def new_line(
-    client, headers, stop_ids, code="15E", name="Praça do Comércio - Algés", minutes=None
-) -> str:
-    response = client.post(
-        LINES, json={"code": code, "name": name, "stops": timed(stop_ids, minutes)}, headers=headers
-    )
-    assert response.status_code == 201, response.json
-    return response.json["line_id"]
 
 
 def retire_line(owner, line_id) -> None:
@@ -449,9 +394,10 @@ def test_fr_net_05_stop_only_on_deactivated_line_can_be_deactivated(client, owne
 
 def test_nfr_dat_03_trip_after_midnight_keeps_stop_in_use(client, owner, token, clock):
     clock.now = datetime(2026, 12, 7, 23, 50, tzinfo=timezone.utc)
-    seeded = trip_at(owner, [("24:35", "2026-12-08T00:35:00Z")])
+    # The trip departs at 23:50 (a departure is at most 23:59) and reaches the stop after midnight.
+    seeded = trip_at(owner, [("23:50", "2026-12-07T23:50:00Z"), ("24:35", "2026-12-08T00:35:00Z")])
 
-    response = deactivate_stop(client, token(), seeded.stop_ids[0])
+    response = deactivate_stop(client, token(), seeded.stop_ids[1])
 
     assert_error(response, 422, "STOP_IN_USE")
 
@@ -779,24 +725,11 @@ def test_fr_net_02_replace_stop_sequence(client, owner, staff):
     assert len(events(owner, "core.line.updated")) == 1
 
 
-def schedule_state(owner) -> list:
-    return [rows(owner, table) for table in (
-        "schedules", "schedule_stops", "schedule_trips", "schedule_trip_stop_times", "trips",
-        "trip_stop_times",
-    )]
-
-
 def test_fr_net_02_travel_time_change_is_one_update_event(client, owner, staff, clock):
     a, b, c = new_stops(client, staff, 3)
     line_id = new_line(client, staff, [a, b, c], minutes=[0, 4, 9])
-    # A trip of the line: this change writes no schedule, trip or stop time (TD-008).
-    seed_trip(
-        owner,
-        service_day=date(2026, 12, 8),
-        line_id=line_id,
-        stop_times=[(f"07:{m}", f"2026-12-08T07:{m}:00Z") for m in ("15", "19", "24")],
-    )
-    before, events_before = schedule_state(owner), events(owner)
+    # Trips of the line are recomputed too (FEAT-CORE-04): test_schedule_endpoints.py covers them.
+    events_before = events(owner)
     clock.advance(60)
 
     response = client.patch(
@@ -812,7 +745,6 @@ def test_fr_net_02_travel_time_change_is_one_update_event(client, owner, staff, 
     assert [event["event_type"] for event in new_events] == ["core.line.updated"]
     assert new_events[0]["data"] == body
     assert contracts.errors(event_schema("core.line.updated"), new_events[0]) == []
-    assert schedule_state(owner) == before
 
 
 def test_fr_net_02_update_deactivated_or_unknown_line_rejected(client, owner, staff):
@@ -958,53 +890,16 @@ def test_nfr_sec_01_passenger_or_anonymous_cannot_list_admin_lines(client, passe
 # NFR-REL-03, TD-007: concurrent writes ---------------------------------------------------------
 
 
-def wait_until_blocked(owner, pid: int) -> None:
-    """Poll, without sleeping, until the backend waits for a lock another transaction holds."""
-    for _ in range(100_000):
-        state = owner.execute(
-            "SELECT wait_event_type FROM pg_stat_activity WHERE pid = %s", (pid,)
-        ).fetchone()
-        if state and state[0] == "Lock":
-            return
-    pytest.fail("the second transaction never waited for the first one's lock")
+def network_service(connection, clock) -> NetworkService:
+    outbox = Outbox(connection)
+    planner = TripPlanner(ScheduleRepository(connection), outbox)
+    return NetworkService(NetworkRepository(connection), clock, outbox, planner)
 
 
 def race(core_db, owner, clock, first, second) -> tuple[str, str]:
-    """Run `first` in an open transaction, start `second` on another connection, and commit
-    `first` only once `second` waits for its lock. Returns each outcome: "ok" or the error name.
-
-    Plain connections without core's statement timeout, so the wait cannot turn into a 503.
-    """
-    outcomes = {}
-
-    def run(name, call, connection):
-        try:
-            call(NetworkService(NetworkRepository(connection), clock, Outbox(connection)))
-            connection.commit()
-            outcomes[name] = "ok"
-        except Exception as error:  # noqa: BLE001 - the outcome is what the test compares
-            connection.rollback()
-            outcomes[name] = type(error).__name__
-
-    with psycopg.connect(core_db.app_url) as holder, psycopg.connect(core_db.app_url) as racer:
-        barrier = threading.Barrier(2)
-
-        def second_side():
-            barrier.wait()
-            run("second", second, racer)
-
-        thread = threading.Thread(target=second_side)
-        thread.start()
-        try:
-            first(NetworkService(NetworkRepository(holder), clock, Outbox(holder)))
-        finally:
-            barrier.wait()
-        wait_until_blocked(owner, racer.info.backend_pid)
-        holder.commit()
-        outcomes["first"] = "ok"
-        thread.join(timeout=30)
-        assert not thread.is_alive()
-    return outcomes["first"], outcomes["second"]
+    return core_api.race(
+        core_db, owner, lambda connection: network_service(connection, clock), first, second
+    )
 
 
 def deactivated_stops_on_active_lines(owner) -> int:

@@ -4,7 +4,7 @@
   "description": "State of one schedule without its trips. Data of the core.schedule.* events. On each service day the published schedule of a line with the highest priority applies (TD-004); the window is at most 90 days (TD-003).",
   "x-consumers": ["notification", "web"],
   "type": "object",
-  "required": ["schedule_id", "line_id", "name", "status", "days_of_week", "valid_from", "valid_to", "priority", "outdated", "updated_at"],
+  "required": ["schedule_id", "line_id", "name", "status", "days_of_week", "valid_from", "valid_to", "priority", "updated_at"],
   "properties": {
     "schedule_id": {"$ref": "common-v1.schema.json#/$defs/uuid"},
     "line_id": {"$ref": "common-v1.schema.json#/$defs/uuid"},
@@ -14,7 +14,6 @@
     "valid_from": {"$ref": "common-v1.schema.json#/$defs/date"},
     "valid_to": {"$ref": "common-v1.schema.json#/$defs/date"},
     "priority": {"description": "Higher wins on a shared day; 0 is the base schedule.", "type": "integer", "minimum": 0},
-    "outdated": {"description": "True when the line's stop sequence changed after this schedule was created (TD-005).", "type": "boolean"},
     "updated_at": {"$ref": "common-v1.schema.json#/$defs/utc_instant"}
   },
   "examples": [
@@ -27,7 +26,6 @@
       "valid_from": "2026-12-01",
       "valid_to": "2026-12-31",
       "priority": 0,
-      "outdated": false,
       "updated_at": "2026-11-20T14:00:00Z"
     }
   ]
