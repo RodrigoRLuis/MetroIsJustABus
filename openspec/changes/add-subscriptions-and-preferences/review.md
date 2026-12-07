@@ -302,3 +302,21 @@ NFR-DAT-01, NFR-DEP-08.
 - Only these documents changed. No code, test, contract or configuration changed.
 - Validation: `openspec validate add-subscriptions-and-preferences --strict` and `openspec validate --all
   --strict` exit 0. Verdict: PASS.
+
+## Update after merging `main` again (2026-12-07)
+
+- `main` gained #85 (ticket type management) and was merged into this branch again, without a rebase. The only
+  conflict was the backend job's install line in `.github/workflows/ci-cd.yml`: #85 added
+  `ticketing/requirements.txt` and this change added `notification/requirements.txt`, and the line now
+  installs both. The packages that appear in more than one requirements file have the same pins.
+  `tests/integration/test_migrations.py` merged without a conflict: the ticketing tables exactly as on `main`,
+  plus this change's notification tables. Afterwards the branch differs from `main` only in this change's 33
+  files.
+- Re-validation on the merged branch, against new PostgreSQL 17 and RabbitMQ 4 containers:
+  - `python -m ruff check shared core ticketing notification tests testsupport conftest.py infra`: exit 0;
+  - `CI=true python -m pytest --cov=shared --cov=core --cov=ticketing --cov=notification`: 421 passed (106
+    integration), exit 0;
+  - `openspec validate --all --strict`: 6 passed, exit 0;
+  - `docker compose --env-file .env.example config`: exit 0.
+
+  Verdict: PASS.
