@@ -1,6 +1,6 @@
 ## 1. Contract and validation
 
-- [ ] 1.1 Align the four catalogue operations and TypeInput constraints in contracts/openapi/ticketing-v1.yaml with the scenarios, including the required POST header, original 201 replay, 400/409/503 examples, nonblank text and inclusive integer bounds. Check both endpoints at and outside each numeric limit. Document compatibility impact and request review from the Web owner. Verify requests and responses with test_fr_tkt_01_ticket_type_contract and test_fr_tkt_02_public_catalogue_contract. (Refs: FR-TKT-01, FR-TKT-02, TD-002)
+- [x] 1.1 Align the four catalogue operations and TypeInput constraints in contracts/openapi/ticketing-v1.yaml with the scenarios, including the required POST header, original 201 replay, 400/409/503 examples, nonblank text and inclusive integer bounds. Check both endpoints at and outside each numeric limit. Document compatibility impact and request review from the Web owner. Verify requests and responses with test_fr_tkt_01_ticket_type_contract and test_fr_tkt_02_public_catalogue_contract. (Refs: FR-TKT-01, FR-TKT-02, TD-002)
 - [x] 1.2 Implement configuration validation and unit tests including test_fr_tkt_01_invalid_configuration for invalid fields, blanks, bounds and unexpected properties. (Refs: FR-TKT-01, TD-002)
 
 ## 2. Ticketing application
