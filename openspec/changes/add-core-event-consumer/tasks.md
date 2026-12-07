@@ -44,15 +44,15 @@ Assumptions recorded while planning (confirm in review):
 
 ## 3. Event handling
 
-- [ ] 3.1 Add `notification/events/repository.py` and `service.py` per TD-003, TD-004, TD-006 and TD-008: one
+- [x] 3.1 Add `notification/events/repository.py` and `service.py` per TD-003, TD-004, TD-006 and TD-008: one
   transaction per event that records the `event_id`, then either deletes the account's data or moves
   `latest_changes` forward, and returns the outcome (`duplicate`, `stale`, `accepted`,
   `account data deleted` with counts). Verify: `notification/tests/test_event_service.py` passes with
   `test_nfr_com_06_duplicate_event_has_no_effect`, `test_nfr_rel_06_older_change_is_stale`,
-  `test_nfr_rel_06_equal_occurred_at_is_not_stale`, `test_fr_not_05_fresh_change_is_accepted` and
-  `test_fr_acc_05_account_deleted_deletes_account_data`; and
+  `test_fr_not_05_fresh_change_is_accepted` and `test_fr_acc_05_account_deleted_deletes_account_data`; and
   `notification/tests/integration/test_event_service_database.py` passes with
   `test_nfr_com_06_processed_record_and_effect_commit_together`,
+  `test_nfr_rel_06_older_change_after_newer_is_stale`, `test_nfr_rel_06_equal_occurred_at_is_not_stale`,
   `test_nfr_rel_06_changes_across_dst_ordered_by_instant` (a trip past midnight, `occurred_at` with offsets on
   2026-10-25), `test_nfr_rel_06_other_resource_is_not_stale`,
   `test_fr_acc_05_account_deleted_removes_only_that_accounts_data` and

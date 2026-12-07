@@ -80,3 +80,33 @@ Baseline before any code change: CI's command on `a6ba56c`, `CI=true python -m p
 - Exit code: 0 for each command (ruff first reported line-length and import-order errors in the new files, fixed
   before the commit)
 - Verdict: PASS
+
+### 3.1 Event handling
+
+- Claim: one transaction per event first records the `event_id`, so a duplicate does nothing else. It then
+  deletes the account's data on `core.account.deleted`, or moves `latest_changes` forward for the line, stop,
+  trip, schedule or disruption. A change older than the newest one for the same resource is `stale`. An equal
+  `occurred_at` is not stale, and other resources are not affected. Instants are compared as instants: with
+  sessions in `Europe/Lisbon`, a change at 01:10 winter time (01:10Z) is newer than one at 01:30 summer time
+  (00:30Z) on 2026-10-25, for a trip whose stops run to `24:35`. A failure after the record, or in the middle of
+  an account deletion, rolls everything back, so nothing is recorded or deleted and the redelivery applies the
+  event. Account deletion removes only that account's subscriptions, preferences and notifications. It keeps
+  no row that names the account, and its result text holds counts only.
+- Command: `python -m pytest -q notification/tests/test_event_service.py
+  notification/tests/integration/test_event_service_database.py` (17 passed), then ruff over CI's paths.
+- Independent check (mutations), each restored afterwards:
+  - `<` instead of `<=` in the staleness condition: 1 failed;
+  - no staleness condition: 2 failed;
+  - comparing `occurred_at::text` instead of instants: 1 failed (the daylight-saving test);
+  - not checking the processed record: 4 failed;
+  - not deleting notifications: 2 failed;
+  - a deletion not scoped to the account: 1 failed.
+- Deviation from tasks.md, corrected there: `test_nfr_rel_06_equal_occurred_at_is_not_stale` is an integration
+  test and not a unit test, because the rule lives in the SQL and a fake store would only test itself.
+  `test_nfr_rel_06_older_change_after_newer_is_stale` was added at the same level.
+- Rework: the daylight-saving test first failed on its own assertion. PostgreSQL returned 01:10 with `fold=1` in
+  `Europe/Lisbon`, and PEP 495 makes such a value unequal to every other zone's datetime. The test now converts
+  to UTC before it compares. The first run also failed on a wrong field name in the test (`departure_time`
+  instead of the contract's `local_time`).
+- Exit code: 0, 0 (ruff first reported line-length errors in the new files, fixed before the commit)
+- Verdict: PASS
