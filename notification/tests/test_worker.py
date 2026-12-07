@@ -4,6 +4,7 @@ NFR-OBS-01, NFR-OBS-03, NFR-OBS-04; TD-002, TD-003, TD-005, TD-007 of add-core-e
 
 import json
 import logging
+import os
 import signal
 import uuid
 
@@ -337,6 +338,22 @@ def test_nfr_obs_04_heartbeat_touched_while_consuming(tmp_path):
     touched = heartbeat.stat().st_mtime
     assert healthy(heartbeat, now=lambda: touched + 14)
     assert not healthy(heartbeat, now=lambda: touched + 15)
+
+
+def test_nfr_obs_04_restarting_into_the_same_failure_keeps_heartbeat_stale(tmp_path):
+    heartbeat = tmp_path / "alive"
+    heartbeat.touch()
+    last_progress = heartbeat.stat().st_mtime - 60
+    os.utime(heartbeat, (last_progress, last_progress))
+    broker = FakeBroker(body(core_event("core.trip.delayed")))
+
+    # The container restarts the worker, which gets the same event first and the same database.
+    for _restart in range(2):
+        handler = Handler(broker, [db.DependencyUnavailable("down")] * 5)
+        assert make_worker(broker, handler, tmp_path).run() == 1
+
+    assert heartbeat.stat().st_mtime == last_progress
+    assert not healthy(heartbeat)
 
 
 def test_nfr_avl_04_sigterm_stops_after_current_event(tmp_path):

@@ -5,6 +5,8 @@ from pathlib import Path
 
 import yaml
 
+from notification.worker import BACKOFF_SECONDS
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -37,6 +39,17 @@ def test_nfr_obs_04_worker_runs_notification_image_with_healthcheck():
         "RABBITMQ_URL",
     }
     assert "ports" not in worker
+
+
+def test_nfr_obs_04_worker_turns_unhealthy_within_one_failing_run():
+    healthcheck = compose_services()["notification-worker"]["healthcheck"]
+    interval = int(healthcheck["interval"].removesuffix("s"))
+
+    # Docker resets the health status on every restart, and a run that cannot reach its database
+    # exits after the retries' waits. The failed checks that mark it unhealthy must fit in that run,
+    # with no start period, which would begin again on each restart.
+    assert interval * healthcheck["retries"] < sum(BACKOFF_SECONDS)
+    assert "start_period" not in healthcheck
 
 
 def test_nfr_avl_01_notification_api_does_not_depend_on_broker():

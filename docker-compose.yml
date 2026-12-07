@@ -102,12 +102,14 @@ services:
     depends_on:
       notification-migrate: {condition: service_completed_successfully}
       rabbitmq: {condition: service_healthy}
-    # Healthy only while it consumes: its heartbeat file changed in the last 15 s.
+    # Healthy only while it consumes: its heartbeat file changed in the last 15 s. Each restart resets
+    # the health status, and a run that cannot reach its database ends after about 15 s, so two failed
+    # checks, and no start period, mark it unhealthy within one run.
     healthcheck:
       test: ["CMD", "python", "-m", "notification.worker", "--healthcheck"]
       interval: 5s
       timeout: 3s
-      retries: 10
+      retries: 2
   # One-off migration steps (ADR-004): each runs its backend's migrations as the migration user and exits.
   # The backend starts only when its step exited with code 0.
   core-migrate:

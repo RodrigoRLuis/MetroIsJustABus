@@ -33,7 +33,8 @@ BACKOFF_SECONDS = (1, 2, 4, 8)
 STATEMENT_TIMEOUT_MS = 2000
 SOCKET_TIMEOUT_SECONDS = 2
 BLOCKED_CONNECTION_TIMEOUT_SECONDS = 30
-# Touched on every wait for a message and after every event; stale after 15 s means no progress.
+# Touched on every wait for a message and after every event, never on connecting; stale after 15 s
+# means no progress.
 HEARTBEAT_FILE = Path("/tmp/notification-worker-alive")
 HEARTBEAT_MAX_AGE_SECONDS = 15
 IDLE_TICK_SECONDS = 1.0
@@ -124,7 +125,8 @@ class Worker:
         # The same durable queue core declares, without bindings: routing is core's (TD-009).
         channel.queue_declare(queue=self.queue, durable=True)
         channel.basic_qos(prefetch_count=1)
-        self.touch()
+        # No heartbeat on connecting: a worker that restarts into the same failure keeps the old one
+        # and stays unhealthy (TD-007). The first wait for a message, within a second, touches it.
         for method, _properties, body in channel.consume(
             self.queue, inactivity_timeout=self.idle_tick
         ):

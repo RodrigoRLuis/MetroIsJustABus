@@ -181,9 +181,12 @@ were applied again it would find nothing, as ADR-007 notes. The log line gives c
 Serves: NFR-OBS-04, NFR-AVL-01, NFR-OBS-01, NFR-OBS-03.
 
 The worker touches `/tmp/notification-worker-alive` on every wait for a message (at most every second) and
-after every event. Its compose healthcheck passes only if the file changed in the last 15 s. So the worker is
-healthy only while it is connected and consuming. It turns unhealthy when it is stuck in retries, and CI's
-development deployment waits for it like every other healthcheck. At start the worker logs its version and
+after every event, but not when it connects. A worker that restarts into the same failure therefore keeps its
+old heartbeat. Its compose healthcheck passes only if the file changed in the last 15 s, and two failed checks
+5 s apart, with no start period, mark it unhealthy. Docker resets the health status on every restart, and a run
+that cannot reach its database ends after about 15 s, so a longer streak would never be reached. So the worker
+is healthy only while it is connected and consuming. It turns unhealthy when it is stuck in retries or restarts
+into the same failure, and CI's development deployment waits for it like every other healthcheck. At start the worker logs its version and
 commit (`APP_VERSION`, `GIT_COMMIT`). Every outcome is one JSON line through `configure_logging`, with the
 event's `correlation_id`, the event type and the `event_id`.
 

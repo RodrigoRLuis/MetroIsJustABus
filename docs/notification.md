@@ -131,8 +131,10 @@ Failures follow the notification delivery budget: 2 s per attempt, then retries 
 
 After an exit, compose's `restart: unless-stopped` starts the worker again, and the events wait in the queue
 throughout. The healthcheck (`python -m notification.worker --healthcheck`) passes while the worker's heartbeat
-file has changed in the last 15 s, which it does on every wait for a message and after every event. A worker
-that is stuck in retries therefore shows as unhealthy. At start, the worker logs its version, commit and queue.
+file has changed in the last 15 s, which it does on every wait for a message and after every event, but not
+when it connects. A worker that is stuck in retries, or that restarts into the same failure, therefore shows as
+unhealthy after two failed checks. Each restart resets the status to starting, so while the database is down
+`docker compose ps` alternates between starting and unhealthy, and the restart count grows. At start, the worker logs its version, commit and queue.
 Every outcome is one JSON line with the event's `correlation_id`, for example
 `core.trip.cancelled 1f0c...: stale` or
 `core.account.deleted 6edd...: account data deleted: 2 subscriptions, 1 notification_preferences, 5 notifications`.
