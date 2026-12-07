@@ -66,15 +66,23 @@ export function NavLink({
   onNavigate,
   children,
   className = "",
+  sections = [],
 }: {
   to: string;
   currentPath: string;
   onNavigate: (to: string) => void;
   children: ReactNode;
   className?: string;
+  /** Other path prefixes whose detail pages belong to this link's section ("/stops" for "/lines"). */
+  sections?: string[];
 }) {
-  // A section stays highlighted on its detail pages ("/lines" while on "/lines/:lineId").
-  const isActive = currentPath === to || (to !== "/" && currentPath.startsWith(`${to}/`));
+  // On its own page the link is the current page; on a detail page of its section it stays
+  // highlighted but is only the current location, so screen readers do not announce it as the page.
+  const isPage = currentPath === to;
+  const inSection = [to, ...sections].some(
+    (prefix) => prefix !== "/" && currentPath.startsWith(`${prefix}/`)
+  );
+  const isActive = isPage || inSection;
 
   const handleClick = (event: MouseEvent<HTMLAnchorElement>) => {
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
@@ -88,7 +96,7 @@ export function NavLink({
     <a
       href={to}
       onClick={handleClick}
-      aria-current={isActive ? "page" : undefined}
+      aria-current={isPage ? "page" : inSection ? "true" : undefined}
       className={`${className} ${isActive ? "nav-link--active" : ""}`.trim()}
     >
       {children}

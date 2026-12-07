@@ -13,8 +13,10 @@ import {
   networkFetch,
   SANTOS,
   SODRE,
+  TIMETABLE,
   TRIP_CANCELLED,
   TRIP_DELAYED,
+  TRIPS,
 } from "../test/networkFixtures";
 
 type FetchMock = ReturnType<typeof networkFetch>;
@@ -325,5 +327,306 @@ describe("Network and disruption consultation", () => {
       screen.getByRole("link", { name: /3 Praça do Comércio - Alcântara/ })
     ).toBeInTheDocument();
     expect(screen.queryByTestId("disruption-badge")).not.toBeInTheDocument();
+  });
+
+  it("test_nfr_usa_02_trip_stops_line_and_schedule_highlighted", async () => {
+    renderAt(
+      `/trips/${TRIP_DELAYED}`,
+      networkFetch((url) =>
+        url.pathname === `/api/v1/lines/${LINE_3}/timetable`
+          ? json({
+              ...TIMETABLE,
+              trips: [
+                {
+                  ...TIMETABLE.trips[0],
+                  stop_times: [...TIMETABLE.trips[0].stop_times, { sequence: 3, local_time: "07:28" }],
+                },
+              ],
+            })
+          : undefined
+      )
+    );
+
+    const lineLink = await screen.findByRole("link", { name: "Line 3" });
+    await waitFor(() =>
+      expect(within(lineLink.closest("p") as HTMLElement).getByTestId("disruption-badge")).toHaveTextContent(
+        "Disruption: Diversion, Delay"
+      )
+    );
+    expect(within(rowContaining("Santos")).getByTestId("disruption-badge")).toHaveTextContent(
+      "Planned disruption: Diversion"
+    );
+    expect(within(rowContaining("Alcântara")).queryByTestId("disruption-badge")).not.toBeInTheDocument();
+
+    fireEvent.click(lineLink);
+    await waitFor(() => expect(rowContaining("07:28")).toHaveTextContent("Santos"));
+    expect(within(rowContaining("07:28")).getByTestId("disruption-badge")).toHaveTextContent(
+      "Planned disruption: Diversion"
+    );
+    expect(within(rowContaining("07:15")).queryByTestId("disruption-badge")).not.toBeInTheDocument();
+  });
+
+  it("test_nfr_usa_02_departures_highlight_affected_lines", async () => {
+    renderAt(`/stops/${SODRE}`);
+
+    const items = await waitFor(() => {
+      const section = screen.getByRole("heading", { name: "Next departures" }).closest("section");
+      const found = within(section as HTMLElement).getAllByRole("listitem");
+      expect(found[2]).toHaveTextContent("7 10:30");
+      return found;
+    });
+    await waitFor(() =>
+      expect(within(items[0]).getByTestId("disruption-badge")).toHaveTextContent("Disruption:")
+    );
+    expect(within(items[1]).getByTestId("disruption-badge")).toHaveTextContent("Delay");
+    expect(within(items[2]).queryByTestId("disruption-badge")).not.toBeInTheDocument();
+  });
+
+  it("test_fr_inf_05_trip_list_shows_scheduled_departure_and_no_expected_for_cancelled", async () => {
+    const [delayed, cancelled] = TRIPS;
+    const late = (trip: (typeof TRIPS)[number], expectedAt: string) => ({
+      ...trip,
+      stops: trip.stops.map((stop, index) => (index === 0 ? { ...stop, expected_at: expectedAt } : stop)),
+    });
+    renderAt(
+      `/lines/${LINE_3}`,
+      networkFetch((url) =>
+        url.pathname === "/api/v1/trips"
+          ? json({
+              items: [late(delayed, "2026-12-07T07:25:00Z"), late(cancelled, "2026-12-07T06:55:00Z")],
+              next_cursor: null,
+            })
+          : undefined
+      )
+    );
+
+    const items = await waitFor(() => {
+      const found = within(listAfter("Trips on this date")).getAllByRole("listitem");
+      expect(found).toHaveLength(2);
+      return found;
+    });
+    // Ordered and labelled by the planned departure from the first stop.
+    expect(within(items[0]).getByRole("link")).toHaveTextContent("06:45");
+    expect(items[0]).toHaveTextContent("Cancelled");
+    expect(items[0]).not.toHaveTextContent("Expected");
+    expect(within(items[1]).getByRole("link")).toHaveTextContent("07:15");
+    expect(items[1]).toHaveTextContent("Expected 07:25");
+  });
+
+  it("test_fr_inf_04_schedule_orders_trips_and_shows_only_current_notices", async () => {
+    const resolved = {
+      ...DISRUPTIONS[0],
+      disruption_id: "11111111-2222-4333-8444-555555555555",
+      status: "resolved" as const,
+      description: "Ended early.",
+    };
+    renderAt(
+      `/lines/${LINE_3}`,
+      networkFetch((url) =>
+        url.pathname === `/api/v1/lines/${LINE_3}/timetable`
+          ? json({ ...TIMETABLE, trips: [...TIMETABLE.trips].reverse(), notices: [DISRUPTIONS[0], resolved] })
+          : undefined
+      )
+    );
+
+    await waitFor(() =>
+      expect(within(rowContaining("Praça do Comércio")).getAllByRole("cell").map((c) => c.textContent)).toEqual([
+        "07:15",
+        "23:50",
+      ])
+    );
+    const notices = screen.getByRole("list", { name: "Disruption notices" });
+    expect(within(notices).getAllByRole("listitem")).toHaveLength(1);
+    expect(notices).not.toHaveTextContent("Ended early.");
+  });
+
+  it("test_fr_inf_04_rejected_date_is_not_reported_as_missing_line", async () => {
+    renderAt(
+      `/lines/${LINE_3}`,
+      networkFetch((url) =>
+        url.pathname === `/api/v1/lines/${LINE_3}/timetable`
+          ? errorResponse("VALIDATION_ERROR", 400)
+          : undefined
+      )
+    );
+
+    expect(
+      await screen.findByText(/The request was not accepted\. Check the date or filter and try again\./)
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/does not exist/)).not.toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 2, name: /Praça do Comércio - Alcântara/ })).toBeInTheDocument();
+  });
+
+  it("test_fr_inf_05_trips_not_generated_yet_for_scheduled_date", async () => {
+    renderAt(
+      `/lines/${LINE_3}`,
+      networkFetch((url) =>
+        url.pathname === "/api/v1/trips" ? json({ items: [], next_cursor: null }) : undefined
+      )
+    );
+
+    expect(
+      await screen.findByText(
+        "Live trip information for this date is not available yet. The schedule above shows the planned times."
+      )
+    ).toBeInTheDocument();
+    expect(screen.queryByText("No trips run on this date.")).not.toBeInTheDocument();
+  });
+
+  it("test_nfr_avl_03_stop_names_unavailable_shows_retry", async () => {
+    let failing = true;
+    renderAt(
+      `/lines/${LINE_3}`,
+      networkFetch((url) =>
+        failing && url.pathname === "/api/v1/stops"
+          ? errorResponse("DEPENDENCY_UNAVAILABLE", 503, "cid-stops")
+          : undefined
+      )
+    );
+
+    const alert = (
+      await screen.findByText("Network information is temporarily unavailable. (Correlation ID: cid-stops)")
+    ).closest("[role=alert]") as HTMLElement;
+    const names = within(listAfter("Stops in order"))
+      .getAllByRole("link")
+      .map((l) => l.textContent);
+    expect(names).toEqual(Array(4).fill("Stop name unavailable"));
+    expect(screen.queryByText("Stop no longer in service")).not.toBeInTheDocument();
+
+    failing = false;
+    fireEvent.click(within(alert).getByRole("button", { name: "Retry" }));
+    await waitFor(() =>
+      expect(within(listAfter("Stops in order")).getAllByRole("link")[0]).toHaveTextContent("Praça do Comércio")
+    );
+  });
+
+  it("test_fr_inf_08_filter_lists_unavailable_show_retry", async () => {
+    renderAt(
+      "/disruptions",
+      networkFetch((url) =>
+        url.pathname === "/api/v1/lines" ? errorResponse("DEPENDENCY_UNAVAILABLE", 503) : undefined
+      )
+    );
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Network information is temporarily unavailable.");
+    expect(within(alert).getByRole("button", { name: "Retry" })).toBeInTheDocument();
+    await waitFor(() => expect(screen.getAllByTestId("disruption-summary")).toHaveLength(2));
+  });
+
+  it("test_fr_inf_08_disruptions_unavailable_shows_retry", async () => {
+    renderAt(
+      "/disruptions",
+      networkFetch((url) =>
+        url.pathname === "/api/v1/disruptions"
+          ? errorResponse("DEPENDENCY_UNAVAILABLE", 503, "cid-disruptions")
+          : undefined
+      )
+    );
+
+    const alert = (
+      await screen.findByText(
+        "Network information is temporarily unavailable. (Correlation ID: cid-disruptions)"
+      )
+    ).closest("[role=alert]") as HTMLElement;
+    expect(within(alert).getByRole("button", { name: "Retry" })).toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "Line" })).toBeInTheDocument();
+  });
+
+  it("test_fr_inf_06_departures_unavailable_keeps_stop_shown", async () => {
+    renderAt(
+      `/stops/${SODRE}`,
+      networkFetch((url) =>
+        url.pathname === `/api/v1/stops/${SODRE}/departures`
+          ? errorResponse("DEPENDENCY_UNAVAILABLE", 503, "cid-departures")
+          : undefined
+      )
+    );
+
+    const section = (await screen.findByRole("heading", { name: "Next departures" })).closest(
+      "section"
+    ) as HTMLElement;
+    const alert = await within(section).findByRole("alert");
+    expect(alert).toHaveTextContent(
+      "Network information is temporarily unavailable. (Correlation ID: cid-departures)"
+    );
+    expect(within(alert).getByRole("button", { name: "Retry" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 2, name: "Cais do Sodré" })).toBeInTheDocument();
+    await waitFor(() =>
+      expect(within(listAfter("Lines serving this stop")).getAllByRole("link")).toHaveLength(2)
+    );
+  });
+
+  it("test_fr_inf_04_schedule_unavailable_keeps_line_shown", async () => {
+    renderAt(
+      `/lines/${LINE_3}`,
+      networkFetch((url) =>
+        url.pathname === `/api/v1/lines/${LINE_3}/timetable`
+          ? errorResponse("DEPENDENCY_UNAVAILABLE", 503, "cid-timetable")
+          : undefined
+      )
+    );
+
+    const alert = (
+      await screen.findByText(
+        "Network information is temporarily unavailable. (Correlation ID: cid-timetable)"
+      )
+    ).closest("[role=alert]") as HTMLElement;
+    expect(within(alert).getByRole("button", { name: "Retry" })).toBeInTheDocument();
+    await waitFor(() =>
+      expect(within(listAfter("Stops in order")).getAllByRole("link")).toHaveLength(4)
+    );
+  });
+
+  it("test_nfr_com_05_gateway_error_shows_unavailable_with_retry", async () => {
+    const fetchMock = renderAt(
+      "/lines",
+      networkFetch((url) =>
+        url.pathname === "/api/v1/lines"
+          ? new Response("<html>Bad Gateway</html>", { status: 502 })
+          : undefined
+      )
+    );
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Network information is temporarily unavailable.");
+    expect(within(alert).getByRole("button", { name: "Retry" })).toBeInTheDocument();
+    expect(apiCalls(fetchMock, "/api/v1/lines")).toHaveLength(2);
+  });
+
+  it("test_nfr_com_05_core_timeout_shows_unavailable_with_retry", async () => {
+    const fetchMock = renderAt(
+      "/lines",
+      networkFetch((url) => {
+        if (url.pathname === "/api/v1/lines") {
+          // What fetch rejects with when the client's 200 ms timer aborts the request.
+          throw Object.assign(new Error("The operation was aborted."), { name: "AbortError" });
+        }
+        return undefined;
+      })
+    );
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(/^Network information is temporarily unavailable\. \(Correlation ID: /);
+    expect(within(alert).getByRole("button", { name: "Retry" })).toBeInTheDocument();
+    expect(apiCalls(fetchMock, "/api/v1/lines")).toHaveLength(2);
+  });
+
+  it("test_nfr_usa_01_section_link_marks_detail_pages_as_location", async () => {
+    renderAt(`/lines/${LINE_3}`);
+    const nav = screen.getByRole("navigation");
+    const section = within(nav).getByRole("link", { name: "Lines & Stops" });
+    expect(section).toHaveAttribute("aria-current", "true");
+
+    fireEvent.click(
+      await waitFor(() => within(listAfter("Stops in order")).getByRole("link", { name: "Cais do Sodré" }))
+    );
+    await screen.findByRole("heading", { level: 2, name: "Cais do Sodré" });
+    expect(within(nav).getByRole("link", { name: "Lines & Stops" })).toHaveAttribute("aria-current", "true");
+
+    fireEvent.click(within(nav).getByRole("link", { name: "Lines & Stops" }));
+    await waitFor(() =>
+      expect(within(nav).getByRole("link", { name: "Lines & Stops" })).toHaveAttribute("aria-current", "page")
+    );
   });
 });

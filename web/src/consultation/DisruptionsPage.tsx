@@ -1,9 +1,22 @@
 import { useCallback, useState } from "react";
-import type { Disruption } from "../api/coreNetwork";
+import type { Disruption, DisruptionStatus } from "../api/coreNetwork";
 import { useResource } from "../api/useResource";
 import { formatLisbonDateTime } from "../format/time";
 import { useI18n } from "../i18n";
+import type { TranslationKey } from "../i18n/en";
 import { disruptionTypeLabel, ErrorNotice, Loading, useConsultation } from "./shared";
+
+const STATUS_KEY: Record<DisruptionStatus, TranslationKey> = {
+  active: "disruption.status.active",
+  planned: "disruption.status.planned",
+  resolved: "disruption.status.resolved",
+  withdrawn: "disruption.status.withdrawn",
+};
+
+/** Active and planned disruptions are current; resolved and withdrawn ones are history. */
+export function isCurrent(disruption: Disruption): boolean {
+  return disruption.status === "active" || disruption.status === "planned";
+}
 
 /** One disruption, highlighted, with its window in Lisbon time (FR-INF-07, NFR-USA-02). */
 export function DisruptionSummary({ disruption }: { disruption: Disruption }) {
@@ -22,7 +35,7 @@ export function DisruptionSummary({ disruption }: { disruption: Disruption }) {
             : ""}
         </strong>
         {" · "}
-        {active ? t("disruption.status.active") : t("disruption.status.planned")}
+        {t(STATUS_KEY[disruption.status])}
       </p>
       <p>{disruption.description}</p>
       <p className="disruption-card__window">
@@ -55,9 +68,7 @@ export function DisruptionsPage() {
   );
 
   // Resolved and withdrawn disruptions are history, not consultation (FR-INF-08: active and upcoming).
-  const current = (disruptions.data ?? []).filter(
-    (d) => d.status === "active" || d.status === "planned"
-  );
+  const current = (disruptions.data ?? []).filter(isCurrent);
 
   return (
     <section className="card" aria-labelledby="page-heading">
@@ -67,8 +78,13 @@ export function DisruptionsPage() {
       <div className="filter-row">
         <label className="form-field">
           <span>{t("consult.filterLine")}</span>
-          <select className="form-input" value={lineId} onChange={(e) => setLineId(e.target.value)}>
-            <option value="">{t("consult.all")}</option>
+          <select
+            className="form-input"
+            value={lineId}
+            aria-busy={lines.loading}
+            onChange={(e) => setLineId(e.target.value)}
+          >
+            <option value="">{lines.loading ? t("consult.loading") : t("consult.all")}</option>
             {(lines.data ?? []).map((line) => (
               <option key={line.line_id} value={line.line_id}>
                 {line.code} {line.name}
@@ -78,8 +94,13 @@ export function DisruptionsPage() {
         </label>
         <label className="form-field">
           <span>{t("consult.filterStop")}</span>
-          <select className="form-input" value={stopId} onChange={(e) => setStopId(e.target.value)}>
-            <option value="">{t("consult.all")}</option>
+          <select
+            className="form-input"
+            value={stopId}
+            aria-busy={stops.loading}
+            onChange={(e) => setStopId(e.target.value)}
+          >
+            <option value="">{stops.loading ? t("consult.loading") : t("consult.all")}</option>
             {(stops.data ?? []).map((stop) => (
               <option key={stop.stop_id} value={stop.stop_id}>
                 {stop.name}
@@ -88,6 +109,9 @@ export function DisruptionsPage() {
           </select>
         </label>
       </div>
+      {/* Without the lists the filters offer only "All"; say why and let the passenger retry. */}
+      {lines.error && <ErrorNotice error={lines.error} onRetry={lines.reload} />}
+      {stops.error && <ErrorNotice error={stops.error} onRetry={stops.reload} />}
 
       {disruptions.error ? (
         <ErrorNotice error={disruptions.error} onRetry={disruptions.reload} />

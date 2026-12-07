@@ -1,17 +1,17 @@
 import { useCallback } from "react";
-import type { Departure, Line } from "../api/coreNetwork";
+import { instant, type Departure, type Disruption, type Line } from "../api/coreNetwork";
 import { useResource } from "../api/useResource";
 import { lisbonClockTime, lisbonDate } from "../format/time";
 import { useI18n } from "../i18n";
 import {
   affecting,
+  affectingAny,
   ClockTimeText,
   DisruptionBadge,
   DisruptionsUnavailable,
   ErrorNotice,
   Link,
   Loading,
-  stopNames,
   useConsultation,
   useStopName,
 } from "./shared";
@@ -29,13 +29,13 @@ export function StopPage({ stopId }: { stopId: string }) {
     useCallback(() => network.listStopDepartures(stopId), [network, stopId])
   );
   const disruptions = useResource(useCallback(() => network.listDisruptions(), [network]));
-  const stopName = useStopName(stopNames(stops.data));
+  const stopName = useStopName(stops);
 
   if (stop.error) {
     return (
       <section className="card" aria-labelledby="page-heading">
         <h2 id="page-heading">{t("consult.stop")}</h2>
-        <ErrorNotice error={stop.error} onRetry={stop.reload} />
+        <ErrorNotice error={stop.error} onRetry={stop.reload} detail />
       </section>
     );
   }
@@ -69,6 +69,8 @@ export function StopPage({ stopId }: { stopId: string }) {
         <h3>{t("consult.servingLines")}</h3>
         {lines.error ? (
           <ErrorNotice error={lines.error} onRetry={lines.reload} />
+        ) : lines.loading || !lines.data ? (
+          <Loading />
         ) : (
           <ul className="item-list">
             {serving.map((line) => (
@@ -88,6 +90,7 @@ export function StopPage({ stopId }: { stopId: string }) {
         <button type="button" className="btn-secondary" onClick={departures.reload}>
           {t("consult.refresh")}
         </button>
+        {stops.error && <ErrorNotice error={stops.error} onRetry={stops.reload} />}
         {departures.error ? (
           <ErrorNotice error={departures.error} onRetry={departures.reload} />
         ) : departures.loading || !departures.data ? (
@@ -101,8 +104,12 @@ export function StopPage({ stopId }: { stopId: string }) {
                 key={`${departure.trip_id}-${departure.sequence}`}
                 departure={departure}
                 line={lineById.get(departure.line_id)}
+                linesLoading={lines.loading}
                 stopName={stopName}
-                tripDisrupted={affecting(disruptions.data, "trip", departure.trip_id)}
+                disrupted={affectingAny(disruptions.data, [
+                  ["trip", departure.trip_id],
+                  ["line", departure.line_id],
+                ])}
               />
             ))}
           </ul>
@@ -115,25 +122,31 @@ export function StopPage({ stopId }: { stopId: string }) {
 function DepartureItem({
   departure,
   line,
+  linesLoading,
   stopName,
-  tripDisrupted,
+  disrupted,
 }: {
   departure: Departure;
   line: Line | undefined;
+  linesLoading: boolean;
   stopName: (stopId: string) => string;
-  tripDisrupted: ReturnType<typeof affecting>;
+  /** Disruptions of the departure's trip or line. */
+  disrupted: Disruption[];
 }) {
   const { t } = useI18n();
   // Departures carry no service day; the scheduled instant's Lisbon date anchors the next-day marker.
   const serviceDay = lisbonDate(new Date(departure.scheduled_at));
   const expected = lisbonClockTime(departure.expected_at, serviceDay);
   const scheduled = lisbonClockTime(departure.scheduled_at, serviceDay);
-  const late = departure.expected_at > departure.scheduled_at;
+  const late = instant(departure.expected_at) > instant(departure.scheduled_at);
 
   return (
     <li>
       <Link to={`/trips/${departure.trip_id}`}>
-        <strong className="line-code">{line?.code ?? "?"}</strong>{" "}
+        {/* Without the lines list the code is unknown; the failure is shown above with a retry. */}
+        <strong className="line-code">
+          {line?.code ?? (linesLoading ? t("consult.loading") : t("consult.line"))}
+        </strong>{" "}
         <ClockTimeText value={departure.status === "cancelled" ? scheduled : expected} />
       </Link>{" "}
       {departure.status === "cancelled" ? (
@@ -152,7 +165,7 @@ function DepartureItem({
             ` · ${t("trip.alternativeStop")} ${stopName(departure.alternative_stop_id)}`}
         </span>
       )}{" "}
-      <DisruptionBadge disruptions={tripDisrupted} />
+      <DisruptionBadge disruptions={disrupted} />
     </li>
   );
 }

@@ -126,6 +126,9 @@ function withQuery(path: string, query: Record<string, string | number | undefin
 
 const id = (value: string) => encodeURIComponent(value);
 
+/** Milliseconds since the epoch of a contract `utc_instant`, with or without fractional seconds. */
+export const instant = (value: string) => Date.parse(value);
+
 /**
  * Public consultation reads (FR-INF-09): no token is sent. Every call uses the client's consultation
  * profile, 200 ms per attempt and one retry after 50 ms (config.yaml, NFR-COM-05).
@@ -185,11 +188,12 @@ export class CoreNetworkClient {
         })
       );
       // A trip updated while paging comes back on a later page with a newer snapshot (TD-014).
+      // Instants are compared parsed: `utc_instant` allows fractional seconds, so text order is wrong.
       for (const trip of result.items) {
         const known = trips.findIndex((t) => t.trip_id === trip.trip_id);
         if (known === -1) {
           trips.push(trip);
-        } else if (trip.updated_at > trips[known].updated_at) {
+        } else if (instant(trip.updated_at) >= instant(trips[known].updated_at)) {
           trips[known] = trip;
         }
       }
@@ -199,6 +203,6 @@ export class CoreNetworkClient {
       cursor = result.next_cursor;
     }
     // Ordered by departure from the first stop, not by updated_at as the endpoint returns them.
-    return trips.sort((a, b) => a.stops[0].scheduled_at.localeCompare(b.stops[0].scheduled_at));
+    return trips.sort((a, b) => instant(a.stops[0].scheduled_at) - instant(b.stops[0].scheduled_at));
   }
 }

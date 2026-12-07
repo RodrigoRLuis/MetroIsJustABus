@@ -1,6 +1,7 @@
 import { createContext, useContext, type ReactNode } from "react";
 import type { ApiError } from "../api/client";
 import type { CoreNetworkClient, Disruption, Stop } from "../api/coreNetwork";
+import type { Resource } from "../api/useResource";
 import type { Clock } from "../auth/AuthContext";
 import type { ClockTime } from "../format/time";
 import { useI18n } from "../i18n";
@@ -56,6 +57,20 @@ export function affecting(disruptions: Disruption[] | null, scope: Scope, id: st
   );
 }
 
+/** Disruptions affecting any of several items (a departure's trip and line), each counted once. */
+export function affectingAny(
+  disruptions: Disruption[] | null,
+  items: Array<[Scope, string]>
+): Disruption[] {
+  const found = new Map<string, Disruption>();
+  for (const [scope, id] of items) {
+    for (const d of affecting(disruptions, scope, id)) {
+      found.set(d.disruption_id, d);
+    }
+  }
+  return [...found.values()];
+}
+
 const TYPE_KEY: Record<Disruption["type"], TranslationKey> = {
   delay: "disruption.type.delay",
   cancellation: "disruption.type.cancellation",
@@ -102,25 +117,46 @@ export function DisruptionsUnavailable({ onRetry }: { onRetry: () => void }) {
 
 // ---- Errors and loading ----
 
-const NOT_FOUND_CODES = new Set(["LINE_NOT_FOUND", "STOP_NOT_FOUND", "TRIP_NOT_FOUND", "VALIDATION_ERROR"]);
+const NOT_FOUND_CODES = new Set(["LINE_NOT_FOUND", "STOP_NOT_FOUND", "TRIP_NOT_FOUND"]);
+// nginx answers 502 or 504 with an HTML page when core's container is down or does not answer.
+const GATEWAY_STATUSES = new Set([502, 504]);
 
-/** Clients branch on error.code, never on the message (config.yaml, Errors). */
-export function ErrorNotice({ error, onRetry }: { error: ApiError; onRetry: () => void }) {
+/**
+ * Clients branch on error.code, never on the message (config.yaml, Errors). `detail` marks the read
+ * of the screen's own line, stop or trip, where a malformed id (VALIDATION_ERROR) means it does not
+ * exist; elsewhere a VALIDATION_ERROR is a rejected value such as a date.
+ */
+export function ErrorNotice({
+  error,
+  onRetry,
+  detail = false,
+}: {
+  error: ApiError;
+  onRetry: () => void;
+  detail?: boolean;
+}) {
   const { t } = useI18n();
-  const notFound = NOT_FOUND_CODES.has(error.code);
-  const unavailable = error.code === "DEPENDENCY_UNAVAILABLE" || error.code === "REQUEST_TIMEOUT";
+  const notFound =
+    NOT_FOUND_CODES.has(error.code) || (detail && error.code === "VALIDATION_ERROR");
+  const invalid = !notFound && error.code === "VALIDATION_ERROR";
+  const unavailable =
+    error.code === "DEPENDENCY_UNAVAILABLE" ||
+    error.code === "REQUEST_TIMEOUT" ||
+    GATEWAY_STATUSES.has(error.status);
   const message = notFound
     ? t("consult.error.notFound")
-    : unavailable
-      ? t("consult.error.unavailable")
-      : t("consult.error.generic");
+    : invalid
+      ? t("consult.error.invalid")
+      : unavailable
+        ? t("consult.error.unavailable")
+        : t("consult.error.generic");
   return (
     <div className="feedback-error" role="alert">
       <p>
         {message}
         {error.correlationId ? ` (${t("status.correlationId")}: ${error.correlationId})` : ""}
       </p>
-      {!notFound && (
+      {!notFound && !invalid && (
         <button type="button" className="btn-secondary" onClick={onRetry}>
           {t("status.retry")}
         </button>
@@ -136,14 +172,21 @@ export function Loading() {
 
 // ---- Names and times ----
 
-export function stopNames(stops: Stop[] | null): Map<string, string> {
-  return new Map((stops ?? []).map((s) => [s.stop_id, s.name]));
-}
-
-/** Deactivated stops are not listed, so a name can be missing. */
-export function useStopName(names: Map<string, string>) {
+/**
+ * Names stops from the stops list. Deactivated stops are not listed, so a name missing from a loaded
+ * list is a stop no longer in service; while the list loads or after it fails the name is just not
+ * known yet, and the screen shows the failure with a retry.
+ */
+export function useStopName(stops: Resource<Stop[]>) {
   const { t } = useI18n();
-  return (stopId: string) => names.get(stopId) ?? t("consult.unknownStop");
+  const names = new Map((stops.data ?? []).map((s) => [s.stop_id, s.name]));
+  return (stopId: string) =>
+    names.get(stopId) ??
+    (stops.data
+      ? t("consult.unknownStop")
+      : stops.error
+        ? t("consult.stopNameUnavailable")
+        : t("consult.loading"));
 }
 
 export function ClockTimeText({ value }: { value: ClockTime }) {

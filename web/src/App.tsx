@@ -150,7 +150,13 @@ function AppShell({ clients, nowSeconds }: { clients: ServiceClients; nowSeconds
           <NavLink to="/" currentPath={path} onNavigate={navigate} className="nav-link">
             {t("nav.home")}
           </NavLink>
-          <NavLink to="/lines" currentPath={path} onNavigate={navigate} className="nav-link">
+          <NavLink
+            to="/lines"
+            sections={["/stops", "/trips"]}
+            currentPath={path}
+            onNavigate={navigate}
+            className="nav-link"
+          >
             {t("nav.lines")}
           </NavLink>
           <NavLink

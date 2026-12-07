@@ -1,23 +1,23 @@
 import { useCallback } from "react";
-import type { Trip } from "../api/coreNetwork";
+import { instant, type Trip } from "../api/coreNetwork";
 import { useResource } from "../api/useResource";
 import { lisbonClockTime } from "../format/time";
 import { useI18n } from "../i18n";
 import {
   affecting,
   ClockTimeText,
+  DisruptionBadge,
   DisruptionsUnavailable,
   ErrorNotice,
   Link,
   Loading,
-  stopNames,
   useConsultation,
   useStopName,
 } from "./shared";
 import { DisruptionSummary } from "./DisruptionsPage";
 
 function delayMinutes(scheduledAt: string, expectedAt: string): number {
-  return Math.round((Date.parse(expectedAt) - Date.parse(scheduledAt)) / 60_000);
+  return Math.round((instant(expectedAt) - instant(scheduledAt)) / 60_000);
 }
 
 /** Cancelled, withdrawn, delayed or diverted, in words (FR-INF-07). */
@@ -54,13 +54,13 @@ export function TripPage({ tripId }: { tripId: string }) {
   const lines = useResource(useCallback(() => network.listLines(), [network]));
   const stops = useResource(useCallback(() => network.listStops(), [network]));
   const disruptions = useResource(useCallback(() => network.listDisruptions(), [network]));
-  const stopName = useStopName(stopNames(stops.data));
+  const stopName = useStopName(stops);
 
   if (trip.error) {
     return (
       <section className="card" aria-labelledby="page-heading">
         <h2 id="page-heading">{t("consult.trip")}</h2>
-        <ErrorNotice error={trip.error} onRetry={trip.reload} />
+        <ErrorNotice error={trip.error} onRetry={trip.reload} detail />
       </section>
     );
   }
@@ -80,9 +80,12 @@ export function TripPage({ tripId }: { tripId: string }) {
     <section className="card" aria-labelledby="page-heading">
       <p>
         <Link to={`/lines/${data.line_id}`}>
-          {t("consult.line")} {line?.code ?? ""}
-        </Link>
+          {line ? `${t("consult.line")} ${line.code}` : t("consult.lineDetails")}
+        </Link>{" "}
+        <DisruptionBadge disruptions={affecting(disruptions.data, "line", data.line_id)} />
       </p>
+      {lines.error && <ErrorNotice error={lines.error} onRetry={lines.reload} />}
+      {stops.error && <ErrorNotice error={stops.error} onRetry={stops.reload} />}
       <h2 id="page-heading">
         {t("consult.trip")} <ClockTimeText value={lisbonClockTime(first.scheduled_at, data.service_day)} />
         {" · "}
@@ -107,11 +110,15 @@ export function TripPage({ tripId }: { tripId: string }) {
           </thead>
           <tbody>
             {data.stops.map((stop) => {
-              const late = delayMinutes(stop.scheduled_at, stop.expected_at) > 0;
+              // Cancelled and withdrawn trips show no expected time, so nothing is marked late.
+              const late =
+                data.status === "scheduled" &&
+                delayMinutes(stop.scheduled_at, stop.expected_at) > 0;
               return (
                 <tr key={stop.sequence} className={stop.not_served ? "row--not-served" : undefined}>
                   <th scope="row">
-                    <Link to={`/stops/${stop.stop_id}`}>{stopName(stop.stop_id)}</Link>
+                    <Link to={`/stops/${stop.stop_id}`}>{stopName(stop.stop_id)}</Link>{" "}
+                    <DisruptionBadge disruptions={affecting(disruptions.data, "stop", stop.stop_id)} />
                     {stop.not_served && (
                       <span className="trip-status trip-status--alert">
                         {t("trip.notServed")}

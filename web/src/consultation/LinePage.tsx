@@ -1,5 +1,12 @@
 import { useCallback, useState } from "react";
-import type { Disruption, Line, Timetable, Trip } from "../api/coreNetwork";
+import {
+  instant,
+  type Disruption,
+  type Line,
+  type TemplateTrip,
+  type Timetable,
+  type Trip,
+} from "../api/coreNetwork";
 import { useResource } from "../api/useResource";
 import { lisbonClockTime, lisbonDate, scheduleClockTime } from "../format/time";
 import { useI18n } from "../i18n";
@@ -11,11 +18,10 @@ import {
   ErrorNotice,
   Link,
   Loading,
-  stopNames,
   useConsultation,
   useStopName,
 } from "./shared";
-import { DisruptionSummary } from "./DisruptionsPage";
+import { DisruptionSummary, isCurrent } from "./DisruptionsPage";
 import { TripStatus } from "./TripPage";
 
 /** A line's stop sequence, its timetable for a date and the trips running that day (FR-INF-02, 04, 05, 07). */
@@ -34,13 +40,13 @@ export function LinePage({ lineId }: { lineId: string }) {
   const trips = useResource(
     useCallback(() => network.listTripsForDay(lineId, date), [network, lineId, date])
   );
-  const stopName = useStopName(stopNames(stops.data));
+  const stopName = useStopName(stops);
 
   if (line.error) {
     return (
       <section className="card" aria-labelledby="page-heading">
         <h2 id="page-heading">{t("consult.line")}</h2>
-        <ErrorNotice error={line.error} onRetry={line.reload} />
+        <ErrorNotice error={line.error} onRetry={line.reload} detail />
       </section>
     );
   }
@@ -66,6 +72,7 @@ export function LinePage({ lineId }: { lineId: string }) {
         </h2>
         <DisruptionBadge disruptions={affecting(disruptions.data, "line", data.line_id)} />
         {disruptions.error && <DisruptionsUnavailable onRetry={disruptions.reload} />}
+        {stops.error && <ErrorNotice error={stops.error} onRetry={stops.reload} />}
 
         <h3>{t("consult.stopSequence")}</h3>
         <ol className="item-list item-list--numbered">
@@ -95,7 +102,12 @@ export function LinePage({ lineId }: { lineId: string }) {
         ) : timetable.loading || !timetable.data ? (
           <Loading />
         ) : (
-          <TimetableView line={data} timetable={timetable.data} stopName={stopName} />
+          <TimetableView
+            line={data}
+            timetable={timetable.data}
+            stopName={stopName}
+            disruptions={disruptions.data}
+          />
         )}
 
         <h3>{t("consult.trips")}</h3>
@@ -104,41 +116,63 @@ export function LinePage({ lineId }: { lineId: string }) {
         ) : trips.loading || !trips.data ? (
           <Loading />
         ) : (
-          <TripList trips={trips.data} disruptions={disruptions.data} />
+          <TripList
+            trips={trips.data}
+            disruptions={disruptions.data}
+            scheduled={(timetable.data?.trips.length ?? 0) > 0}
+          />
         )}
       </section>
     </>
   );
 }
 
+/** Minutes after the service day's midnight of a schedule time, which may pass 24:00. */
+function scheduleMinutes(localTime: string): number {
+  const [hours, minutes] = localTime.split(":").map(Number);
+  return hours * 60 + minutes;
+}
+
+/** Departure from the first stop; trips without stop times sort last. */
+function firstDeparture(trip: TemplateTrip): number {
+  const first = [...trip.stop_times].sort((a, b) => a.sequence - b.sequence)[0];
+  return first ? scheduleMinutes(first.local_time) : Number.POSITIVE_INFINITY;
+}
+
 function TimetableView({
   line,
   timetable,
   stopName,
+  disruptions,
 }: {
   line: Line;
   timetable: Timetable;
   stopName: (stopId: string) => string;
+  disruptions: Disruption[] | null;
 }) {
   const { t } = useI18n();
+  // The contract does not order the template trips, so the columns follow departure time.
+  const templateTrips = [...timetable.trips].sort((a, b) => firstDeparture(a) - firstDeparture(b));
+  // Notices cover the line and date whatever their status; resolved and withdrawn ones no longer apply.
+  const notices = timetable.notices.filter(isCurrent);
   // Template stop times carry only a sequence; the line's current sequence names the stops.
   const stopAt = new Map(line.stops.map((s) => [s.sequence, s.stop_id]));
   const sequences = [
-    ...new Set(timetable.trips.flatMap((trip) => trip.stop_times.map((st) => st.sequence))),
+    ...new Set(templateTrips.flatMap((trip) => trip.stop_times.map((st) => st.sequence))),
   ].sort((a, b) => a - b);
 
   return (
     <>
-      {timetable.notices.length > 0 && (
+      {notices.length > 0 && (
         <ul className="notice-list" aria-label={t("consult.notices")}>
-          {timetable.notices.map((notice) => (
+          {notices.map((notice) => (
             <li key={notice.disruption_id}>
               <DisruptionSummary disruption={notice} />
             </li>
           ))}
         </ul>
       )}
-      {timetable.schedule_id === null || timetable.trips.length === 0 ? (
+      {timetable.schedule_id === null || templateTrips.length === 0 ? (
         <p>{t("consult.noSchedule")}</p>
       ) : (
         <div className="table-scroll" tabIndex={0} role="region" aria-label={t("consult.schedule")}>
@@ -146,7 +180,7 @@ function TimetableView({
             <thead>
               <tr>
                 <th scope="col">{t("consult.stop")}</th>
-                {timetable.trips.map((trip, index) => (
+                {templateTrips.map((trip, index) => (
                   <th scope="col" key={trip.schedule_trip_id}>
                     {t("consult.trip")} {index + 1}
                   </th>
@@ -158,8 +192,16 @@ function TimetableView({
                 const stopId = stopAt.get(sequence);
                 return (
                   <tr key={sequence}>
-                    <th scope="row">{stopId ? stopName(stopId) : `#${sequence}`}</th>
-                    {timetable.trips.map((trip) => {
+                    <th scope="row">
+                      {stopId ? stopName(stopId) : `#${sequence}`}
+                      {stopId && (
+                        <>
+                          {" "}
+                          <DisruptionBadge disruptions={affecting(disruptions, "stop", stopId)} />
+                        </>
+                      )}
+                    </th>
+                    {templateTrips.map((trip) => {
                       const stopTime = trip.stop_times.find((st) => st.sequence === sequence);
                       return (
                         <td key={trip.schedule_trip_id}>
@@ -178,20 +220,39 @@ function TimetableView({
   );
 }
 
-function TripList({ trips, disruptions }: { trips: Trip[]; disruptions: Disruption[] | null }) {
+function TripList({
+  trips,
+  disruptions,
+  scheduled,
+}: {
+  trips: Trip[];
+  disruptions: Disruption[] | null;
+  /** Whether the schedule has trips on this date; core generates the dated trips ahead (TD-002). */
+  scheduled: boolean;
+}) {
   const { t } = useI18n();
   if (trips.length === 0) {
-    return <p>{t("consult.noTrips")}</p>;
+    return <p>{scheduled ? t("consult.tripsNotYet") : t("consult.noTrips")}</p>;
   }
   return (
     <ul className="item-list">
       {trips.map((trip) => {
         const first = trip.stops[0];
+        // Labelled and ordered by the planned departure; a later expected time is added beside it,
+        // and only for a trip that runs (cancelled and withdrawn trips have no expected times).
+        const late =
+          trip.status === "scheduled" && instant(first.expected_at) > instant(first.scheduled_at);
         return (
           <li key={trip.trip_id}>
             <Link to={`/trips/${trip.trip_id}`}>
-              <ClockTimeText value={lisbonClockTime(first.expected_at, trip.service_day)} />
+              <ClockTimeText value={lisbonClockTime(first.scheduled_at, trip.service_day)} />
             </Link>{" "}
+            {late && (
+              <span className="trip-status trip-status--warn">
+                {t("consult.expected")}{" "}
+                <ClockTimeText value={lisbonClockTime(first.expected_at, trip.service_day)} />
+              </span>
+            )}{" "}
             <TripStatus trip={trip} />{" "}
             <DisruptionBadge disruptions={affecting(disruptions, "trip", trip.trip_id)} />
           </li>

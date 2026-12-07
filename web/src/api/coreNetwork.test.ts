@@ -4,6 +4,7 @@ import { CoreNetworkClient } from "./coreNetwork";
 import {
   json,
   LINE_3,
+  LINES,
   networkFetch,
   SODRE,
   TRIP_DELAYED,
@@ -72,5 +73,40 @@ describe("CoreNetworkClient", () => {
     expect(first.searchParams.get("service_day_from")).toBe("2026-12-07");
     expect(first.searchParams.get("service_day_to")).toBe("2026-12-07");
     expect(new URL(String(fetchMock.mock.calls[1][0])).searchParams.get("cursor")).toBe("page-2");
+  });
+
+  it("test_fr_inf_05_trips_for_day_compare_updated_at_as_instants", async () => {
+    const [delayed] = TRIPS;
+    // `utc_instant` allows fractional seconds; as text "...00.5Z" sorts before "...00Z".
+    const older = { ...delayed, updated_at: "2026-12-07T08:00:00Z" };
+    const newer = { ...delayed, updated_at: "2026-12-07T08:00:00.5Z", status: "cancelled" as const };
+    const fetchMock = networkFetch((url) => {
+      if (url.pathname !== "/api/v1/trips") return undefined;
+      return url.searchParams.get("cursor") === "page-2"
+        ? json({ items: [newer], next_cursor: null })
+        : json({ items: [older], next_cursor: "page-2" });
+    });
+
+    const trips = await clientWith(fetchMock).listTripsForDay(LINE_3, "2026-12-07");
+
+    expect(trips).toHaveLength(1);
+    expect(trips[0].status).toBe("cancelled");
+  });
+
+  it("test_nfr_com_05_gateway_error_is_retried_once", async () => {
+    let calls = 0;
+    const fetchMock = networkFetch((url) => {
+      if (url.pathname !== "/api/v1/lines") return undefined;
+      calls += 1;
+      // nginx answers 502 with an HTML page while core's container restarts.
+      return calls === 1
+        ? new Response("<html>Bad Gateway</html>", { status: 502 })
+        : json({ items: LINES });
+    });
+
+    const lines = await clientWith(fetchMock).listLines();
+
+    expect(lines).toHaveLength(LINES.length);
+    expect(calls).toBe(2);
   });
 });
