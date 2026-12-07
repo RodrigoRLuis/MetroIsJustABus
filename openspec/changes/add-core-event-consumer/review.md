@@ -110,3 +110,45 @@ Baseline before any code change: CI's command on `a6ba56c`, `CI=true python -m p
   instead of the contract's `local_time`).
 - Exit code: 0, 0 (ruff first reported line-length errors in the new files, fixed before the commit)
 - Verdict: PASS
+
+### 4.1 Worker
+
+- Claim: `notification/worker.py`:
+  - declares the contract's queue as durable, without bindings, and consumes with `prefetch_count` 1;
+  - acknowledges each event only after `handle_event` has committed;
+  - rejects a malformed message without requeue, logs it at `ERROR`, and goes on with the next event;
+  - retries a database failure after 1, 2, 4 and 8 s; if every attempt fails, it nacks the event back to the
+    queue and exits with status 1;
+  - on any other error, nacks with requeue and stops (status 1 through `main`);
+  - retries the broker connection after the same delays, then exits with status 1;
+  - reconnects after a lost connection, and a redelivered event is handled again;
+  - exits after 5 broker sessions in a row that end without progress;
+  - finishes the current event on SIGTERM, then cancels and closes;
+  - touches its heartbeat file while it consumes. `--healthcheck` passes only if that file changed less than
+    15 s ago.
+
+  Each event uses `db.connect` with a 2 s statement timeout. The broker connection has a 2 s socket timeout and
+  makes one attempt per retry. Every outcome is one JSON line with the event's `correlation_id`. Account
+  deletion logs counts only. A missing `RABBITMQ_URL` exits with status 1 before any connection is made.
+- Command: `python -m pytest -q notification/tests/test_worker.py` (16 passed with a fake broker that follows
+  RabbitMQ's redelivery rules and an injected sleep), then ruff over CI's paths. Coverage of the unit tests and
+  the event-service integration tests together: `notification/worker.py` 99%. The two lines left are
+  `handle_event`'s success path, which 4.2 runs against PostgreSQL, and `sys.exit` under `__main__`.
+  `notification/events/` is at 100%, after adding the tests for the branches that coverage showed missing: an
+  `account_id` in upper case (`pattern`), an `event_id` that is not a string, contracts with no notification
+  queue, the configuration error, and closing a lost connection.
+- Independent check (mutations), each in a subprocess with a 60 s limit and restored afterwards:
+  - acknowledging before handling;
+  - requeueing a malformed message;
+  - no nack after the database retries;
+  - one database attempt;
+  - six sessions before exiting;
+  - dropping the event after a bug;
+  - event data in the log line;
+  - no heartbeat;
+  - not retrying database errors.
+
+  Each made at least one test fail. Ignoring SIGTERM hung the test until the 60 s limit, so the fake broker now
+  fails a test after 200 idle waits, and that mutation then failed the test without hanging.
+- Exit code: 0, 0 (ruff first reported line-length errors in the new files, fixed before the commit)
+- Verdict: PASS

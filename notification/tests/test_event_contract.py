@@ -115,6 +115,12 @@ MALFORMED = {
         with_changes("core.trip.delayed", data=TRIP_DATA_WITHOUT_ID),
         "data: required trip_id",
     ),
+    "account id in upper case": (
+        with_changes(
+            "core.account.deleted", data={"account_id": "97DA7EE2-FFC0-4E18-B65D-16C688D4609E"}
+        ),
+        "data/account_id: pattern",
+    ),
     "account deleted without account id": (
         with_changes("core.account.deleted", data={}),
         "data: required account_id",
@@ -153,10 +159,11 @@ def test_nfr_sec_08_rejection_keeps_event_and_correlation_ids_for_the_log():
     assert raised.value.event_id == event["event_id"]
     assert raised.value.correlation_id == "c" * 100
 
-    event["event_id"] = "not-a-uuid"
-    with pytest.raises(MalformedEvent) as raised:
-        parse(body(event))
-    assert raised.value.event_id is None
+    for not_loggable in ("not-a-uuid", 42):
+        event["event_id"] = not_loggable
+        with pytest.raises(MalformedEvent) as raised:
+            parse(body(event))
+        assert raised.value.event_id is None
 
 
 def test_nfr_com_08_unknown_fields_are_ignored():
@@ -199,3 +206,13 @@ def test_nfr_com_03_contracts_load_from_another_directory(tmp_path):
     assert set(contracts.validators) == routed_to_notification()
     message = json.loads(body(core_event("core.stop.updated")))
     assert parse(json.dumps(message).encode(), contracts).event_type == "core.stop.updated"
+
+
+def test_nfr_com_03_contracts_without_a_notification_queue_fail_at_start(tmp_path):
+    (tmp_path / "events").mkdir()
+    (tmp_path / "schemas").mkdir()
+    scheduled = CONTRACTS / "events" / "core.trip.scheduled-v1.schema.json"
+    (tmp_path / "events" / scheduled.name).write_text(scheduled.read_text(encoding="utf-8"))
+
+    with pytest.raises(RuntimeError, match="Expected one notification queue"):
+        load_contracts(tmp_path)

@@ -61,7 +61,7 @@ Assumptions recorded while planning (confirm in review):
 
 ## 4. Worker
 
-- [ ] 4.1 Add `notification/worker.py` per TD-002, TD-003, TD-005 and TD-007: connect with a 2 s socket timeout
+- [x] 4.1 Add `notification/worker.py` per TD-002, TD-003, TD-005 and TD-007: connect with a 2 s socket timeout
   and retries after 1, 2, 4 and 8 s, declare the durable queue without bindings, consume with
   `prefetch_count` 1, acknowledge after commit, reject malformed messages without requeue, nack and exit 1
   after the database retries or on an unexpected error, reconnect after a lost connection, touch the heartbeat
