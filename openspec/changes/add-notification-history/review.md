@@ -270,3 +270,10 @@ Validation of this record: `openspec validate add-notification-history --strict`
   --cov=notification` 477 passed (119 integration), exit 0, with `notification/notifications/` and
   `notification/api_support.py` still at 100% line coverage; `openspec validate --all --strict` 7 passed,
   exit 0; `docker compose --env-file .env.example config` exit 0. Verdict: PASS.
+- The merge brought #78's compose changes (database and broker passwords from the env file, images tagged with
+  `GIT_COMMIT`), so the compose smoke of 5.1 was run again on `e5ce61d`, the same way: `notification-migrate`
+  exited 0 with `001_foundation` to `004_notifications` applied; image `metroisjustabus/notification:e5ce61d`;
+  `/health` ready; no token `401`; `scratchpad/smoke_history.py` exit 0 (empty history `200`, a row inserted as
+  `notification_app` listed and read with core's snapshot, the same event again and an `UPDATE` refused,
+  another passenger `404`, staff `403`, `limit=0` `400`); no token fragment in the logs. `down -v` removed the
+  project and the env file was deleted. Verdict: PASS.
