@@ -28,18 +28,33 @@ Implements: FR-INF-01, FR-INF-02, FR-INF-03, FR-INF-09, NFR-USA-01, NFR-USA-04
 
 #### Scenario: Unknown line, stop or trip
 
-- **WHEN** core answers `404` with `LINE_NOT_FOUND`, `STOP_NOT_FOUND` or `TRIP_NOT_FOUND`, or `400` with `VALIDATION_ERROR` for a malformed id
+- **WHEN** core answers `404` with `LINE_NOT_FOUND`, `STOP_NOT_FOUND` or `TRIP_NOT_FOUND`, or `400` with `VALIDATION_ERROR` for the malformed id of the line, stop or trip being opened
 - **THEN** the screen says the line, stop or trip does not exist and offers no retry
+
+#### Scenario: Rejected query value
+
+- **WHEN** core answers `400` with `VALIDATION_ERROR` to another read, such as the timetable for a date it rejects
+- **THEN** that section says the request was not accepted, without saying that the line does not exist
 
 ### Requirement: Schedules and trip times in Lisbon time
 
-The web application SHALL show a line's schedule for a selected date, defaulting to today's date in `Europe/Lisbon`, and the trips of that line on that date. For each trip it SHALL show the scheduled and expected time at each stop. All times SHALL be shown in `Europe/Lisbon`, and a time after midnight SHALL be marked as the next day relative to the trip's service day.
+The web application SHALL show a line's schedule for a selected date, defaulting to today's date in `Europe/Lisbon`, with its trips ordered by departure, and the trips of that line on that date. For each trip it SHALL show the scheduled and expected time at each stop. All times SHALL be shown in `Europe/Lisbon`, and a time after midnight SHALL be marked as the next day relative to the trip's service day.
 Implements: FR-INF-04, FR-INF-05, NFR-DAT-03
 
 #### Scenario: Passenger views the schedule for a date
 
 - **WHEN** a passenger opens a line and then picks another date
-- **THEN** the client calls `GET /api/v1/lines/{line_id}/timetable?date=<date>` and `GET /api/v1/trips?line_id=<line_id>&service_day_from=<date>&service_day_to=<date>` for today's Lisbon date and again for the picked date, and shows each template trip's local times per stop
+- **THEN** the client calls `GET /api/v1/lines/{line_id}/timetable?date=<date>` and `GET /api/v1/trips?line_id=<line_id>&service_day_from=<date>&service_day_to=<date>` for today's Lisbon date and again for the picked date, and shows each template trip's local times per stop, ordered by the time at the first stop whatever order core returns them in
+
+#### Scenario: Passenger views the trips of a date
+
+- **WHEN** the trips of the date are listed
+- **THEN** each trip is labelled and ordered by its scheduled departure from the first stop, a later expected time is shown beside it only when the trip runs, and when the schedule has trips but core has not generated them yet, the section says that live trip information is not available yet
+
+#### Scenario: Schedule cannot be loaded
+
+- **WHEN** `GET /api/v1/lines/{line_id}/timetable` fails with `503` twice
+- **THEN** the schedule section shows that network information is temporarily unavailable with the `correlation_id` and a retry action, and the line's stops are still shown
 
 #### Scenario: Passenger views the expected time at each stop of a trip
 
@@ -71,6 +86,11 @@ Implements: FR-INF-06, FR-INF-07
 - **WHEN** the passenger chooses refresh
 - **THEN** the client requests the departures again without reloading the page
 
+#### Scenario: Departures cannot be loaded
+
+- **WHEN** `GET /api/v1/stops/{stop_id}/departures` fails with `503` twice
+- **THEN** the departures section shows that network information is temporarily unavailable with the `correlation_id` and a retry action, and the stop and the lines serving it are still shown
+
 ### Requirement: Disruptions consulted by line or stop
 
 The web application SHALL list active and upcoming disruptions, filtered by line, by stop or by both through `GET /api/v1/disruptions`, with each disruption's type, status, description and window in Lisbon time.
@@ -81,9 +101,14 @@ Implements: FR-INF-08, NFR-DAT-03
 - **WHEN** a passenger picks a line, a stop, or both on the disruptions screen
 - **THEN** the client calls `GET /api/v1/disruptions` with `line_id`, `stop_id`, or both, and lists only the active and planned disruptions returned
 
+#### Scenario: Disruptions cannot be loaded
+
+- **WHEN** `GET /api/v1/disruptions` fails with `503` twice on the disruptions screen, or the lines or stops for its filters cannot be loaded
+- **THEN** the screen shows that network information is temporarily unavailable with the `correlation_id` and a retry action, and the parts that loaded stay usable
+
 ### Requirement: Disruptions highlighted where they apply
 
-The web application SHALL highlight every shown line, stop or trip that an active or planned disruption's `line_ids`, `stop_ids` or `trip_ids` contains, with a text badge that does not rely on colour alone. It SHALL show cancelled, withdrawn, delayed and diverted trips, and stops not served with their alternative stop.
+The web application SHALL highlight every shown line, stop or trip, including the stop rows of a schedule or trip and each departure by its trip or line, that an active or planned disruption's `line_ids`, `stop_ids` or `trip_ids` contains, with a text badge that does not rely on colour alone. It SHALL show cancelled, withdrawn, delayed and diverted trips, and stops not served with their alternative stop.
 Implements: FR-INF-07, NFR-USA-02
 
 #### Scenario: Affected items are highlighted
@@ -94,7 +119,7 @@ Implements: FR-INF-07, NFR-USA-02
 #### Scenario: Schedule shows its disruption notices
 
 - **WHEN** the timetable for a date returns `notices`
-- **THEN** each notice is shown with its type, status, description and window above the schedule
+- **THEN** each active or planned notice is shown with its type, status, description and window above the schedule, and resolved or withdrawn notices are not shown
 
 #### Scenario: Cancelled and diverted trips
 
@@ -108,8 +133,13 @@ Implements: NFR-AVL-03, NFR-COM-05, FR-INF-07
 
 #### Scenario: Core is unavailable
 
-- **WHEN** `GET /api/v1/lines` fails with `503` (`DEPENDENCY_UNAVAILABLE`) twice, or times out (`REQUEST_TIMEOUT`)
+- **WHEN** `GET /api/v1/lines` fails with `503` (`DEPENDENCY_UNAVAILABLE`) twice, with `502` or `504` from the gateway twice, or times out (`REQUEST_TIMEOUT`) twice
 - **THEN** the screen shows that network information is temporarily unavailable with the `correlation_id`, and the retry action loads the lines once core answers
+
+#### Scenario: Stop names are unavailable
+
+- **WHEN** a line or trip loads but `GET /api/v1/stops` fails with `503` twice
+- **THEN** the stops read "Stop name unavailable" rather than "Stop no longer in service", with the error and a retry action that loads the names
 
 #### Scenario: Disruption information is unavailable
 

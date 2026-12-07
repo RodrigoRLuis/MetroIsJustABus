@@ -24,6 +24,14 @@
 - [x] 5.1 Run `npm run lint`, `npm test` and `npm run build` in `web/`, check that the tests detect broken highlighting and time-zone logic (mutation check), and run `openspec validate add-web-network-consultation --strict`. (Refs: NFR-TST-01, NFR-TST-05, NFR-TST-09)
 - [x] 5.2 Write `review.md` with a PASS or DEFERRED verdict for each claim from fresh command output, and a follow-up for each deferral. (Refs: NFR-TST-07, NFR-TST-09)
 
+## 6. Review fixes (PR #87)
+
+- [x] 6.1 Show the stops-list, lines-list and filter-list failures with a retry, tell "loading" and "failed" apart from "no longer in service", and add the missing disruption badges on trip and schedule stop rows, the trip's line link and departures. Verify with `test_nfr_avl_03_stop_names_unavailable_shows_retry`, `test_fr_inf_08_filter_lists_unavailable_show_retry`, `test_nfr_usa_02_trip_stops_line_and_schedule_highlighted` and `test_nfr_usa_02_departures_highlight_affected_lines`. (Refs: NFR-AVL-03, NFR-USA-02, FR-INF-07, TD-001, TD-003)
+- [x] 6.2 Label and order trips by scheduled departure, show expected times only for trips that run, order the timetable columns by departure, show only current notices with a label for every status, and say when trips for a scheduled date are not generated yet. Verify with `test_fr_inf_05_trip_list_shows_scheduled_departure_and_no_expected_for_cancelled`, `test_fr_inf_04_schedule_orders_trips_and_shows_only_current_notices` and `test_fr_inf_05_trips_not_generated_yet_for_scheduled_date`. (Refs: FR-INF-04, FR-INF-05, FR-INF-07, TD-002, TD-003)
+- [x] 6.3 Treat and retry `502`/`504` as unavailable, compare instants parsed, and keep "does not exist" for `VALIDATION_ERROR` on the screen's own line, stop or trip only. Verify with `test_nfr_com_05_gateway_error_is_retried_once`, `test_nfr_com_05_gateway_error_shows_unavailable_with_retry`, `test_nfr_com_05_core_timeout_shows_unavailable_with_retry`, `test_fr_inf_05_trips_for_day_compare_updated_at_as_instants` and `test_fr_inf_04_rejected_date_is_not_reported_as_missing_line`. (Refs: NFR-COM-05, NFR-AVL-03, FR-INF-05, TD-001)
+- [x] 6.4 Mark a section link on its detail pages with `aria-current="true"` instead of `"page"`, covering `/stops/:stopId` and `/trips/:tripId`. Verify with `test_nfr_usa_01_section_link_marks_detail_pages_as_location`. (Refs: NFR-USA-01, TD-005)
+- [x] 6.5 Add a failure scenario to the schedule, departures and disruptions requirements, with `test_fr_inf_04_schedule_unavailable_keeps_line_shown`, `test_fr_inf_06_departures_unavailable_keeps_stop_shown` and `test_fr_inf_08_disruptions_unavailable_shows_retry`. Rerun lint, tests, build, the mutation check and `openspec validate --strict`, and update `review.md`. (Refs: NFR-TST-01, NFR-TST-06, NFR-TST-07, NFR-TST-09)
+
 ## Workflow follow-up
 
 - Open the pull request for issue #58 on `feat/add-web-network-consultation`, with green CI and a teammate's approval.
