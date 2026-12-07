@@ -32,3 +32,20 @@ Baseline before any code change: CI's command on `a6ba56c`, `CI=true python -m p
   failed (1 failed, 2 passed); restored, 3 passed.
 - Exit code: 0, 0 (ruff first reported one E501 in the new test comment, fixed before the commit)
 - Verdict: PASS
+
+### 1.2 Migration `005_latest_changes`
+
+- Claim: `005_latest_changes` creates `latest_changes` with one row per resource (primary key
+  `(resource_type, resource_id)`), a `CHECK` that allows only `line`, `stop`, `trip`, `schedule` and
+  `disruption`, and `NOT NULL` columns. The application role can insert, update and delete through `002`'s
+  default privileges. The migration runner applies 001 to 005 once, rolls them back and reapplies them, and a
+  database at the previous release (001 to 004) keeps its tables and accepts the previous release's writes
+  after 005.
+- Command: `python -m pytest -q notification/tests/integration/test_latest_changes_schema.py
+  tests/integration/test_migrations.py` (22 passed: the three new tests and every migration case of the three
+  backends, with `latest_changes` in `EXPECTED_TABLES["notification"]`), then ruff.
+- Independent check (mutation): without the `CHECK` constraint,
+  `test_nfr_rel_06_latest_changes_rejects_unknown_resource_type` failed (1 failed, 2 passed); restored, the
+  schema and notification migration tests passed again.
+- Exit code: 0, 0 (ruff first reported one E501 in the new test docstring, fixed before the commit)
+- Verdict: PASS

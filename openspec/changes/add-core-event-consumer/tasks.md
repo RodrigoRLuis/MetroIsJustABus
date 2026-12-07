@@ -18,7 +18,7 @@ Assumptions recorded while planning (confirm in review):
   passes the existing `tests/integration/test_platform_db.py` cases, plus the new
   `test_nfr_com_05_statement_timeout_can_be_raised_per_caller` (a 300 ms query fails with the default and
   succeeds with 2000 ms). (Refs: NFR-COM-05, TD-005)
-- [ ] 1.2 Add `notification/migrations/005_latest_changes.sql` and `005_latest_changes.rollback.sql` per
+- [x] 1.2 Add `notification/migrations/005_latest_changes.sql` and `005_latest_changes.rollback.sql` per
   design.md (Data), and add `latest_changes` to `EXPECTED_TABLES["notification"]` in
   `tests/integration/test_migrations.py`. Verify: the integration suite passes the existing `test_nfr_dep_08_*`
   and `test_nfr_arc_04_*` cases for notification, plus `notification/tests/integration/test_latest_changes_schema.py`

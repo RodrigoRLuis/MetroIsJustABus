@@ -45,6 +45,7 @@ EXPECTED_TABLES = {
         "subscriptions",
         "notification_preferences",
         "notifications",
+        "latest_changes",
     },
 }
 
