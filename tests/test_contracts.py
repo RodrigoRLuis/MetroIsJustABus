@@ -212,3 +212,26 @@ def test_nfr_sec_01_token_schema_matches_adr_005():
     assert "(`metroisjustabus`)" in adr
     assert schema["properties"]["role"] == {"enum": ["passenger", "staff"]}
     assert schema["additionalProperties"] is False
+
+
+ACCOUNT_OPERATIONS = {
+    "createSession": ("/api/v1/sessions", "post"),
+    "registerAccount": ("/api/v1/accounts", "post"),
+    "getOwnAccount": ("/api/v1/accounts/me", "get"),
+    "updateOwnAccount": ("/api/v1/accounts/me", "patch"),
+    "deleteOwnAccount": ("/api/v1/accounts/me", "delete"),
+}
+
+
+def test_fr_acc_05_delete_own_account_contract_declares_forbidden():
+    document = contracts.load(contracts.CORE_OPENAPI)
+    for operation_id, (path, method) in ACCOUNT_OPERATIONS.items():
+        operation = document["paths"][path][method]
+        assert operation["operationId"] == operation_id
+        assert operation["x-implemented"] is True, operation_id
+
+    delete = document["paths"]["/api/v1/accounts/me"]["delete"]
+    assert error_code(document, delete, "401") == "AUTHENTICATION_REQUIRED"
+    assert error_code(document, delete, "403") == "FORBIDDEN"
+    assert error_code(document, delete, "503") == "DEPENDENCY_UNAVAILABLE"
+    assert "staff" in delete["responses"]["403"]["description"].lower()
