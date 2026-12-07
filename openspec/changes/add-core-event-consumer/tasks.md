@@ -29,7 +29,7 @@ Assumptions recorded while planning (confirm in review):
 
 ## 2. Event contracts
 
-- [ ] 2.1 Add `notification/events/contract.py`: load `contracts/events/` and `contracts/schemas/`, take the
+- [x] 2.1 Add `notification/events/contract.py`: load `contracts/events/` and `contracts/schemas/`, take the
   consumed event types and the queue name from `x-consumers` and `x-queues`, and turn a message body into an
   `Event` or raise `MalformedEvent` with a reason that holds no values. Add `jsonschema` and
   `rfc3339-validator` to `notification/requirements.txt`, and copy `contracts/events/` and `contracts/schemas/`

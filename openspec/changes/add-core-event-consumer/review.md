@@ -49,3 +49,34 @@ Baseline before any code change: CI's command on `a6ba56c`, `CI=true python -m p
   schema and notification migration tests passed again.
 - Exit code: 0, 0 (ruff first reported one E501 in the new test docstring, fixed before the commit)
 - Verdict: PASS
+
+### 2.1 Event contracts
+
+- Claim: `notification/events/contract.py` takes the 19 event types and the queue `notification.core-events.v1`
+  from the contracts' `x-consumers` and `x-queues`. It accepts every contract example, and reads an
+  `occurred_at` with an offset as an instant. It rejects with `MalformedEvent`:
+  - a body that is not UTF-8, not JSON or not an object;
+  - an unknown event type or one not routed to notification (`core.trip.scheduled`), or no event type;
+  - `event_version` 2, an `event_id` that is not a UUID, an `occurred_at` that is not an RFC 3339 date-time;
+  - a missing envelope field, data that is not an object, data without its id.
+
+  It ignores unknown envelope and data fields and keeps unknown data fields in the event. A reason never contains
+  a value from the message. The rejected `event_id` is kept for the log only when it is a UUID, and the
+  correlation id is cut to 100 characters. The image built from `notification/Dockerfile` loads the contracts
+  from `/app/contracts`.
+- Command: `python -m pytest -q notification/tests/test_event_contract.py` (42 passed), ruff over CI's paths,
+  `docker compose --env-file .env.example build notification`, then in that image
+  `python -c "from notification.events.contract import load_contracts, parse; ..."`, which printed
+  `notification.core-events.v1 19` and parsed a `core.account.deleted` event.
+- Independent check (mutations), each restored afterwards:
+  - keeping unknown envelope keys (strict reader): 1 failed;
+  - no format checker: 2 failed;
+  - reasons built from jsonschema's messages, which quote values: 10 failed;
+  - accepting every contract instead of notification's: 40 failed;
+  - not catching `fromisoformat` errors: at first all 40 tests passed. A comparison of `rfc3339-validator` with
+    `datetime.fromisoformat` found no value that the first accepts and the second rejects, so the guard was
+    untested. `test_nfr_sec_08_occurred_at_python_cannot_read_is_rejected` now drives it with a permissive
+    validator, and the mutation fails 1 test. So does accepting a naive `occurred_at`.
+- Exit code: 0 for each command (ruff first reported line-length and import-order errors in the new files, fixed
+  before the commit)
+- Verdict: PASS
