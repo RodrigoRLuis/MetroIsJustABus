@@ -1,0 +1,82 @@
+"""HTTP handlers for the passenger's notification history (TD-007, TD-008, TD-009 of
+add-notification-history).
+
+Every route verifies the passenger's token first, then validates every input, and only then opens
+the database, so an unauthenticated or malformed request never reaches the data. The account always
+comes from the token, never from the request.
+"""
+
+import re
+from typing import Any
+
+from flask import Blueprint, g, jsonify, request
+
+from notification.api_support import RequestInvalid, database_url, parse_uuid
+from notification.notifications.repository import NotificationRepository
+from notification.notifications.service import (
+    DEFAULT_LIMIT,
+    MAX_LIMIT,
+    CursorInvalid,
+    NotificationNotFound,
+    NotificationService,
+    Position,
+    decode_cursor,
+)
+from platform_common.auth import require_role
+from platform_common.db import connect
+from platform_common.runtime import error_response
+
+# Plain decimal digits without a sign or leading zero; the range is checked separately.
+LIMIT_PATTERN = re.compile(r"^[1-9][0-9]{0,2}$")
+
+blueprint = Blueprint("notifications", __name__)
+
+
+def parse_limit(value: str | None) -> int:
+    if value is None:
+        return DEFAULT_LIMIT
+    if LIMIT_PATTERN.match(value) and int(value) <= MAX_LIMIT:
+        return int(value)
+    raise RequestInvalid(f"limit must be an integer from 1 to {MAX_LIMIT}.")
+
+
+def parse_cursor(value: str | None) -> Position | None:
+    if value is None:
+        return None
+    try:
+        return decode_cursor(value)
+    except CursorInvalid as error:
+        raise RequestInvalid(str(error)) from error
+
+
+def service(connection: Any) -> NotificationService:
+    return NotificationService(NotificationRepository(connection))
+
+
+@blueprint.get("/api/v1/notifications")
+@require_role("passenger")
+def list_notifications() -> Any:
+    limit = parse_limit(request.args.get("limit"))
+    after = parse_cursor(request.args.get("cursor"))
+    with connect(database_url(), "notification") as connection:
+        page = service(connection).list_page(g.account_id, after, limit)
+    return jsonify(page)
+
+
+@blueprint.get("/api/v1/notifications/<notification_id>")
+@require_role("passenger")
+def get_notification(notification_id: str) -> Any:
+    notification_uuid = parse_uuid("notification_id", notification_id)
+    with connect(database_url(), "notification") as connection:
+        found = service(connection).get(g.account_id, notification_uuid)
+    return jsonify(found)
+
+
+@blueprint.errorhandler(RequestInvalid)
+def request_invalid(error: RequestInvalid) -> Any:
+    return error_response("VALIDATION_ERROR", str(error), 400)
+
+
+@blueprint.errorhandler(NotificationNotFound)
+def notification_not_found(error: NotificationNotFound) -> Any:
+    return error_response("NOTIFICATION_NOT_FOUND", "No notification with this id exists.", 404)

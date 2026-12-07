@@ -5,6 +5,7 @@ from typing import Any
 
 from flask import Flask, g
 
+from notification.notifications.api import blueprint as notifications_blueprint
 from notification.subscriptions.api import blueprint as subscriptions_blueprint
 from platform_common.db import DependencyUnavailable
 from platform_common.runtime import error_response, install_runtime
@@ -30,6 +31,7 @@ def create_app(
         os.getenv("GIT_COMMIT", "local"),
     )
     app.register_blueprint(subscriptions_blueprint)
+    app.register_blueprint(notifications_blueprint)
 
     @app.errorhandler(DependencyUnavailable)
     def dependency_unavailable(error: DependencyUnavailable) -> Any:
