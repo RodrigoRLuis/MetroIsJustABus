@@ -10,9 +10,9 @@ still open. This change implements issue #41 (FEAT-NOT-02).
 Requirements: FR-SUB-01 (Must), FR-SUB-02 (Must), FR-SUB-03 (Must), NFR-SEC-01 (Must), NFR-SEC-08 (Must),
 NFR-COM-03 (Must), NFR-COM-05 (Must), NFR-DAT-01 (Must), NFR-DEP-08 (Should)
 
-FR-SUB-03 is implemented with the wording proposed by the change `adopt-in-app-notifications` (ADR-007, team
-decision in issue #73): preferences hold the types of events of interest and no channels. That change must
-merge first. Until then `requirements.md` on `main` still mentions channels.
+FR-SUB-03 is implemented with the wording of the change `adopt-in-app-notifications` (ADR-007, team decision in
+issue #73), which merged in #80: preferences hold the types of events of interest and no channels, as
+`requirements.md` on `main` now says.
 
 ## What Changes
 
@@ -55,8 +55,9 @@ tables and endpoints under those rules without changing them.
 - **shared** (`shared/platform_common/`): new `auth.py` (access-token verification per ADR-005) and a
   database `connect` with timeouts in `db.py`. Additive; core and ticketing behaviour does not change.
 - **web**: no change now. #60 builds the subscription and preference screens on this contract.
-- **core**, **ticketing**: no change. Core already issues tokens per ADR-005. Notification does not call core
-  and does not check that a line, stop or trip id exists in core (design TD-005).
+- **core**, **ticketing**: no change. Core does not issue tokens yet (#49); notification verifies tokens with the
+  configured public key. Notification does not call core and does not check that a line, stop or trip id exists
+  in core (design TD-005).
 - **contracts/**: `contracts/openapi/notification-v1.yaml` moves to OpenAPI 3.1.0 and gains the six
   operations. No event or token schema changes.
 - **Events**: none produced or consumed. Removing subscriptions and preferences on `core.account.deleted`

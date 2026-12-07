@@ -252,7 +252,6 @@ Baseline before any code change: `python -m pytest -q -m "not integration"`: 159
 |---|---|---|
 | End-to-end with a token issued by core's `POST /api/v1/sessions` | Core does not issue tokens yet (FEAT-CORE-02, #49). Tests and the smoke check sign tokens with the claims of `access-token-v1.schema.json` and a generated RS256 pair. | When #49 merges: log in through core and call `GET /api/v1/subscriptions` with that token (end-to-end tests, #62). |
 | Subscriptions and preferences removed on `core.account.deleted` (ADR-007) | Needs the event consumer, which this change does not build. | #42 (FEAT-NOT-03). |
-| FR-SUB-03 wording without channels in `requirements.md` | The rewording is in the change `adopt-in-app-notifications` (ADR-007), which is not on `main`. | Merge `adopt-in-app-notifications` before this change. The PR states the order. |
 | `make test-integration` itself on this machine | Its RabbitMQ container exits with an `.erlang.cookie` eacces error under OrbStack (see 1.3). The same command ran against equivalent containers. | CI runs `make`'s images unchanged on Linux; the PR's CI run is the evidence. |
 
 ## Summary
@@ -270,7 +269,7 @@ Baseline before any code change: `python -m pytest -q -m "not integration"`: 159
 | 4.3 Acceptance tests | PASS |
 | 4.4 Documentation | PASS |
 | 5.1 Full validation and compose smoke | PASS |
-| End-to-end with core's token, account-deletion cleanup, ADR-007 merge, local `make test-integration` | DEFERRED (follow-ups above) |
+| End-to-end with core's token, account-deletion cleanup, local `make test-integration` | DEFERRED (follow-ups above) |
 
 Requirements delivered: FR-SUB-01, FR-SUB-02, FR-SUB-03, NFR-SEC-01, NFR-SEC-08, NFR-COM-03, NFR-COM-05,
 NFR-DAT-01, NFR-DEP-08.
@@ -290,3 +289,16 @@ NFR-DAT-01, NFR-DEP-08.
   testsupport conftest.py infra` exit 0; `CI=true python -m pytest --cov=shared --cov=core --cov=ticketing
   --cov=notification` 393 passed, exit 0; `openspec validate --all --strict` 6 passed, exit 0;
   `docker compose --env-file .env.example config` exit 0. Verdict: PASS.
+
+## Update after the core owner's review (2026-12-07)
+
+- The review of `ff57639` asked for one change before merge: the planning documents said untrue things about
+  core and the merge order. `proposal.md` no longer says that core already issues tokens. It now says that core
+  does not issue them yet (#49) and that notification verifies tokens with the configured public key.
+  `design.md`'s context says the same. The sentences that still treated `adopt-in-app-notifications` as open
+  now say that it merged in #80: `proposal.md`, `design.md` (context, risks and migration plan) and
+  `tasks.md` (planning assumption and PR note). The FR-SUB-03 row is gone from the deferred table, and the
+  ADR-007 merge is gone from the summary, as the previous update had already closed that claim.
+- Only these documents changed. No code, test, contract or configuration changed.
+- Validation: `openspec validate add-subscriptions-and-preferences --strict` and `openspec validate --all
+  --strict` exit 0. Verdict: PASS.

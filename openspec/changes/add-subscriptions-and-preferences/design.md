@@ -8,14 +8,13 @@ See proposal.md (Why). The current state that shapes the approach:
   `001_foundation` (`processed_events`) and `002_application_privileges`, applied by the `notification-migrate`
   step (ADR-004). Default privileges give `notification_app` data rights on every table that later migrations
   create.
-- Core issues RS256 access tokens with claims `sub`, `role`, `iss`, `aud`, `iat`, `exp` and no personal data
-  (ADR-005, `contracts/tokens/access-token-v1.schema.json`). Compose already passes `JWT_PUBLIC_KEY` to
-  notification. No backend verifies tokens yet.
+- Under ADR-005 core signs RS256 access tokens with claims `sub`, `role`, `iss`, `aud`, `iat`, `exp` and no
+  personal data (`contracts/tokens/access-token-v1.schema.json`). Core does not issue them yet (#49). Compose
+  already passes `JWT_PUBLIC_KEY` to notification. No backend verifies tokens yet.
 - Notification never calls core (ADR-001). It has no copy of lines, stops or trips. How it gets the relations
   it needs for indirect matching is an open decision that belongs to #43.
 - The team decided on in-app delivery only (issue #73). The change `adopt-in-app-notifications` records it as
-  ADR-007 and rewords FR-SUB-03 to "the types of events of interest", without channels. That change is not on
-  `main` yet.
+  ADR-007 and rewords FR-SUB-03 to "the types of events of interest", without channels. It merged in #80.
 - `core/trips` is the reference for the layering: handler (`api.py`) → service (no HTTP, no SQL) →
   repository (SQL only), with database failures mapped to `503 DEPENDENCY_UNAVAILABLE`.
 - CI installs only `core/requirements.txt` in the backend job.
@@ -239,8 +238,8 @@ Lifecycle and retention (NFR-DAT-01):
 
 ## Risks / Trade-offs
 
-- [ADR-007 and the FR-SUB-03 rewording are not merged] → The PR states the merge order. If the team rejects
-  ADR-007, channels come back as an optional field of the preferences (TD-002), which is backward compatible.
+- [The team revisits ADR-007] → ADR-007 and the FR-SUB-03 rewording merged in #80. If channels come back later,
+  they return as an optional field of the preferences (TD-002), which is backward compatible.
 - [Stored target ids may not exist in core] → They never match an event, so the only effect is a useless
   subscription. Web offers only ids it got from core. #43 can add a check (TD-005).
 - [Core does not issue tokens yet (#49)] → Tests sign their own RS256 tokens with a key pair generated in the
@@ -252,7 +251,7 @@ Lifecycle and retention (NFR-DAT-01):
 
 ## Migration Plan
 
-1. Merge `adopt-in-app-notifications` first, then this change.
+1. `adopt-in-app-notifications` merged before this change (#80).
 2. Deploy as usual: `notification-migrate` applies `003_subscriptions`, then the new notification image starts.
    The `JWT_PUBLIC_KEY` secret must hold core's real public key in each environment, as ADR-005 already requires.
 3. Rollback: redeploy the previous notification image. It ignores the new tables, so they and their data stay.
