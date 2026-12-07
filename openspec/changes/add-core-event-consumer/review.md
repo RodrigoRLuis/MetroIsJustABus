@@ -290,7 +290,8 @@ Baseline before any code change: CI's command on `a6ba56c`, `CI=true python -m p
   The spec scenario "Worker cannot make progress" was right, and the code now meets it. TD-007 in `design.md`
   and the health paragraph of `docs/notification.md` now describe the mechanism: no heartbeat on connecting,
   two failed checks, and the status alternating between starting and unhealthy while the database is down. The
-  intent of TD-007 is unchanged. The notification owner is asked to agree to this design text before the push.
+  intent of TD-007 is unchanged. The notification owner (JSimoes04) agreed to this design text on 2026-12-07,
+  before the push.
 - Independent check (mutations, restored afterwards):
   - touching the heartbeat on connecting, or before handling an event: the new worker test failed;
   - `retries: 10`, `retries: 3`, or a 20 s start period: the new deployment test failed.
@@ -316,8 +317,8 @@ claims above have follow-ups.
 Defects and rework during apply:
 
 - The compose smoke found the worker healthy throughout a database outage (6.1). The code was fixed in
-  `0c06222` and covered by two new tests. TD-007 and the docs describe the mechanism and await the owner's
-  agreement.
+  `0c06222` and covered by two new tests. TD-007 and the docs describe the mechanism, and the owner agreed to
+  the TD-007 text before the push.
 - The `fromisoformat` guard was untested, because no RFC 3339 value fails in Python (2.1). A test with a
   permissive validator now drives it.
 - The daylight-saving test first failed on its own comparison (PEP 495 `fold`) and on a wrong field name
