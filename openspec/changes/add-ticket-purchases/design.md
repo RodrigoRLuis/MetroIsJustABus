@@ -18,7 +18,7 @@ Persist a declined purchase as failed and commit before mapping its outcome to H
 
 FR-TKT-03, FR-TKT-04, NFR-SEC-01, NFR-REL-01. Web submits POST /api/v1/purchases synchronously to receive the outcome. Authenticate locally against the Core token contract. Reuse its signature and claims verification and enforce the passenger role. The HTTP handler validates input and maps outcomes, the service owns purchase decisions, and the repository owns SQL. Confirm the verified account from the token. Reject additional fields and never accept payment details. An external gateway would require another communication path and reconciliation.
 
-Document PAYMENT_DECLINED beside the existing 422 example in contracts/openapi/ticketing-v1.yaml, scoped to purchases. Coordinate with Web on a bounded request timeout and manual retry with the same key after a timeout or 503. Set explicit database connection and statement deadlines, including lock waits. No automatic POST retry. There is no new event, inter-service call or distributed transaction.
+Document PAYMENT_DECLINED beside the existing 422 example in contracts/openapi/ticketing-v1.yaml, scoped to purchases. Web uses a 4 s per-attempt timeout to allow for the 2 s database connection timeout and six statements at up to 200 ms each. After a timeout, lost response or 503, the passenger can retry manually with the same key. Set explicit database connection and statement deadlines, including lock waits. No automatic POST retry. There is no new event, inter-service call or distributed transaction.
 
 ## Verification
 

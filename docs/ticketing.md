@@ -18,7 +18,7 @@ A passenger sends `POST /api/v1/purchases` with a Core bearer token, an `Idempot
 
 Ticketing simulates payment locally as specified in ADR-008. Set `TICKETING_PAYMENT_MODE=approve` (default) or `decline` in the Compose environment and recreate the Ticketing service to change the demo mode. A decline returns 422 `PAYMENT_DECLINED` and records a failed purchase. Web can offer a new attempt with a fresh key after the passenger explicitly chooses to buy again.
 
-After a timeout, lost response or 503, retry the same type with the same account and key. This replays a committed approval or decline even after a restart or price change. Another type under that key returns 409. Unknown types return 404 and unavailable types return 422 `TICKET_TYPE_UNAVAILABLE`. Purchase statements have a 200 ms timeout, including lock waits, and the connection timeout is two seconds. A failed transaction leaves no partial issuance. On application rollback, retain the purchases and tickets in the existing migration 003 tables.
+Web must use a 4 s per-attempt timeout for purchases and must not retry automatically. After a timeout, lost response or 503, the passenger can retry manually with the same type, account and key. This replays a committed approval or decline even after a restart or price change. Another type under that key returns 409. Unknown types return 404 and unavailable types return 422 `TICKET_TYPE_UNAVAILABLE`. Purchase statements have a 200 ms timeout, including lock waits, and the connection timeout is two seconds. A failed transaction leaves no partial issuance. On application rollback, retain the purchases and tickets in the existing migration 003 tables.
 
 ## Core boundary
 
