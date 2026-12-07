@@ -58,11 +58,11 @@ context: |
   - Authentication is by JWT with role `passenger` or `staff`. Pull requests are on GitHub.
 
   # Open decisions: do not assume an answer, ask the team and record it as an ADR
-  - Since notification never calls core, how it gets passenger contact data and the line, stop and trip relations
-    it needs for indirect matching (FR-NOT-01): carried in core events, kept as a local copy fed by events, or
-    entered directly in notification.
-  - Production observability stack, production infrastructure tooling, payment step (FR-TKT-04),
-    notification channels.
+  - Since notification never calls core, how it gets the line, stop and trip relations it needs for indirect
+    matching (FR-NOT-01): carried in core events, kept as a local copy fed by events, or entered directly in
+    notification. Notification needs no passenger contact data, because delivery is in-app only and addressed
+    by account id (ADR-007).
+  - Production observability stack, production infrastructure tooling, payment step (FR-TKT-04).
   - Policy proposals, not rules yet: fail CI below 80% line coverage on new or changed code only, so
     scaffolding and generated code don't block merges; two approvals for changes to requirements.md.
 
