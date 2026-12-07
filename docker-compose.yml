@@ -25,6 +25,7 @@ services:
       PORT: 8000
       CORE_DATABASE_URL: ${CORE_DATABASE_URL}
       RABBITMQ_URL: ${RABBITMQ_URL}
+      RABBITMQ_MANAGEMENT_URL: ${RABBITMQ_MANAGEMENT_URL:?set RABBITMQ_MANAGEMENT_URL in the env file}
       JWT_PRIVATE_KEY: ${JWT_PRIVATE_KEY}
     ports: ["8000:8000"]
     networks: [app]
@@ -167,10 +168,6 @@ services:
       RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?set RABBITMQ_PASSWORD in the env file}
     volumes:
       - rabbitmq-data:/var/lib/rabbitmq
-      - ./broker/rabbitmq.conf:/etc/rabbitmq/rabbitmq.conf:ro
-      - ./broker/definitions.json:/etc/rabbitmq/definitions.json:ro
-      - ./broker/start-with-user.sh:/etc/rabbitmq/start-with-user.sh:ro
-    command: ["/bin/sh", "/etc/rabbitmq/start-with-user.sh"]
     networks: [app]
     restart: unless-stopped
     healthcheck:

@@ -2,24 +2,26 @@
 
 ## Source of truth
 
-`broker/definitions.json` defines the durable `core.events.v1` topic exchange, separate Ticketing and Notification event queues, and each consumer's retry and dead-letter exchanges and queues. Core publishes to the versioned exchange; it does not declare consumer-owned queues. RabbitMQ loads the definitions from the read-only `broker` mounts in `docker-compose.yml`.
+Core owns the topology at runtime in `core/messaging.py`. It declares the durable `core.events.v1` topic exchange, each consumer's durable primary, retry, and dead-letter queues, and the per-event routing keys assigned in `contracts/events/`. It removes stale `#` bindings idempotently; RabbitMQ does not import topology definitions at startup.
 
-The broker uses its existing `rabbitmq-data` named volume. RabbitMQ does not seed the default user when definitions are configured, so `broker/start-with-user.sh` waits for the broker application to start and then creates or updates the user from `RABBITMQ_DEFAULT_USER` and `RABBITMQ_DEFAULT_PASS`, with permissions on `/`. Those values come from the Compose environment; credentials are not stored in `definitions.json`. Keep the credentials in `RABBITMQ_URL` synchronized with the broker user and password. The healthcheck verifies that the application is running and the configured user has permissions before dependent services start.
+Core installs a consumer-specific dead-letter policy through the RabbitMQ Management API. The policy routes a primary queue's rejected, non-requeued deliveries to that consumer's dead-letter exchange without changing queue declaration arguments. Core checks existing queue arguments before declaring topology; incompatible legacy arguments fail startup with migration guidance. Do not delete queues or messages automatically: stop Core and both consumers, safely drain or export messages, and recreate an incompatible queue manually only after confirming it is empty.
 
-The default Compose configuration does not publish RabbitMQ or Management ports on the host. The integration-only `docker-compose.integration.yml` override binds AMQP to `127.0.0.1:5673` for host-run tests; do not include that override in a normal deployment.
+The broker uses the `rabbitmq-data` named volume. Configure the password consistently in `RABBITMQ_PASSWORD` and `RABBITMQ_URL`; Core also needs `RABBITMQ_MANAGEMENT_URL`. The default Compose configuration does not publish RabbitMQ or Management ports on the host. The integration-only `docker-compose.integration.yml` override binds AMQP to `127.0.0.1:5673` and Management to `127.0.0.1:15673` for host-run tests; do not include that override in a normal deployment.
 
 ## Run real-broker tests
 
-From the repository root, start a dedicated broker project with the loopback-only test override:
+CI runs the routing, rejection, and incompatible-queue tests against its Management-enabled RabbitMQ service. Locally, `make test-integration` starts disposable PostgreSQL and RabbitMQ containers. To run the routing tests against a dedicated Compose broker and also opt into the broker-restart test, start the project and set the test URLs:
 
 ```powershell
 docker compose --env-file .env.example -f docker-compose.yml -f docker-compose.integration.yml -p broker-topology-test up --detach --wait --wait-timeout 90 rabbitmq
-$env:RABBITMQ_TEST_URL = "amqp://metro:metro_dev_password@127.0.0.1:5673/"
+$env:TEST_RABBITMQ_URL = "amqp://metro:metro_dev_password@127.0.0.1:5673/"
+$env:RABBITMQ_URL = $env:TEST_RABBITMQ_URL
+$env:RABBITMQ_MANAGEMENT_URL = "http://127.0.0.1:15673/api"
 $env:RABBITMQ_TEST_COMPOSE_PROJECT = "broker-topology-test"
-python -m pytest -q tests/test_broker_topology.py
+python -m pytest -q core/tests/integration/test_event_routing.py
 ```
 
-The test suite verifies independent fan-out, consumer isolation, consumer-specific dead-letter routing, and that a persistent event remains available after the dedicated broker container is restarted. Stop the test project without deleting its volume:
+The restart test is the only test gated by `RABBITMQ_TEST_COMPOSE_PROJECT`. It verifies that a persistent event and the exchanges, queues, and event routing survive a real broker restart. Stop the test project without deleting its volume:
 
 ```powershell
 docker compose --env-file .env.example -f docker-compose.yml -f docker-compose.integration.yml -p broker-topology-test down
@@ -31,17 +33,17 @@ Run these commands from the repository root against the same project used to sta
 
 ```powershell
 $project = "broker-topology-test"
-docker compose --env-file .env.example -p $project exec rabbitmq rabbitmqctl list_exchanges -p / name type durable
-docker compose --env-file .env.example -p $project exec rabbitmq rabbitmqctl list_queues -p / name durable arguments messages_ready messages_unacknowledged
-docker compose --env-file .env.example -p $project exec rabbitmq rabbitmqctl list_bindings -p / source_name source_kind destination_name destination_kind routing_key arguments
+docker compose --env-file .env.example -f docker-compose.yml -f docker-compose.integration.yml -p $project exec rabbitmq rabbitmqctl list_exchanges -p / name type durable
+docker compose --env-file .env.example -f docker-compose.yml -f docker-compose.integration.yml -p $project exec rabbitmq rabbitmqctl list_queues -p / name durable arguments messages_ready messages_unacknowledged
+docker compose --env-file .env.example -f docker-compose.yml -f docker-compose.integration.yml -p $project exec rabbitmq rabbitmqctl list_bindings -p / source_name source_kind destination_name destination_kind routing_key arguments
 ```
 
 Inspect dead-letter messages before taking action. Cleanup is explicit and permanently removes all ready messages from the selected dead-letter queue:
 
 ```powershell
 $project = "broker-topology-test"
-docker compose --env-file .env.example -p $project exec rabbitmq rabbitmqctl purge_queue -p / ticketing.core-events.v1.dlq
-docker compose --env-file .env.example -p $project exec rabbitmq rabbitmqctl purge_queue -p / notification.core-events.v1.dlq
+docker compose --env-file .env.example -f docker-compose.yml -f docker-compose.integration.yml -p $project exec rabbitmq rabbitmqctl purge_queue -p / ticketing.core-events.v1.dlq
+docker compose --env-file .env.example -f docker-compose.yml -f docker-compose.integration.yml -p $project exec rabbitmq rabbitmqctl purge_queue -p / notification.core-events.v1.dlq
 ```
 
-Do not purge a dead-letter queue until its messages have been reviewed or otherwise handled. This topology does not define publisher confirms, consumer acknowledgements, retry timing or limits, or automatic dead-letter cleanup. Retry queues have no queue-level TTL; #65 must set retry timing and per-message expiration before messages are automatically returned to a primary queue.
+Do not purge a dead-letter queue until its messages have been reviewed or otherwise handled. A message reaches a DLQ when its consumer rejects it with `requeue=False`; publishing directly to a DLX does not verify rejection routing. Retry queues are provisioned but automatic retry, backoff, TTL, and retry limits are not configured here. Issue #65 owns those delivery semantics; do not treat a message sitting in a retry queue as an automatic retry cycle.

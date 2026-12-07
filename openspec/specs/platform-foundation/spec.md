@@ -78,10 +78,10 @@ Implements: NFR-ARC-04, NFR-REL-04, NFR-DEP-03, NFR-DEP-08
 
 ### Requirement: Versioned contracts and allowed communication
 
-The system SHALL publish versioned machine-readable HTTP, event and access-token contracts covering every
-Core endpoint, each event-data schema and access-token claims. Communication SHALL use the approved paths.
-RabbitMQ SHALL route Core events through a durable, versioned topic exchange to independent durable queues
-with consumer-specific retry and dead-letter destinations.
+Core SHALL publish versioned machine-readable HTTP, event and access-token contracts. Communication SHALL use
+only web-to-backend REST, Ticketing-to-Core REST for backfill, and Core events to Ticketing and Notification.
+RabbitMQ SHALL route events through a durable versioned topic exchange to
+independent durable queues with consumer-specific retry and dead-letter destinations.
 
 Implements: NFR-ARC-04, NFR-ARC-05, NFR-COM-01, NFR-COM-02, NFR-COM-03, NFR-COM-04, NFR-REL-02, NFR-DEP-03
 
@@ -126,6 +126,12 @@ Implements: NFR-ARC-04, NFR-ARC-05, NFR-COM-01, NFR-COM-02, NFR-COM-03, NFR-COM-
 - **THEN** notification does not call core
 - **AND** the design records the event-owned data boundary for later notification capabilities.
 
+### Requirement: Durable broker queues and dead-letter routing
+
+RabbitMQ SHALL provide a durable topic exchange and separate durable primary, retry, and dead-letter queues for each consumer. Messages rejected with requeue disabled SHALL reach the rejecting consumer's dead-letter queue without affecting the other consumer. The topology and queued events SHALL survive broker restarts when the named volume is retained.
+
+Implements: NFR-COM-02, NFR-COM-04, NFR-REL-02, NFR-DEP-03
+
 #### Scenario: Core event reaches independent consumer queues
 
 - **WHEN** Core publishes a persistent event using the versioned exchange and Core event routing-key convention
@@ -143,6 +149,19 @@ Implements: NFR-ARC-04, NFR-ARC-05, NFR-COM-01, NFR-COM-02, NFR-COM-03, NFR-COM-
 - **WHEN** a consumer's delivery policy sends a terminally failed event to its dead-letter destination
 - **THEN** RabbitMQ retains it in that consumer's durable dead-letter queue
 - **AND** the other consumer's queue and dead-letter destination are unaffected.
+
+#### Scenario: Rejected message reaches its consumer dead-letter queue
+
+- **WHEN** a consumer rejects its delivery with requeue disabled
+- **THEN** RabbitMQ routes the message to that consumer's durable dead-letter queue
+- **AND** the other consumer's queue and dead-letter queue remain unaffected.
+
+#### Scenario: Existing queue has incompatible declaration arguments
+
+- **GIVEN** a queue in the topology already exists with declaration arguments incompatible with Core's declaration
+- **WHEN** Core declares the broker topology
+- **THEN** Core fails topology initialization with an actionable migration error
+- **AND** it leaves the queue and its messages untouched and does not publish events.
 
 #### Scenario: Broker restarts with queued events
 
@@ -358,9 +377,10 @@ Implements: NFR-ARC-04, NFR-DEP-08
 
 Core SHALL route each core event only to the consumer queues bound to its event type as listed in
 `contracts/events/`: trip events to ticketing; disruption events, trip events other than `core.trip.scheduled`,
-stop, line and schedule events and `core.account.deleted` to notification.
+stop, line and schedule events and `core.account.deleted` to notification. Core SHALL declare these bindings
+at runtime and remove any stale catch-all `#` binding idempotently.
 
-Implements: NFR-COM-02, NFR-COM-03
+Implements: NFR-COM-02, NFR-COM-03, NFR-COM-04
 
 #### Scenario: Scheduled trip goes to ticketing only
 
