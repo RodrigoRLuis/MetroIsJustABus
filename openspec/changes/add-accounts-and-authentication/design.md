@@ -69,7 +69,9 @@ Serves: NFR-SEC-01, FR-ACC-04, invariant 2.
 `shared/platform_common/auth.py` provides:
 
 - a verifier built from a public key and an injectable clock, returning the account id and role or raising an
-  authentication error;
+  authentication error. It also requires `sub` in the exact form of `common-v1.schema.json#/$defs/uuid`
+  (lower case, hyphenated), because `uuid.UUID()` alone also accepts upper case, no hyphens, braces and
+  `urn:uuid:`;
 - a Flask decorator `require_auth(role=None)` that reads `Authorization: Bearer`, verifies, checks the role,
   stores the account id and role on `g`, and otherwise answers `401 AUTHENTICATION_REQUIRED` or
   `403 FORBIDDEN` with `error_response` before the handler runs.
@@ -81,6 +83,9 @@ token, so token checks keep working while core is down (NFR-AVL-02).
 - Rejected: a copy per component. Three copies of security code drift apart (DRY).
 - Rejected: an authentication gateway in front of the backends. A new component and path, needing an ADR, for
   what a library does.
+- Rejected: the `require_role` module of PR #81 (notification). Core issues the tokens, so core owns the check,
+  and this module checks the key at startup. Its canonical `sub` check was taken over (above). Agreed with
+  notification's owner on PR #83; #81 adopts this module after #83 merges.
 - Because ticketing and notification will run this code, their owners approve this module in the pull request.
 
 ### TD-004: Login failures look the same
@@ -140,10 +145,15 @@ application user and:
 
 - creates a staff account when the email is free;
 - does nothing and exits 0 when a staff account with that email exists;
-- exits non-zero without changing anything when the email belongs to a passenger. It never promotes an account.
+- exits non-zero without changing anything when the email belongs to a passenger. It never promotes an account;
+- exits 2 without changing anything when the password starts with `replace-with-`, the prefix of every
+  `.env.example` placeholder, so a `.env` copied from the example cannot create a staff account whose password is
+  in git. TD-009 rejects the placeholder signing key for the same reason.
 
-It is run once per environment: `docker compose run --rm core python -m core.accounts.bootstrap_staff` locally,
-and once on the production VM with the bootstrap variables set in its `.env` (README).
+It is run once per environment:
+`docker compose run --rm -e STAFF_BOOTSTRAP_EMAIL -e STAFF_BOOTSTRAP_PASSWORD core python -m core.accounts.bootstrap_staff`
+locally (core's `environment:` in `docker-compose.yml` does not pass these variables, so `-e` is needed), and once
+on the production VM with the bootstrap variables set in its `.env` (README).
 
 - Rejected: a migration. It would put the password in git (archived TD-010).
 - Rejected: a staff registration endpoint guarded by a shared secret. More attack surface for a one-off action.
