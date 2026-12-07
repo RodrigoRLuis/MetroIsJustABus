@@ -13,7 +13,7 @@ See proposal.md for motivation and specs/ for the required behaviour.
 - Core follows handler -> service -> repository per module (`core/trips/` is the existing example). Errors use
   `platform_common.runtime.error_response`; `DependencyUnavailable` maps to `503`.
 - `Outbox.append` writes an event on the caller's connection, so it joins the caller's transaction. Nothing
-  publishes from the outbox yet; the relay arrives with FEAT-CORE-03.
+  publishes from the outbox yet; the relay arrives with FEAT-CORE-07.
 - The CI deploy job runs `docker compose --env-file .env.example`, where the JWT keys are placeholders. Core runs
   `python -m core.app`, which builds the app at import time.
 - Issue #73 (in-app notifications only) means accounts gain no contact data. Issue #74 (other backends rejecting
