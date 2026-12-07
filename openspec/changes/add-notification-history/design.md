@@ -5,7 +5,8 @@
 See proposal.md (Why). The current state that shapes the approach:
 
 - `add-subscriptions-and-preferences` (#41, PR #81) gives notification its passenger API pattern: RS256 token
-  verification in `platform_common/auth.py` (`require_role`), `platform_common.db.connect` with a 2 s connect
+  verification with core's `platform_common/auth.py` (`require_auth`, adopted after #83 merged),
+  `platform_common.db.connect` with a 2 s connect
   and a 150 ms statement timeout, `503 DEPENDENCY_UNAVAILABLE`, `notification-v1.yaml` in OpenAPI 3.1.0, and
   `testsupport/tokens.py` for test tokens. Its migration is `003_subscriptions`. That change is not on `main`
   yet, so this branch starts from its branch.

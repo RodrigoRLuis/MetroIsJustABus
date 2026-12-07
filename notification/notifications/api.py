@@ -22,7 +22,7 @@ from notification.notifications.service import (
     Position,
     decode_cursor,
 )
-from platform_common.auth import require_role
+from platform_common.auth import require_auth
 from platform_common.db import connect
 from platform_common.runtime import error_response
 
@@ -54,21 +54,21 @@ def service(connection: Any) -> NotificationService:
 
 
 @blueprint.get("/api/v1/notifications")
-@require_role("passenger")
+@require_auth("passenger")
 def list_notifications() -> Any:
     limit = parse_limit(request.args.get("limit"))
     after = parse_cursor(request.args.get("cursor"))
     with connect(database_url(), "notification") as connection:
-        page = service(connection).list_page(g.account_id, after, limit)
+        page = service(connection).list_page(g.principal.account_id, after, limit)
     return jsonify(page)
 
 
 @blueprint.get("/api/v1/notifications/<notification_id>")
-@require_role("passenger")
+@require_auth("passenger")
 def get_notification(notification_id: str) -> Any:
     notification_uuid = parse_uuid("notification_id", notification_id)
     with connect(database_url(), "notification") as connection:
-        found = service(connection).get(g.account_id, notification_uuid)
+        found = service(connection).get(g.principal.account_id, notification_uuid)
     return jsonify(found)
 
 

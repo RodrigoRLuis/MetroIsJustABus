@@ -294,3 +294,42 @@ Validation of this record: `openspec validate add-notification-history --strict`
 
   #85 changed neither the compose file nor the notification image, so the compose smoke of 5.1 was not run
   again. Verdict: PASS.
+
+## Update after merging #81's branch with core's auth module (2026-12-07)
+
+- #83 merged into `main` with core's `shared/platform_common/auth.py`, and #81 adopted it: it merged `main`,
+  kept core's module and moved its routes to `require_auth("passenger")` (#81's TD-008 and review.md). #81's
+  branch (`f62e91f`) was merged into this one, without a rebase. The only conflict was the import block of
+  `notification/tests/test_subscription_api.py`: this change had moved the request helpers to
+  `testsupport/notification_api.py`, and #81 had added `NOW_AT`, and the resolution keeps both. `notification/app.py`
+  merged without a conflict: it builds the `TokenVerifier` at startup and registers both blueprints.
+- This change's own code follows (task group 6): `listNotifications` and `getNotification` use
+  `require_auth("passenger")` and `g.principal.account_id`, and the history tests pass the injected clock as
+  `NOW_AT`. The answers do not change: `401 AUTHENTICATION_REQUIRED`, `403 FORBIDDEN`, as the contract
+  documents. `shared/platform_common/auth.py` and `runtime.py` equal `main`.
+- End-to-end check with compose, which closes the deferred claim "A token issued by core's login is accepted".
+  The check used an isolated project `metro-e2e84`, a key pair from `infra/dev_keys.py` in a temporary env file,
+  and `docker compose up --build -d core notification`:
+  - `notification-migrate` exited 0, and core's and notification's `/health` were ready. Image
+    `metroisjustabus/notification:e2e84`.
+  - A passenger registered through core (`201`) and logged in through `POST /api/v1/sessions`.
+  - With that token, `GET /api/v1/notifications` answered `200` with `{"items":[],"next_cursor":null}`, and an
+    unknown notification id answered `404`. #81's endpoints answered as in #81's check (`200`, `201` stored for
+    the account of core's `GET /api/v1/accounts/me`, `200`).
+  - With no token, both lists answered `401`, and so did the subscription list with the signature changed.
+  - Neither the token nor the password appeared in core's or notification's logs.
+  - With the placeholder `JWT_PUBLIC_KEY`, `docker compose run --no-deps notification` exited 1 with
+    `ConfigurationError: JWT_PUBLIC_KEY is not a valid PEM public key`, without printing the value.
+  - `down -v` removed the project, and the env file was deleted.
+
+  Command: a scratchpad script (`e2e84.zsh`), exit 0. Verdict: PASS.
+- Re-validation on the merged branch, against PostgreSQL 17 and RabbitMQ 4 containers:
+  - `python -m ruff check shared core ticketing notification tests testsupport conftest.py infra`: exit 0;
+  - `CI=true python -m pytest --cov=shared --cov=core --cov=ticketing --cov=notification`: 585 passed (166
+    integration), exit 0, with `notification/notifications/` and `notification/api_support.py` at 100% line
+    coverage;
+  - `openspec validate --all --strict`: 9 passed, exit 0;
+  - `docker compose --env-file .env.example config`: exit 0.
+
+  Verdict: PASS.
+

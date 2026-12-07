@@ -9,8 +9,9 @@ See proposal.md (Why). The current state that shapes the approach:
   step (ADR-004). Default privileges give `notification_app` data rights on every table that later migrations
   create.
 - Under ADR-005 core signs RS256 access tokens with claims `sub`, `role`, `iss`, `aud`, `iat`, `exp` and no
-  personal data (`contracts/tokens/access-token-v1.schema.json`). Core does not issue them yet (#49). Compose
-  already passes `JWT_PUBLIC_KEY` to notification. No backend verifies tokens yet.
+  personal data (`contracts/tokens/access-token-v1.schema.json`). Core issues them at login since #83, and
+  verifies them with `platform_common/auth.py`, which this change uses too (TD-008). Compose already passes
+  `JWT_PUBLIC_KEY` to notification.
 - Notification never calls core (ADR-001). It has no copy of lines, stops or trips. How it gets the relations
   it needs for indirect matching is an open decision that belongs to #43.
 - The team decided on in-app delivery only (issue #73). The change `adopt-in-app-notifications` records it as
@@ -143,30 +144,41 @@ account, so concurrent requests cannot pass 100.
   per passenger is small anyway. Matching cost (#43) would also grow without bound.
 - **Limit without the lock.** Rejected: two concurrent subscribes at 99 would both pass.
 
-### TD-008: Token verification in `platform_common/auth.py`
+### TD-008: Token verification with core's `platform_common/auth.py`
 
 Serves: NFR-SEC-01, FR-SUB-01, FR-SUB-02, FR-SUB-03.
 
-`verify_access_token(token, public_key, now)` decodes with PyJWT, allowing only `RS256`, requiring `sub`,
-`role`, `iss`, `aud`, `iat` and `exp`, checking `iss == "core"`, `aud == "metroisjustabus"`, `role` in
-`passenger`/`staff` and `sub` as a UUID. Expiry is checked against the injected `now`, so tests use no real
-clock. A route decorator `require_role("passenger")` reads `Authorization: Bearer`, verifies the token before
-the handler runs (and so before body validation and database access), and puts the account id in `flask.g`.
+Notification verifies access tokens with the shared module that core added in #83. `create_app` loads
+`JWT_PUBLIC_KEY` with `load_public_key`, builds a `TokenVerifier` with the injected clock and installs it with
+`install_auth`. Every route uses `require_auth("passenger")`, which reads `Authorization: Bearer` and verifies the
+token before the handler runs, and so before body validation and database access. The account comes from
+`g.principal.account_id`. The verifier allows only `RS256`, requires `sub`, `role`, `iss`, `aud`, `iat` and
+`exp`, checks `iss == "core"`, `aud == "metroisjustabus"` and `role` in `passenger`/`staff`, checks expiry
+against the injected clock, and accepts `sub` only as a UUID in the canonical form of the token contract.
 
-- Missing or invalid token: `401 AUTHENTICATION_REQUIRED`. The token and the reason are never logged or
-  returned; the log keeps only the correlation id and a fixed message.
+- Missing or invalid token: `401 AUTHENTICATION_REQUIRED` with `WWW-Authenticate: Bearer`. The token is never
+  logged or returned.
 - Valid token with role `staff`: `403 FORBIDDEN`.
-- `JWT_PUBLIC_KEY` is read when a token must be verified, not at start. With the placeholder from
-  `.env.example`, the app still starts and `/health` stays ready (the CI deployment check), and token requests
-  fail with the existing `500 CONFIGURATION_ERROR`.
+- A missing, malformed or placeholder `JWT_PUBLIC_KEY`, or an RSA key under 2048 bits, stops notification at
+  startup, as it stops core. The error names the variable, never its value. CI's development deployment
+  generates a throwaway key pair (ADR-008), and every other environment holds core's real public key (ADR-005).
 
-The dependency is `PyJWT[crypto]` (cryptography for RS256). It implements the token format ADR-005 already
-chose, so it needs no ADR of its own.
+How this was reached: this change first added its own `auth.py` (`require_role`, the key read on the first
+request, `500 CONFIGURATION_ERROR` with the placeholder). #83 added a module at the same path with a different
+API, so only one could merge. The core and notification owners agreed in #83 to keep core's module and to move
+this change's canonical-`sub` check into it. #83 merged first, and this change adopted the module when it merged
+`main` again.
 
+`PyJWT[crypto]` and `cryptography` stay pinned in `notification/requirements.txt`, at the same versions as core.
+They implement the token format ADR-005 chose, so they need no ADR of their own.
+
+- **Keep this change's module.** Rejected: core issues the tokens, so core owns the check, and two modules at the
+  same path cannot both merge. A key checked at startup also shows a wrong deployment at once, instead of on
+  every request.
+- **Read the key per request, so the app starts with the placeholder.** Rejected: a ready `/health` would hide a
+  deployment that rejects every passenger. Since ADR-008 every environment, CI included, has a real key.
 - **A verifier inside notification.** Rejected: ticketing must apply exactly the same rules (ADR-005), and two
   copies could drift (DRY).
-- **python-jose or authlib.** Rejected: larger, and python-jose is barely maintained. PyJWT covers RS256 with
-  required claims and fixed algorithms.
 
 ### TD-009: Database connection with timeouts in `platform_common/db.py`
 
@@ -242,8 +254,8 @@ Lifecycle and retention (NFR-DAT-01):
   they return as an optional field of the preferences (TD-002), which is backward compatible.
 - [Stored target ids may not exist in core] → They never match an event, so the only effect is a useless
   subscription. Web offers only ids it got from core. #43 can add a check (TD-005).
-- [Core does not issue tokens yet (#49)] → Tests sign their own RS256 tokens with a key pair generated in the
-  test. The end-to-end check with real core tokens follows when #49 merges.
+- [Tests do not depend on core's login] → Tests sign their own RS256 tokens with a key pair generated in the
+  test. Since #83, core issues tokens, and a compose check used a token from core's login (review.md).
 - [The advisory lock makes one account's subscribes wait for each other] → Only one passenger's own requests
   queue, and each holds the lock for one count and one insert.
 - [Shared code changes reach every backend image] → Both additions are new functions. Nothing that core or
@@ -254,6 +266,7 @@ Lifecycle and retention (NFR-DAT-01):
 1. `adopt-in-app-notifications` merged before this change (#80).
 2. Deploy as usual: `notification-migrate` applies `003_subscriptions`, then the new notification image starts.
    The `JWT_PUBLIC_KEY` secret must hold core's real public key in each environment, as ADR-005 already requires.
+   Without a valid key, notification does not start (TD-008).
 3. Rollback: redeploy the previous notification image. It ignores the new tables, so they and their data stay.
    `003_subscriptions.rollback.sql` drops them and is meant only for disposable databases or an explicitly
    authorised data removal.

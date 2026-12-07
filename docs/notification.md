@@ -165,7 +165,7 @@ remain; this is a known follow-up with the core owner.
 |---|---|
 | `NOTIFICATION_DATABASE_URL` | Application role (`notification_app`), data rights only. Used by the API and by `notification-worker` |
 | `NOTIFICATION_MIGRATION_DATABASE_URL` | Migration role, used only by `notification-migrate` |
-| `JWT_PUBLIC_KEY` | Core's RS256 public key in PEM form. Must match core's `JWT_PRIVATE_KEY` in every environment. With the placeholder from `.env.example`, notification starts and `/health` is ready, but every request with a token answers `500 CONFIGURATION_ERROR`. Run `make dev-keys` for a local pair. |
+| `JWT_PUBLIC_KEY` | Core's RS256 public key in PEM form. Must match core's `JWT_PRIVATE_KEY` in every environment. Notification checks it at startup with core's `platform_common.auth`: a missing or placeholder key, or an RSA key under 2048 bits, stops it with an error that names the variable. Run `make dev-keys` for a local pair. |
 | `RABBITMQ_URL` | Broker, for `notification-worker` only |
 
 Database calls use a 2 s connect timeout. The API's statement timeout is 150 ms; when the database is
@@ -174,7 +174,7 @@ keeps working. The worker's statement timeout is 2 s (see Event worker).
 
 ## Tests
 
-- Unit: `python -m pytest -m "not integration" notification/tests tests/test_platform_auth.py
+- Unit: `python -m pytest -m "not integration" notification/tests tests/test_auth.py
   tests/test_platform_db.py tests/test_notification_deployment.py`. The worker's unit tests use a fake broker
   that follows RabbitMQ's redelivery rules.
 - Integration, against a real PostgreSQL and RabbitMQ: `make test-integration` (runs

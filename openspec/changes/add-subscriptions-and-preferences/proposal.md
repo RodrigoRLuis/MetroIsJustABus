@@ -29,8 +29,8 @@ issue #73), which merged in #80: preferences hold the types of events of interes
   (`422 SUBSCRIPTION_LIMIT_REACHED`).
 - Another passenger's subscription is answered exactly like a missing one (`404 SUBSCRIPTION_NOT_FOUND`).
 - Access tokens are verified locally with the RS256 public key (ADR-005): missing or invalid token
-  `401 AUTHENTICATION_REQUIRED`, role `staff` `403 FORBIDDEN`. The verifier goes into `platform_common`, so
-  ticketing can reuse it.
+  `401 AUTHENTICATION_REQUIRED`, role `staff` `403 FORBIDDEN`. The verifier is core's shared
+  `platform_common/auth.py` (#83), which core and ticketing use too.
 - An unreachable notification database answers `503 DEPENDENCY_UNAVAILABLE`.
 - Migration `003_subscriptions` adds the tables `subscriptions` and `notification_preferences`.
 - `contracts/openapi/notification-v1.yaml` describes the six operations, with contract tests.
@@ -52,11 +52,11 @@ tables and endpoints under those rules without changing them.
 - **notification** (owner of `subscriptions`): new package `notification/subscriptions/` (handler, service,
   repository), `create_app` wiring, migration `notification/migrations/003_subscriptions.sql` with its
   rollback, `PyJWT[crypto]` in `notification/requirements.txt`, unit and integration tests.
-- **shared** (`shared/platform_common/`): new `auth.py` (access-token verification per ADR-005) and a
-  database `connect` with timeouts in `db.py`. Additive; core and ticketing behaviour does not change.
+- **shared** (`shared/platform_common/`): a database `connect` with timeouts in `db.py`. Additive; core and
+  ticketing behaviour does not change. Token verification uses core's `auth.py` from #83 (design TD-008).
 - **web**: no change now. #60 builds the subscription and preference screens on this contract.
-- **core**, **ticketing**: no change. Core does not issue tokens yet (#49); notification verifies tokens with the
-  configured public key. Notification does not call core and does not check that a line, stop or trip id exists
+- **core**, **ticketing**: no change. Core issues tokens at login (#83); notification verifies them locally with
+  the configured public key. Notification does not call core and does not check that a line, stop or trip id exists
   in core (design TD-005).
 - **contracts/**: `contracts/openapi/notification-v1.yaml` moves to OpenAPI 3.1.0 and gains the six
   operations. No event or token schema changes.
@@ -72,6 +72,7 @@ tables and endpoints under those rules without changing them.
 - **Deployment configuration**: `notification/Dockerfile` starts the app as a module (`python -m
   notification.app`, `PYTHONPATH=/app/shared:/app`), as `core/Dockerfile` does, so the app can import its own
   package. Compose already passes `JWT_PUBLIC_KEY` and `NOTIFICATION_DATABASE_URL` to notification, and
-  `notification-migrate` applies the new migration.
+  `notification-migrate` applies the new migration. Without a valid `JWT_PUBLIC_KEY`, notification does not
+  start; CI's deployment generates a throwaway key pair (ADR-008).
 - **Documents**: `docs/notification.md` (endpoints, event types of interest, data retention),
   `contracts/README.md` (notification row).

@@ -96,6 +96,22 @@ Assumptions recorded while planning (confirm in review):
   from core's login (#49), and the merge of #80 and #81. Verify: `openspec validate add-notification-history
   --strict` exits 0. (Refs: NFR-MNT-01, NFR-TST-09)
 
+## 6. Core's token verification (#83)
+
+- [x] 6.1 Merge #81's branch, which adopted core's `platform_common/auth.py` after #83 merged. Resolve the import
+  conflict in `notification/tests/test_subscription_api.py` by keeping both the moved helpers and `NOW_AT`. Move
+  `listNotifications` and `getNotification` to `require_auth("passenger")` and `g.principal.account_id`, and the
+  history tests' clocks to `NOW_AT`. Verify: `notification/tests/test_notification_api.py` and
+  `notification/tests/integration/test_notification_endpoints.py` pass, and `shared/platform_common/auth.py`
+  and `runtime.py` equal `main`. (Refs: NFR-SEC-01, FR-NOT-06)
+- [x] 6.2 Check end to end with compose that a token from core's `POST /api/v1/sessions` reads the history.
+  Verify: `GET /api/v1/notifications` answers `200`, an unknown id `404` and no token `401`, and no token or
+  password appears in the logs. (Refs: NFR-SEC-01, FR-NOT-06, FR-HIS-01)
+- [x] 6.3 Update `design.md` and `review.md` and rerun the full validation. Verify: `python -m ruff check shared
+  core ticketing notification tests testsupport conftest.py infra`, `CI=true python -m pytest --cov=shared
+  --cov=core --cov=ticketing --cov=notification`, `openspec validate --all --strict` and
+  `docker compose --env-file .env.example config` exit 0. (Refs: NFR-MNT-01, NFR-TST-09)
+
 ## Workflow follow-up
 
 - Branch `feat/add-notification-history`. Commits `<type>(notification): ...`, each with the footer

@@ -24,6 +24,8 @@ Baseline before any code change: `python -m pytest -q -m "not integration"`: 159
 
 ### 1.2 Access-token verification in `platform_common/auth.py`
 
+Superseded after #83 merged: notification now uses core's module. See the last update below.
+
 - Claim: `verify_access_token` accepts only RS256 tokens verified with the configured public key, with all
   required claims, `iss` `core`, `aud` `metroisjustabus`, a known role, a canonical UUID `sub` and an `exp`
   after the injected clock. `require_role` answers `401 AUTHENTICATION_REQUIRED` (with
@@ -317,6 +319,55 @@ NFR-DAT-01, NFR-DEP-08.
   - `CI=true python -m pytest --cov=shared --cov=core --cov=ticketing --cov=notification`: 421 passed (106
     integration), exit 0;
   - `openspec validate --all --strict`: 6 passed, exit 0;
+  - `docker compose --env-file .env.example config`: exit 0.
+
+  Verdict: PASS.
+
+## Update after #83 merged (2026-12-07)
+
+- #83 (accounts and authentication) merged into `main` with its own `shared/platform_common/auth.py`, so `main`
+  and this branch had an add/add conflict in that file. As the core and notification owners agreed in #83,
+  `main` was merged again, without a rebase, and the conflict was resolved by keeping core's module. That module
+  now also requires a canonical `sub`. This change's `tests/test_platform_auth.py` was removed, because
+  `tests/test_auth.py` from `main` covers the module. `shared/platform_common/runtime.py` is back to `main`'s
+  version: the `COMPONENT` value it had added was used only by the old module. Afterwards `shared/` differs from
+  `main` only in `db.py` (TD-009).
+- Notification adopts core's module (tasks 6.1 to 6.3, TD-008 rewritten). `create_app` loads `JWT_PUBLIC_KEY`
+  with `load_public_key` and installs a `TokenVerifier` with the injected clock, and the six routes use
+  `require_auth("passenger")` and `g.principal.account_id`. One behaviour changes: a missing or placeholder
+  `JWT_PUBLIC_KEY` now stops notification at startup, instead of a `500 CONFIGURATION_ERROR` on each request with
+  a token. The answers to passengers do not change: `401 AUTHENTICATION_REQUIRED` with
+  `WWW-Authenticate: Bearer`, and `403 FORBIDDEN`, as `notification-v1.yaml` documents.
+- New tests: `test_nfr_sec_01_missing_or_placeholder_public_key_stops_startup` (missing and placeholder key)
+  and `test_nfr_sec_01_token_not_logged_or_returned` (a rejected and an accepted token: neither is in the
+  answer or in the logs captured at DEBUG). Independent check (NFR-TST-09): with `create_app` ignoring a bad key,
+  both cases of the startup test failed; with a `before_request` that logs the `Authorization` header, the
+  logging test failed. `notification/app.py` was restored from a copy, compared identical, and both tests passed
+  again.
+- End-to-end check with compose. This closes the deferred claim "End-to-end with a token issued by core's
+  `POST /api/v1/sessions`". The check used an isolated project `metro-e2e81`, a key pair from
+  `infra/dev_keys.py` in a temporary env file, and `docker compose up --build -d core notification`:
+  - `notification-migrate` exited 0, and core's and notification's `/health` were ready. Image
+    `metroisjustabus/notification:e2e81`.
+  - A passenger registered through core (`201`) and logged in through `POST /api/v1/sessions`.
+  - With that token, `GET /api/v1/subscriptions` answered `200` with no items, and
+    `POST /api/v1/subscriptions` answered `201`. The row in `notification_db` holds the account id of core's
+    `GET /api/v1/accounts/me` (one row). `GET /api/v1/notification-preferences` answered `200`.
+  - With no token, and with the token's signature changed, the list answered `401`.
+  - Neither the token nor the password appeared in core's or notification's logs.
+  - `docker compose run --no-deps notification` with `JWT_PUBLIC_KEY=replace-with-rs256-public-key-pem`
+    exited 1 with `ConfigurationError: JWT_PUBLIC_KEY is not a valid PEM public key`, without printing the value.
+  - `down -v` removed the project, and the env file was deleted.
+
+  Command: a scratchpad script (`e2e81.zsh`), exit 0. Rework: in the first run the script read `account_id` from
+  the subscription answer, which the contract does not include, so that one step failed. The second run read the
+  stored row from the database instead, and every step passed. Verdict: PASS.
+- Re-validation on the merged branch, against PostgreSQL 17 and RabbitMQ 4 containers:
+  - `python -m ruff check shared core ticketing notification tests testsupport conftest.py infra`: exit 0;
+  - `CI=true python -m pytest --cov=shared --cov=core --cov=ticketing --cov=notification`: 501 passed (141
+    integration), exit 0. Line coverage: `notification/subscriptions/api.py` 100%, `platform_common/auth.py`
+    98%, `notification/app.py` 96% (the line left is `app.run` under `__main__`);
+  - `openspec validate --all --strict`: 8 passed, exit 0;
   - `docker compose --env-file .env.example config`: exit 0.
 
   Verdict: PASS.

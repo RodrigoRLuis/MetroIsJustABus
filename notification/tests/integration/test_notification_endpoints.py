@@ -15,7 +15,7 @@ from notification.app import create_app
 from testsupport import contracts
 from testsupport.notification_api import UNREACHABLE
 from testsupport.notifications import event_example, insert_notification, trip_past_midnight
-from testsupport.tokens import NOW, signer
+from testsupport.tokens import NOW_AT, signer
 
 pytestmark = pytest.mark.integration
 
@@ -33,7 +33,7 @@ def notification_db(database_factory):
 @pytest.fixture
 def client(notification_db):
     return create_app(
-        database_url=notification_db.app_url, public_key=signer().public_pem, clock=lambda: NOW
+        database_url=notification_db.app_url, public_key=signer().public_pem, clock=lambda: NOW_AT
     ).test_client()
 
 
@@ -247,7 +247,7 @@ def test_nfr_com_03_notification_endpoints_match_contract(client, delivery):
     ana, rui = Passenger(client), Passenger(client)
     staff = signer().headers(uuid.uuid4(), role="staff")
     down = create_app(
-        database_url=UNREACHABLE, public_key=signer().public_pem, clock=lambda: NOW
+        database_url=UNREACHABLE, public_key=signer().public_pem, clock=lambda: NOW_AT
     ).test_client()
     for minutes, change_type, event_type in [
         (0, "core.trip.delayed", "delay"),

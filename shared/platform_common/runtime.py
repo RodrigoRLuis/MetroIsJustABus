@@ -23,6 +23,11 @@ def utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def utc_instant(value: datetime) -> str:
+    """An aware instant as UTC ISO 8601 with `Z`, the `utc_instant` format of the contracts."""
+    return value.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+
+
 class JsonFormatter(logging.Formatter):
     def format(self, record: logging.LogRecord) -> str:
         payload = {
@@ -48,7 +53,6 @@ def configure_logging(component: str) -> None:
 def install_runtime(app: Flask, component: str, version: str, commit: str) -> None:
     configure_logging(component)
     logger = logging.getLogger(component)
-    app.config["COMPONENT"] = component
 
     @app.before_request
     def set_correlation_id() -> None:
