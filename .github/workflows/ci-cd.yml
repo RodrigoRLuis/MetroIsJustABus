@@ -26,17 +26,20 @@ jobs:
           --health-cmd "pg_isready -h 127.0.0.1 -U postgres"
           --health-interval 5s --health-timeout 3s --health-retries 20
       rabbitmq:
-        image: rabbitmq:4-alpine
+        image: rabbitmq:4-management-alpine
         env:
           RABBITMQ_DEFAULT_USER: test
           RABBITMQ_DEFAULT_PASS: test
-        ports: ["5672:5672"]
+        ports: ["5672:5672", "15672:15672"]
         options: >-
           --health-cmd "rabbitmq-diagnostics -q check_port_connectivity"
           --health-interval 5s --health-timeout 5s --health-retries 30
     env:
+      CI: "true"
       TEST_POSTGRES_URL: postgresql://postgres:postgres@localhost:5432/postgres
       TEST_RABBITMQ_URL: amqp://test:test@localhost:5672/
+      RABBITMQ_URL: amqp://test:test@localhost:5672/
+      RABBITMQ_MANAGEMENT_URL: http://localhost:15672/api
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -51,6 +54,17 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r core/requirements.txt -r ticketing/requirements.txt pytest-cov typeguard
+
+      - name: Wait for RabbitMQ Management API
+        run: |
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent --user test:test http://localhost:15672/api/overview > /dev/null; then
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "RabbitMQ Management API did not become ready"
+          exit 1
 
       - name: Run linter (ruff)
         run: python -m ruff check shared core ticketing notification tests testsupport conftest.py infra
@@ -107,6 +121,26 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
+
+      # The development stack is torn down at the end of the job, so its access-token key pair is generated
+      # here and thrown away with it (ADR-008, TD-010). Shell variables take priority over --env-file values
+      # in docker compose, so these replace the placeholders of .env.example. The key is never printed.
+      - name: Generate a throwaway access-token key pair
+        run: |
+          set -euo pipefail
+          private=$(openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048)
+          public=$(printf '%s\n' "$private" | openssl pkey -pubout)
+          delimiter="KEY_$(openssl rand -hex 16)"
+          # Values in $GITHUB_ENV are not masked: GitHub would print the key in every later step's
+          # env header and in `compose config`. A mask applies per line, so register each line.
+          while IFS= read -r line; do
+            [ -n "$line" ] && echo "::add-mask::$line"
+          done <<< "$private"
+          {
+            printf 'JWT_PRIVATE_KEY<<%s\n%s\n%s\n' "$delimiter" "$private" "$delimiter"
+            printf 'JWT_PUBLIC_KEY<<%s\n%s\n%s\n' "$delimiter" "$public" "$delimiter"
+          } >> "$GITHUB_ENV"
+          echo "Generated an RSA 2048 key pair for this run."
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
@@ -184,6 +218,36 @@ jobs:
           test "$STATUS_CODE" = "502"
 
           echo "All development deployment probes succeeded!"
+
+      - name: Smoke-check registration, login and token use
+        run: |
+          set -euo pipefail
+          EMAIL="smoke-$(cat /proc/sys/kernel/random/uuid)@example.org"
+          PASSWORD="$(openssl rand -hex 16)"
+          echo "::add-mask::$PASSWORD"
+
+          echo "Registering a passenger..."
+          curl -f -s -o /dev/null -X POST http://localhost:8000/api/v1/accounts \
+            -H 'Content-Type: application/json' \
+            -d "{\"email\":\"$EMAIL\",\"password\":\"$PASSWORD\",\"display_name\":\"Smoke\"}"
+          echo "Registration succeeded."
+
+          echo "Logging in..."
+          TOKEN=$(curl -f -s -X POST http://localhost:8000/api/v1/sessions \
+            -H 'Content-Type: application/json' \
+            -d "{\"email\":\"$EMAIL\",\"password\":\"$PASSWORD\"}" \
+            | python3 -c 'import json, sys; print(json.load(sys.stdin)["access_token"])')
+          echo "::add-mask::$TOKEN"
+          echo "Login succeeded."
+
+          echo "Reading GET /api/v1/accounts/me with the issued token..."
+          curl -f -s http://localhost:8000/api/v1/accounts/me -H "Authorization: Bearer $TOKEN" \
+            | grep -q '"role":"passenger"'
+          echo "Account smoke check passed."
+
+      - name: Show service logs on failure
+        if: failure()
+        run: docker compose --env-file .env.example logs core core-migrate
 
       - name: Teardown deployment
         if: always()

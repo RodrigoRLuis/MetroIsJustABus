@@ -51,6 +51,9 @@ export interface RequestOptions {
   token?: string;
 }
 
+// 0 stands for a timeout or a network failure, where no response arrived.
+const RETRYABLE_STATUSES = new Set([0, 502, 503, 504]);
+
 export class BackendClient {
   private readonly baseUrl: string;
   private readonly timeoutMs: number;
@@ -75,9 +78,9 @@ export class BackendClient {
     try {
       return await attempt();
     } catch (error) {
-      const retryable =
-        error instanceof ApiError &&
-        (error.status === 503 || error.status === 0);
+      // 502 and 504 come from nginx when the backend is down or does not answer; like a 503 or a
+      // timeout they may pass, so a GET is tried once more (NFR-COM-05).
+      const retryable = error instanceof ApiError && RETRYABLE_STATUSES.has(error.status);
       if (!retryable) {
         throw error;
       }

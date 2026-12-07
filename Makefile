@@ -7,6 +7,7 @@ TEST_PG_CONTAINER ?= metro-test-postgres
 TEST_MQ_CONTAINER ?= metro-test-rabbitmq
 TEST_PG_PORT ?= 55432
 TEST_MQ_PORT ?= 55672
+TEST_MQ_MANAGEMENT_PORT ?= 55673
 
 test:
 	python -m pytest -m "not integration"
@@ -17,17 +18,21 @@ test-integration:
 	docker run -d --rm --name $(TEST_PG_CONTAINER) -e POSTGRES_PASSWORD=postgres \
 	  -p 127.0.0.1:$(TEST_PG_PORT):5432 postgres:17-alpine >/dev/null; \
 	docker run -d --rm --name $(TEST_MQ_CONTAINER) -e RABBITMQ_DEFAULT_USER=test \
-	  -e RABBITMQ_DEFAULT_PASS=test -p 127.0.0.1:$(TEST_MQ_PORT):5672 rabbitmq:4-alpine >/dev/null; \
+	  -e RABBITMQ_DEFAULT_PASS=test -p 127.0.0.1:$(TEST_MQ_PORT):5672 \
+	  -p 127.0.0.1:$(TEST_MQ_MANAGEMENT_PORT):15672 rabbitmq:4-management-alpine >/dev/null; \
 	for i in $$(seq 60); do \
 	  docker exec $(TEST_PG_CONTAINER) pg_isready -h 127.0.0.1 -U postgres >/dev/null 2>&1 && break; \
 	  [ $$i -eq 60 ] && { echo "PostgreSQL did not become ready"; exit 1; }; sleep 1; \
 	done; \
 	for i in $$(seq 60); do \
-	  docker exec $(TEST_MQ_CONTAINER) rabbitmq-diagnostics -q check_port_connectivity >/dev/null 2>&1 && break; \
+	  docker exec $(TEST_MQ_CONTAINER) rabbitmq-diagnostics -q check_port_connectivity >/dev/null 2>&1 && \
+	    curl --fail --silent --user test:test http://127.0.0.1:$(TEST_MQ_MANAGEMENT_PORT)/api/overview >/dev/null 2>&1 && break; \
 	  [ $$i -eq 60 ] && { echo "RabbitMQ did not become ready"; exit 1; }; sleep 1; \
 	done; \
 	TEST_POSTGRES_URL=postgresql://postgres:postgres@127.0.0.1:$(TEST_PG_PORT)/postgres \
 	TEST_RABBITMQ_URL=amqp://test:test@127.0.0.1:$(TEST_MQ_PORT)/ \
+	RABBITMQ_URL=amqp://test:test@127.0.0.1:$(TEST_MQ_PORT)/ \
+	RABBITMQ_MANAGEMENT_URL=http://127.0.0.1:$(TEST_MQ_MANAGEMENT_PORT)/api \
 	python -m pytest -m integration
 
 lint:
@@ -39,11 +44,13 @@ validate:
 	python -m ruff check $(PYTHON_SOURCES)
 	docker compose --env-file .env.example config
 
+# Core refuses to start with the placeholder signing key of .env.example (TD-009): run
+# `make dev-keys` once to create .env with a local key pair.
 compose-up:
-	docker compose --env-file .env.example up --build -d
+	docker compose --env-file .env up --build -d
 
 compose-down:
-	docker compose --env-file .env.example down
+	docker compose --env-file .env down
 
 # Writes a local RS256 key pair into the git-ignored .env (created from .env.example if missing).
 dev-keys:

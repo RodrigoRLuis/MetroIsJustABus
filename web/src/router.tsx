@@ -3,6 +3,10 @@ import { useCallback, useEffect, useState, type MouseEvent, type ReactNode } fro
 export const PASSENGER_ROUTES = [
   "/",
   "/lines",
+  "/lines/:lineId",
+  "/stops/:stopId",
+  "/trips/:tripId",
+  "/disruptions",
   "/tickets",
   "/subscriptions",
   "/account",
@@ -13,6 +17,29 @@ export const STAFF_ROUTES = ["/staff"] as const;
 export type KnownRoute =
   | (typeof PASSENGER_ROUTES)[number]
   | (typeof STAFF_ROUTES)[number];
+
+/** Matches "/lines/:lineId" style patterns; returns the decoded parameters or null. */
+export function matchRoute(pattern: string, path: string): Record<string, string> | null {
+  const patternParts = pattern.split("/").filter(Boolean);
+  const pathParts = path.split("/").filter(Boolean);
+  if (patternParts.length !== pathParts.length) {
+    return null;
+  }
+  const params: Record<string, string> = {};
+  for (let i = 0; i < patternParts.length; i += 1) {
+    const expected = patternParts[i];
+    if (expected.startsWith(":")) {
+      try {
+        params[expected.slice(1)] = decodeURIComponent(pathParts[i]);
+      } catch {
+        return null;
+      }
+    } else if (expected !== pathParts[i]) {
+      return null;
+    }
+  }
+  return params;
+}
 
 export function useRouter() {
   const [path, setPath] = useState<string>(() => window.location.pathname || "/");
@@ -39,14 +66,23 @@ export function NavLink({
   onNavigate,
   children,
   className = "",
+  sections = [],
 }: {
   to: string;
   currentPath: string;
   onNavigate: (to: string) => void;
   children: ReactNode;
   className?: string;
+  /** Other path prefixes whose detail pages belong to this link's section ("/stops" for "/lines"). */
+  sections?: string[];
 }) {
-  const isActive = currentPath === to;
+  // On its own page the link is the current page; on a detail page of its section it stays
+  // highlighted but is only the current location, so screen readers do not announce it as the page.
+  const isPage = currentPath === to;
+  const inSection = [to, ...sections].some(
+    (prefix) => prefix !== "/" && currentPath.startsWith(`${prefix}/`)
+  );
+  const isActive = isPage || inSection;
 
   const handleClick = (event: MouseEvent<HTMLAnchorElement>) => {
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
@@ -60,7 +96,7 @@ export function NavLink({
     <a
       href={to}
       onClick={handleClick}
-      aria-current={isActive ? "page" : undefined}
+      aria-current={isPage ? "page" : inSection ? "true" : undefined}
       className={`${className} ${isActive ? "nav-link--active" : ""}`.trim()}
     >
       {children}
