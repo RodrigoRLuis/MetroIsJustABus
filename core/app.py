@@ -7,6 +7,7 @@ from flask import Flask, g
 from core.accounts.api import blueprint as accounts_blueprint
 from core.accounts.tokens import SIGNING_KEY_VARIABLE, TokenIssuer, load_signing_key
 from core.database import DependencyUnavailable
+from core.network.api import blueprint as network_blueprint
 from core.trips.api import blueprint as trips_blueprint
 from platform_common.auth import Clock, TokenVerifier, install_auth, utc_clock
 from platform_common.runtime import error_response, install_runtime
@@ -34,6 +35,7 @@ def create_app(database_url: str | None = None, clock: Clock | None = None) -> F
     )
     app.register_blueprint(trips_blueprint)
     app.register_blueprint(accounts_blueprint)
+    app.register_blueprint(network_blueprint)
 
     @app.errorhandler(DependencyUnavailable)
     def dependency_unavailable(error: DependencyUnavailable) -> Any:

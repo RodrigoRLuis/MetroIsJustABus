@@ -140,3 +140,78 @@ because it never promotes an account, and when a variable is missing.
 
 A missing or invalid key makes core exit at startup with an error naming `JWT_PRIVATE_KEY`, without
 printing the value, so the deployment fails its health checks.
+
+## Managing the network as staff
+
+Staff build the network in core: stops, and lines with their ordered stop sequence. Every endpoint
+needs a staff token (`401 AUTHENTICATION_REQUIRED` without one, `403 FORBIDDEN` for a passenger).
+
+| Method and path                                  | Does                                                    |
+|--------------------------------------------------|---------------------------------------------------------|
+| `GET /api/v1/admin/stops?status=`                | every stop by name, deactivated ones included           |
+| `POST /api/v1/admin/stops`                       | create a stop from `name`, `latitude`, `longitude`      |
+| `PATCH /api/v1/admin/stops/{stop_id}`            | change name or coordinates                              |
+| `POST /api/v1/admin/stops/{stop_id}/deactivation` | retire a stop                                          |
+| `GET /api/v1/admin/lines?status=`                | every line by code, with its stop sequence              |
+| `POST /api/v1/admin/lines`                       | create a line from `code`, `name`, `stop_ids` (2 or more) |
+| `PATCH /api/v1/admin/lines/{line_id}`            | change code, name or stop sequence                      |
+| `POST /api/v1/admin/lines/{line_id}/deactivation` | retire a line                                          |
+
+`status` is optional: `active` or `deactivated`. The rules (`contracts/openapi/core-v1.yaml`):
+
+- Names and codes are trimmed; blank ones are `400 VALIDATION_ERROR`. Every stop needs a latitude and a
+  longitude.
+- Line codes are stored as entered but unique regardless of case: `15e` next to `15E` is
+  `409 LINE_CODE_TAKEN`.
+- A sequence may not name the same stop twice in a row (`400`), but circular (`A, B, C, A`) and
+  out-and-back (`A, B, C, B, D`) lines are fine. Every stop in it must exist and be active
+  (`422 STOP_NOT_ACTIVE`).
+- Deactivation is permanent: there is no reactivation, and a deactivated stop or line can no longer be
+  changed (`422 STOP_NOT_ACTIVE`, `422 LINE_NOT_ACTIVE`). Repeating a deactivation answers `200` with
+  the current state. For a temporary closure, register a diversion instead and keep the stop active.
+- `422 STOP_IN_USE`: an active line's sequence holds the stop, a scheduled trip still has to serve it
+  or use it as alternative stop, or an open diversion names it as alternative stop. Remove it from the
+  lines first, and wait until those trips have run or the diversion is over.
+- `422 LINE_IN_USE`: a scheduled trip of the line has not finished running. Withdraw the line's
+  schedules first, which withdraws their trips.
+- A new stop sequence applies only to schedules created afterwards. Existing schedules are marked
+  outdated while their copied sequence differs from the line's (changing it back clears the mark);
+  their trips are not changed.
+
+Every change writes one `core.stop.*` or `core.line.*` event to core's outbox; requests that change
+nothing write none.
+
+With the topology running and the first staff account created, log in and build a small line (the
+password is read from `.env`, so it stays out of shell history):
+
+```text
+set -a; . ./.env; set +a
+TOKEN=$(curl -s localhost:8000/api/v1/sessions -H 'Content-Type: application/json' \
+  -d "{\"email\": \"$STAFF_BOOTSTRAP_EMAIL\", \"password\": \"$STAFF_BOOTSTRAP_PASSWORD\"}" \
+  | jq -r .access_token)
+AUTH="Authorization: Bearer $TOKEN"
+stop() {
+  curl -s localhost:8000/api/v1/admin/stops -H "$AUTH" -H 'Content-Type: application/json' \
+    -d "{\"name\": \"$1\", \"latitude\": $2, \"longitude\": $3}" | jq -r .stop_id
+}
+A=$(stop "Praça do Comércio" 38.707751 -9.136592)
+B=$(stop "Cais do Sodré" 38.706072 -9.144537)
+C=$(stop "Algés" 38.702167 -9.228703)
+LINE=$(curl -s localhost:8000/api/v1/admin/lines -H "$AUTH" -H 'Content-Type: application/json' \
+  -d "{\"code\": \"15E\", \"name\": \"Praça do Comércio - Algés\", \"stop_ids\": [\"$A\", \"$B\", \"$C\"]}" \
+  | jq -r .line_id)
+```
+
+Rename a stop, shorten the line, and retire what is no longer used:
+
+```text
+curl -s -X PATCH localhost:8000/api/v1/admin/stops/$B -H "$AUTH" \
+  -H 'Content-Type: application/json' -d '{"name": "Cais do Sodré (Terminal)"}'
+curl -s -X PATCH localhost:8000/api/v1/admin/lines/$LINE -H "$AUTH" \
+  -H 'Content-Type: application/json' -d "{\"stop_ids\": [\"$A\", \"$B\"]}"
+curl -s -X POST localhost:8000/api/v1/admin/stops/$C/deactivation -H "$AUTH"
+curl -s -X POST localhost:8000/api/v1/admin/stops/$A/deactivation -H "$AUTH"   # STOP_IN_USE
+curl -s -X POST localhost:8000/api/v1/admin/lines/$LINE/deactivation -H "$AUTH"
+curl -s "localhost:8000/api/v1/admin/stops?status=deactivated" -H "$AUTH"
+curl -s localhost:8000/api/v1/admin/lines -H "$AUTH"
+```

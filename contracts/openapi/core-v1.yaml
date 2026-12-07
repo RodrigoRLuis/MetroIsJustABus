@@ -381,10 +381,31 @@ paths:
         "503": {$ref: "#/components/responses/DependencyUnavailable"}
 
   /api/v1/admin/stops:
+    get:
+      tags: [admin]
+      operationId: listAdminStops
+      summary: List every stop, deactivated ones included
+      description: >-
+        Staff view of the network ordered by name; the public list returns active stops only.
+      x-implemented: true
+      x-feature: FEAT-CORE-03
+      security: [{bearerAuth: [staff]}]
+      parameters:
+        - $ref: "#/components/parameters/NetworkStatus"
+      responses:
+        "200":
+          description: Stops ordered by name
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/StopList"}
+        "400": {$ref: "#/components/responses/ValidationError"}
+        "401": {$ref: "#/components/responses/AuthenticationRequired"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "503": {$ref: "#/components/responses/DependencyUnavailable"}
     post:
       tags: [admin]
       operationId: createStop
-      x-implemented: false
+      x-implemented: true
       x-feature: FEAT-CORE-03
       security: [{bearerAuth: [staff]}]
       requestBody:
@@ -408,7 +429,7 @@ paths:
     patch:
       tags: [admin]
       operationId: updateStop
-      x-implemented: false
+      x-implemented: true
       x-feature: FEAT-CORE-03
       security: [{bearerAuth: [staff]}]
       parameters:
@@ -420,7 +441,8 @@ paths:
             schema: {$ref: "#/components/schemas/StopUpdate"}
       responses:
         "200":
-          description: Stop updated
+          description: >-
+            Stop updated, or the current state unchanged when the trimmed values equal the stored ones
           content:
             application/json:
               schema: {$ref: "../schemas/stop-v1.schema.json"}
@@ -428,6 +450,12 @@ paths:
         "401": {$ref: "#/components/responses/AuthenticationRequired"}
         "403": {$ref: "#/components/responses/Forbidden"}
         "404": {$ref: "#/components/responses/StopNotFound"}
+        "422":
+          description: The stop is deactivated; deactivation is permanent, so it is no longer changed
+          content:
+            application/json:
+              schema: {$ref: "../schemas/error-v1.schema.json"}
+              example: {error: {code: STOP_NOT_ACTIVE, message: A deactivated stop cannot be changed., correlation_id: 6f1d0c2a-6a4e-4a43-9d1e-3c8f6b0a9e21}}
         "503": {$ref: "#/components/responses/DependencyUnavailable"}
 
   /api/v1/admin/stops/{stop_id}/deactivation:
@@ -435,16 +463,19 @@ paths:
       tags: [admin]
       operationId: deactivateStop
       description: >-
-        Deactivates the stop; it is never deleted. Rejected with STOP_IN_USE while future trips still serve
-        it; temporary closures use a diversion instead (TD-005).
-      x-implemented: false
+        Deactivates the stop for good; it is never deleted or reactivated. Rejected with STOP_IN_USE while
+        the stop is in use: in the sequence of an active line, at or named as alternative stop by a stop time
+        of a scheduled trip expected at or after now, or named as alternative stop by a disruption that is
+        neither resolved nor withdrawn and has not ended. Temporary closures use a diversion instead.
+        Repeating the deactivation answers 200 with the current state and changes nothing.
+      x-implemented: true
       x-feature: FEAT-CORE-03
       security: [{bearerAuth: [staff]}]
       parameters:
         - $ref: "#/components/parameters/StopId"
       responses:
         "200":
-          description: Stop deactivated
+          description: Stop deactivated, or the current state when it already was
           content:
             application/json:
               schema: {$ref: "../schemas/stop-v1.schema.json"}
@@ -456,10 +487,31 @@ paths:
         "503": {$ref: "#/components/responses/DependencyUnavailable"}
 
   /api/v1/admin/lines:
+    get:
+      tags: [admin]
+      operationId: listAdminLines
+      summary: List every line, deactivated ones included
+      description: >-
+        Staff view of the network ordered by code; the public list returns active lines only.
+      x-implemented: true
+      x-feature: FEAT-CORE-03
+      security: [{bearerAuth: [staff]}]
+      parameters:
+        - $ref: "#/components/parameters/NetworkStatus"
+      responses:
+        "200":
+          description: Lines ordered by code
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/LineList"}
+        "400": {$ref: "#/components/responses/ValidationError"}
+        "401": {$ref: "#/components/responses/AuthenticationRequired"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "503": {$ref: "#/components/responses/DependencyUnavailable"}
     post:
       tags: [admin]
       operationId: createLine
-      x-implemented: false
+      x-implemented: true
       x-feature: FEAT-CORE-03
       security: [{bearerAuth: [staff]}]
       requestBody:
@@ -491,7 +543,7 @@ paths:
       description: >-
         Updates code, name or the stop sequence. A new sequence affects only schedules created afterwards;
         existing schedules whose sequence no longer matches are marked outdated (TD-005).
-      x-implemented: false
+      x-implemented: true
       x-feature: FEAT-CORE-03
       security: [{bearerAuth: [staff]}]
       parameters:
@@ -503,7 +555,8 @@ paths:
             schema: {$ref: "#/components/schemas/LineUpdate"}
       responses:
         "200":
-          description: Line updated
+          description: >-
+            Line updated, or the current state unchanged when the trimmed values equal the stored ones
           content:
             application/json:
               schema: {$ref: "../schemas/line-v1.schema.json"}
@@ -512,21 +565,37 @@ paths:
         "403": {$ref: "#/components/responses/Forbidden"}
         "404": {$ref: "#/components/responses/LineNotFound"}
         "409": {$ref: "#/components/responses/LineCodeTaken"}
-        "422": {$ref: "#/components/responses/StopNotActive"}
+        "422":
+          description: >-
+            LINE_NOT_ACTIVE when the line is deactivated and so no longer changed; STOP_NOT_ACTIVE when the
+            new stop sequence names a stop that does not exist or is deactivated
+          content:
+            application/json:
+              schema: {$ref: "../schemas/error-v1.schema.json"}
+              examples:
+                lineNotActive:
+                  value: {error: {code: LINE_NOT_ACTIVE, message: A deactivated line cannot be changed., correlation_id: 6f1d0c2a-6a4e-4a43-9d1e-3c8f6b0a9e21}}
+                stopNotActive:
+                  value: {error: {code: STOP_NOT_ACTIVE, message: Every stop of a line must exist and be active., correlation_id: 6f1d0c2a-6a4e-4a43-9d1e-3c8f6b0a9e21}}
         "503": {$ref: "#/components/responses/DependencyUnavailable"}
 
   /api/v1/admin/lines/{line_id}/deactivation:
     post:
       tags: [admin]
       operationId: deactivateLine
-      x-implemented: false
+      description: >-
+        Deactivates the line for good; it is never deleted or reactivated, and its stop sequence, schedules
+        and trips are kept. Rejected with LINE_IN_USE while a scheduled trip of the line has a stop time
+        expected at or after now; withdraw its schedules first. Repeating the deactivation answers 200 with
+        the current state and changes nothing.
+      x-implemented: true
       x-feature: FEAT-CORE-03
       security: [{bearerAuth: [staff]}]
       parameters:
         - $ref: "#/components/parameters/LineId"
       responses:
         "200":
-          description: Line deactivated
+          description: Line deactivated, or the current state when it already was
           content:
             application/json:
               schema: {$ref: "../schemas/line-v1.schema.json"}
@@ -534,6 +603,7 @@ paths:
         "401": {$ref: "#/components/responses/AuthenticationRequired"}
         "403": {$ref: "#/components/responses/Forbidden"}
         "404": {$ref: "#/components/responses/LineNotFound"}
+        "422": {$ref: "#/components/responses/LineInUse"}
         "503": {$ref: "#/components/responses/DependencyUnavailable"}
 
   /api/v1/admin/schedules:
@@ -872,6 +942,11 @@ components:
       in: path
       required: true
       schema: {$ref: "../schemas/common-v1.schema.json#/$defs/uuid"}
+    NetworkStatus:
+      name: status
+      in: query
+      description: Only stops or lines with this status; all of them when omitted.
+      schema: {enum: [active, deactivated]}
     DisruptionId:
       name: disruption_id
       in: path
@@ -952,11 +1027,25 @@ components:
           schema: {$ref: "../schemas/error-v1.schema.json"}
           example: {error: {code: SCHEDULE_CONFLICT, message: A published schedule with the same priority shares a day., correlation_id: 6f1d0c2a-6a4e-4a43-9d1e-3c8f6b0a9e21}}
     StopInUse:
-      description: Future trips still serve the stop (TD-005)
+      description: >-
+        The stop is in the sequence of an active line, a scheduled trip still has to serve it or use it as
+        alternative stop, or an open disruption names it as alternative stop
       content:
         application/json:
           schema: {$ref: "../schemas/error-v1.schema.json"}
-          example: {error: {code: STOP_IN_USE, message: Future trips still serve this stop., correlation_id: 6f1d0c2a-6a4e-4a43-9d1e-3c8f6b0a9e21}}
+          example: {error: {code: STOP_IN_USE, message: "An active line, a trip still to run or an open disruption uses this stop.", correlation_id: 6f1d0c2a-6a4e-4a43-9d1e-3c8f6b0a9e21}}
+    LineInUse:
+      description: A scheduled trip of the line still has a stop time expected at or after now
+      content:
+        application/json:
+          schema: {$ref: "../schemas/error-v1.schema.json"}
+          example: {error: {code: LINE_IN_USE, message: Trips of this line are still to run; withdraw its schedules first., correlation_id: 6f1d0c2a-6a4e-4a43-9d1e-3c8f6b0a9e21}}
+    LineNotActive:
+      description: The line is deactivated; deactivation is permanent, so it is no longer changed
+      content:
+        application/json:
+          schema: {$ref: "../schemas/error-v1.schema.json"}
+          example: {error: {code: LINE_NOT_ACTIVE, message: A deactivated line cannot be changed., correlation_id: 6f1d0c2a-6a4e-4a43-9d1e-3c8f6b0a9e21}}
     StopNotActive:
       description: The stop sequence names a stop that does not exist or is deactivated
       content:
@@ -1053,21 +1142,22 @@ components:
         created_at: {$ref: "../schemas/common-v1.schema.json#/$defs/utc_instant"}
 
     StopInput:
+      description: Every stop has a position (TD-006 of add-network-management); the name is trimmed.
       type: object
-      required: [name]
+      required: [name, latitude, longitude]
       additionalProperties: false
       properties:
         name: {type: string, minLength: 1, maxLength: 200}
-        latitude: {type: [number, "null"], minimum: -90, maximum: 90}
-        longitude: {type: [number, "null"], minimum: -180, maximum: 180}
+        latitude: {type: number, minimum: -90, maximum: 90}
+        longitude: {type: number, minimum: -180, maximum: 180}
     StopUpdate:
       type: object
       minProperties: 1
       additionalProperties: false
       properties:
         name: {type: string, minLength: 1, maxLength: 200}
-        latitude: {type: [number, "null"], minimum: -90, maximum: 90}
-        longitude: {type: [number, "null"], minimum: -180, maximum: 180}
+        latitude: {type: number, minimum: -90, maximum: 90}
+        longitude: {type: number, minimum: -180, maximum: 180}
     StopDetail:
       description: A stop and the active lines that serve it (FR-INF-03).
       allOf:

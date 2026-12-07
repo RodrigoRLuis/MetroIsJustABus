@@ -1,0 +1,221 @@
+"""Network management rules (FR-NET-01, FR-NET-02, FR-NET-05..07): no HTTP, no SQL.
+
+Every committed change appends exactly one snapshot event to the outbox in the same transaction;
+updates that change nothing and repeated deactivations append none (TD-009).
+"""
+
+import uuid
+from datetime import datetime
+from decimal import ROUND_HALF_UP, Decimal
+from typing import Any, Protocol
+
+from core.network.model import (
+    ACTIVE,
+    InvalidNetworkData,
+    Line,
+    LineInUse,
+    LineNotActive,
+    LineNotFound,
+    Stop,
+    StopInUse,
+    StopNotActive,
+    StopNotFound,
+)
+from platform_common.auth import Clock
+from platform_common.events import event_envelope
+
+CODE_MAX, NAME_MAX = 20, 200
+# Stop coordinates are NUMERIC(9, 6): rounding before comparing makes a repeated update a no-op.
+COORDINATE_STEP = Decimal("0.000001")
+
+
+class NetworkStore(Protocol):
+    def insert_stop(
+        self, name: str, latitude: Decimal, longitude: Decimal, now: datetime
+    ) -> Stop: ...
+
+    def lock_stop(self, stop_id: uuid.UUID) -> Stop | None: ...
+
+    def update_stop(
+        self, stop_id: uuid.UUID, name: str, latitude: Decimal, longitude: Decimal, now: datetime
+    ) -> Stop: ...
+
+    def deactivate_stop(self, stop_id: uuid.UUID, now: datetime) -> Stop: ...
+
+    def stop_in_use(self, stop_id: uuid.UUID, now: datetime) -> bool: ...
+
+    def list_stops(self, status: str | None) -> list[Stop]: ...
+
+    def share_lock_stops(self, stop_ids: list[uuid.UUID]) -> dict[uuid.UUID, str]: ...
+
+    def insert_line(self, code: str, name: str, now: datetime) -> uuid.UUID: ...
+
+    def lock_line(self, line_id: uuid.UUID) -> Line | None: ...
+
+    def find_line(self, line_id: uuid.UUID) -> Line: ...
+
+    def update_line(self, line_id: uuid.UUID, code: str, name: str, now: datetime) -> None: ...
+
+    def replace_line_stops(self, line_id: uuid.UUID, stop_ids: tuple[uuid.UUID, ...]) -> None: ...
+
+    def mark_outdated_schedules(self, line_id: uuid.UUID) -> None: ...
+
+    def deactivate_line(self, line_id: uuid.UUID, now: datetime) -> None: ...
+
+    def line_in_use(self, line_id: uuid.UUID, now: datetime) -> bool: ...
+
+    def list_lines(self, status: str | None) -> list[Line]: ...
+
+
+class EventOutbox(Protocol):
+    def append(self, event: dict[str, Any]) -> None: ...
+
+
+def trimmed(field: str, value: str, maximum: int) -> str:
+    text = value.strip()
+    if not text:
+        raise InvalidNetworkData(f"{field} must not be blank.")
+    if len(text) > maximum:
+        raise InvalidNetworkData(f"{field} must be at most {maximum} characters.")
+    return text
+
+
+def coordinate(value: float | Decimal) -> Decimal:
+    return Decimal(str(value)).quantize(COORDINATE_STEP, rounding=ROUND_HALF_UP)
+
+
+def sequence(stop_ids: list[uuid.UUID]) -> tuple[uuid.UUID, ...]:
+    """TD-004: a stop twice in a row is rejected; circular and out-and-back repeats are not."""
+    for previous, current in zip(stop_ids, stop_ids[1:]):
+        if previous == current:
+            raise InvalidNetworkData("stop_ids must not name the same stop twice in a row.")
+    return tuple(stop_ids)
+
+
+class NetworkService:
+    def __init__(self, store: NetworkStore, clock: Clock, outbox: EventOutbox):
+        self.store = store
+        self.clock = clock
+        self.outbox = outbox
+
+    def _event(self, event_type: str, snapshot: dict[str, Any], at: datetime, cid: str) -> None:
+        self.outbox.append(event_envelope(event_type, snapshot, cid, "core", occurred_at=at))
+
+    # Stops -------------------------------------------------------------------------------------
+
+    def create_stop(
+        self, name: str, latitude: float, longitude: float, correlation_id: str
+    ) -> Stop:
+        now = self.clock()
+        stop = self.store.insert_stop(
+            trimmed("name", name, NAME_MAX), coordinate(latitude), coordinate(longitude), now
+        )
+        self._event("core.stop.created", stop.snapshot(), now, correlation_id)
+        return stop
+
+    def _locked_stop(self, stop_id: uuid.UUID) -> Stop:
+        stop = self.store.lock_stop(stop_id)
+        if stop is None:
+            raise StopNotFound()
+        return stop
+
+    def update_stop(
+        self, stop_id: uuid.UUID, changes: dict[str, Any], correlation_id: str
+    ) -> Stop:
+        name = trimmed("name", changes["name"], NAME_MAX) if "name" in changes else None
+        current = self._locked_stop(stop_id)
+        if current.status != ACTIVE:
+            raise StopNotActive()
+        new = (
+            name if name is not None else current.name,
+            coordinate(changes.get("latitude", current.latitude)),
+            coordinate(changes.get("longitude", current.longitude)),
+        )
+        if new == (current.name, current.latitude, current.longitude):
+            return current
+        now = self.clock()
+        stop = self.store.update_stop(stop_id, *new, now)
+        self._event("core.stop.updated", stop.snapshot(), now, correlation_id)
+        return stop
+
+    def deactivate_stop(self, stop_id: uuid.UUID, correlation_id: str) -> Stop:
+        current = self._locked_stop(stop_id)
+        if current.status != ACTIVE:
+            return current
+        now = self.clock()
+        # Checked after the row lock, so a concurrent line write naming the stop is committed or
+        # still waiting for it (TD-007).
+        if self.store.stop_in_use(stop_id, now):
+            raise StopInUse()
+        stop = self.store.deactivate_stop(stop_id, now)
+        self._event("core.stop.deactivated", stop.snapshot(), now, correlation_id)
+        return stop
+
+    def list_stops(self, status: str | None) -> list[Stop]:
+        return self.store.list_stops(status)
+
+    # Lines -------------------------------------------------------------------------------------
+
+    def _require_active_stops(self, stop_ids: tuple[uuid.UUID, ...]) -> None:
+        statuses = self.store.share_lock_stops(list(stop_ids))
+        if any(statuses.get(stop_id) != ACTIVE for stop_id in stop_ids):
+            raise StopNotActive()
+
+    def create_line(
+        self, code: str, name: str, stop_ids: list[uuid.UUID], correlation_id: str
+    ) -> Line:
+        code, name = trimmed("code", code, CODE_MAX), trimmed("name", name, NAME_MAX)
+        stops = sequence(stop_ids)
+        self._require_active_stops(stops)
+        now = self.clock()
+        line_id = self.store.insert_line(code, name, now)
+        self.store.replace_line_stops(line_id, stops)
+        line = self.store.find_line(line_id)
+        self._event("core.line.created", line.snapshot(), now, correlation_id)
+        return line
+
+    def update_line(
+        self, line_id: uuid.UUID, changes: dict[str, Any], correlation_id: str
+    ) -> Line:
+        code = trimmed("code", changes["code"], CODE_MAX) if "code" in changes else None
+        name = trimmed("name", changes["name"], NAME_MAX) if "name" in changes else None
+        stops = sequence(changes["stop_ids"]) if "stop_ids" in changes else None
+        current = self.store.lock_line(line_id)
+        if current is None:
+            raise LineNotFound()
+        if current.status != ACTIVE:
+            raise LineNotActive()
+        code = code if code is not None else current.code
+        name = name if name is not None else current.name
+        stops = stops if stops is not None else current.stop_ids
+        sequence_changed = stops != current.stop_ids
+        if not sequence_changed and (code, name) == (current.code, current.name):
+            return current
+        if sequence_changed:
+            self._require_active_stops(stops)
+        now = self.clock()
+        self.store.update_line(line_id, code, name, now)
+        if sequence_changed:
+            self.store.replace_line_stops(line_id, stops)
+            self.store.mark_outdated_schedules(line_id)
+        line = self.store.find_line(line_id)
+        self._event("core.line.updated", line.snapshot(), now, correlation_id)
+        return line
+
+    def deactivate_line(self, line_id: uuid.UUID, correlation_id: str) -> Line:
+        current = self.store.lock_line(line_id)
+        if current is None:
+            raise LineNotFound()
+        if current.status != ACTIVE:
+            return current
+        now = self.clock()
+        # Schedules and trips are kept: staff withdraw schedules first (TD-002).
+        if self.store.line_in_use(line_id, now):
+            raise LineInUse()
+        self.store.deactivate_line(line_id, now)
+        line = self.store.find_line(line_id)
+        self._event("core.line.deactivated", line.snapshot(), now, correlation_id)
+        return line
+
+    def list_lines(self, status: str | None) -> list[Line]:
+        return self.store.list_lines(status)

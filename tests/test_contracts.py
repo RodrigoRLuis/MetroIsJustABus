@@ -140,7 +140,10 @@ def test_nfr_com_03_errors_use_shared_shape():
             media = resolved["content"]["application/json"]
             where = f"{method.upper()} {path} {status}"
             assert contracts.resolve(media["schema"]["$ref"], base)[0] == ERROR_SCHEMA, where
-            assert re.fullmatch(r"[A-Z][A-Z0-9_]*", media["example"]["error"]["code"]), where
+            codes = error_codes(media)
+            assert codes, where
+            for code in codes:
+                assert re.fullmatch(r"[A-Z][A-Z0-9_]*", code), where
 
 
 def test_nfr_sec_01_protected_endpoints_declare_unauthorized_cases():
@@ -163,12 +166,25 @@ def test_nfr_sec_01_protected_endpoints_declare_unauthorized_cases():
     assert checked > 0
 
 
-def error_code(document: dict, operation: dict, status: str) -> str | None:
+def error_codes(media: dict) -> list[str]:
+    """Error codes of a media type's `example`, or of each of its named `examples`."""
+    if "example" in media:
+        return [media["example"]["error"]["code"]]
+    return [example["value"]["error"]["code"] for example in media.get("examples", {}).values()]
+
+
+def response_codes(document: dict, operation: dict, status: str) -> list[str]:
     response = operation["responses"].get(status)
     if response is None:
-        return None
+        return []
     _, resolved = contracts.response_object(document, response)
-    return resolved["content"]["application/json"]["example"]["error"]["code"]
+    return error_codes(resolved["content"]["application/json"])
+
+
+def error_code(document: dict, operation: dict, status: str) -> str | None:
+    codes = response_codes(document, operation, status)
+    assert len(codes) <= 1, codes
+    return codes[0] if codes else None
 
 
 def test_nfr_com_03_login_declares_invalid_credentials():
@@ -235,3 +251,81 @@ def test_fr_acc_05_delete_own_account_contract_declares_forbidden():
     assert error_code(document, delete, "403") == "FORBIDDEN"
     assert error_code(document, delete, "503") == "DEPENDENCY_UNAVAILABLE"
     assert "staff" in delete["responses"]["403"]["description"].lower()
+
+
+CORE_SCHEMAS = f"{contracts.uri(contracts.CORE_OPENAPI)}#/components/schemas"
+STOP_SCHEMA = contracts.uri(contracts.CONTRACTS / "schemas" / "stop-v1.schema.json")
+
+
+def test_fr_net_01_stop_contract_requires_coordinates():
+    valid = {"name": "Rossio", "latitude": 38.714, "longitude": -9.139}
+    assert contracts.errors(f"{CORE_SCHEMAS}/StopInput", valid) == []
+    without_latitude = {"name": "Rossio", "longitude": -9.139}
+    assert contracts.errors(f"{CORE_SCHEMAS}/StopInput", without_latitude)
+    assert contracts.errors(f"{CORE_SCHEMAS}/StopInput", {**valid, "longitude": None})
+    assert contracts.errors(f"{CORE_SCHEMAS}/StopUpdate", {"latitude": None})
+
+    stop = contracts.load(contracts.CONTRACTS / "schemas" / "stop-v1.schema.json")["examples"][0]
+    assert contracts.errors(STOP_SCHEMA, stop) == []
+    assert contracts.errors(STOP_SCHEMA, {**stop, "latitude": None})
+    assert contracts.errors(STOP_SCHEMA, {**stop, "longitude": None})
+
+
+def admin_operation(document: dict, path: str, method: str) -> dict:
+    return document["paths"][f"/api/v1/admin/{path}"][method]
+
+
+def test_fr_net_02_line_operations_declare_in_use_and_not_active():
+    document = contracts.load(contracts.CORE_OPENAPI)
+    deactivate = admin_operation(document, "lines/{line_id}/deactivation", "post")
+    assert error_code(document, deactivate, "422") == "LINE_IN_USE"
+    assert "200 with the current state" in deactivate["description"]
+    update = admin_operation(document, "lines/{line_id}", "patch")
+    assert sorted(response_codes(document, update, "422")) == ["LINE_NOT_ACTIVE", "STOP_NOT_ACTIVE"]
+    assert error_code(document, admin_operation(document, "lines", "post"), "422") == (
+        "STOP_NOT_ACTIVE"
+    )
+    assert "LineNotActive" in document["components"]["responses"]
+
+
+def test_fr_net_01_update_stop_declares_stop_not_active():
+    document = contracts.load(contracts.CORE_OPENAPI)
+    update = admin_operation(document, "stops/{stop_id}", "patch")
+    assert error_code(document, update, "422") == "STOP_NOT_ACTIVE"
+    assert error_code(document, update, "404") == "STOP_NOT_FOUND"
+    deactivate = admin_operation(document, "stops/{stop_id}/deactivation", "post")
+    assert error_code(document, deactivate, "422") == "STOP_IN_USE"
+    assert "200 with the current state" in deactivate["description"]
+    for rule in ("active line", "scheduled trip", "alternative stop", "resolved nor withdrawn"):
+        assert rule in deactivate["description"], rule
+
+
+ADMIN_NETWORK_OPERATIONS = {
+    "listAdminStops": ("stops", "get"),
+    "createStop": ("stops", "post"),
+    "updateStop": ("stops/{stop_id}", "patch"),
+    "deactivateStop": ("stops/{stop_id}/deactivation", "post"),
+    "listAdminLines": ("lines", "get"),
+    "createLine": ("lines", "post"),
+    "updateLine": ("lines/{line_id}", "patch"),
+    "deactivateLine": ("lines/{line_id}/deactivation", "post"),
+}
+
+
+def test_fr_net_01_admin_network_operations_implemented_and_staff_only():
+    document = contracts.load(contracts.CORE_OPENAPI)
+    for operation_id, (path, method) in ADMIN_NETWORK_OPERATIONS.items():
+        operation = admin_operation(document, path, method)
+        assert operation["operationId"] == operation_id
+        assert operation["x-implemented"] is True, operation_id
+        assert operation["x-feature"] == "FEAT-CORE-03", operation_id
+        assert operation["security"] == [{"bearerAuth": ["staff"]}], operation_id
+        assert error_code(document, operation, "401") == "AUTHENTICATION_REQUIRED", operation_id
+        assert error_code(document, operation, "403") == "FORBIDDEN", operation_id
+
+    for path in ("stops", "lines"):
+        listing = admin_operation(document, path, "get")
+        (status,) = [contracts.response_object(document, p)[1] for p in listing["parameters"]]
+        assert status["name"] == "status" and status["in"] == "query"
+        assert status["schema"] == {"enum": ["active", "deactivated"]}
+        assert error_code(document, listing, "400") == "VALIDATION_ERROR"
