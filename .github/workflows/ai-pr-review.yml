@@ -1,0 +1,425 @@
+name: AI PR review
+
+# Runs the team review prompt (.github/review-prompt.md) with the requested reviewer's own AI agent and posts the
+# result as one PR comment. Starts automatically when a team member listed in .github/ai-reviewers.json is requested
+# as a reviewer, or by hand from the Actions tab (AI PR review > Run workflow). The comment is a draft opinion, not an
+# approval: the human gate in openspec/config.yaml (one approval from a non-author reviewer) still applies.
+#
+# .github/ai-reviewers.json lists each reviewer's agents in order of preference. The first one runs; the second runs
+# only if the first has no key, fails (for example a usage limit) or writes no comment.
+#
+# Each reviewer adds their own repository secret (Settings > Secrets and variables > Actions), named after their
+# GitHub login in upper case with every character other than A-Z, 0-9 and _ replaced by _ (JSimoes04 -> JSIMOES04):
+#   claude: CLAUDE_CODE_OAUTH_TOKEN_<LOGIN>  from `claude setup-token` (Claude Pro/Max subscription), or
+#           ANTHROPIC_API_KEY_<LOGIN>        from console.anthropic.com (billed per token)
+#   codex:  OPENAI_API_KEY_<LOGIN>           from platform.openai.com
+#   gemini: GEMINI_API_KEY_<LOGIN>           from aistudio.google.com
+# A reviewer without a key gets a skipped run with a notice, never someone else's key.
+# Optional repository variable AI_REVIEW_NOTES: standing notes passed to the prompt's "My notes" input.
+
+on:
+  pull_request:
+    types: [review_requested]
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: "PR number to review"
+        required: true
+        type: number
+      reviewer:
+        description: "GitHub login from .github/ai-reviewers.json whose agents and keys to use (default: you)"
+        required: false
+        type: string
+      notes:
+        description: "Notes / known decisions to respect (optional, overrides AI_REVIEW_NOTES)"
+        required: false
+        type: string
+
+jobs:
+  route:
+    # Team review requests have no requested_reviewer and are skipped. Fork PRs are skipped: GitHub gives them no
+    # repository secrets on pull_request events, and a manual run refuses them too (see "Resolve PR").
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.requested_reviewer.login != '' &&
+       github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      enabled: ${{ steps.route.outputs.enabled }}
+      login: ${{ steps.route.outputs.login }}
+      name: ${{ steps.route.outputs.name }}
+      key: ${{ steps.route.outputs.key }}
+      primary: ${{ steps.route.outputs.primary }}
+      primary_label: ${{ steps.route.outputs.primary_label }}
+      primary_model: ${{ steps.route.outputs.primary_model }}
+      fallback: ${{ steps.route.outputs.fallback }}
+      fallback_label: ${{ steps.route.outputs.fallback_label }}
+      fallback_model: ${{ steps.route.outputs.fallback_model }}
+    steps:
+      - name: Read reviewer map
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/ai-reviewers.json
+          sparse-checkout-cone-mode: false
+
+      - name: Pick agents for the requested reviewer
+        id: route
+        env:
+          LOGIN: ${{ github.event.requested_reviewer.login || inputs.reviewer || github.actor }}
+        run: |
+          cfg=.github/ai-reviewers.json
+          if ! jq -e --arg l "$LOGIN" '.reviewers[$l]' "$cfg" > /dev/null; then
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::$LOGIN is not in $cfg; no AI review."
+            exit 0
+          fi
+          primary=$(jq -r --arg l "$LOGIN" '.reviewers[$l].agents[0]' "$cfg")
+          fallback=$(jq -r --arg l "$LOGIN" '.reviewers[$l].agents[1] // ""' "$cfg")
+          for agent in $primary $fallback; do
+            if ! jq -e --arg a "$agent" '.agents[$a]' "$cfg" > /dev/null; then
+              echo "::error::Unknown agent '$agent' for $LOGIN in $cfg"
+              exit 1
+            fi
+          done
+          {
+            echo "enabled=true"
+            echo "login=$LOGIN"
+            echo "name=$(jq -r --arg l "$LOGIN" '.reviewers[$l].name' "$cfg")"
+            echo "key=$(tr '[:lower:]' '[:upper:]' <<< "$LOGIN" | tr -c 'A-Z0-9_\n' '_')"
+            echo "primary=$primary"
+            echo "primary_label=$(jq -r --arg a "$primary" '.agents[$a].label' "$cfg")"
+            echo "primary_model=$(jq -r --arg a "$primary" '.agents[$a].model // ""' "$cfg")"
+            echo "fallback=$fallback"
+            echo "fallback_label=$(jq -r --arg a "$fallback" '.agents[$a].label // ""' "$cfg")"
+            echo "fallback_model=$(jq -r --arg a "$fallback" '.agents[$a].model // ""' "$cfg")"
+          } >> "$GITHUB_OUTPUT"
+          echo "Agents for $LOGIN: $primary${fallback:+, falling back to $fallback}"
+
+  review:
+    needs: route
+    if: needs.route.outputs.enabled == 'true'
+    name: review (${{ needs.route.outputs.login }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    # One run per PR and reviewer: a new request for the same reviewer replaces the old run, while requests for
+    # different reviewers run side by side.
+    concurrency:
+      group: ai-pr-review-${{ github.event.pull_request.number || inputs.pr_number }}-${{ needs.route.outputs.login }}
+      cancel-in-progress: true
+    permissions:
+      contents: read
+      pull-requests: write # post the review comment
+      issues: read # read the linked issue
+      actions: read # read CI results via gh pr checks
+      checks: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PR_NUMBER: ${{ github.event.pull_request.number || inputs.pr_number }}
+      KEY: ${{ needs.route.outputs.key }}
+      PRIMARY: ${{ needs.route.outputs.primary }}
+      FALLBACK: ${{ needs.route.outputs.fallback }}
+    steps:
+      - name: Check the reviewer's keys
+        id: key
+        env:
+          CLAUDE_OAUTH: ${{ secrets[format('CLAUDE_CODE_OAUTH_TOKEN_{0}', needs.route.outputs.key)] }}
+          ANTHROPIC_KEY: ${{ secrets[format('ANTHROPIC_API_KEY_{0}', needs.route.outputs.key)] }}
+          OPENAI_KEY: ${{ secrets[format('OPENAI_API_KEY_{0}', needs.route.outputs.key)] }}
+          GEMINI_KEY: ${{ secrets[format('GEMINI_API_KEY_{0}', needs.route.outputs.key)] }}
+        run: |
+          has_key() {
+            case "$1" in
+              claude) [ -n "${CLAUDE_OAUTH}${ANTHROPIC_KEY}" ] ;;
+              codex) [ -n "$OPENAI_KEY" ] ;;
+              gemini) [ -n "$GEMINI_KEY" ] ;;
+              *) return 1 ;;
+            esac
+          }
+          secret_name() {
+            case "$1" in
+              claude) echo "CLAUDE_CODE_OAUTH_TOKEN_$KEY or ANTHROPIC_API_KEY_$KEY" ;;
+              codex) echo "OPENAI_API_KEY_$KEY" ;;
+              gemini) echo "GEMINI_API_KEY_$KEY" ;;
+            esac
+          }
+          primary_ok=false; fallback_ok=false
+          if has_key "$PRIMARY"; then primary_ok=true
+          else echo "::notice::No $PRIMARY review: repository secret $(secret_name "$PRIMARY") is not set."; fi
+          if [ -n "$FALLBACK" ]; then
+            if has_key "$FALLBACK"; then fallback_ok=true
+            else echo "::notice::No $FALLBACK fallback: repository secret $(secret_name "$FALLBACK") is not set."; fi
+          fi
+          echo "primary_ok=$primary_ok" >> "$GITHUB_OUTPUT"
+          echo "fallback_ok=$fallback_ok" >> "$GITHUB_OUTPUT"
+          if [ "$primary_ok" = true ] || [ "$fallback_ok" = true ]; then
+            echo "any=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "any=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Resolve PR
+        id: pr
+        if: steps.key.outputs.any == 'true'
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" \
+            --jq '"head_sha=\(.head.sha)", "base_ref=\(.base.ref)", "head_repo=\(.head.repo.full_name)", "state=\(.state)"' \
+            >> "$GITHUB_OUTPUT"
+          cat "$GITHUB_OUTPUT"
+          if ! grep -qx "head_repo=$GITHUB_REPOSITORY" "$GITHUB_OUTPUT"; then
+            echo "::error::PR #$PR_NUMBER comes from a fork; this workflow only reviews branches in this repository."
+            exit 1
+          fi
+
+      - name: Checkout PR head
+        if: steps.key.outputs.any == 'true'
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.pr.outputs.head_sha }}
+          fetch-depth: 0
+
+      - name: Set up Python
+        if: steps.key.outputs.any == 'true'
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install review tooling
+        if: steps.key.outputs.any == 'true'
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r core/requirements.txt pytest-cov typeguard
+          npm install -g @fission-ai/openspec
+
+      # Codex runs without network access, so every agent gets the GitHub data as files up front.
+      - name: Gather PR context
+        if: steps.key.outputs.any == 'true'
+        run: |
+          mkdir -p .review-context
+          echo ".review-context/" >> .git/info/exclude
+          echo "review-comment.md" >> .git/info/exclude
+          gh pr view "$PR_NUMBER" \
+            --json number,title,body,author,baseRefName,headRefName,headRefOid,files,commits,reviews,comments,closingIssuesReferences \
+            > .review-context/pr.json
+          gh pr diff "$PR_NUMBER" > .review-context/pr.diff
+          gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/comments" > .review-context/pr-review-comments.json
+          # gh pr checks exits non-zero while checks are pending or failing; the output is what matters.
+          gh pr checks "$PR_NUMBER" > .review-context/checks.txt 2>&1 || true
+          for issue in $(jq -r '.closingIssuesReferences[].number' .review-context/pr.json); do
+            gh issue view "$issue" --json number,title,body,labels,comments > ".review-context/issue-$issue.json"
+          done
+          ls -la .review-context
+
+      - name: Write prompts
+        if: steps.key.outputs.any == 'true'
+        env:
+          REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ steps.pr.outputs.head_sha }}
+          BASE_REF: ${{ steps.pr.outputs.base_ref }}
+          PRIMARY_LABEL: ${{ needs.route.outputs.primary_label }}
+          FALLBACK_LABEL: ${{ needs.route.outputs.fallback_label }}
+          REVIEWER_NAME: ${{ needs.route.outputs.name }}
+          NOTES: ${{ inputs.notes || vars.AI_REVIEW_NOTES || 'none' }}
+        run: |
+          # One prompt per stage; they differ only in the tool name for the comment heading.
+          write_prompt() {
+            cat > "$1" <<EOF
+          Read \`.github/review-prompt.md\` and follow the instructions between its two \`=====\` lines exactly.
+
+          INPUTS for this run:
+          - PR: #$PR_NUMBER in $REPO
+          - Linked issue: (empty, use the issue the PR closes or references)
+          - My notes / known decisions to respect: $NOTES
+
+          Differences because this runs in GitHub Actions, not on my machine:
+          - The PR head commit $HEAD_SHA is already checked out in the working directory with full history,
+            and the base branch is origin/$BASE_REF. Do not create worktrees or check out other refs. Read the
+            project rules from the base branch with \`git show origin/$BASE_REF:<path>\`.
+          - GitHub data is already saved in \`.review-context/\`: \`pr.json\` (PR fields, files, commits, reviews,
+            comments, closing issues), \`pr.diff\`, \`pr-review-comments.json\` (inline review comments),
+            \`checks.txt\` (CI result) and \`issue-<n>.json\` for each closing issue. Use these files. You may not
+            have network access; if a \`gh\` command fails, rely on the files and do not retry. For an issue that
+            is only referenced (not closed by the PR) and has no file, say so in the review.
+          - Python dependencies, ruff, pytest and the OpenSpec CLI are installed. Run
+            \`python -m pytest -m "not integration"\`, the ruff command from \`.github/workflows/ci-cd.yml\` and
+            \`openspec validate --all --strict\`. Docker, PostgreSQL and RabbitMQ are not available here: report
+            integration tests and \`docker compose\` as "Not run: no services in the review job" and use
+            \`.review-context/checks.txt\` for the CI result.
+          - \`.review-context/\` and \`review-comment.md\` are not part of the PR; ignore them in \`git status\`.
+          - In the heading, <tool> is "$2" and <my name> is "$REVIEWER_NAME".
+          - Write the comment to \`review-comment.md\` in the working directory root. Do not post it, a later step does.
+          EOF
+          }
+          write_prompt .review-context/prompt-primary.md "$PRIMARY_LABEL"
+          [ -z "$FALLBACK" ] || write_prompt .review-context/prompt-fallback.md "$FALLBACK_LABEL"
+          cat .review-context/prompt-primary.md
+
+          # Decides whether an agent produced a comment. Codex and Gemini may answer only in their final
+          # message, so a final message with the expected heading counts too.
+          cat > .review-context/collect.sh <<'EOF'
+          #!/usr/bin/env bash
+          # Usage: collect.sh <step outcomes> <gemini summary>
+          outcomes="$1"; summary="$2"
+          [ -z "$summary" ] || printf '%s\n' "$summary" > .review-context/final-message.md
+          if [[ "$outcomes" == *success* ]]; then
+            if [ ! -s review-comment.md ] && grep -q '^## Review by ' .review-context/final-message.md 2>/dev/null; then
+              echo "::warning::The agent did not write review-comment.md; using its final answer instead."
+              cp .review-context/final-message.md review-comment.md
+            fi
+            if [ -s review-comment.md ]; then
+              echo "done=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          fi
+          # A failed or partial run must not leave half a comment for the next stage or the post step.
+          rm -f review-comment.md .review-context/final-message.md
+          echo "done=false" >> "$GITHUB_OUTPUT"
+          EOF
+          chmod +x .review-context/collect.sh
+
+      # Stage 1: the reviewer's preferred agent. continue-on-error lets a failure (such as a usage limit) fall
+      # through to the fallback agent instead of ending the job.
+
+      - name: Run Claude review
+        id: s1_claude
+        if: steps.key.outputs.primary_ok == 'true' && env.PRIMARY == 'claude'
+        continue-on-error: true
+        uses: anthropics/claude-code-action@v1
+        with:
+          claude_code_oauth_token: ${{ secrets[format('CLAUDE_CODE_OAUTH_TOKEN_{0}', needs.route.outputs.key)] }}
+          anthropic_api_key: ${{ secrets[format('ANTHROPIC_API_KEY_{0}', needs.route.outputs.key)] }}
+          github_token: ${{ github.token }}
+          claude_args: |
+            --model ${{ needs.route.outputs.primary_model || 'claude-opus-5-5' }}
+            --max-turns 80
+            --allowedTools "Read,Glob,Grep,Write(review-comment.md),Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh pr checks:*),Bash(gh issue view:*),Bash(git log:*),Bash(git diff:*),Bash(git show:*),Bash(git status:*),Bash(python -m pytest:*),Bash(python -m ruff:*),Bash(openspec:*),Bash(ls:*),Bash(cat:*)"
+          prompt: Read `.review-context/prompt-primary.md` and follow it exactly.
+
+      - name: Run Codex review
+        id: s1_codex
+        if: steps.key.outputs.primary_ok == 'true' && env.PRIMARY == 'codex'
+        continue-on-error: true
+        uses: openai/codex-action@v1
+        with:
+          openai-api-key: ${{ secrets[format('OPENAI_API_KEY_{0}', needs.route.outputs.key)] }}
+          prompt-file: .review-context/prompt-primary.md
+          model: ${{ needs.route.outputs.primary_model }}
+          # Reads the checkout and writes inside it only, no network. drop-sudo (the default safety strategy)
+          # removes sudo for the rest of this job; the steps after it do not need it.
+          permission-profile: ":workspace"
+          output-file: .review-context/final-message.md
+
+      - name: Run Gemini review
+        id: s1_gemini
+        if: steps.key.outputs.primary_ok == 'true' && env.PRIMARY == 'gemini'
+        continue-on-error: true
+        uses: google-github-actions/run-gemini-cli@v0
+        env:
+          GEMINI_CLI_TRUST_WORKSPACE: "true"
+        with:
+          gemini_api_key: ${{ secrets[format('GEMINI_API_KEY_{0}', needs.route.outputs.key)] }}
+          gemini_model: ${{ needs.route.outputs.primary_model }}
+          # The action runs the CLI with --yolo (no confirmations), so tools.core is the only limit on what it runs.
+          settings: |-
+            {
+              "model": { "maxSessionTurns": 80 },
+              "tools": {
+                "core": [
+                  "read_file", "read_many_files", "list_directory", "glob", "grep_search", "write_file",
+                  "run_shell_command(gh pr view)", "run_shell_command(gh pr diff)", "run_shell_command(gh pr checks)",
+                  "run_shell_command(gh issue view)", "run_shell_command(git log)", "run_shell_command(git diff)",
+                  "run_shell_command(git show)", "run_shell_command(git status)", "run_shell_command(python -m pytest)",
+                  "run_shell_command(python -m ruff)", "run_shell_command(openspec)", "run_shell_command(ls)",
+                  "run_shell_command(cat)"
+                ]
+              }
+            }
+          prompt: Read `.review-context/prompt-primary.md` and follow it exactly.
+
+      - name: Check preferred agent result
+        id: c1
+        if: steps.key.outputs.primary_ok == 'true' && !cancelled()
+        run: .review-context/collect.sh "$OUTCOMES" "$SUMMARY"
+        env:
+          OUTCOMES: ${{ steps.s1_claude.outcome }} ${{ steps.s1_codex.outcome }} ${{ steps.s1_gemini.outcome }}
+          SUMMARY: ${{ steps.s1_gemini.outputs.summary }}
+
+      # Stage 2: the fallback agent, only when stage 1 had no key or produced no comment.
+
+      - name: Run Claude review (fallback)
+        id: s2_claude
+        if: >-
+          !cancelled() && steps.key.outputs.fallback_ok == 'true' && env.FALLBACK == 'claude' &&
+          steps.c1.outputs.done != 'true'
+        uses: anthropics/claude-code-action@v1
+        with:
+          claude_code_oauth_token: ${{ secrets[format('CLAUDE_CODE_OAUTH_TOKEN_{0}', needs.route.outputs.key)] }}
+          anthropic_api_key: ${{ secrets[format('ANTHROPIC_API_KEY_{0}', needs.route.outputs.key)] }}
+          github_token: ${{ github.token }}
+          claude_args: |
+            --model ${{ needs.route.outputs.fallback_model || 'claude-opus-5-5' }}
+            --max-turns 80
+            --allowedTools "Read,Glob,Grep,Write(review-comment.md),Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh pr checks:*),Bash(gh issue view:*),Bash(git log:*),Bash(git diff:*),Bash(git show:*),Bash(git status:*),Bash(python -m pytest:*),Bash(python -m ruff:*),Bash(openspec:*),Bash(ls:*),Bash(cat:*)"
+          prompt: Read `.review-context/prompt-fallback.md` and follow it exactly.
+
+      - name: Run Codex review (fallback)
+        id: s2_codex
+        if: >-
+          !cancelled() && steps.key.outputs.fallback_ok == 'true' && env.FALLBACK == 'codex' &&
+          steps.c1.outputs.done != 'true'
+        uses: openai/codex-action@v1
+        with:
+          openai-api-key: ${{ secrets[format('OPENAI_API_KEY_{0}', needs.route.outputs.key)] }}
+          prompt-file: .review-context/prompt-fallback.md
+          model: ${{ needs.route.outputs.fallback_model }}
+          permission-profile: ":workspace"
+          output-file: .review-context/final-message.md
+
+      - name: Run Gemini review (fallback)
+        id: s2_gemini
+        if: >-
+          !cancelled() && steps.key.outputs.fallback_ok == 'true' && env.FALLBACK == 'gemini' &&
+          steps.c1.outputs.done != 'true'
+        uses: google-github-actions/run-gemini-cli@v0
+        env:
+          GEMINI_CLI_TRUST_WORKSPACE: "true"
+        with:
+          gemini_api_key: ${{ secrets[format('GEMINI_API_KEY_{0}', needs.route.outputs.key)] }}
+          gemini_model: ${{ needs.route.outputs.fallback_model }}
+          settings: |-
+            {
+              "model": { "maxSessionTurns": 80 },
+              "tools": {
+                "core": [
+                  "read_file", "read_many_files", "list_directory", "glob", "grep_search", "write_file",
+                  "run_shell_command(gh pr view)", "run_shell_command(gh pr diff)", "run_shell_command(gh pr checks)",
+                  "run_shell_command(gh issue view)", "run_shell_command(git log)", "run_shell_command(git diff)",
+                  "run_shell_command(git show)", "run_shell_command(git status)", "run_shell_command(python -m pytest)",
+                  "run_shell_command(python -m ruff)", "run_shell_command(openspec)", "run_shell_command(ls)",
+                  "run_shell_command(cat)"
+                ]
+              }
+            }
+          prompt: Read `.review-context/prompt-fallback.md` and follow it exactly.
+
+      - name: Check fallback agent result
+        id: c2
+        if: >-
+          !cancelled() && steps.key.outputs.fallback_ok == 'true' && steps.c1.outputs.done != 'true'
+        run: |
+          echo "::warning::$PRIMARY produced no review; used the $FALLBACK fallback."
+          .review-context/collect.sh "$OUTCOMES" "$SUMMARY"
+        env:
+          OUTCOMES: ${{ steps.s2_claude.outcome }} ${{ steps.s2_codex.outcome }} ${{ steps.s2_gemini.outcome }}
+          SUMMARY: ${{ steps.s2_gemini.outputs.summary }}
+
+      - name: Post review comment
+        if: steps.key.outputs.any == 'true' && !cancelled()
+        run: |
+          if [ "${{ steps.c1.outputs.done }}" != true ] && [ "${{ steps.c2.outputs.done }}" != true ]; then
+            echo "::error::No agent wrote a review comment, see the agent steps above."
+            exit 1
+          fi
+          gh pr comment "$PR_NUMBER" --body-file review-comment.md

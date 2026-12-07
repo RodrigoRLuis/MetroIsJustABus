@@ -20,7 +20,7 @@ context: |
   If you are uncertain whether something is in scope, it is not. Raise it instead of building it.
 
   # Course constraints
-  University team project (5 students), brief in docs/Automated_Software_Development_Project_Complete.v1.0.pdf.
+  University team project (5 students), brief in docs/Automated_Software_Development_Project_Complete.v1.1.pdf.
   - Milestone 2, 2026-11-17: automatic build from the repository, automated tests, basic quality checks,
     containerized application, deployable version produced, deployed to the development environment.
   - Final delivery, 2026-12-11: running in production, plus report, demo video and development evidence.
@@ -58,11 +58,11 @@ context: |
   - Authentication is by JWT with role `passenger` or `staff`. Pull requests are on GitHub.
 
   # Open decisions: do not assume an answer, ask the team and record it as an ADR
-  - Since notification never calls core, how it gets passenger contact data and the line, stop and trip relations
-    it needs for indirect matching (FR-NOT-01): carried in core events, kept as a local copy fed by events, or
-    entered directly in notification.
-  - Production observability stack, production infrastructure tooling, payment step (FR-TKT-04),
-    notification channels.
+  - Since notification never calls core, how it gets the line, stop and trip relations it needs for indirect
+    matching (FR-NOT-01): carried in core events, kept as a local copy fed by events, or entered directly in
+    notification. Notification needs no passenger contact data, because delivery is in-app only and addressed
+    by account id (ADR-007).
+  - Production observability stack, production infrastructure tooling, payment step (FR-TKT-04).
   - Policy proposals, not rules yet: fail CI below 80% line coverage on new or changed code only, so
     scaffolding and generated code don't block merges; two approvals for changes to requirements.md.
 
