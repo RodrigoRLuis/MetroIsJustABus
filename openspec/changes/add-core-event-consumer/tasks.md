@@ -104,7 +104,7 @@ Assumptions recorded while planning (confirm in review):
   `test_nfr_avl_01_notification_api_does_not_depend_on_broker`, the existing `tests/test_deployment_config.py`
   passes unchanged, and `docker compose --env-file .env.example config` exits 0. (Refs: NFR-AVL-01,
   NFR-OBS-04, NFR-AVL-04, TD-001, TD-007)
-- [ ] 5.2 Update `docs/notification.md`: the worker and its compose service, how each event type is handled
+- [x] 5.2 Update `docs/notification.md`: the worker and its compose service, how each event type is handled
   (validation, duplicates, stale changes, account deletion), failure behaviour and health, the retention of
   `processed_events` and `latest_changes`, and `RABBITMQ_URL` now going to the worker only. Verify: the
   document names `notification-worker`, `latest_changes` and `core.account.deleted` (`grep`). (Refs:

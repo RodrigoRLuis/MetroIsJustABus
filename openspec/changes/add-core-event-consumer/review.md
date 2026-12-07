@@ -211,3 +211,21 @@ Baseline before any code change: CI's command on `a6ba56c`, `CI=true python -m p
   test, and running the API command in the worker service failed 1 test.
 - Exit code: 0, 0, 0
 - Verdict: PASS. The healthcheck and the restart behaviour in running containers are checked in 6.1.
+
+### 5.2 Documentation
+
+- Claim: `docs/notification.md` now has:
+  - the status with FEAT-NOT-03;
+  - an "Event worker" section: the queue and where its event types come from, validation and rejection, the
+    transaction per event with the effect of each event type, acknowledgement, staleness by instant, a failure
+    table, health and logs;
+  - `processed_events` and `latest_changes` in the retention table;
+  - account deletion as implemented, with its known 30-minute token gap;
+  - `RABBITMQ_URL` for the worker only and the worker's 2 s statement timeout;
+  - the new test paths.
+
+  `README.md` already describes notification as an "API/worker boundary" and was left unchanged.
+- Command: `grep -c -E "notification-worker|latest_changes|core.account.deleted" docs/notification.md` (10
+  matching lines).
+- Exit code: 0
+- Verdict: PASS

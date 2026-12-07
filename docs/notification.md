@@ -5,10 +5,11 @@ subscribers, delivery and notification history (FR-SUB, FR-NOT). Delivery is in-
 Notification never calls core (ADR-001). It learns about changes only from core events, and it verifies access
 tokens itself with core's public key (ADR-005).
 
-Status: subscriptions and preferences (FEAT-NOT-02, change `add-subscriptions-and-preferences`) and the
-notification history API with its store (FEAT-NOT-06, change `add-notification-history`) are implemented.
-Event consumption (#42), matching (#43), delivery (#44) and time windows (#46) follow. Until delivery exists,
-nothing writes notifications, so every passenger's history is empty in a deployed system.
+Status: subscriptions and preferences (FEAT-NOT-02, change `add-subscriptions-and-preferences`), the
+notification history API with its store (FEAT-NOT-06, change `add-notification-history`) and the consumption
+of core events (FEAT-NOT-03, change `add-core-event-consumer`) are implemented. Matching (#43), delivery (#44)
+and time windows (#46) follow. Until delivery exists, nothing writes notifications, so every passenger's history
+is empty in a deployed system. Until core relays its outbox, no core event reaches notification either.
 
 ## Passenger API
 
@@ -90,6 +91,52 @@ Creations (`core.line.created`, `core.stop.created`) and `core.account.deleted` 
 the notification contract refers to these core schemas, a breaking change to one of them needs a coordinated
 change to `notification-v1.yaml` as well.
 
+## Event worker
+
+`notification-worker` runs `python -m notification.worker` from the notification image. It consumes the durable
+queue `notification.core-events.v1`, which core binds to the 19 event types whose contract in
+`contracts/events/` lists notification in `x-consumers`. The worker takes its queue name and those event types
+from the same contracts. It declares the queue (durable, no arguments) so that it can start before core has
+published, and leaves the bindings to core. The passenger API does not use the broker.
+
+For each message, one at a time:
+
+1. **Validate.** The body must be a JSON object that follows its event contract: the envelope,
+   `event_version` 1, and the data schema of an event type routed to notification. Fields that the contract does
+   not define are ignored. A message that fails is rejected without requeue, so the broker drops it, and one
+   `ERROR` line gives the reason (field and rule, never the value) and the `event_id` if it has one. The next
+   message is then processed.
+2. **Apply, in one transaction.** The `event_id` goes into `processed_events`. If it is already there, the event
+   is a `duplicate` and nothing else happens. Otherwise:
+
+   | Event | Effect |
+   |---|---|
+   | `core.account.deleted` | Deletes the account's subscriptions, preferences and notifications (ADR-007) |
+   | Every other event type | Moves `latest_changes` forward for its line, stop, trip, schedule or disruption. An event older than the newest change of the same resource is `stale` and has no effect. Fresh events are `accepted`; matching (#43) starts from them |
+
+3. **Acknowledge** only after the commit. If the worker stops between the commit and the acknowledgement, the
+   broker delivers the event again and step 2 finds it as a `duplicate`.
+
+Staleness compares `occurred_at` as instants, so offsets and daylight-saving changes cannot reorder changes. Two
+changes with the same `occurred_at` are both applied.
+
+Failures follow the notification delivery budget: 2 s per attempt, then retries after 1, 2, 4 and 8 s.
+
+| Failure | Behaviour |
+|---|---|
+| Database unreachable or too slow | The event is retried. After the last attempt it goes back to the queue, and the worker exits with status 1 |
+| Broker unreachable at start or after a lost connection | The connection is retried. After the last attempt the worker exits with status 1. Five lost connections in a row without progress also end it |
+| Any other error with a valid event | The event goes back to the queue, and the worker exits with status 1. The event is kept rather than lost, so a bug stops the queue until the fix is deployed |
+| SIGTERM (`docker compose stop`) | The current event is finished, then the worker closes the connection |
+
+After an exit, compose's `restart: unless-stopped` starts the worker again, and the events wait in the queue
+throughout. The healthcheck (`python -m notification.worker --healthcheck`) passes while the worker's heartbeat
+file has changed in the last 15 s, which it does on every wait for a message and after every event. A worker
+that is stuck in retries therefore shows as unhealthy. At start, the worker logs its version, commit and queue.
+Every outcome is one JSON line with the event's `correlation_id`, for example
+`core.trip.cancelled 1f0c...: stale` or
+`core.account.deleted 6edd...: account data deleted: 2 subscriptions, 1 notification_preferences, 5 notifications`.
+
 ## Data, lifecycle and retention
 
 Notification's own PostgreSQL database (`notification_db`). Migrations live in `notification/migrations/` and
@@ -97,32 +144,38 @@ are applied by the one-off `notification-migrate` step (ADR-004).
 
 | Table | Contents | Lifecycle and retention (NFR-DAT-01) |
 |---|---|---|
-| `processed_events` | Ids of consumed core events, for deduplication | Used by the event consumer (#42) |
+| `processed_events` | Id of every consumed core event, for deduplication | Written by `notification-worker` in the transaction of the event's effect. Kept without a time limit, because a duplicate can arrive long after the original. A purge of old rows is the follow-up if it grows. No personal data. |
 | `subscriptions` | One row per passenger and target, with `active` | From subscribe until the passenger removes it (the row is deleted, not kept as history) or the account is deleted. Pausing keeps the row. A subscription to a trip that has run stays until removed. |
 | `notification_preferences` | One row per account that has set preferences | Until the account is deleted; replacing overwrites the row. No row means all four event types. |
 | `notifications` | One row per delivered notification: account, core event, event and change type, instants, snapshot. At most one per account and core event (unique constraint) | From delivery (#44) until the account is deleted. Never updated: the application role has no `UPDATE` right, so history cannot be rewritten. No time-based limit. |
+| `latest_changes` | One row per line, stop, trip, schedule and disruption: the newest `occurred_at` consumed and its event | Updated in place by `notification-worker`. It is a consumer watermark, not history. Kept without a time limit. No personal data. |
 
-When an account is deleted, its subscriptions, preferences and notifications are deleted too (ADR-007). The
-consumer of `core.account.deleted` does this (#42). Snapshots hold core's public network data; the only
-personal data in these tables is the account id.
+When an account is deleted, its subscriptions, preferences and notifications are deleted too (ADR-007).
+`notification-worker` does this in one transaction when it consumes `core.account.deleted`. Afterwards only the
+event id remains, in `processed_events`, and the log line gives counts, never the account id. Snapshots hold
+core's public network data; the only personal data in these tables is the account id. An access token stays
+valid for up to 30 minutes (ADR-005), so a subscription written with it after the deletion was processed would
+remain; this is a known follow-up with the core owner.
 
 ## Configuration
 
 | Variable | Purpose |
 |---|---|
-| `NOTIFICATION_DATABASE_URL` | Application role (`notification_app`), data rights only |
+| `NOTIFICATION_DATABASE_URL` | Application role (`notification_app`), data rights only. Used by the API and by `notification-worker` |
 | `NOTIFICATION_MIGRATION_DATABASE_URL` | Migration role, used only by `notification-migrate` |
 | `JWT_PUBLIC_KEY` | Core's RS256 public key in PEM form. Must match core's `JWT_PRIVATE_KEY` in every environment. With the placeholder from `.env.example`, notification starts and `/health` is ready, but every request with a token answers `500 CONFIGURATION_ERROR`. Run `make dev-keys` for a local pair. |
-| `RABBITMQ_URL` | Broker, for the event consumer (#42) |
+| `RABBITMQ_URL` | Broker, for `notification-worker` only |
 
-Database calls use a 2 s connect timeout and a 150 ms statement timeout. When the database is unreachable or
-slow, the passenger endpoints answer `503 DEPENDENCY_UNAVAILABLE`, and every other component keeps working.
+Database calls use a 2 s connect timeout. The API's statement timeout is 150 ms; when the database is
+unreachable or slow, the passenger endpoints answer `503 DEPENDENCY_UNAVAILABLE`, and every other component
+keeps working. The worker's statement timeout is 2 s (see Event worker).
 
 ## Tests
 
 - Unit: `python -m pytest -m "not integration" notification/tests tests/test_platform_auth.py
-  tests/test_platform_db.py`.
-- Integration, against a real PostgreSQL: `make test-integration` (runs `notification/tests/integration/`
-  among others).
+  tests/test_platform_db.py tests/test_notification_deployment.py`. The worker's unit tests use a fake broker
+  that follows RabbitMQ's redelivery rules.
+- Integration, against a real PostgreSQL and RabbitMQ: `make test-integration` (runs
+  `notification/tests/integration/` and `tests/integration/test_core_to_notification_events.py` among others).
 - Contract: `python -m pytest tests/test_contracts.py` validates `notification-v1.yaml` and its examples.
   The integration tests validate every response against it.
