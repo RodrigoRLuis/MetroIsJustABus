@@ -266,7 +266,9 @@ plus those changes. The 2026-12-06 numbers (224 passed, 89 deselected; 89 passed
 
 - Claim: every task and every requirement in scope has a claim with a verdict, and each DEFERRED claim has a
   follow-up.
-- Verdict: PASS
+- Verdict: PASS. Rechecked on 2026-12-07 after the PR #83 review changes: 4.3, 6.2, 7.1, 7.2 and 8.1 have fresh
+  evidence (see "Changes after the PR #83 review"), and the remaining DEFERRED claims point to issue #92, the
+  ticketing and notification features, issue #74 and FEAT-CORE-07.
 
 ## Requirements
 
@@ -278,7 +280,7 @@ plus those changes. The 2026-12-06 numbers (224 passed, 89 deselected; 89 passed
 | FR-ACC-04 (Must) | 4.2 (test-only route, TD-008), 6.1 | PASS |
 | FR-ACC-05 (Could) | 2.2, 5.5 | PASS |
 | NFR-SEC-01 (Must) | 3.2, 4.1, 4.2, 5.4, 5.5 in core | PASS for core; other backends DEFERRED (see below) |
-| NFR-SEC-02 (Must) | 1.2, 3.2, 6.2, 7.1, 7.3; CI run 7.2 | PASS; key masking in the CI log DEFERRED to the next run (7.1) |
+| NFR-SEC-02 (Must) | 1.2, 3.2, 6.2, 7.1, 7.3; CI runs 47858615268 and 47914375126 | PASS |
 | NFR-SEC-06 (Must) | 5.1, 5.6, 5.2 (no hash in responses), 5.5 (anonymisation) | PASS |
 | NFR-SEC-08 | 5.2 validation; login rate limiting missing | DEFERRED in part (issue #92) |
 | NFR-REL-02 | 5.5 (event written in the deletion's transaction; rollback on failure) | PASS |
@@ -472,6 +474,14 @@ before the code changed. `openspec validate add-accounts-and-authentication --st
 - Verdict: DEFERRED. Reason: masking happens only on GitHub's runner. Follow-up: after the push,
   `grep -c "BEGIN PRIVATE KEY"` on the new run's deploy job log must return 0 (or only masked `***` lines);
   then tick 7.1.
+- Command (after the push): `gh api repos/{owner}/{repo}/actions/jobs/146961589979/logs`, the "Container Build &
+  Development Deployment" job of CI run 47914375126 on `446b671`; `grep -c "BEGIN PRIVATE KEY"` and a search for
+  base64 key lines
+- Exit code: run `success` (all jobs; production deploy `skipped` on a pull request). `BEGIN PRIVATE KEY`: 0
+  hits. Every `JWT_PRIVATE_KEY` in step `env:` headers and in `compose config` shows `***`. The 11 remaining
+  base64 key lines all start `MIIBIjAN`, the public key, which is not secret and is not masked. The smoke step
+  printed "Registration succeeded.", "Login succeeded." and "Account smoke check passed." again.
+- Verdict: PASS. 7.1 ticked.
 
 ### ADR-005 marked Accepted
 

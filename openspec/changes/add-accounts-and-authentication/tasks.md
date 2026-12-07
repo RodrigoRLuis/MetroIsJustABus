@@ -103,7 +103,7 @@ generate their own RSA key pair; none sleeps or reads the real clock.
 
 ## 7. CI deployment with a generated key pair
 
-- [ ] 7.1 In `.github/workflows/ci-cd.yml`, give the deploy job a first step that generates an RSA 2048 key pair
+- [x] 7.1 In `.github/workflows/ci-cd.yml`, give the deploy job a first step that generates an RSA 2048 key pair
   with `openssl` and exports `JWT_PRIVATE_KEY` and `JWT_PUBLIC_KEY` through `$GITHUB_ENV` without printing them,
   and no `environment` or `secrets` for the keys; extend `tests/test_deployment_config.py` to assert this and
   that no key material is committed. Document where each environment gets its keys and key rotation in
@@ -122,7 +122,7 @@ generate their own RSA key pair; none sleeps or reads the real clock.
 - [x] 8.1 Run `make lint`, `make test`, `make test-integration` and
   `openspec validate add-accounts-and-authentication --strict`; verify all exit 0. (Refs: NFR-TST-01,
   NFR-TST-02, NFR-TST-05)
-- [ ] 8.2 Write `review.md` in this change folder with Claim, Command, Exit code and Verdict (PASS or DEFERRED)
+- [x] 8.2 Write `review.md` in this change folder with Claim, Command, Exit code and Verdict (PASS or DEFERRED)
   for each requirement and task. Expected DEFERRED claims, each with a follow-up: login rate limiting
   (NFR-SEC-08, new issue), token checks in ticketing and notification (their features), rejection of deleted
   accounts' tokens outside core (#74), publishing `core.account.deleted` (FEAT-CORE-07 relay).
