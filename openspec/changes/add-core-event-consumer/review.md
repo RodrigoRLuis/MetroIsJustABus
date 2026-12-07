@@ -229,3 +229,109 @@ Baseline before any code change: CI's command on `a6ba56c`, `CI=true python -m p
   matching lines).
 - Exit code: 0
 - Verdict: PASS
+
+### 6.1 Full validation and compose smoke check
+
+- Claim: CI's checks pass on `0c06222`. In the compose topology the worker becomes healthy and processes events
+  with their `correlation_id`. It rejects a malformed message and goes on. While its database is down it keeps
+  the event in the queue, exits, restarts and shows as unhealthy, then processes the event when the database is
+  back. The API stays ready while the worker is stopped or failing.
+- Commands and results (CI's checks, on `0c06222`):
+  - `python -m ruff check shared core ticketing notification tests testsupport conftest.py infra`: exit 0.
+  - `python -m pytest -q -m "not integration"`: 432 passed, exit 0.
+  - CI's command, `CI=true python -m pytest --cov=shared --cov=core --cov=ticketing --cov=notification`, with
+    `TEST_POSTGRES_URL` and `TEST_RABBITMQ_URL` (see the session environment): 571 passed (139 integration),
+    exit 0. That is 94 more than the baseline, 20 of them integration tests. Line coverage:
+    `notification/events/` 100%, `notification/worker.py` 99% (the line left is `sys.exit` under
+    `__main__`), total 99%.
+  - `openspec validate --all --strict`: 8 passed, 0 failed, exit 0.
+  - `docker compose --env-file .env.example config --quiet`: exit 0. The worker's healthcheck resolves to
+    interval 5 s, timeout 3 s, retries 2.
+- Compose smoke: a separate project (`-p claude-notif-smoke`), an env file with generated keys and passwords in
+  the session scratchpad, and the local RabbitMQ cookie override. Core does not publish yet, so the events were
+  copies of the contract examples. They went to notification's queue from a one-off container of the worker's
+  image inside the compose network.
+  1. On `929b924`, the API and the worker were healthy about 8 s after `up`. The worker logged
+     `Notification worker 0.1.0 (commit 929b924) consuming notification.core-events.v1.`
+  2. `core.trip.cancelled` (`smoke-42-a`) was `accepted`. A body that is not JSON was rejected with `the body is
+     not JSON` and logged at `ERROR`. `core.stop.updated` (`smoke-42-b`) was then `accepted`, and the queue was
+     at 0.
+  3. With `notification-db` stopped, `core.trip.delayed` (`smoke-42-dbdown`) was published. Every run logged
+     `the database is unavailable after 5 attempts; the event is back in the queue and the worker exits.`, and
+     compose restarted the worker about every 15 s. The queue held 1 message, and `GET :8002/health` answered
+     `{"component":"notification","status":"ready"}`. After `notification-db` started, the event was
+     `accepted` within 2 s, and the queue was at 0. Two longer gaps between restarts were the Mac's idle sleep
+     (`pmset -g log`: sleep at 16:42:37, wake at 16:45:53), not the worker.
+     **Defect:** the worker never showed as unhealthy. It restarted 17 times and was `healthy` 5 s after each
+     start. See the rework below.
+  4. With `notification-worker` stopped, the worker had exited with code 0 (SIGTERM) and `GET :8002/health` was
+     ready. `core.disruption.registered` (`smoke-42-stopped`) waited in the queue (1 message). After the worker
+     started, the event was `accepted` within 4 s, and the queue was at 0.
+  5. `core.account.deleted` with a new account id logged `account data deleted: 0 subscriptions,
+     0 notification_preferences, 0 notifications`. The account id appeared 0 times in the 127 log lines of the
+     API and the worker.
+  6. On `0c06222`, after the rework, the worker was healthy after a fresh start with `retries: 2`. With
+     `notification-db` stopped and `core.trip.delayed` (`smoke-42-dbdown-2`) published, the status went to
+     `starting` and then to `unhealthy` 10 s after each of three restarts, while the API stayed ready and the
+     queue held the event. `notification-db` started at 16:59:49. The event was `accepted` at 16:59:51, the
+     worker was `healthy` at 16:59:53, and the queue was at 0.
+  7. No password from the env file and no `amqp://` or `postgresql://` URL appeared in the API's and the
+     worker's logs (127 lines on `929b924`, 38 on `0c06222`). `down -v` removed every container and volume of
+     the project, and the env file with the key pair was deleted.
+- Rework (`0c06222`). The worker touched its heartbeat when it connected, so every restart looked fresh. Docker
+  also resets the health status on every restart, and with `retries: 10` (50 s) a run that exits after about
+  15 s never reached unhealthy. The worker now touches the heartbeat only when it waits for a message and after
+  an event. The healthcheck has `retries: 2` and no start period. New tests:
+  - `test_nfr_obs_04_restarting_into_the_same_failure_keeps_heartbeat_stale`: two simulated restarts into an
+    unreachable database leave the heartbeat's time unchanged;
+  - `test_nfr_obs_04_worker_turns_unhealthy_within_one_failing_run`: interval × retries is less than the
+    retries' 15 s of waits, and there is no start period.
+
+  The spec scenario "Worker cannot make progress" was right, and the code now meets it. TD-007 in `design.md`
+  and the health paragraph of `docs/notification.md` now describe the mechanism: no heartbeat on connecting,
+  two failed checks, and the status alternating between starting and unhealthy while the database is down. The
+  intent of TD-007 is unchanged. The notification owner is asked to agree to this design text before the push.
+- Independent check (mutations, restored afterwards):
+  - touching the heartbeat on connecting, or before handling an event: the new worker test failed;
+  - `retries: 10`, `retries: 3`, or a 20 s start period: the new deployment test failed.
+- Exit code: 0 for every command above.
+- Verdict: PASS (after the rework in `0c06222`)
+
+### 6.2 Review summary
+
+Deferred claims:
+
+| Claim | Why it is deferred | Follow-up |
+|---|---|---|
+| End to end: a change committed in core reaches the worker | Core has its outbox table, but nothing relays it to the broker yet. One test publishes through core's `EventPublisher` and its real routing, and the smoke published contract examples. | Core's outbox relay adds the test from a committed core change to `processed_events`. |
+| A real `core.account.deleted` from core | Core does not publish it yet (#83 is open). The contract's example and the integration and smoke tests use the contract. | #83, then the end-to-end check above. |
+| Rejected messages are kept for inspection | They are dropped with an `ERROR` line holding the reason and the `event_id` (TD-002). A dead-letter queue changes core's queue declaration. | A dead-letter queue, agreed with the core owner. |
+| No writes after an account's deletion | An access token stays valid for up to 30 minutes (ADR-005). A subscription created with it after the deletion was processed would stay. | With the core owner: refuse writes for deleted accounts, or delete again when the last token expires. |
+| `add-subscriptions-and-preferences` and `add-notification-history` are on `main` | PRs #81 and #84 are open. This branch starts from #84's branch. | Merge #81, then #84, then rebase this branch onto `main` and re-run CI before merging. |
+| `make test-integration` itself | Under OrbStack RabbitMQ needs its Erlang cookie passed as an argument, which the Makefile does not do. The same pytest command ran against equivalent containers. | This PR's CI job on Linux runs the integration suite. |
+
+Verdicts: 1.1 PASS, 1.2 PASS, 2.1 PASS, 3.1 PASS, 4.1 PASS, 4.2 PASS, 5.1 PASS, 5.2 PASS, 6.1 PASS. The deferred
+claims above have follow-ups.
+
+Defects and rework during apply:
+
+- The compose smoke found the worker healthy throughout a database outage (6.1). The code was fixed in
+  `0c06222` and covered by two new tests. TD-007 and the docs describe the mechanism and await the owner's
+  agreement.
+- The `fromisoformat` guard was untested, because no RFC 3339 value fails in Python (2.1). A test with a
+  permissive validator now drives it.
+- The daylight-saving test first failed on its own comparison (PEP 495 `fold`) and on a wrong field name
+  (3.1). Both were fixed in the test.
+- `test_nfr_rel_06_equal_occurred_at_is_not_stale` moved from the unit tests to the integration tests, as
+  recorded in `tasks.md` (3.1).
+- Two mutations hung tests instead of failing them: ignoring SIGTERM (4.1) and requeueing a malformed message
+  (4.2). The fake broker and the integration test now fail instead of hanging.
+- Line-length and import-order errors in new files were reported by ruff and fixed before each commit.
+
+Requirements delivered: FR-NOT-05 (consumer side: no event lost or applied twice while notification is
+stopped, restarting or without its database), FR-ACC-05 (notification's data, on the contract's event),
+NFR-COM-02, NFR-COM-03, NFR-COM-05, NFR-COM-06, NFR-COM-08, NFR-REL-06, NFR-AVL-01, NFR-AVL-04, NFR-SEC-06,
+NFR-SEC-08, NFR-DAT-01, NFR-DAT-03, NFR-OBS-01, NFR-OBS-03, NFR-OBS-04, NFR-DEP-08.
+
+Validation of this record: `openspec validate add-core-event-consumer --strict` (exit 0) with every task in
+`tasks.md` marked done.

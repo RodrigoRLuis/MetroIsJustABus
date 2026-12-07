@@ -112,7 +112,7 @@ Assumptions recorded while planning (confirm in review):
 
 ## 6. Integration checks
 
-- [ ] 6.1 Run the full validation as CI does, plus a compose smoke check. Verify: `python -m ruff check shared
+- [x] 6.1 Run the full validation as CI does, plus a compose smoke check. Verify: `python -m ruff check shared
   core ticketing notification tests testsupport conftest.py infra`, `python -m pytest -m "not integration"`,
   the integration suite against a real PostgreSQL 17 and RabbitMQ, `openspec validate --all --strict` and
   `docker compose --env-file .env.example config` all exit 0. With the compose topology up:
@@ -124,7 +124,7 @@ Assumptions recorded while planning (confirm in review):
   - with `notification-worker` stopped, `GET :8002/health` is still ready.
 
   (Refs: NFR-CI-01, NFR-TST-02, NFR-TST-06, FR-NOT-05, NFR-AVL-01)
-- [ ] 6.2 Write `openspec/changes/add-core-event-consumer/review.md`: one entry per claim with the command, exit
+- [x] 6.2 Write `openspec/changes/add-core-event-consumer/review.md`: one entry per claim with the command, exit
   code and a PASS or DEFERRED verdict. Mark these DEFERRED, with follow-ups:
   - the end-to-end check from a committed core change (core's outbox relay);
   - a real `core.account.deleted` from core (#83);
