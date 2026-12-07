@@ -9,7 +9,7 @@ The Ticketing owner confirmed simulated payment and requested a local review bef
 | Python quality checks | `python -m ruff check shared core ticketing notification tests testsupport conftest.py infra --no-cache` | 0 | PASS |
 | OpenSpec planning artifacts and current specifications | `openspec validate --all --strict` | 0 | PASS, six items |
 | Compose configuration including the payment simulator default | `docker compose --env-file .env.example config -q` | 0 | PASS |
-| Web owner review request for the purchase contract used by #59 | Local change, owner requested review before publication | — | DEFERRED until the implementation PR is authorized and opened |
+| Web owner review request for the purchase contract used by #59 | GitHub confirmed RodrigoRLuis as a requested reviewer on [PR #91](https://github.com/RodrigoRLuis/MetroIsJustABus/pull/91) | — | PASS for the review request |
 
 The initial combined test run returned exit 1 with 173 passes, six failures and three setup errors. Symptoms included PostgreSQL connection loss and HTTP 503 responses. The successful combined run used a fresh loopback cluster with SSL and GSS negotiation disabled for the disposable test connection. These settings applied only to the local test invocation. A service-level test was added between the two runs to verify that replay skips the payment decision.
 

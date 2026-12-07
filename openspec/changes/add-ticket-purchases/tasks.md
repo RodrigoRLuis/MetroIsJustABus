@@ -1,6 +1,6 @@
 ## 1. Purchase contract
 
-- [ ] 1.1 Document the purchase-specific success, replay, decline, conflict and dependency responses in Ticketing v1. Keep the existing request and success shapes. Validate examples with test_fr_tkt_03_purchase_contract and request review from Web for #59. (Refs: FR-TKT-03, FR-TKT-04, FR-TKT-05, TD-003)
+- [x] 1.1 Document the purchase-specific success, replay, decline, conflict and dependency responses in Ticketing v1. Keep the existing request and success shapes. Validate examples with test_fr_tkt_03_purchase_contract and request review from Web for #59. (Refs: FR-TKT-03, FR-TKT-04, FR-TKT-05, TD-003)
 
 ## 2. Purchase implementation
 
