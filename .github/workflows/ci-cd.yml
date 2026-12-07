@@ -117,6 +117,11 @@ jobs:
           private=$(openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048)
           public=$(printf '%s\n' "$private" | openssl pkey -pubout)
           delimiter="KEY_$(openssl rand -hex 16)"
+          # Values in $GITHUB_ENV are not masked: GitHub would print the key in every later step's
+          # env header and in `compose config`. A mask applies per line, so register each line.
+          while IFS= read -r line; do
+            [ -n "$line" ] && echo "::add-mask::$line"
+          done <<< "$private"
           {
             printf 'JWT_PRIVATE_KEY<<%s\n%s\n%s\n' "$delimiter" "$private" "$delimiter"
             printf 'JWT_PUBLIC_KEY<<%s\n%s\n%s\n' "$delimiter" "$public" "$delimiter"
