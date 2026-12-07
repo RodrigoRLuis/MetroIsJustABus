@@ -11,14 +11,14 @@ Assumptions recorded while planning (confirm in review):
 
 ## 1. Shared request helpers
 
-- [ ] 1.1 Move `RequestInvalid`, `parse_uuid`, `database_url` and `utc` from `notification/subscriptions/` into
+- [x] 1.1 Move `RequestInvalid`, `parse_uuid`, `database_url` and `utc` from `notification/subscriptions/` into
   `notification/api_support.py` and import them from there, without changing behaviour. Verify: `python -m
   pytest -q notification/tests` passes unchanged and `python -m ruff check notification` exits 0.
   (Refs: NFR-MNT-02, TD-009)
 
 ## 2. Data
 
-- [ ] 2.1 Add `notification/migrations/004_notifications.sql` and `004_notifications.rollback.sql` with the table,
+- [x] 2.1 Add `notification/migrations/004_notifications.sql` and `004_notifications.rollback.sql` with the table,
   constraints, index and `REVOKE UPDATE` of design.md (Data), and add `notifications` to
   `EXPECTED_TABLES["notification"]` in `tests/integration/test_migrations.py`. Verify: the integration suite
   passes the existing `test_nfr_dep_08_*` and `test_nfr_arc_04_*` cases for notification, plus
@@ -32,7 +32,7 @@ Assumptions recorded while planning (confirm in review):
 
 ## 3. Contract
 
-- [ ] 3.1 Add `listNotifications` and `getNotification` to `contracts/openapi/notification-v1.yaml` with the
+- [x] 3.1 Add `listNotifications` and `getNotification` to `contracts/openapi/notification-v1.yaml` with the
   `limit` and `cursor` parameters, `Notification` (snapshot tied to `change_type` by `$ref` to core's five data
   schemas) and `NotificationPage`, `bearerAuth` with `[passenger]`, the error responses (`VALIDATION_ERROR`,
   `AUTHENTICATION_REQUIRED`, `FORBIDDEN`, `NOTIFICATION_NOT_FOUND`, `DEPENDENCY_UNAVAILABLE`), and examples
@@ -45,7 +45,7 @@ Assumptions recorded while planning (confirm in review):
 
 ## 4. Notification history
 
-- [ ] 4.1 Add `notification/notifications/repository.py` and `service.py` per TD-002, TD-003, TD-007 and TD-008
+- [x] 4.1 Add `notification/notifications/repository.py` and `service.py` per TD-002, TD-003, TD-007 and TD-008
   (keyset page of `limit + 1` rows, newest first, read by id and account, cursor encode and strict decode,
   response shape with `Z` instants). Verify: `notification/tests/test_notification_service.py` passes with
   `test_fr_not_06_next_cursor_only_when_more_notifications_remain`,
@@ -54,7 +54,7 @@ Assumptions recorded while planning (confirm in review):
   `test_fr_not_06_missing_or_foreign_notification_raises_not_found` and
   `test_nfr_dat_03_instants_returned_in_utc_with_z`. (Refs: FR-NOT-06, NFR-SEC-08, NFR-DAT-03, TD-002,
   TD-003, TD-007, TD-008)
-- [ ] 4.2 Add `notification/notifications/api.py` and register it in `create_app`. Both routes check the token
+- [x] 4.2 Add `notification/notifications/api.py` and register it in `create_app`. Both routes check the token
   first, then validate `limit`, `cursor` and the id, then open the database. Verify:
   `notification/tests/test_notification_api.py` passes without a database, with
   `test_nfr_sec_01_every_notification_route_requires_passenger_token` (401 without a token and 403 for staff,
@@ -63,7 +63,7 @@ Assumptions recorded while planning (confirm in review):
   `test_nfr_com_05_notification_history_database_unavailable_returns_503`, and the existing
   `test_nfr_com_03_implemented_routes_match_contract` covers the new routes. (Refs: FR-NOT-06, NFR-SEC-01,
   NFR-SEC-08, NFR-COM-05, NFR-COM-03, TD-007, TD-009)
-- [ ] 4.3 Add acceptance tests against a real migrated database in
+- [x] 4.3 Add acceptance tests against a real migrated database in
   `notification/tests/integration/test_notification_endpoints.py`. Verify: the integration suite passes
   `test_fr_not_06_list_returns_only_own_notifications_newest_first`,
   `test_fr_not_06_paging_returns_every_notification_once` (45 notifications in pages of 20, 20 and 5),
@@ -76,21 +76,21 @@ Assumptions recorded while planning (confirm in review):
   `test_nfr_com_03_notification_endpoints_match_contract` (every status of both operations validates against
   `notification-v1.yaml`). (Refs: FR-NOT-06, FR-HIS-01, NFR-SEC-01, NFR-DAT-03, NFR-COM-03, NFR-TST-04,
   TD-003, TD-004, TD-007, TD-008)
-- [ ] 4.4 Update `docs/notification.md`: both endpoints and their error codes, the notification fields and the
+- [x] 4.4 Update `docs/notification.md`: both endpoints and their error codes, the notification fields and the
   16 change types, paging, and the lifecycle and retention of `notifications`. Verify: both operations of
   `notification-v1.yaml` and the `notifications` table are named in the document (`grep`). (Refs: NFR-DAT-01,
   NFR-MNT-03, TD-003, TD-006)
 
 ## 5. Integration checks
 
-- [ ] 5.1 Run the full validation as CI does, plus a compose smoke check. Verify: `python -m ruff check shared
+- [x] 5.1 Run the full validation as CI does, plus a compose smoke check. Verify: `python -m ruff check shared
   core ticketing notification tests testsupport conftest.py infra`, `python -m pytest -m "not integration"`,
   the integration suite against a real PostgreSQL 17, `openspec validate --all --strict` and `docker compose
   --env-file .env.example config` all exit 0; with the compose topology up, `notification-migrate` exits 0
   with `004` applied, `GET :8002/api/v1/notifications` answers `401` without a token, `200` with an empty
   history for a valid passenger token, and returns a row inserted through the application role.
   (Refs: NFR-CI-01, NFR-TST-02, NFR-DEP-08, FR-NOT-06)
-- [ ] 5.2 Write `openspec/changes/add-notification-history/review.md`: one entry per claim with the command,
+- [x] 5.2 Write `openspec/changes/add-notification-history/review.md`: one entry per claim with the command,
   exit code and a PASS or DEFERRED verdict. Mark DEFERRED, with follow-ups: the end-to-end check from a core
   change to the passenger's list (#44, after #42 and #43), deletion on `core.account.deleted` (#42), a token
   from core's login (#49), and the merge of #80 and #81. Verify: `openspec validate add-notification-history

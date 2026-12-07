@@ -1,0 +1,254 @@
+# Review: add-notification-history
+
+Evidence log written during apply. Each entry records the claim, the command that was actually run in the
+implementing session, its exit code and a verdict. DEFERRED entries name why the check could not run and the
+follow-up that closes it.
+
+Session environment (2026-12-07): macOS, Python 3.11.15 in the venv used for `add-subscriptions-and-preferences`
+(installed with `uv pip install -r core/requirements.txt -r notification/requirements.txt pytest-cov
+typeguard`, as the CI backend job does). Docker 29.8.2 with Compose 5.5.0 (OrbStack). Integration tests ran
+against `postgres:17-alpine` on `127.0.0.1:55432` and `rabbitmq:4-alpine` on `127.0.0.1:55672`, the containers
+and ports of `make test-integration`. Under OrbStack RabbitMQ needs its Erlang cookie passed with
+`RABBITMQ_SERVER_ADDITIONAL_ERL_ARGS` and `RABBITMQ_CTL_ERL_ARGS`, so the containers were started by hand and the
+Makefile's pytest command was run with `TEST_POSTGRES_URL`, `TEST_RABBITMQ_URL` and `CI=true`. Planning
+artifacts were approved by the notification owner (JSimoes04) before apply. The branch starts from
+`feat/add-subscriptions-and-preferences` at `44769d0`.
+
+Baseline before any code change: `python -m pytest -q -m "not integration"`: 270 passed, exit 0; the
+integration suite: 89 passed, exit 0.
+
+## Evidence
+
+### 1.1 Shared request helpers
+
+- Claim: `RequestInvalid`, `parse_uuid` (with `UUID_PATTERN`), `database_url` and `utc` live once, in
+  `notification/api_support.py`. `notification/subscriptions/api.py` and `service.py` import them, and
+  subscriptions behave as before.
+- Command: `python -m pytest -q notification/tests` (57 passed, 31 integration tests skipped without a
+  database), `python -m ruff check notification`, then the integration suite against PostgreSQL 17 (89 passed,
+  including every subscription endpoint test).
+- Exit code: 0, 0, 0
+- Verdict: PASS
+
+### 2.1 Migration `004_notifications`
+
+- Claim: `004_notifications` creates `notifications` with the columns, `CHECK` rules, `UNIQUE (account_id,
+  event_id)` and keyset index of design.md (Data), and revokes `UPDATE` from `notification_app`. The application
+  role can insert, read and delete, but any `UPDATE` fails with `InsufficientPrivilege` and leaves the row as it
+  was. A second notification for the same account and core event fails with `UniqueViolation`; the same event
+  for another account, or another event for the same account, is stored. Unknown event types, change types that
+  never notify (`core.trip.scheduled`, `core.line.created`, `core.account.deleted`) and snapshots that are not
+  JSON objects are rejected; all 16 notifying change types are accepted. The previous release (migrations 001 to
+  003) keeps its schema and still writes subscriptions and preferences. The generic migration tests (empty
+  database, not reapplied, failed migration, concurrent runs, no schema rights for the application role,
+  rollback then apply) pass for notification with `notifications` in `EXPECTED_TABLES`.
+- Command: `python -m pytest -q -m integration notification/tests/integration/test_notifications_schema.py
+  tests/integration/test_migrations.py` (33 passed), with `test_fr_not_03_database_rejects_second_notification_for_same_event`,
+  `test_fr_his_01_application_role_cannot_update_notifications`,
+  `test_fr_his_01_application_role_can_insert_read_and_delete_notifications`,
+  `test_fr_not_06_database_rejects_unknown_event_or_change_type` (8 cases),
+  `test_fr_not_06_database_accepts_every_notifying_change_type`,
+  `test_fr_not_06_new_notification_has_random_id_and_utc_instants` and
+  `test_nfr_dep_08_previous_release_tables_unchanged_by_004`. Then `python -m ruff check shared core ticketing
+  notification tests testsupport conftest.py infra`.
+- Exit code: 0, 0
+- Independent check (NFR-TST-09): two deliberate mutations of the migration, each restored afterwards (`cmp`
+  against a copy). Without the `REVOKE UPDATE`, `test_fr_his_01_application_role_cannot_update_notifications`
+  failed (DID NOT RAISE `InsufficientPrivilege`). With the unique constraint replaced by `CHECK (true)`,
+  `test_fr_not_03_database_rejects_second_notification_for_same_event` failed (DID NOT RAISE
+  `UniqueViolation`). Each time the other 13 schema tests passed.
+- Rework: the first commit of this task was made while ruff still reported six over-long lines, because the
+  lint command and the commit were chained with `;` instead of `&&`. The lines were wrapped, ruff and the tests
+  were re-run, and the local commit was amended before anything was pushed.
+- Verdict: PASS
+
+### 3.1 Contract
+
+- Claim: `contracts/openapi/notification-v1.yaml` describes `listNotifications` (`cursor`, `limit` 1 to 100
+  default 20, `NotificationPage`) and `getNotification` (`Notification`), both with `bearerAuth [passenger]` and
+  the shared error responses, including the new `NOTIFICATION_NOT_FOUND`. `Notification.snapshot` is tied to
+  `change_type` by a `oneOf` of five pairs that `$ref` core's data schemas; nothing is copied. Examples: a trip
+  delay (core's `core.trip.delayed` example), a disruption diversion (core's `core.disruption.registered`
+  example) and a delayed trip of service day 2026-10-24 with a stop at `24:35`. `contracts/README.md` lists
+  FEAT-NOT-06.
+- Command: `python -m pytest -q tests/test_contracts.py` (148 passed): the document validates as OpenAPI 3.1,
+  every `$ref` resolves, every example validates, every `/api/v1/` operation (now 8) requires `[passenger]` and
+  declares `401 AUTHENTICATION_REQUIRED` and `403 FORBIDDEN`, every error uses the shared shape. New:
+  `test_nfr_com_03_notification_example_snapshots_match_core_schemas` (each example snapshot validates against
+  the `data` schema of its change type's event contract), `test_nfr_com_03_notification_snapshot_schema_follows_event_contracts`
+  (the `oneOf` maps each change type to its event's data schema; the change types are exactly the events routed
+  to notification minus `core.stop.created`, `core.line.created` and `core.account.deleted`) and
+  `test_nfr_mnt_02_notification_change_types_match_database` (`ChangeType` equals the `CHECK` list of
+  migration 004). Then ruff.
+- Exit code: 0, 0
+- Independent check (NFR-TST-09): swapping the line and stop snapshot references made
+  `test_nfr_com_03_notification_snapshot_schema_follows_event_contracts` fail; dropping `core.stop.deactivated`
+  from the migration's `CHECK` made `test_nfr_mnt_02_notification_change_types_match_database` fail. Both files
+  were restored (`cmp`).
+- Deviation from the task text: the trip running past midnight is the example of the `Notification` schema; the
+  list example uses core's own `core.trip.delayed` example, a daytime trip, so that it reads as a typical page.
+- Verdict: PASS
+
+### 4.1 Service and repository
+
+- Claim: `NotificationService.list_page` asks the store for `limit + 1` rows and returns at most `limit`, with a
+  `next_cursor` only when more remain; following the cursors returns every notification once, newest first,
+  also when several share one delivery instant (ordered by id). `get` raises `NotificationNotFound` for an
+  unknown id and for another account's id. A notification is exactly `notification_id`, `event_type`,
+  `change_type`, `occurred_at`, `delivered_at` and `snapshot`, with no text, and its instants are UTC with a `Z`
+  suffix whatever offset the database returns. The cursor is unpadded base64url JSON `{"v": 1, "d", "n"}`; the
+  decoder refuses anything else (padding, foreign characters, more than 256 characters, other shapes or
+  versions including `true`, instants without a zone, ids that are not canonical UUIDs, extra fields, bytes
+  that are not JSON). The `next_cursor` in the contract example decodes to its last item and re-encodes to the
+  same string. `NotificationRepository` holds only the two read queries (keyset condition
+  `(delivered_at, id) < (...)` and the read by id and account); it is exercised against PostgreSQL in 4.3.
+- Command: `python -m pytest -q notification/tests/test_notification_service.py` (24 passed), with
+  `test_fr_not_06_next_cursor_only_when_more_notifications_remain`, `test_fr_not_06_cursor_round_trip_keeps_position`,
+  `test_fr_not_06_cursor_not_issued_by_notification_is_invalid` (16 cases),
+  `test_fr_not_06_missing_or_foreign_notification_raises_not_found`, `test_nfr_dat_03_instants_returned_in_utc_with_z`,
+  `test_fr_not_06_empty_history_has_no_next_cursor`, `test_fr_not_06_same_delivery_instant_is_ordered_by_id_without_gaps`,
+  `test_fr_not_06_notification_shape_carries_no_text` and
+  `test_fr_not_06_contract_example_cursor_is_one_notification_issues`. Then ruff.
+- Exit code: 0, 0
+- Independent check (NFR-TST-09): with `len(rows) >= limit` instead of `>`,
+  `test_fr_not_06_next_cursor_only_when_more_notifications_remain` failed; without the integer check on the
+  cursor version, the `"v": true` case of `test_fr_not_06_cursor_not_issued_by_notification_is_invalid` failed.
+  The file was restored (`cmp`).
+- Verdict: PASS
+
+### 4.2 Endpoints
+
+- Claim: `GET /api/v1/notifications` and `GET /api/v1/notifications/{notification_id}` are registered in
+  `create_app`. Both verify the token first: no token, an expired token or a wrong audience answer
+  `401 AUTHENTICATION_REQUIRED` with `WWW-Authenticate: Bearer`, a staff token `403 FORBIDDEN`, and malformed
+  parameters without a token are still `401`. Then `limit` (decimal 1 to 100 without sign or leading zero,
+  default 20), `cursor` and the id (canonical lower-case UUID) are validated, answering `400 VALIDATION_ERROR`
+  before the database is opened (the test database is unreachable, so any answer other than `503` was decided
+  without it). Valid parameters, including `limit=1`, `limit=100`, a valid cursor and an unknown parameter, reach
+  the database, which answers `503 DEPENDENCY_UNAVAILABLE` with the request's correlation id. Every response
+  validates against `notification-v1.yaml`. The implemented routes of the whole app equal the documented
+  operations. `send`, `assert_error` and `UNREACHABLE` moved from `test_subscription_api.py` to
+  `testsupport/notification_api.py`, used by both API test files.
+- Command: `python -m pytest -q notification/tests/test_notification_api.py
+  notification/tests/test_subscription_api.py` (76 passed: 27 new), with
+  `test_nfr_sec_01_every_notification_route_requires_passenger_token`, `test_nfr_sec_01_token_is_checked_before_parameters`,
+  `test_fr_not_06_malformed_limit_cursor_or_id_returns_400` (12 cases), `test_fr_not_06_malformed_notification_id_returns_400`
+  (4 cases), `test_fr_not_06_valid_parameters_reach_the_database` (6 cases),
+  `test_nfr_com_05_notification_history_database_unavailable_returns_503` and the existing
+  `test_nfr_com_03_implemented_routes_match_contract`. Then `python -m pytest -q -m "not integration"` (329
+  passed) and ruff.
+- Exit code: 0, 0, 0
+- Independent check (NFR-TST-09): without `@require_role` on `getNotification`, two tests failed (the token test
+  for that route and the token-before-parameters test); with a limit pattern that accepts `0` and leading zeros,
+  the `limit=0` and `limit=020` cases failed. The file was restored (`cmp`).
+- Defect found and fixed in this task: from the contract commit (3.1) until this one,
+  `test_nfr_com_03_implemented_routes_match_contract` failed, because the contract documented two operations that
+  were not served yet. Task 3.1 ran only `tests/test_contracts.py`, so the failure showed up when the full unit
+  suite ran before 4.2 (`1 failed, 301 passed`). Nothing was pushed in between, and the PR is squash-merged, so
+  `main` never has that state. Lesson for later changes: run the full unit suite after a contract task.
+- Verdict: PASS
+
+### 4.3 Acceptance tests against PostgreSQL
+
+- Claim: against a real migrated database reached with the application role, with core not running: a passenger
+  lists only their own notifications, newest first (insertion order differs from delivery order); 45
+  notifications, five of them sharing one delivery instant, come in pages of 20, 20 and 5 with every
+  notification exactly once and in `(delivered_at, id)` descending order; the default page holds 20; a
+  notification delivered after the first page was read never appears on the following pages, which hold
+  exactly the older notifications, and it heads a new first page; an empty history is
+  `{"items": [], "next_cursor": null}`; one notification reads back exactly as stored (event type, change type,
+  core's `occurred_at`, `delivered_at`, and core's disruption snapshot with its `description`); another
+  passenger's id answers `404 NOTIFICATION_NOT_FOUND` with the same message as an unknown id; a later
+  cancellation of the same trip adds a notification and leaves the earlier one identical; with database
+  sessions in `Europe/Lisbon`, the two notifications delivered at 01:30 local time on 2026-10-25 come back as
+  `01:30:00Z` then `00:30:00Z`; a trip snapshot of service day 2026-10-24 with a stop at `24:35` reads back
+  unchanged. Every documented status of both operations (200, 400, 401, 403, 404, 503) was produced and
+  validated against `notification-v1.yaml`.
+- Command: `python -m pytest -q -m integration notification/tests/integration/test_notification_endpoints.py`
+  (11 passed), with `test_fr_not_06_list_returns_only_own_notifications_newest_first`,
+  `test_fr_not_06_paging_returns_every_notification_once`, `test_fr_not_06_default_page_has_twenty_notifications`,
+  `test_fr_not_06_notification_delivered_while_paging_is_not_repeated`, `test_fr_not_06_empty_history`,
+  `test_fr_not_06_read_one_notification_with_delivered_at`, `test_nfr_sec_01_other_passengers_notification_returns_404`,
+  `test_fr_his_01_later_change_keeps_earlier_notification`,
+  `test_nfr_dat_03_notifications_across_dst_change_ordered_by_instant`,
+  `test_nfr_dat_03_trip_past_midnight_snapshot_unchanged` and
+  `test_nfr_com_03_notification_endpoints_match_contract`. Then ruff.
+- Exit code: 0, 0
+- Independent check (NFR-TST-09): with the keyset condition `<=` instead of `<`, the paging test (`[20, 20, 7]`)
+  and the delivered-while-paging test failed; reading by id without the account condition made the
+  foreign-id test (`200 == 404`) and the contract test fail; formatting instants without converting them to UTC
+  made the DST test fail (`+01:00` instead of `Z`). Each file was restored (`cmp`).
+- Verdict: PASS
+
+### 4.4 Documentation
+
+- Claim: `docs/notification.md` states that the history API is implemented and empty until delivery (#44)
+  exists, adds both endpoints with their error codes, the paging rules (order, `limit`, opaque cursor, no
+  repeats while paging), a Notifications section (in-app delivery, every field, `delivered_at` as the delivery
+  status, no text, the 16 change types with their snapshot schemas, the coupling to core's schemas), the
+  `notifications` row of the data table (uniqueness, never updated, kept until the account is deleted, no time
+  limit), and that account deletion also deletes notifications (#42).
+- Command: a Python check that every `/api/v1/` operation of `notification-v1.yaml` appears as `METHOD path` in
+  the document and that `processed_events`, `subscriptions`, `notification_preferences` and `notifications` each
+  have a row in its data table (`missing: []`).
+- Exit code: 0
+- Verdict: PASS
+
+### 5.1 Full validation and compose smoke check
+
+- Claim: the CI gates pass on the branch, and the built notification image migrates its database to `004` and
+  serves the history with real RS256 tokens.
+- Commands and results:
+  - `python -m ruff check shared core ticketing notification tests testsupport conftest.py infra`: exit 0.
+  - `python -m pytest -q -m "not integration"`: 329 passed, exit 0.
+  - `python -m pytest -q -m integration` with `TEST_POSTGRES_URL` and `TEST_RABBITMQ_URL` (the Makefile's
+    command, see the session environment): 114 passed, exit 0.
+  - CI's command, `CI=true python -m pytest --cov=shared --cov=core --cov=ticketing --cov=notification`: 443
+    passed, exit 0. Line coverage: `notification/notifications/api.py`, `repository.py`, `service.py` and
+    `notification/api_support.py` 100%; subscriptions still 100%; total 99%.
+  - `openspec validate --all --strict`: 5 passed, 0 failed, exit 0.
+  - `docker compose --env-file .env.example config`: exit 0.
+  - Compose smoke in a separate project (`-p claude-notif-smoke`), with an env file written by
+    `python infra/dev_keys.py` into the session scratchpad and the local RabbitMQ cookie override:
+    `up -d --build notification` exited 0; `notification-migrate` exited 0 and `_yoyo_migration` lists
+    `001_foundation` to `004_notifications`; `/health` ready; `GET /api/v1/notifications` without a token
+    `401 AUTHENTICATION_REQUIRED`. `scratchpad/smoke_history.py` then signed tokens with the env file's private
+    key: empty history `200 {"items": [], "next_cursor": null}`; a row inserted through `psql` as
+    `notification_app` (the role delivery will use) with core's `core.trip.delayed` example; the same core event
+    again refused by `notifications_account_event_key`; `UPDATE` as `notification_app` refused (`permission
+    denied for table notifications`); list `200` with that one notification, its snapshot equal to the event's
+    data and `delivered_at` in UTC with `Z`; read by id `200`; another passenger `404 NOTIFICATION_NOT_FOUND`;
+    staff `403 FORBIDDEN`; `limit=0` `400 VALIDATION_ERROR`. Script exit 0. The notification logs contain no
+    token fragment (`eyJ`: 0). `down -v` removed the project; the env file with the key pair was deleted.
+- Exit code: 0 for every command above.
+- Verdict: PASS
+
+### 5.2 Review summary
+
+Deferred claims:
+
+| Claim | Why it is deferred | Follow-up |
+|---|---|---|
+| End to end: a core change reaches the passenger's history through the broker | Nothing writes notifications yet. Matching (#43) needs the ADR on line, stop and trip relations, and delivery (#44) builds on it and on the consumer (#42). | #44 inserts into `notifications` and adds the end-to-end test from a core event to `GET /api/v1/notifications`. |
+| An account's notifications are deleted on `core.account.deleted` (ADR-006) | Needs the event consumer. The table already allows the application role to delete. | #42, together with subscriptions and preferences. |
+| A token issued by core's login is accepted | Core does not issue tokens yet; tests and the smoke sign their own RS256 tokens with the same claims (ADR-005). | #49, as for `add-subscriptions-and-preferences`. |
+| `ADR-006` and `add-subscriptions-and-preferences` are on `main` | PR #80 is approved but not merged; PR #81 is open. This branch starts from #81's branch. | Merge #80, then #81, then rebase this branch onto `main` and re-run CI before merging. |
+| `make test-integration` itself | Under OrbStack RabbitMQ needs its Erlang cookie passed as an argument, which the Makefile does not do; the same pytest command ran against equivalent containers. | This PR's CI job on Linux runs the integration suite. |
+
+Verdicts: 1.1 PASS, 2.1 PASS, 3.1 PASS, 4.1 PASS, 4.2 PASS, 4.3 PASS, 4.4 PASS, 5.1 PASS. The deferred claims
+above have follow-ups.
+
+Defects and rework during apply:
+
+- Lint failure committed by chaining with `;` (2.1). Fixed and amended before any push.
+- Interim test failure between the contract commit and the endpoints commit (4.2). Recorded there; fixed by
+  4.2.
+- A token test meant to use another key used the cached test signer, so it would have tested nothing (4.2). It
+  was replaced by a wrong-audience token before it ran; other keys stay covered by `tests/test_platform_auth.py`.
+- A leftover line in an acceptance test (4.3) was removed before the first run.
+
+Requirements delivered: FR-NOT-06, FR-HIS-01 (notification's own data), FR-NOT-03 (database guarantee only),
+NFR-SEC-01, NFR-SEC-08, NFR-COM-03, NFR-COM-05, NFR-DAT-01, NFR-DAT-03, NFR-DEP-08.
+
+Validation of this record: `openspec validate add-notification-history --strict` (exit 0) with every task in
+`tasks.md` marked done.
