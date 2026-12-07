@@ -1,5 +1,6 @@
 import json
 from decimal import Decimal, InvalidOperation
+from functools import partial
 from uuid import UUID
 
 import jwt
@@ -7,8 +8,14 @@ import psycopg
 from flask import Blueprint, current_app, request
 
 from platform_common.runtime import error_response
-from ticketing.catalogue import InvalidInput, KeyConflict, UnknownType, validate_terms
-from ticketing.catalogue_repository import CatalogueRepository
+from ticketing.catalogue import (
+    CatalogueService,
+    InvalidInput,
+    KeyConflict,
+    UnknownType,
+    validate_terms,
+)
+from ticketing.catalogue_repository import catalogue_transaction
 
 catalogue = Blueprint("catalogue", __name__, url_prefix="/api/v1")
 CLAIMS = {"sub", "role", "iss", "aud", "iat", "exp"}
@@ -59,8 +66,10 @@ def staff_subject():
     return subject
 
 
-def repository():
-    return CatalogueRepository(current_app.config.get("TICKETING_DATABASE_URL"))
+def service():
+    return CatalogueService(
+        partial(catalogue_transaction, current_app.config["TICKETING_DATABASE_URL"])
+    )
 
 
 def request_terms():
@@ -85,12 +94,12 @@ def identifier(value):
 
 @catalogue.get("/ticket-types")
 def list_types():
-    return repository().available()
+    return service().available()
 
 
 @catalogue.get("/ticket-types/<type_id>")
 def get_type(type_id):
-    return repository().detail(identifier(type_id))
+    return service().detail(identifier(type_id))
 
 
 @catalogue.post("/admin/ticket-types")
@@ -100,13 +109,13 @@ def create_type():
     if not key:
         raise InvalidInput("A creation request key is required.")
     terms = request_terms()
-    return repository().create(staff_id, key, terms), 201
+    return service().create(staff_id, key, terms), 201
 
 
 @catalogue.put("/admin/ticket-types/<type_id>")
 def replace_type(type_id):
     staff_subject()
-    return repository().replace(identifier(type_id), request_terms())
+    return service().replace(identifier(type_id), request_terms())
 
 
 @catalogue.errorhandler(InvalidInput)

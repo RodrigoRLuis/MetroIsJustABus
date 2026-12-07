@@ -2,7 +2,9 @@ import json
 import shutil
 import threading
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from datetime import datetime
+from unittest.mock import Mock
 from urllib.request import Request, urlopen
 from uuid import uuid4
 
@@ -16,7 +18,8 @@ from werkzeug.serving import make_server
 from testsupport import contracts
 from testsupport.database import apply_counts, migrations_dir
 from ticketing.app import create_app
-from ticketing.catalogue import InvalidInput, validate_terms
+from ticketing.catalogue import CatalogueService, InvalidInput, KeyConflict, validate_terms
+from ticketing.catalogue_repository import CatalogueRepository
 
 PUBLIC = "/api/v1/ticket-types"
 ADMIN = "/api/v1/admin/ticket-types"
@@ -418,3 +421,34 @@ def test_fr_tkt_01_http_numeric_boundaries(app, headers):
             assert client.put(detail, headers=headers, json=body).status_code == (
                 200 if good else 400
             )
+
+
+def test_fr_tkt_09_service_revisions():
+    repo = Mock(spec=CatalogueRepository)
+    service = CatalogueService(lambda: nullcontext(repo))
+    ident = uuid4()
+    repo.lock_type.return_value = {"active": True}
+    repo.latest.return_value = {**TERMS, "revision": 3}
+    disabled = {**TERMS, "active": False}
+    assert service.replace(ident, disabled)["revision"] == 3
+    repo.append_revision.assert_not_called()
+    repo.set_active.assert_called_once_with(ident, False)
+    revised = {**TERMS, "name": "Changed"}
+    assert service.replace(ident, revised)["revision"] == 4
+    repo.append_revision.assert_called_once_with(ident, 4, revised)
+
+
+def test_nfr_com_06_service_replays_winning_request():
+    repo = Mock(spec=CatalogueRepository)
+    staff, winner = uuid4(), uuid4()
+    original = {**TERMS, "ticket_type_id": str(winner), "revision": 1}
+    record = {"payload": TERMS, "response": original}
+    repo.find_request.side_effect = [None, record, record]
+    repo.insert_type.return_value = uuid4()
+    repo.insert_request.return_value = False
+    service = CatalogueService(lambda: nullcontext(repo))
+    assert service.create(staff, "key", TERMS) == original
+    repo.rollback.assert_called_once_with()
+    with pytest.raises(KeyConflict):
+        service.create(staff, "key", {**TERMS, "name": "Other"})
+    repo.insert_type.assert_called_once_with(True)

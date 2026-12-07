@@ -70,3 +70,47 @@ def replay(record, terms):
     if record["payload"] != terms:
         raise KeyConflict
     return record["response"]
+
+
+class CatalogueService:
+    def __init__(self, transaction):
+        self.transaction = transaction
+
+    def available(self):
+        with self.transaction() as repo:
+            return repo.available()
+
+    def detail(self, type_id):
+        with self.transaction() as repo:
+            current = repo.latest(type_id, active_only=True)
+            if current is None:
+                raise UnknownType
+            return current
+
+    def create(self, staff_id, key, terms):
+        with self.transaction() as repo:
+            record = repo.find_request(staff_id, key)
+            if record:
+                return replay(record, terms)
+            type_id = repo.insert_type(terms["active"])
+            repo.append_revision(type_id, 1, terms)
+            result = present(type_id, 1, terms)
+            if repo.insert_request(staff_id, key, type_id, terms, result):
+                return result
+            # A concurrent creation won the same key. Discard the speculative writes.
+            repo.rollback()
+            return replay(repo.find_request(staff_id, key), terms)
+
+    def replace(self, type_id, terms):
+        with self.transaction() as repo:
+            locked = repo.lock_type(type_id)
+            if locked is None:
+                raise UnknownType
+            current = repo.latest(type_id)
+            revision = current["revision"] if current else 0
+            if current is None or commercial_terms_changed(current, terms):
+                revision += 1
+                repo.append_revision(type_id, revision, terms)
+            if locked["active"] != terms["active"]:
+                repo.set_active(type_id, terms["active"])
+            return present(type_id, revision, terms)
