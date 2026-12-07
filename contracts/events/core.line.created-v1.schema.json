@@ -43,19 +43,23 @@
         "stops": [
           {
             "sequence": 1,
-            "stop_id": "738985b6-f41c-4484-8e96-2bc80d79c5bf"
+            "stop_id": "738985b6-f41c-4484-8e96-2bc80d79c5bf",
+            "travel_minutes": 0
           },
           {
             "sequence": 2,
-            "stop_id": "ac755c98-3dba-4d79-ac7a-3a286d0e8c24"
+            "stop_id": "ac755c98-3dba-4d79-ac7a-3a286d0e8c24",
+            "travel_minutes": 4
           },
           {
             "sequence": 3,
-            "stop_id": "329cf1b7-fff7-4297-bc23-5323304680bb"
+            "stop_id": "329cf1b7-fff7-4297-bc23-5323304680bb",
+            "travel_minutes": 9
           },
           {
             "sequence": 4,
-            "stop_id": "5960491c-bd51-4170-a4c9-ecfb884e5a97"
+            "stop_id": "5960491c-bd51-4170-a4c9-ecfb884e5a97",
+            "travel_minutes": 13
           }
         ],
         "updated_at": "2026-09-15T10:05:00Z"

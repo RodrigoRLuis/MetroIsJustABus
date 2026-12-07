@@ -1,6 +1,6 @@
 """Network service rules without a database (FR-NET-01, FR-NET-02, FR-NET-05, FR-NET-06; TD-001,
-TD-004, TD-009). The store is an in-memory stand-in; locks and SQL are covered by the integration
-tests in core/tests/integration/test_network_endpoints.py."""
+TD-004, TD-008, TD-009). The store is an in-memory stand-in; locks and SQL are covered by the
+integration tests in core/tests/integration/test_network_endpoints.py."""
 
 import uuid
 from dataclasses import replace
@@ -14,6 +14,7 @@ from core.network.model import (
     DEACTIVATED,
     InvalidNetworkData,
     Line,
+    LineStop,
     Stop,
     StopNotActive,
 )
@@ -72,11 +73,8 @@ class MemoryStore:
     def update_line(self, line_id, code, name, now):
         self.lines[line_id] = replace(self.lines[line_id], code=code, name=name, updated_at=now)
 
-    def replace_line_stops(self, line_id, stop_ids):
-        self.lines[line_id] = replace(self.lines[line_id], stop_ids=tuple(stop_ids))
-
-    def mark_outdated_schedules(self, line_id):
-        pass
+    def replace_line_stops(self, line_id, stops):
+        self.lines[line_id] = replace(self.lines[line_id], stops=tuple(stops))
 
     def deactivate_line(self, line_id, now):
         self.lines[line_id] = replace(self.lines[line_id], status=DEACTIVATED, updated_at=now)
@@ -118,6 +116,11 @@ def service(store, clock, outbox):
 
 def stops(service, count):
     return [service.create_stop(f"Stop {i}", 38.7, -9.1, CID).stop_id for i in range(count)]
+
+
+def timed(stop_ids, minutes=None):
+    """Stops of a line request: (stop_id, travel_minutes), 5 minutes apart unless given."""
+    return list(zip(stop_ids, minutes or [5 * index for index in range(len(stop_ids))]))
 
 
 # Stops -----------------------------------------------------------------------------------------
@@ -192,7 +195,7 @@ def test_fr_net_05_adjacent_repeated_stop_rejected(service, outbox, pattern):
     events_before = len(outbox.events)
 
     with pytest.raises(InvalidNetworkData):
-        service.create_line("7", "Seven", [named[c] for c in pattern], CID)
+        service.create_line("7", "Seven", timed([named[c] for c in pattern]), CID)
 
     assert len(outbox.events) == events_before
 
@@ -201,11 +204,42 @@ def test_fr_net_05_adjacent_repeated_stop_rejected(service, outbox, pattern):
 def test_fr_net_05_circular_and_out_and_back_sequences_accepted(service, pattern):
     named = dict(zip("ABCD", stops(service, 4)))
 
-    line = service.create_line(f" {pattern} ", "Line", [named[c] for c in pattern], CID)
+    sent = timed([named[c] for c in pattern])
+    line = service.create_line(f" {pattern} ", "Line", sent, CID)
 
     assert line.code == pattern
-    assert line.stop_ids == tuple(named[c] for c in pattern)
-    assert [s["sequence"] for s in line.snapshot()["stops"]] == list(range(1, len(pattern) + 1))
+    assert line.stops == tuple(LineStop(*stop) for stop in sent)
+    snapshot = line.snapshot()["stops"]
+    assert [s["sequence"] for s in snapshot] == list(range(1, len(pattern) + 1))
+    assert [s["travel_minutes"] for s in snapshot] == [5 * i for i in range(len(pattern))]
+
+
+@pytest.mark.parametrize(
+    "minutes",
+    [[2, 5, 9], [0, 5, 3], [0, 2.5, 6], [0, "4", 6], [0, True, 6], [True, 4, 6], [0, None, 6]],
+    ids=["first-not-0", "decreasing", "decimal", "string", "boolean", "boolean-first", "null"],
+)
+def test_fr_net_05_invalid_travel_times_rejected(service, store, outbox, minutes):
+    a, b, c = stops(service, 3)
+    line = service.create_line("15E", "Algés", timed([a, b, c]), CID)
+    events_before = len(outbox.events)
+
+    with pytest.raises(InvalidNetworkData):
+        service.create_line("7", "Seven", timed([a, b, c], minutes), CID)
+    with pytest.raises(InvalidNetworkData):
+        service.update_line(line.line_id, {"stops": timed([a, b, c], minutes)}, CID)
+
+    assert len(store.lines) == 1
+    assert store.lines[line.line_id] == line
+    assert len(outbox.events) == events_before
+
+
+def test_fr_net_05_equal_travel_times_accepted(service):
+    sent = timed(stops(service, 4), [0, 3, 3, 7])
+
+    line = service.create_line("7", "Seven", sent, CID)
+
+    assert [s["travel_minutes"] for s in line.snapshot()["stops"]] == [0, 3, 3, 7]
 
 
 def test_fr_net_05_sequence_with_deactivated_or_unknown_stop_rejected(service):
@@ -214,21 +248,27 @@ def test_fr_net_05_sequence_with_deactivated_or_unknown_stop_rejected(service):
 
     for sequence in ([a, b], [a, uuid.uuid4()]):
         with pytest.raises(StopNotActive):
-            service.create_line("7", "Seven", sequence, CID)
+            service.create_line("7", "Seven", timed(sequence), CID)
 
 
 def test_fr_net_06_line_update_without_change_writes_no_event(service, outbox, clock):
     a, b = stops(service, 2)
-    line = service.create_line("15E", "Algés", [a, b], CID)
+    line = service.create_line("15E", "Algés", timed([a, b], [0, 4]), CID)
     events_before = len(outbox.events)
     clock.advance(60)
 
+    # Equal after trimming, travel times included.
     same = service.update_line(
-        line.line_id, {"code": " 15E", "name": "Algés ", "stop_ids": [a, b]}, CID
+        line.line_id, {"code": " 15E", "name": "Algés ", "stops": timed([a, b], [0, 4])}, CID
     )
 
     assert same == line
     assert len(outbox.events) == events_before
+
+    retimed = service.update_line(line.line_id, {"stops": timed([a, b], [0, 6])}, CID)
+    assert (retimed.stops, retimed.updated_at) == ((LineStop(a, 0), LineStop(b, 6)), clock())
+    assert len(outbox.events) == events_before + 1
+    assert outbox.events[-1]["event_type"] == "core.line.updated"
 
     recased = service.update_line(line.line_id, {"code": "15e"}, CID)
     assert (recased.code, recased.updated_at) == ("15e", clock())

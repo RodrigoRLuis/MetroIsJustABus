@@ -75,10 +75,16 @@ def number(minimum: float, maximum: float) -> Callable[[str, Any], float]:
     return check
 
 
-def stop_ids(name: str, value: Any) -> list[uuid.UUID]:
+LINE_STOP_KEYS = {"stop_id", "travel_minutes"}
+
+
+def line_stops(name: str, value: Any) -> list[tuple[uuid.UUID, Any]]:
+    # The travel time rules (integer, 0 first, never decreasing) are checked by the service.
     if not isinstance(value, list) or len(value) < 2:
-        raise RequestInvalid(f"{name} must be a list of at least two stop ids.")
-    return [parse_uuid(name, item) for item in value]
+        raise RequestInvalid(f"{name} must be a list of at least two stops.")
+    if not all(isinstance(item, dict) and set(item) == LINE_STOP_KEYS for item in value):
+        raise RequestInvalid(f"Each of {name} must have exactly stop_id and travel_minutes.")
+    return [(parse_uuid("stop_id", item["stop_id"]), item["travel_minutes"]) for item in value]
 
 
 def status_filter() -> str | None:
@@ -89,7 +95,7 @@ def status_filter() -> str | None:
 
 
 STOP_FIELDS = {"name": string, "latitude": number(-90, 90), "longitude": number(-180, 180)}
-LINE_FIELDS = {"code": string, "name": string, "stop_ids": stop_ids}
+LINE_FIELDS = {"code": string, "name": string, "stops": line_stops}
 
 
 @blueprint.get(STOPS)

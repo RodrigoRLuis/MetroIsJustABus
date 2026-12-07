@@ -522,7 +522,9 @@ paths:
             example:
               code: "3"
               name: Praça do Comércio - Alcântara
-              stop_ids: [738985b6-f41c-4484-8e96-2bc80d79c5bf, ac755c98-3dba-4d79-ac7a-3a286d0e8c24]
+              stops:
+                - {stop_id: 738985b6-f41c-4484-8e96-2bc80d79c5bf, travel_minutes: 0}
+                - {stop_id: ac755c98-3dba-4d79-ac7a-3a286d0e8c24, travel_minutes: 4}
       responses:
         "201":
           description: Line created
@@ -541,8 +543,8 @@ paths:
       tags: [admin]
       operationId: updateLine
       description: >-
-        Updates code, name or the stop sequence. A new sequence affects only schedules created afterwards;
-        existing schedules whose sequence no longer matches are marked outdated (TD-005).
+        Updates code, name or the stops with their travel times. A change of travel times only is an update
+        too.
       x-implemented: true
       x-feature: FEAT-CORE-03
       security: [{bearerAuth: [staff]}]
@@ -1175,18 +1177,28 @@ components:
           type: array
           items: {$ref: "../schemas/stop-v1.schema.json"}
 
+    LineStops:
+      description: >-
+        The stop sequence in order; sequence numbers are assigned from 1. travel_minutes is the time from the
+        line's first stop: 0 for the first stop, and for each later stop at least the previous stop's value
+        (equal is allowed). Otherwise 400 VALIDATION_ERROR (TD-008).
+      type: array
+      minItems: 2
+      items:
+        type: object
+        required: [stop_id, travel_minutes]
+        additionalProperties: false
+        properties:
+          stop_id: {$ref: "../schemas/common-v1.schema.json#/$defs/uuid"}
+          travel_minutes: {type: integer, minimum: 0}
     LineInput:
       type: object
-      required: [code, name, stop_ids]
+      required: [code, name, stops]
       additionalProperties: false
       properties:
         code: {type: string, minLength: 1, maxLength: 20}
         name: {type: string, minLength: 1, maxLength: 200}
-        stop_ids:
-          description: The stop sequence in order; sequence numbers are assigned from 1.
-          type: array
-          minItems: 2
-          items: {$ref: "../schemas/common-v1.schema.json#/$defs/uuid"}
+        stops: {$ref: "#/components/schemas/LineStops"}
     LineUpdate:
       type: object
       minProperties: 1
@@ -1194,10 +1206,7 @@ components:
       properties:
         code: {type: string, minLength: 1, maxLength: 20}
         name: {type: string, minLength: 1, maxLength: 200}
-        stop_ids:
-          type: array
-          minItems: 2
-          items: {$ref: "../schemas/common-v1.schema.json#/$defs/uuid"}
+        stops: {$ref: "#/components/schemas/LineStops"}
     LineList:
       type: object
       required: [items]

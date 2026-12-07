@@ -30,6 +30,17 @@ none sleeps or reads the real clock. Concurrency tests reuse the `in_parallel` h
   `bearerAuth: [staff]`, `401` and `403`), and verify `tests/test_contracts.py` and
   `test_nfr_sec_01_protected_endpoints_declare_unauthorized_cases` pass. (Refs: FR-NET-01, FR-NET-02, NFR-SEC-01,
   TD-010)
+- [x] 1.4 Give lines travel times in the contracts: in `core-v1.yaml` replace `stop_ids` in `LineInput` (required)
+  and `LineUpdate` with `stops`, an array of at least two `{stop_id, travel_minutes}` objects
+  (`additionalProperties: false`, both required, `travel_minutes` an integer with minimum 0, description of the
+  first-is-0 and never-decreasing rule), update the `createLine` example, and drop the outdated-schedules sentence
+  from `updateLine`; in `contracts/schemas/line-v1.schema.json` add required `travel_minutes` (integer, minimum 0)
+  to the stop items, add it to the examples, and replace the description's sentence on schedules with a reference
+  to TD-008. Keep `event_version` 1 of the `core.line.*` event schemas. Add
+  `test_fr_net_02_line_contract_takes_travel_times` (`LineInput` with `stop_ids`, a stop without
+  `travel_minutes`, and `travel_minutes` `2.5` or `-1` are rejected; the Line schema requires `travel_minutes`),
+  and verify `python -m pytest tests/test_contracts.py` passes, including the `core.line.*` event examples.
+  (Refs: FR-NET-02, FR-NET-05, NFR-COM-08, TD-008)
 
 ## 2. Database rules
 
@@ -43,6 +54,15 @@ none sleeps or reads the real clock. Concurrency tests reuse the `in_parallel` h
   `test_fr_net_05_migration_008_rollback_keeps_valid_network` and the existing
   `test_nfr_dep_08_core_migrations_roll_back_cleanly` pass with `make test-integration`. (Refs: FR-NET-05,
   NFR-ARC-04, NFR-DEP-08, TD-005, TD-006)
+- [x] 2.2 Extend `008_network_rules.sql` with `line_stops.travel_minutes INTEGER NOT NULL` and a named CHECK
+  `line_stops_travel_minutes_check (travel_minutes >= 0)`, no default and no backfill. In
+  `008_network_rules.rollback.sql`, first raise an exception while `line_stops` has rows, so the rollback changes
+  nothing, and otherwise also drop the column. Give `insert_line` in `testsupport/core_seed.py` travel times.
+  Verify `test_fr_net_05_line_stop_without_valid_travel_time_rejected_in_database` (`NULL` and `-1` rejected),
+  `test_fr_net_05_migration_008_rollback_keeps_valid_network` (now on a database with stops and no line stops),
+  `test_fr_net_05_migration_008_rollback_refused_while_lines_have_stops` (rollback exits non-zero, `008` stays
+  applied, rows and travel times unchanged) and `test_nfr_dep_08_core_migrations_roll_back_cleanly` pass with
+  `make test-integration`. (Refs: FR-NET-05, NFR-ARC-04, NFR-DEP-08, TD-008)
 
 ## 3. Stops
 
@@ -87,27 +107,31 @@ none sleeps or reads the real clock. Concurrency tests reuse the `in_parallel` h
 
 ## 4. Lines
 
-- [x] 4.1 Implement `createLine`: trim code and name, reject adjacent repeated stops with `400 VALIDATION_ERROR`,
-  lock the named stops `FOR SHARE` and answer `422 STOP_NOT_ACTIVE` if any is missing or deactivated, insert the
-  line and `line_stops` numbered from 1, map the `lines_code_lower_key` violation to `409 LINE_CODE_TAKEN`, write
-  one `core.line.created` event. Verify unit `test_fr_net_05_adjacent_repeated_stop_rejected` and
-  `test_fr_net_05_circular_and_out_and_back_sequences_accepted`, and integration
+- [x] 4.1 Implement `createLine`: take `stops` with `travel_minutes`, trim code and name, reject adjacent repeated
+  stops and travel times that are not integers (booleans included), do not start at `0` or decrease, with
+  `400 VALIDATION_ERROR`, lock the named stops `FOR SHARE` and answer `422 STOP_NOT_ACTIVE` if any is missing or
+  deactivated, insert the line and `line_stops` numbered from 1 with their travel times, map the
+  `lines_code_lower_key` violation to `409 LINE_CODE_TAKEN`, write one `core.line.created` event. Verify unit
+  `test_fr_net_05_adjacent_repeated_stop_rejected`, `test_fr_net_05_circular_and_out_and_back_sequences_accepted`,
+  `test_fr_net_05_invalid_travel_times_rejected` and `test_fr_net_05_equal_travel_times_accepted`, and integration
   `test_fr_net_02_staff_create_line_with_sequence` (body and event validate against the Line and
   `core.line.created` v1 schemas), `test_fr_net_05_invalid_line_input_rejected`,
   `test_fr_net_05_line_code_taken_in_other_case`, `test_fr_net_05_concurrent_line_creation_one_code_one_event`,
   `test_fr_net_05_unknown_or_deactivated_stop_in_sequence_rejected`,
   `test_nfr_sec_01_passenger_cannot_create_line` and `test_fr_net_02_database_down_create_line_unavailable` pass.
-  (Refs: FR-NET-02, FR-NET-05, FR-NET-06, NFR-SEC-01, NFR-ARC-04, TD-004, TD-005, TD-007, TD-009)
+  (Refs: FR-NET-02, FR-NET-05, FR-NET-06, NFR-SEC-01, NFR-ARC-04, TD-004, TD-005, TD-007, TD-008, TD-009)
 - [x] 4.2 Implement `updateLine`: lock the line `FOR UPDATE`, `404 LINE_NOT_FOUND`, `422 LINE_NOT_ACTIVE`, the
-  sequence rules of 4.1, replace `line_stops` when `stop_ids` changes and in the same transaction set every
-  schedule's `outdated` to whether its `schedule_stops` differ from the new sequence; no-op without event,
-  otherwise one `core.line.updated` event. Verify unit `test_fr_net_06_line_update_without_change_writes_no_event`
-  and integration `test_fr_net_02_staff_rename_line`, `test_fr_net_02_replace_stop_sequence`,
-  `test_fr_net_02_update_deactivated_or_unknown_line_rejected`,
-  `test_fr_net_07_sequence_change_marks_schedule_outdated_trips_unchanged` (no schedule or trip event, stop times
-  unchanged), `test_fr_net_07_reverted_sequence_clears_outdated`,
-  `test_fr_net_07_rename_keeps_outdated_marks` and `test_nfr_sec_01_passenger_cannot_update_line` pass.
-  (Refs: FR-NET-02, FR-NET-05, FR-NET-06, FR-NET-07, NFR-SEC-01, TD-001, TD-007, TD-008, TD-009)
+  sequence and travel-time rules of 4.1, replace `line_stops` when the stops or their travel times change; no-op
+  (code, name, and stops with travel times equal) without event, otherwise one `core.line.updated` event. Remove
+  the outdated marking: `mark_outdated_schedules` from service and repository, and the tests
+  `test_fr_net_07_sequence_change_marks_schedule_outdated_trips_unchanged`,
+  `test_fr_net_07_reverted_sequence_clears_outdated` and `test_fr_net_07_rename_keeps_outdated_marks`. Verify unit
+  `test_fr_net_06_line_update_without_change_writes_no_event` (same travel times included) and integration
+  `test_fr_net_02_staff_rename_line`, `test_fr_net_02_replace_stop_sequence`,
+  `test_fr_net_02_travel_time_change_is_one_update_event`,
+  `test_fr_net_02_update_deactivated_or_unknown_line_rejected` and `test_nfr_sec_01_passenger_cannot_update_line`
+  pass, and that no test or code references `outdated` in `core/network/`.
+  (Refs: FR-NET-02, FR-NET-05, FR-NET-06, NFR-SEC-01, TD-001, TD-007, TD-008, TD-009)
 - [x] 4.3 Implement `deactivateLine`: lock the line `FOR UPDATE`, answer `422 LINE_IN_USE` while a `scheduled`
   trip of the line has a stop time with `expected_at >= now`, repeat returns the current snapshot without event,
   otherwise one `core.line.deactivated` event; keep `line_stops`, schedules and trips. Verify integration
@@ -126,10 +150,11 @@ none sleeps or reads the real clock. Concurrency tests reuse the `in_parallel` h
   deactivated stop) and `test_fr_net_02_concurrent_edits_of_one_line_last_write_wins_two_events` pass.
   (Refs: FR-NET-05, NFR-REL-03, TD-007)
 - [x] 4.6 Add a README section on managing the network as staff: the eight endpoints, required coordinates,
-  case-insensitive line codes, permanent deactivation, `STOP_IN_USE` and `LINE_IN_USE` and how to resolve them
-  (withdraw schedules first, use a diversion for a temporary closure), outdated schedules after a sequence change.
-  Verify each documented request runs as written against `make compose-up` with a staff token from
-  `core.accounts.bootstrap_staff`. (Refs: FR-NET-01, FR-NET-02, FR-NET-07, NFR-MNT-01)
+  case-insensitive line codes, travel times per stop (`0` for the first, never decreasing) and that they reach trips
+  only once schedules exist (FEAT-CORE-04), permanent deactivation, `STOP_IN_USE` and `LINE_IN_USE` and how to
+  resolve them (withdraw schedules first, use a diversion for a temporary closure). Remove the outdated-schedules
+  text. Verify each documented request runs as written against `make compose-up` with a staff token from
+  `core.accounts.bootstrap_staff`. (Refs: FR-NET-01, FR-NET-02, FR-NET-07, NFR-MNT-01, TD-008)
 
 ## 5. Integration and review
 
@@ -137,16 +162,23 @@ none sleeps or reads the real clock. Concurrency tests reuse the `in_parallel` h
   `openspec validate add-network-management --strict`; verify all exit 0. (Refs: NFR-TST-01, NFR-TST-02,
   NFR-TST-05)
 - [x] 5.2 Write `review.md` in this change folder with Claim, Command, Exit code and Verdict (PASS or DEFERRED) for
-  each requirement and task. Expected DEFERRED claims, each with a follow-up: publishing network events from the
-  outbox (FEAT-CORE-07 relay), the line lock when publishing a schedule (FEAT-CORE-04, #51), the alternative stop
-  lock when saving a diversion (FEAT-CORE-06, #53), staff network screens (FEAT-WEB-06, #61). (Refs: NFR-MNT-01,
-  NFR-TST-09)
+  each requirement and task, replacing the evidence of reopened tasks and the FR-NET-07 claim on outdated marking.
+  Expected DEFERRED claims, each with a follow-up: publishing network events from the outbox (FEAT-CORE-07 relay),
+  the line lock when publishing a schedule (FEAT-CORE-04, #51), line edits reaching future trips through travel
+  times (FEAT-CORE-04, #51), the alternative stop lock when saving a diversion (FEAT-CORE-06, #53), staff network
+  screens with travel times in the line form (FEAT-WEB-06, #61). (Refs: NFR-MNT-01, NFR-TST-09)
 
 ## Workflow follow-up
 
-- Inform the notification and web owners in the pull request that stop coordinates are now required and that
-  `LINE_IN_USE` and `LINE_NOT_ACTIVE` are new error codes; interface changes need their approval.
-- Note on #51 that publishing a schedule must lock its line `FOR SHARE` and check it is active, and on #53 that
-  registering or updating a diversion must lock its alternative stops `FOR SHARE` and check they are active.
-- Note on #61 that web should ask staff to confirm before saving a sequence that repeats a stop.
+- Inform the notification and web owners in the pull request that stop coordinates are now required, that lines
+  take and return `stops` with `travel_minutes` instead of `stop_ids`, and that `LINE_IN_USE` and
+  `LINE_NOT_ACTIVE` are new error codes; interface changes need their approval.
+- Note on #51 that publishing a schedule must lock its line `FOR SHARE` and check it is active; that trips are
+  generated from departure plus the line's travel times and a line edit recomputes future, unstarted trips, which
+  modifies the `platform-foundation` rule that `scheduled_at` never changes; and that it decides what becomes of
+  `schedule_stops` and `schedules.outdated`, which this change no longer writes.
+- Note on #53 that registering or updating a diversion must lock its alternative stops `FOR SHARE` and check they
+  are active.
+- Note on #61 that the line form needs a travel time for each stop (`0` for the first, never decreasing) and that
+  web should ask staff to confirm before saving a sequence that repeats a stop.
 - Archive the change as the last commit of the implementation pull request, after a human asks.

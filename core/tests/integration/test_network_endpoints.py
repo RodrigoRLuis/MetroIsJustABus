@@ -16,7 +16,7 @@ from core.outbox import Outbox
 from platform_common.runtime import utc_instant
 from testsupport import contracts
 from testsupport.clock import FixedClock
-from testsupport.core_seed import insert_schedule, instant, seed_trip
+from testsupport.core_seed import instant, seed_trip
 
 pytestmark = pytest.mark.integration
 
@@ -133,6 +133,29 @@ def line_sequence(owner, line_id) -> list[str]:
     return [str(row[0]) for row in result]
 
 
+def line_travel_times(owner, line_id) -> list[int]:
+    result = owner.execute(
+        "SELECT travel_minutes FROM line_stops WHERE line_id = %s ORDER BY sequence", (line_id,)
+    )
+    return [row[0] for row in result]
+
+
+def timed(stop_ids, minutes=None) -> list[dict]:
+    """Stops of a line request, 5 minutes apart unless travel times are given."""
+    minutes = minutes or [5 * index for index in range(len(stop_ids))]
+    return [
+        {"stop_id": stop_id, "travel_minutes": value} for stop_id, value in zip(stop_ids, minutes)
+    ]
+
+
+def snapshot_stops(stop_ids, minutes) -> list[dict]:
+    """Stops of a Line snapshot: the request's stops numbered from 1."""
+    return [
+        {"sequence": sequence, **stop}
+        for sequence, stop in enumerate(timed(stop_ids, minutes), start=1)
+    ]
+
+
 def new_stop(client, headers, name="Rossio", latitude=38.714, longitude=-9.139) -> str:
     response = client.post(
         STOPS, json={"name": name, "latitude": latitude, "longitude": longitude}, headers=headers
@@ -145,9 +168,11 @@ def new_stops(client, headers, count: int) -> list[str]:
     return [new_stop(client, headers, f"Stop {index}") for index in range(count)]
 
 
-def new_line(client, headers, stop_ids, code="15E", name="Praça do Comércio - Algés") -> str:
+def new_line(
+    client, headers, stop_ids, code="15E", name="Praça do Comércio - Algés", minutes=None
+) -> str:
     response = client.post(
-        LINES, json={"code": code, "name": name, "stop_ids": stop_ids}, headers=headers
+        LINES, json={"code": code, "name": name, "stops": timed(stop_ids, minutes)}, headers=headers
     )
     assert response.status_code == 201, response.json
     return response.json["line_id"]
@@ -566,7 +591,11 @@ def test_fr_net_02_staff_create_line_with_sequence(client, owner, staff):
 
     response = client.post(
         LINES,
-        json={"code": " 15E ", "name": "Praça do Comércio - Algés", "stop_ids": stop_ids},
+        json={
+            "code": " 15E ",
+            "name": "Praça do Comércio - Algés",
+            "stops": timed(stop_ids, [0, 4, 9]),
+        },
         headers=staff,
     )
 
@@ -576,10 +605,9 @@ def test_fr_net_02_staff_create_line_with_sequence(client, owner, staff):
     assert (body["code"], body["name"], body["status"]) == (
         "15E", "Praça do Comércio - Algés", "active"
     )
-    assert body["stops"] == [
-        {"sequence": index, "stop_id": stop_id} for index, stop_id in enumerate(stop_ids, 1)
-    ]
+    assert body["stops"] == snapshot_stops(stop_ids, [0, 4, 9])
     assert line_sequence(owner, body["line_id"]) == stop_ids
+    assert line_travel_times(owner, body["line_id"]) == [0, 4, 9]
     [event] = events(owner, "core.line.created")
     assert event["data"] == body
     assert event["correlation_id"] == CORRELATION_ID
@@ -592,17 +620,36 @@ def test_fr_net_02_staff_create_line_with_sequence(client, owner, staff):
         {"code": "  "},
         {"name": ""},
         {"code": "x" * 21},
-        {"stop_ids": "single"},
-        {"stop_ids": ["not-a-uuid", "not-a-uuid-either"]},
+        {"stops": "single"},
+        {"stops": "untimed"},
+        {"stops": [{"stop_id": "not-a-uuid", "travel_minutes": 0},
+                   {"stop_id": "not-a-uuid-either", "travel_minutes": 5}]},
+        {"stops": "decimal"},
+        {"stops": "decreasing"},
+        {"stop_ids": "plain"},
         {"status": "active"},
     ],
-    ids=["blank-code", "blank-name", "long-code", "one-stop", "not-uuid", "read-only-field"],
+    ids=[
+        "blank-code", "blank-name", "long-code", "one-stop", "stop-without-travel-time",
+        "not-uuid", "decimal-travel-time", "decreasing-travel-time", "stop-ids-field",
+        "read-only-field",
+    ],
 )
 def test_fr_net_05_invalid_line_input_rejected(client, owner, staff, changes):
-    stop_ids = new_stops(client, staff, 2)
-    payload = {"code": "7", "name": "Seven", "stop_ids": stop_ids, **changes}
-    if payload["stop_ids"] == "single":
-        payload["stop_ids"] = stop_ids[:1]
+    stop_ids = new_stops(client, staff, 3)
+    payload = {"code": "7", "name": "Seven", "stops": timed(stop_ids), **changes}
+    variants = {
+        "single": timed(stop_ids[:1]),
+        "untimed": [*timed(stop_ids[:2]), {"stop_id": stop_ids[2]}],
+        "decimal": timed(stop_ids, [0, 2.5, 6]),
+        "decreasing": timed(stop_ids, [0, 5, 3]),
+    }
+    if isinstance(payload["stops"], str):
+        payload["stops"] = variants[payload["stops"]]
+    if "stop_ids" in changes:
+        # The request shape before travel times: stop ids only.
+        del payload["stops"]
+        payload["stop_ids"] = stop_ids
 
     response = client.post(LINES, json=payload, headers=staff)
 
@@ -619,7 +666,7 @@ def test_fr_net_05_line_code_taken_in_other_case(client, owner, staff):
     before = line_row(owner, other)
 
     created = client.post(
-        LINES, json={"code": "15e", "name": "Other", "stop_ids": stop_ids}, headers=staff
+        LINES, json={"code": "15e", "name": "Other", "stops": timed(stop_ids)}, headers=staff
     )
     renamed = client.patch(f"{LINES}/{other}", json={"code": "15e"}, headers=staff)
 
@@ -635,7 +682,7 @@ def test_fr_net_05_line_code_taken_in_other_case(client, owner, staff):
 def test_fr_net_05_concurrent_line_creation_one_code_one_event(app, owner, staff):
     client = app.test_client()
     stop_ids = new_stops(client, staff, 2)
-    payload = {"code": "7", "name": "Seven", "stop_ids": stop_ids}
+    payload = {"code": "7", "name": "Seven", "stops": timed(stop_ids)}
     first, second = app.test_client(), app.test_client()
 
     responses = in_parallel(
@@ -661,9 +708,9 @@ def test_fr_net_05_unknown_or_deactivated_stop_in_sequence_rejected(client, owne
     before = line_row(owner, line_id)
 
     created = client.post(
-        LINES, json={"code": "7", "name": "Seven", "stop_ids": [a, c]}, headers=staff
+        LINES, json={"code": "7", "name": "Seven", "stops": timed([a, c])}, headers=staff
     )
-    updated = client.patch(f"{LINES}/{line_id}", json={"stop_ids": [a, c]}, headers=staff)
+    updated = client.patch(f"{LINES}/{line_id}", json={"stops": timed([a, c])}, headers=staff)
 
     assert_error(created, 422, "STOP_NOT_ACTIVE")
     assert_error(updated, 422, "STOP_NOT_ACTIVE")
@@ -675,7 +722,7 @@ def test_fr_net_05_unknown_or_deactivated_stop_in_sequence_rejected(client, owne
 
 def test_nfr_sec_01_passenger_cannot_create_line(client, owner, staff, passenger):
     stop_ids = new_stops(client, staff, 2)
-    payload = {"code": "7", "name": "Seven", "stop_ids": stop_ids}
+    payload = {"code": "7", "name": "Seven", "stops": timed(stop_ids)}
 
     assert_error(client.post(LINES, json=payload, headers=passenger), 403, "FORBIDDEN")
     assert_error(client.post(LINES, json=payload), 401, "AUTHENTICATION_REQUIRED")
@@ -684,7 +731,7 @@ def test_nfr_sec_01_passenger_cannot_create_line(client, owner, staff, passenger
 
 def test_fr_net_02_database_down_create_line_unavailable(owner, clock, token):
     client = create_app(database_url=UNREACHABLE, clock=clock).test_client()
-    payload = {"code": "7", "name": "Seven", "stop_ids": [str(uuid.uuid4()), str(uuid.uuid4())]}
+    payload = {"code": "7", "name": "Seven", "stops": timed([str(uuid.uuid4()), str(uuid.uuid4())])}
 
     response = client.post(LINES, json=payload, headers=token())
 
@@ -694,7 +741,7 @@ def test_fr_net_02_database_down_create_line_unavailable(owner, clock, token):
     assert events(owner) == []
 
 
-# FR-NET-02, FR-NET-07: update lines -----------------------------------------------------------
+# FR-NET-02: update lines -----------------------------------------------------------
 
 
 def test_fr_net_02_staff_rename_line(client, owner, staff, clock):
@@ -710,7 +757,7 @@ def test_fr_net_02_staff_rename_line(client, owner, staff, clock):
     body = response.json
     assert contracts.validate_response(f"{LINES}/{{line_id}}", "patch", 200, body) == []
     assert (body["code"], body["name"]) == ("15E", "Praça do Comércio - Belém")
-    assert [stop["stop_id"] for stop in body["stops"]] == stop_ids
+    assert body["stops"] == snapshot_stops(stop_ids, [0, 5, 10])
     assert body["updated_at"] == "2026-12-07T10:01:00Z"
     [event] = events(owner, "core.line.updated")
     assert event["data"] == body
@@ -719,16 +766,53 @@ def test_fr_net_02_staff_rename_line(client, owner, staff, clock):
 
 def test_fr_net_02_replace_stop_sequence(client, owner, staff):
     a, b, c, d = new_stops(client, staff, 4)
-    line_id = new_line(client, staff, [a, b, c])
+    line_id = new_line(client, staff, [a, b, c], minutes=[0, 4, 9])
 
-    response = client.patch(f"{LINES}/{line_id}", json={"stop_ids": [a, d, c]}, headers=staff)
+    response = client.patch(
+        f"{LINES}/{line_id}", json={"stops": timed([a, d, c], [0, 5, 9])}, headers=staff
+    )
 
     assert response.status_code == 200
-    assert response.json["stops"] == [
-        {"sequence": 1, "stop_id": a}, {"sequence": 2, "stop_id": d}, {"sequence": 3, "stop_id": c}
-    ]
+    assert response.json["stops"] == snapshot_stops([a, d, c], [0, 5, 9])
     assert line_sequence(owner, line_id) == [a, d, c]
+    assert line_travel_times(owner, line_id) == [0, 5, 9]
     assert len(events(owner, "core.line.updated")) == 1
+
+
+def schedule_state(owner) -> list:
+    return [rows(owner, table) for table in (
+        "schedules", "schedule_stops", "schedule_trips", "schedule_trip_stop_times", "trips",
+        "trip_stop_times",
+    )]
+
+
+def test_fr_net_02_travel_time_change_is_one_update_event(client, owner, staff, clock):
+    a, b, c = new_stops(client, staff, 3)
+    line_id = new_line(client, staff, [a, b, c], minutes=[0, 4, 9])
+    # A trip of the line: this change writes no schedule, trip or stop time (TD-008).
+    seed_trip(
+        owner,
+        service_day=date(2026, 12, 8),
+        line_id=line_id,
+        stop_times=[(f"07:{m}", f"2026-12-08T07:{m}:00Z") for m in ("15", "19", "24")],
+    )
+    before, events_before = schedule_state(owner), events(owner)
+    clock.advance(60)
+
+    response = client.patch(
+        f"{LINES}/{line_id}", json={"stops": timed([a, b, c], [0, 6, 11])}, headers=staff
+    )
+
+    assert response.status_code == 200
+    body = response.json
+    assert body["stops"] == snapshot_stops([a, b, c], [0, 6, 11])
+    assert body["updated_at"] == "2026-12-07T10:01:00Z"
+    assert line_travel_times(owner, line_id) == [0, 6, 11]
+    new_events = events(owner)[len(events_before):]
+    assert [event["event_type"] for event in new_events] == ["core.line.updated"]
+    assert new_events[0]["data"] == body
+    assert contracts.errors(event_schema("core.line.updated"), new_events[0]) == []
+    assert schedule_state(owner) == before
 
 
 def test_fr_net_02_update_deactivated_or_unknown_line_rejected(client, owner, staff):
@@ -745,82 +829,6 @@ def test_fr_net_02_update_deactivated_or_unknown_line_rejected(client, owner, st
     assert_error(unknown, 404, "LINE_NOT_FOUND")
     assert line_row(owner, line_id) == before
     assert events(owner) == events_before
-
-
-def schedule_state(owner) -> list:
-    """Everything of schedules and trips except the outdated flag."""
-    return [
-        owner.execute(
-            "SELECT id, line_id, name, status, days_of_week, valid_from, valid_to, priority,"
-            " updated_at FROM schedules ORDER BY id"
-        ).fetchall(),
-        *(rows(owner, table) for table in (
-            "schedule_stops", "schedule_trips", "schedule_trip_stop_times", "trips",
-            "trip_stop_times",
-        )),
-    ]
-
-
-def outdated(owner, schedule_id) -> bool:
-    return owner.execute(
-        "SELECT outdated FROM schedules WHERE id = %s", (schedule_id,)
-    ).fetchone()[0]
-
-
-@pytest.fixture
-def scheduled_line(client, owner, staff):
-    """Line A, B, C with a published schedule and a generated trip copied from that sequence."""
-    a, b, c, d = new_stops(client, staff, 4)
-    line_id = new_line(client, staff, [a, b, c])
-    schedule_id = insert_schedule(owner, line_id, status="published")
-    seed_trip(
-        owner,
-        service_day=date(2026, 12, 8),
-        line_id=line_id,
-        stop_times=[(f"07:{m}", f"2026-12-08T07:{m}:00Z") for m in ("15", "22", "30")],
-    )
-    return line_id, schedule_id, (a, b, c, d)
-
-
-def test_fr_net_07_sequence_change_marks_schedule_outdated_trips_unchanged(
-    client, owner, staff, scheduled_line
-):
-    line_id, schedule_id, (a, b, c, d) = scheduled_line
-    before = schedule_state(owner)
-    events_before = {event["event_id"] for event in events(owner)}
-
-    response = client.patch(f"{LINES}/{line_id}", json={"stop_ids": [a, d, c]}, headers=staff)
-
-    assert response.status_code == 200
-    assert outdated(owner, schedule_id) is True
-    assert owner.execute(
-        "SELECT bool_and(outdated) FROM schedules WHERE line_id = %s", (line_id,)
-    ).fetchone()[0] is True
-    assert schedule_state(owner) == before
-    new_events = [event for event in events(owner) if event["event_id"] not in events_before]
-    assert [event["event_type"] for event in new_events] == ["core.line.updated"]
-
-
-def test_fr_net_07_reverted_sequence_clears_outdated(client, owner, staff, scheduled_line):
-    line_id, schedule_id, (a, b, c, d) = scheduled_line
-    client.patch(f"{LINES}/{line_id}", json={"stop_ids": [a, d, c]}, headers=staff)
-    assert outdated(owner, schedule_id) is True
-
-    response = client.patch(f"{LINES}/{line_id}", json={"stop_ids": [a, b, c]}, headers=staff)
-
-    assert response.status_code == 200
-    assert outdated(owner, schedule_id) is False
-
-
-def test_fr_net_07_rename_keeps_outdated_marks(client, owner, staff, scheduled_line):
-    line_id, schedule_id, _ = scheduled_line
-    # A mark a recomputation would clear: the schedule still matches the line's sequence.
-    owner.execute("UPDATE schedules SET outdated = true WHERE id = %s", (schedule_id,))
-
-    response = client.patch(f"{LINES}/{line_id}", json={"name": "Renamed"}, headers=staff)
-
-    assert response.status_code == 200
-    assert outdated(owner, schedule_id) is True
 
 
 def test_nfr_sec_01_passenger_cannot_update_line(client, owner, staff, passenger):
@@ -1018,7 +1026,7 @@ def test_fr_net_05_stop_deactivation_races_line_update_no_deactivated_stop_on_ac
         service.deactivate_stop(d, CORRELATION_ID)
 
     def update(service):
-        service.update_line(line_id, {"stop_ids": [a, d, c]}, CORRELATION_ID)
+        service.update_line(line_id, {"stops": [(a, 0), (d, 5), (c, 10)]}, CORRELATION_ID)
 
     if winner == "deactivation-first":
         assert race(core_db, owner, clock, deactivate, update) == ("ok", "StopNotActive")

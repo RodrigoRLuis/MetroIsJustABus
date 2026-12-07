@@ -271,6 +271,31 @@ def test_fr_net_01_stop_contract_requires_coordinates():
     assert contracts.errors(STOP_SCHEMA, {**stop, "longitude": None})
 
 
+LINE_SCHEMA = contracts.uri(contracts.CONTRACTS / "schemas" / "line-v1.schema.json")
+
+
+def test_fr_net_02_line_contract_takes_travel_times():
+    a, b = "738985b6-f41c-4484-8e96-2bc80d79c5bf", "ac755c98-3dba-4d79-ac7a-3a286d0e8c24"
+    stops = [{"stop_id": a, "travel_minutes": 0}, {"stop_id": b, "travel_minutes": 4}]
+    valid = {"code": "3", "name": "Praça do Comércio - Alcântara", "stops": stops}
+    assert contracts.errors(f"{CORE_SCHEMAS}/LineInput", valid) == []
+    assert contracts.errors(f"{CORE_SCHEMAS}/LineUpdate", {"stops": stops}) == []
+    old_input = {"code": "3", "name": "Praça do Comércio - Alcântara", "stop_ids": [a, b]}
+    assert contracts.errors(f"{CORE_SCHEMAS}/LineInput", old_input)
+    assert contracts.errors(f"{CORE_SCHEMAS}/LineUpdate", {"stop_ids": [a, b]})
+    without_time = [stops[0], {"stop_id": b}]
+    assert contracts.errors(f"{CORE_SCHEMAS}/LineInput", {**valid, "stops": without_time})
+    for minutes in (2.5, -1):
+        invalid = [stops[0], {"stop_id": b, "travel_minutes": minutes}]
+        assert contracts.errors(f"{CORE_SCHEMAS}/LineInput", {**valid, "stops": invalid}), minutes
+        assert contracts.errors(f"{CORE_SCHEMAS}/LineUpdate", {"stops": invalid}), minutes
+
+    line = contracts.load(contracts.CONTRACTS / "schemas" / "line-v1.schema.json")["examples"][0]
+    assert contracts.errors(LINE_SCHEMA, line) == []
+    untimed = {**line, "stops": [{"sequence": 1, "stop_id": a}, {"sequence": 2, "stop_id": b}]}
+    assert contracts.errors(LINE_SCHEMA, untimed)
+
+
 def admin_operation(document: dict, path: str, method: str) -> dict:
     return document["paths"][f"/api/v1/admin/{path}"][method]
 

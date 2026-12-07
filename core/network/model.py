@@ -4,7 +4,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
-from typing import Any
+from typing import Any, NamedTuple
 
 from platform_common.runtime import utc_instant
 
@@ -33,13 +33,19 @@ class Stop:
         }
 
 
+class LineStop(NamedTuple):
+    stop_id: uuid.UUID
+    # Minutes from the line's first stop (TD-008).
+    travel_minutes: int
+
+
 @dataclass(frozen=True)
 class Line:
     line_id: uuid.UUID
     code: str
     name: str
     status: str
-    stop_ids: tuple[uuid.UUID, ...]
+    stops: tuple[LineStop, ...]
     updated_at: datetime
 
     def snapshot(self) -> dict[str, Any]:
@@ -50,15 +56,20 @@ class Line:
             "name": self.name,
             "status": self.status,
             "stops": [
-                {"sequence": sequence, "stop_id": str(stop_id)}
-                for sequence, stop_id in enumerate(self.stop_ids, start=1)
+                {
+                    "sequence": sequence,
+                    "stop_id": str(stop.stop_id),
+                    "travel_minutes": stop.travel_minutes,
+                }
+                for sequence, stop in enumerate(self.stops, start=1)
             ],
             "updated_at": utc_instant(self.updated_at),
         }
 
 
 class InvalidNetworkData(ValueError):
-    """Blank or too long text, or a stop repeated in a row (400 VALIDATION_ERROR)."""
+    """Blank or too long text, a stop repeated in a row, or invalid travel times (400
+    VALIDATION_ERROR)."""
 
 
 class StopNotFound(LookupError):

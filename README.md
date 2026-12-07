@@ -143,8 +143,9 @@ printing the value, so the deployment fails its health checks.
 
 ## Managing the network as staff
 
-Staff build the network in core: stops, and lines with their ordered stop sequence. Every endpoint
-needs a staff token (`401 AUTHENTICATION_REQUIRED` without one, `403 FORBIDDEN` for a passenger).
+Staff build the network in core: stops, and lines with their ordered stop sequence and the travel time
+to each stop. Every endpoint needs a staff token (`401 AUTHENTICATION_REQUIRED` without one,
+`403 FORBIDDEN` for a passenger).
 
 | Method and path                                  | Does                                                    |
 |--------------------------------------------------|---------------------------------------------------------|
@@ -153,8 +154,8 @@ needs a staff token (`401 AUTHENTICATION_REQUIRED` without one, `403 FORBIDDEN` 
 | `PATCH /api/v1/admin/stops/{stop_id}`            | change name or coordinates                              |
 | `POST /api/v1/admin/stops/{stop_id}/deactivation` | retire a stop                                          |
 | `GET /api/v1/admin/lines?status=`                | every line by code, with its stop sequence              |
-| `POST /api/v1/admin/lines`                       | create a line from `code`, `name`, `stop_ids` (2 or more) |
-| `PATCH /api/v1/admin/lines/{line_id}`            | change code, name or stop sequence                      |
+| `POST /api/v1/admin/lines`                       | create a line from `code`, `name`, `stops` (2 or more)  |
+| `PATCH /api/v1/admin/lines/{line_id}`            | change code, name or stops with their travel times      |
 | `POST /api/v1/admin/lines/{line_id}/deactivation` | retire a line                                          |
 
 `status` is optional: `active` or `deactivated`. The rules (`contracts/openapi/core-v1.yaml`):
@@ -163,9 +164,14 @@ needs a staff token (`401 AUTHENTICATION_REQUIRED` without one, `403 FORBIDDEN` 
   longitude.
 - Line codes are stored as entered but unique regardless of case: `15e` next to `15E` is
   `409 LINE_CODE_TAKEN`.
-- A sequence may not name the same stop twice in a row (`400`), but circular (`A, B, C, A`) and
-  out-and-back (`A, B, C, B, D`) lines are fine. Every stop in it must exist and be active
-  (`422 STOP_NOT_ACTIVE`).
+- A line's `stops` are `{"stop_id": ..., "travel_minutes": ...}` in order. A sequence may not name the
+  same stop twice in a row (`400`), but circular (`A, B, C, A`) and out-and-back (`A, B, C, B, D`)
+  lines are fine. Every stop in it must exist and be active (`422 STOP_NOT_ACTIVE`).
+- `travel_minutes` is the whole number of minutes from the line's first stop: `0` for the first stop,
+  and for each later stop at least the previous stop's value (two stops in the same minute are fine).
+  Anything else is `400 VALIDATION_ERROR`. Changing only travel times is an update like any other.
+  Travel times reach trips only once schedules exist (FEAT-CORE-04): a trip's stop times will be its
+  departure plus these travel times.
 - Deactivation is permanent: there is no reactivation, and a deactivated stop or line can no longer be
   changed (`422 STOP_NOT_ACTIVE`, `422 LINE_NOT_ACTIVE`). Repeating a deactivation answers `200` with
   the current state. For a temporary closure, register a diversion instead and keep the stop active.
@@ -174,9 +180,6 @@ needs a staff token (`401 AUTHENTICATION_REQUIRED` without one, `403 FORBIDDEN` 
   lines first, and wait until those trips have run or the diversion is over.
 - `422 LINE_IN_USE`: a scheduled trip of the line has not finished running. Withdraw the line's
   schedules first, which withdraws their trips.
-- A new stop sequence applies only to schedules created afterwards. Existing schedules are marked
-  outdated while their copied sequence differs from the line's (changing it back clears the mark);
-  their trips are not changed.
 
 Every change writes one `core.stop.*` or `core.line.*` event to core's outbox; requests that change
 nothing write none.
@@ -198,17 +201,21 @@ A=$(stop "Praça do Comércio" 38.707751 -9.136592)
 B=$(stop "Cais do Sodré" 38.706072 -9.144537)
 C=$(stop "Algés" 38.702167 -9.228703)
 LINE=$(curl -s localhost:8000/api/v1/admin/lines -H "$AUTH" -H 'Content-Type: application/json' \
-  -d "{\"code\": \"15E\", \"name\": \"Praça do Comércio - Algés\", \"stop_ids\": [\"$A\", \"$B\", \"$C\"]}" \
+  -d "{\"code\": \"15E\", \"name\": \"Praça do Comércio - Algés\", \"stops\": [
+        {\"stop_id\": \"$A\", \"travel_minutes\": 0},
+        {\"stop_id\": \"$B\", \"travel_minutes\": 4},
+        {\"stop_id\": \"$C\", \"travel_minutes\": 15}]}" \
   | jq -r .line_id)
 ```
 
-Rename a stop, shorten the line, and retire what is no longer used:
+Rename a stop, shorten the line with a slower travel time, and retire what is no longer used:
 
 ```text
 curl -s -X PATCH localhost:8000/api/v1/admin/stops/$B -H "$AUTH" \
   -H 'Content-Type: application/json' -d '{"name": "Cais do Sodré (Terminal)"}'
 curl -s -X PATCH localhost:8000/api/v1/admin/lines/$LINE -H "$AUTH" \
-  -H 'Content-Type: application/json' -d "{\"stop_ids\": [\"$A\", \"$B\"]}"
+  -H 'Content-Type: application/json' \
+  -d "{\"stops\": [{\"stop_id\": \"$A\", \"travel_minutes\": 0}, {\"stop_id\": \"$B\", \"travel_minutes\": 6}]}"
 curl -s -X POST localhost:8000/api/v1/admin/stops/$C/deactivation -H "$AUTH"
 curl -s -X POST localhost:8000/api/v1/admin/stops/$A/deactivation -H "$AUTH"   # STOP_IN_USE
 curl -s -X POST localhost:8000/api/v1/admin/lines/$LINE/deactivation -H "$AUTH"

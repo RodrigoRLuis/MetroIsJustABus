@@ -1,7 +1,7 @@
 """Core's database enforces its consistency rules.
 
 Requirements: NFR-ARC-04, NFR-DEP-08, FR-NET-05; decisions TD-003 to TD-010 and TD-015 of
-add-core-schema-and-contracts, TD-005 and TD-006 of add-network-management.
+add-core-schema-and-contracts, TD-005, TD-006 and TD-008 of add-network-management.
 """
 
 import threading
@@ -329,6 +329,22 @@ def test_fr_net_05_stop_without_coordinates_rejected_in_database(connection, lat
     assert connection.execute("SELECT count(*) FROM stops").fetchone()[0] == 0
 
 
+@pytest.mark.parametrize("travel_minutes", [None, -1], ids=["null", "negative"])
+def test_fr_net_05_line_stop_without_valid_travel_time_rejected_in_database(
+    connection, travel_minutes
+):
+    stop_id = insert_stop(connection, "Rossio")
+    line_id = insert_line(connection, [])
+    expected = errors.NotNullViolation if travel_minutes is None else errors.CheckViolation
+    with pytest.raises(expected):
+        connection.execute(
+            "INSERT INTO line_stops (line_id, sequence, stop_id, travel_minutes)"
+            " VALUES (%s, 1, %s, %s)",
+            (line_id, stop_id, travel_minutes),
+        )
+    assert connection.execute("SELECT count(*) FROM line_stops").fetchone()[0] == 0
+
+
 def network_rows(connection) -> list:
     return [
         connection.execute(f"SELECT * FROM {table} ORDER BY 1, 2").fetchall()
@@ -337,9 +353,11 @@ def network_rows(connection) -> list:
 
 
 def test_fr_net_05_migration_008_rollback_keeps_valid_network(core_db):
+    # Stops and a line, but no line stops: the only state in which 008 may be rolled back.
     with core_db.connect_owner(autocommit=True) as connection:
-        stops = [insert_stop(connection, f"Stop {index}") for index in range(3)]
-        insert_line(connection, stops, code="15E")
+        for index in range(3):
+            insert_stop(connection, f"Stop {index}")
+        insert_line(connection, [], code="15E")
         schema_before = schema_snapshot(connection)
         rows_before = network_rows(connection)
 
@@ -355,3 +373,22 @@ def test_fr_net_05_migration_008_rollback_keeps_valid_network(core_db):
     with core_db.connect_owner() as connection:
         assert schema_snapshot(connection) == schema_before
         assert network_rows(connection) == rows_before
+
+
+def test_fr_net_05_migration_008_rollback_refused_while_lines_have_stops(core_db):
+    with core_db.connect_owner(autocommit=True) as connection:
+        stops = [insert_stop(connection, f"Stop {index}") for index in range(3)]
+        insert_line(connection, stops, code="15E", travel_minutes=[0, 4, 9])
+        schema_before = schema_snapshot(connection)
+        rows_before = network_rows(connection)
+
+    rolled_back = core_db.rollback(revision="008_network_rules")
+
+    assert rolled_back.returncode != 0
+    assert "line_stops holds travel times" in rolled_back.stderr + rolled_back.stdout
+    with core_db.connect_owner() as connection:
+        assert "008_network_rules" in applied_ids(connection)
+        assert schema_snapshot(connection) == schema_before
+        assert network_rows(connection) == rows_before
+        times = connection.execute("SELECT travel_minutes FROM line_stops ORDER BY sequence")
+        assert [row[0] for row in times] == [0, 4, 9]

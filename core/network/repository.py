@@ -14,7 +14,7 @@ from typing import Any
 import psycopg
 from psycopg.rows import dict_row
 
-from core.network.model import Line, LineCodeTaken, Stop
+from core.network.model import Line, LineCodeTaken, LineStop, Stop
 
 STOP_COLUMNS = "id, name, latitude, longitude, status, updated_at"
 LINE_COLUMNS = "id, code, name, status, updated_at"
@@ -126,14 +126,16 @@ class NetworkRepository:
         return self._lines([row])[0]
 
     def _lines(self, rows: list[dict[str, Any]]) -> list[Line]:
-        sequences: dict[uuid.UUID, list[uuid.UUID]] = defaultdict(list)
+        sequences: dict[uuid.UUID, list[LineStop]] = defaultdict(list)
         if rows:
             for item in self._rows(
-                "SELECT line_id, stop_id FROM line_stops WHERE line_id = ANY(%s::uuid[])"
-                " ORDER BY line_id, sequence",
+                "SELECT line_id, stop_id, travel_minutes FROM line_stops"
+                " WHERE line_id = ANY(%s::uuid[]) ORDER BY line_id, sequence",
                 ([row["id"] for row in rows],),
             ):
-                sequences[item["line_id"]].append(item["stop_id"])
+                sequences[item["line_id"]].append(
+                    LineStop(item["stop_id"], item["travel_minutes"])
+                )
         return [
             Line(
                 row["id"],
@@ -177,32 +179,17 @@ class NetworkRepository:
         except psycopg.errors.UniqueViolation as error:
             raise LineCodeTaken() from error
 
-    def replace_line_stops(self, line_id: uuid.UUID, stop_ids: tuple[uuid.UUID, ...]) -> None:
+    def replace_line_stops(self, line_id: uuid.UUID, stops: tuple[LineStop, ...]) -> None:
         self.connection.execute("DELETE FROM line_stops WHERE line_id = %s", (line_id,))
         with self.connection.cursor() as cursor:
             cursor.executemany(
-                "INSERT INTO line_stops (line_id, sequence, stop_id) VALUES (%s, %s, %s)",
-                [(line_id, sequence, stop_id) for sequence, stop_id in enumerate(stop_ids, 1)],
+                "INSERT INTO line_stops (line_id, sequence, stop_id, travel_minutes)"
+                " VALUES (%s, %s, %s, %s)",
+                [
+                    (line_id, sequence, stop.stop_id, stop.travel_minutes)
+                    for sequence, stop in enumerate(stops, 1)
+                ],
             )
-
-    def mark_outdated_schedules(self, line_id: uuid.UUID) -> None:
-        """TD-008: outdated exactly when the copied sequence differs from the line's current one."""
-        self.connection.execute(
-            """
-            UPDATE schedules SET outdated = matched.differs
-            FROM (
-                SELECT schedules.id,
-                       ARRAY(SELECT stop_id FROM schedule_stops
-                             WHERE schedule_id = schedules.id ORDER BY sequence)
-                       IS DISTINCT FROM
-                       ARRAY(SELECT stop_id FROM line_stops
-                             WHERE line_id = schedules.line_id ORDER BY sequence) AS differs
-                FROM schedules WHERE schedules.line_id = %s
-            ) AS matched
-            WHERE schedules.id = matched.id AND schedules.outdated IS DISTINCT FROM matched.differs
-            """,
-            (line_id,),
-        )
 
     def deactivate_line(self, line_id: uuid.UUID, now: datetime) -> None:
         self.connection.execute(

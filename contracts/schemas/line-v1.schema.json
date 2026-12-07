@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Line snapshot v1",
-  "description": "Full current state of one line, including its ordered stop sequence. Data of the core.line.* events and body of the line endpoints. Editing the sequence affects only schedules created afterwards (TD-005).",
+  "description": "Full current state of one line, including its ordered stop sequence. Data of the core.line.* events and body of the line endpoints. Each stop carries travel_minutes, the minutes from the line's first stop; a trip's stop times are its departure plus these travel times (TD-008 of add-network-management).",
   "x-consumers": ["notification", "web"],
   "type": "object",
   "required": ["line_id", "code", "name", "status", "stops", "updated_at"],
@@ -15,10 +15,11 @@
       "type": "array",
       "items": {
         "type": "object",
-        "required": ["sequence", "stop_id"],
+        "required": ["sequence", "stop_id", "travel_minutes"],
         "properties": {
           "sequence": {"type": "integer", "minimum": 1},
-          "stop_id": {"$ref": "common-v1.schema.json#/$defs/uuid"}
+          "stop_id": {"$ref": "common-v1.schema.json#/$defs/uuid"},
+          "travel_minutes": {"description": "Minutes from the line's first stop: 0 for the first stop, never decreasing along the sequence.", "type": "integer", "minimum": 0}
         }
       }
     },
@@ -31,10 +32,10 @@
       "name": "Praça do Comércio - Alcântara",
       "status": "active",
       "stops": [
-        {"sequence": 1, "stop_id": "738985b6-f41c-4484-8e96-2bc80d79c5bf"},
-        {"sequence": 2, "stop_id": "ac755c98-3dba-4d79-ac7a-3a286d0e8c24"},
-        {"sequence": 3, "stop_id": "329cf1b7-fff7-4297-bc23-5323304680bb"},
-        {"sequence": 4, "stop_id": "5960491c-bd51-4170-a4c9-ecfb884e5a97"}
+        {"sequence": 1, "stop_id": "738985b6-f41c-4484-8e96-2bc80d79c5bf", "travel_minutes": 0},
+        {"sequence": 2, "stop_id": "ac755c98-3dba-4d79-ac7a-3a286d0e8c24", "travel_minutes": 4},
+        {"sequence": 3, "stop_id": "329cf1b7-fff7-4297-bc23-5323304680bb", "travel_minutes": 9},
+        {"sequence": 4, "stop_id": "5960491c-bd51-4170-a4c9-ecfb884e5a97", "travel_minutes": 13}
       ],
       "updated_at": "2026-09-15T10:05:00Z"
     }

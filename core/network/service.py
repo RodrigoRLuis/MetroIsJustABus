@@ -16,6 +16,7 @@ from core.network.model import (
     LineInUse,
     LineNotActive,
     LineNotFound,
+    LineStop,
     Stop,
     StopInUse,
     StopNotActive,
@@ -56,9 +57,7 @@ class NetworkStore(Protocol):
 
     def update_line(self, line_id: uuid.UUID, code: str, name: str, now: datetime) -> None: ...
 
-    def replace_line_stops(self, line_id: uuid.UUID, stop_ids: tuple[uuid.UUID, ...]) -> None: ...
-
-    def mark_outdated_schedules(self, line_id: uuid.UUID) -> None: ...
+    def replace_line_stops(self, line_id: uuid.UUID, stops: tuple[LineStop, ...]) -> None: ...
 
     def deactivate_line(self, line_id: uuid.UUID, now: datetime) -> None: ...
 
@@ -84,12 +83,23 @@ def coordinate(value: float | Decimal) -> Decimal:
     return Decimal(str(value)).quantize(COORDINATE_STEP, rounding=ROUND_HALF_UP)
 
 
-def sequence(stop_ids: list[uuid.UUID]) -> tuple[uuid.UUID, ...]:
-    """TD-004: a stop twice in a row is rejected; circular and out-and-back repeats are not."""
-    for previous, current in zip(stop_ids, stop_ids[1:]):
-        if previous == current:
-            raise InvalidNetworkData("stop_ids must not name the same stop twice in a row.")
-    return tuple(stop_ids)
+def sequence(stops: list[tuple[uuid.UUID, Any]]) -> tuple[LineStop, ...]:
+    """TD-004: a stop twice in a row is rejected; circular and out-and-back repeats are not.
+    TD-008: travel_minutes is an integer, 0 at the first stop and never decreasing; equal values
+    are two stops reached in the same minute."""
+    result: list[LineStop] = []
+    for stop_id, minutes in stops:
+        # bool is an int in Python, but true is not a travel time.
+        if not isinstance(minutes, int) or isinstance(minutes, bool):
+            raise InvalidNetworkData("travel_minutes must be an integer.")
+        if not result and minutes != 0:
+            raise InvalidNetworkData("travel_minutes of the first stop must be 0.")
+        if result and stop_id == result[-1].stop_id:
+            raise InvalidNetworkData("stops must not name the same stop twice in a row.")
+        if result and minutes < result[-1].travel_minutes:
+            raise InvalidNetworkData("travel_minutes must not decrease along the stops.")
+        result.append(LineStop(stop_id, minutes))
+    return tuple(result)
 
 
 class NetworkService:
@@ -156,20 +166,20 @@ class NetworkService:
 
     # Lines -------------------------------------------------------------------------------------
 
-    def _require_active_stops(self, stop_ids: tuple[uuid.UUID, ...]) -> None:
-        statuses = self.store.share_lock_stops(list(stop_ids))
-        if any(statuses.get(stop_id) != ACTIVE for stop_id in stop_ids):
+    def _require_active_stops(self, stops: tuple[LineStop, ...]) -> None:
+        statuses = self.store.share_lock_stops([stop.stop_id for stop in stops])
+        if any(statuses.get(stop.stop_id) != ACTIVE for stop in stops):
             raise StopNotActive()
 
     def create_line(
-        self, code: str, name: str, stop_ids: list[uuid.UUID], correlation_id: str
+        self, code: str, name: str, stops: list[tuple[uuid.UUID, Any]], correlation_id: str
     ) -> Line:
         code, name = trimmed("code", code, CODE_MAX), trimmed("name", name, NAME_MAX)
-        stops = sequence(stop_ids)
-        self._require_active_stops(stops)
+        line_stops = sequence(stops)
+        self._require_active_stops(line_stops)
         now = self.clock()
         line_id = self.store.insert_line(code, name, now)
-        self.store.replace_line_stops(line_id, stops)
+        self.store.replace_line_stops(line_id, line_stops)
         line = self.store.find_line(line_id)
         self._event("core.line.created", line.snapshot(), now, correlation_id)
         return line
@@ -179,7 +189,7 @@ class NetworkService:
     ) -> Line:
         code = trimmed("code", changes["code"], CODE_MAX) if "code" in changes else None
         name = trimmed("name", changes["name"], NAME_MAX) if "name" in changes else None
-        stops = sequence(changes["stop_ids"]) if "stop_ids" in changes else None
+        stops = sequence(changes["stops"]) if "stops" in changes else None
         current = self.store.lock_line(line_id)
         if current is None:
             raise LineNotFound()
@@ -187,17 +197,18 @@ class NetworkService:
             raise LineNotActive()
         code = code if code is not None else current.code
         name = name if name is not None else current.name
-        stops = stops if stops is not None else current.stop_ids
-        sequence_changed = stops != current.stop_ids
-        if not sequence_changed and (code, name) == (current.code, current.name):
+        stops = stops if stops is not None else current.stops
+        # Travel times count: a change of travel times only is an update (TD-008).
+        stops_changed = stops != current.stops
+        if not stops_changed and (code, name) == (current.code, current.name):
             return current
-        if sequence_changed:
+        if stops_changed:
             self._require_active_stops(stops)
         now = self.clock()
         self.store.update_line(line_id, code, name, now)
-        if sequence_changed:
+        if stops_changed:
+            # No schedule or trip is written: FEAT-CORE-04 recomputes future trips (TD-008).
             self.store.replace_line_stops(line_id, stops)
-            self.store.mark_outdated_schedules(line_id)
         line = self.store.find_line(line_id)
         self._event("core.line.updated", line.snapshot(), now, correlation_id)
         return line

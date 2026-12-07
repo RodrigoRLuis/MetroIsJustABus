@@ -1,5 +1,5 @@
--- Network consistency rules of add-network-management (TD-005, TD-006). Additive for the previous
--- release, which never writes stops or lines.
+-- Network consistency rules of add-network-management (TD-005, TD-006, TD-008). Additive for the
+-- previous release, which never writes stops, lines or line_stops, so nothing needs a backfill.
 
 -- Line codes are stored as entered ("15E") but unique regardless of case. lines_code_key of 004 stays:
 -- it rejects nothing this index allows, and dropping it would be a removal for a later release.
@@ -15,3 +15,9 @@ ALTER TABLE stops
     ADD CONSTRAINT stops_name_trimmed_check CHECK (name = btrim(name)),
     ALTER COLUMN latitude SET NOT NULL,
     ALTER COLUMN longitude SET NOT NULL;
+
+-- Minutes from the line's first stop (TD-008). That they never decrease along a sequence spans rows,
+-- so core's service enforces it under the line's row lock.
+ALTER TABLE line_stops
+    ADD COLUMN travel_minutes INTEGER NOT NULL,
+    ADD CONSTRAINT line_stops_travel_minutes_check CHECK (travel_minutes >= 0);
