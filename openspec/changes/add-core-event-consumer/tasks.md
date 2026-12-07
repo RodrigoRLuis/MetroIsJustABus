@@ -13,7 +13,7 @@ Assumptions recorded while planning (confirm in review):
 
 ## 1. Shared code and data
 
-- [ ] 1.1 Add an optional `statement_timeout_ms` argument to `platform_common.db.connect`, with the 150 ms
+- [x] 1.1 Add an optional `statement_timeout_ms` argument to `platform_common.db.connect`, with the 150 ms
   default unchanged. Verify: `python -m pytest -q tests/test_platform_db.py` passes and the integration suite
   passes the existing `tests/integration/test_platform_db.py` cases, plus the new
   `test_nfr_com_05_statement_timeout_can_be_raised_per_caller` (a 300 ms query fails with the default and
