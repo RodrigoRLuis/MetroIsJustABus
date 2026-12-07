@@ -1,8 +1,10 @@
 """Deployment configuration checks that need no running containers.
 
-Requirements: NFR-DEP-08, NFR-ARC-04, NFR-SEC-01.
+Requirements: NFR-DEP-08, NFR-ARC-04, NFR-SEC-01, NFR-SEC-02, NFR-DEP-05.
 """
 
+import re
+import subprocess
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -78,3 +80,85 @@ def test_nfr_arc_04_jwt_keys_come_from_configuration():
             assert "JWKS" not in variable, name
     notification_values = services["notification"]["environment"].values()
     assert not any("CORE" in str(value).upper() for value in notification_values)
+
+
+def deploy_job() -> dict:
+    workflow = REPO_ROOT / ".github" / "workflows" / "ci-cd.yml"
+    document = yaml.safe_load(workflow.read_text(encoding="utf-8"))
+    return document["jobs"]["container-build-and-deploy-check"]
+
+
+KEY_STEP = "Generate a throwaway access-token key pair"
+
+
+def github_env_values(text: str) -> dict[str, str]:
+    """Parse the NAME<<DELIMITER ... DELIMITER entries a step appends to $GITHUB_ENV."""
+    values, lines = {}, iter(text.splitlines())
+    for line in lines:
+        name, delimiter = line.split("<<", 1)
+        values[name] = "\n".join(iter(lambda: next(lines), delimiter))
+    return values
+
+
+def test_nfr_sec_02_deploy_job_generates_a_throwaway_key_pair():
+    # ADR-008, TD-010: the stack is thrown away, and so is its key pair. No GitHub secret.
+    job = deploy_job()
+
+    assert "environment" not in job
+    assert "secrets.JWT" not in yaml.safe_dump(job)
+    names = [step.get("name") for step in job["steps"]]
+    assert names.index(KEY_STEP) < names.index("Deploy to development environment")
+
+    smoke = next(step for step in job["steps"] if step.get("name", "").startswith("Smoke-check"))
+    assert names.index(smoke["name"]) > names.index("Probe backend health and version endpoints")
+    for call in ("/api/v1/accounts", "/api/v1/sessions", "/api/v1/accounts/me"):
+        assert call in smoke["run"], call
+    assert "curl -f" in smoke["run"] and "set -euo pipefail" in smoke["run"]
+
+
+def test_nfr_sec_02_key_step_exports_a_valid_pair_without_printing_it(tmp_path):
+    from cryptography.hazmat.primitives import serialization
+
+    from core.accounts.tokens import load_signing_key
+
+    step = next(step for step in deploy_job()["steps"] if step.get("name") == KEY_STEP)
+    github_env = tmp_path / "github_env"
+    result = subprocess.run(
+        ["bash", "-c", step["run"]], env={"PATH": "/usr/bin:/bin", "GITHUB_ENV": str(github_env)},
+        capture_output=True, text=True, check=True,
+    )
+
+    # GitHub consumes `::add-mask::` workflow commands instead of showing them in the log.
+    shown = [
+        line for line in (result.stdout + result.stderr).splitlines()
+        if not line.startswith("::add-mask::")
+    ]
+    assert not any("BEGIN" in line for line in shown)
+    values = github_env_values(github_env.read_text(encoding="utf-8"))
+    assert set(values) == {"JWT_PRIVATE_KEY", "JWT_PUBLIC_KEY"}
+    private_key = load_signing_key(values["JWT_PRIVATE_KEY"])
+    public_pem = private_key.public_key().public_bytes(
+        serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
+    ).decode()
+    assert values["JWT_PUBLIC_KEY"].strip() == public_pem.strip()
+
+
+# A PEM private key header; the pattern is split so this file does not match itself.
+PRIVATE_KEY = re.compile("-----BEGIN ([A-Z]+ )?" + "PRIVATE KEY-----")
+
+
+def test_nfr_sec_02_no_key_material_committed():
+    listed = subprocess.run(
+        ["git", "ls-files", "--cached", "--others", "--exclude-standard", "-z"],
+        cwd=REPO_ROOT, capture_output=True, check=True,
+    ).stdout.decode().split("\0")
+    offenders = []
+    for name in filter(None, listed):
+        path = REPO_ROOT / name
+        if path.is_file() and PRIVATE_KEY.search(path.read_text(encoding="utf-8", errors="ignore")):
+            offenders.append(name)
+    assert offenders == []
+
+    env = env_example()
+    for key in ("JWT_PRIVATE_KEY", "JWT_PUBLIC_KEY", "STAFF_BOOTSTRAP_PASSWORD"):
+        assert env[key].startswith("replace-with-"), key
