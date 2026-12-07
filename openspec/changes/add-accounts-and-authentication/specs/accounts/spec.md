@@ -1,10 +1,5 @@
 # Spec Delta
 
-## Purpose
-
-Lets passengers create and manage an account and log in, gives every backend one way to check who is calling
-and in which role, and keeps the personal data of accounts minimal and erasable.
-
 ## ADDED Requirements
 
 ### Requirement: Passenger registration
@@ -77,8 +72,9 @@ Implements: FR-ACC-02, NFR-SEC-01
 ### Requirement: Backends verify the access token
 
 Each backend SHALL accept a request to an endpoint that requires an account only with a bearer token signed
-with RS256 by core's key, with issuer `core`, audience `metroisjustabus` and an expiry in the future. Otherwise
-it SHALL answer `401 AUTHENTICATION_REQUIRED` before any business logic runs.
+with RS256 by core's key, with issuer `core`, audience `metroisjustabus`, an expiry in the future and a `sub` in
+the lower-case hyphenated UUID form of the token contract. Otherwise it SHALL answer `401
+AUTHENTICATION_REQUIRED` before any business logic runs.
 
 Implements: NFR-SEC-01, FR-ACC-02
 
@@ -98,6 +94,12 @@ Implements: NFR-SEC-01, FR-ACC-02
 
 - **WHEN** a token is signed with a different RSA key, uses algorithm `none` or `HS256` (including HS256 keyed
   with core's public key), or has an issuer or audience other than `core` and `metroisjustabus`
+- **THEN** the request is answered `401` with error code `AUTHENTICATION_REQUIRED`.
+
+#### Scenario: Subject not in the contract's form
+
+- **WHEN** a token correctly signed by core's key has a `sub` that is a UUID in upper case, without hyphens, in
+  braces or as `urn:uuid:`
 - **THEN** the request is answered `401` with error code `AUTHENTICATION_REQUIRED`.
 
 #### Scenario: Expiry across a daylight-saving change and past midnight
@@ -241,7 +243,8 @@ Implements: NFR-SEC-06, NFR-SEC-02
 ### Requirement: First staff account
 
 Core SHALL provide a command that creates a staff account from an email and password supplied as secret
-configuration, and that changes nothing when a staff account with that email already exists.
+configuration, that changes nothing when a staff account with that email already exists, and that refuses a
+password starting with `replace-with-`, the prefix of the `.env.example` placeholders.
 
 Implements: FR-ACC-04, NFR-SEC-02
 
@@ -265,6 +268,12 @@ Implements: FR-ACC-04, NFR-SEC-02
 
 - **WHEN** the command runs without the staff email or password configured
 - **THEN** it fails with an error naming the missing variable
+- **AND** no account is created.
+
+#### Scenario: Placeholder staff password
+
+- **WHEN** the command runs with a password starting with `replace-with-`, such as the value in `.env.example`
+- **THEN** it fails with exit code 2 and an error naming `STAFF_BOOTSTRAP_PASSWORD`, without printing its value
 - **AND** no account is created.
 
 ### Requirement: Signing key is checked at startup

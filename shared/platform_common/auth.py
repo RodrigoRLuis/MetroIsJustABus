@@ -104,6 +104,10 @@ class TokenVerifier:
             account_id = uuid.UUID(claims["sub"])
         except (TypeError, ValueError, AttributeError):
             raise AuthenticationFailed("sub is not a UUID") from None
+        # uuid.UUID() also parses upper case, no hyphens, braces and urn:uuid:, which the token
+        # contract (common-v1.schema.json#/$defs/uuid) does not allow.
+        if str(account_id) != claims["sub"]:
+            raise AuthenticationFailed("sub is not in canonical form")
         return Principal(account_id, claims["role"])
 
 

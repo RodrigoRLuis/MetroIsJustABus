@@ -159,6 +159,21 @@ def test_nfr_sec_01_wrong_issuer_or_audience_rejected(harness, changes):
 
 
 @pytest.mark.parametrize(
+    "sub",
+    [
+        str(ACCOUNT_ID).upper(),
+        ACCOUNT_ID.hex,
+        f"{{{ACCOUNT_ID}}}",
+        ACCOUNT_ID.urn,
+    ],
+    ids=["upper-case", "no-hyphens", "braces", "urn"],
+)
+def test_nfr_sec_01_non_canonical_subject_rejected(harness, sub):
+    # uuid.UUID() parses all of these, but the token contract (common-v1 uuid) allows only one form.
+    assert_unauthenticated(harness.get("/any", f"Bearer {harness.token(sub=sub)}"), harness)
+
+
+@pytest.mark.parametrize(
     "issued_at",
     [
         # 00:45 UTC on 2026-10-25 is 01:45 WEST, 15 minutes before Lisbon falls back to WET.
