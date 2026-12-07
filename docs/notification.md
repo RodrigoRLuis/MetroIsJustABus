@@ -112,7 +112,7 @@ personal data in these tables is the account id.
 |---|---|
 | `NOTIFICATION_DATABASE_URL` | Application role (`notification_app`), data rights only |
 | `NOTIFICATION_MIGRATION_DATABASE_URL` | Migration role, used only by `notification-migrate` |
-| `JWT_PUBLIC_KEY` | Core's RS256 public key in PEM form. Must match core's `JWT_PRIVATE_KEY` in every environment. With the placeholder from `.env.example`, notification starts and `/health` is ready, but every request with a token answers `500 CONFIGURATION_ERROR`. Run `make dev-keys` for a local pair. |
+| `JWT_PUBLIC_KEY` | Core's RS256 public key in PEM form. Must match core's `JWT_PRIVATE_KEY` in every environment. Notification checks it at startup with core's `platform_common.auth`: a missing or placeholder key, or an RSA key under 2048 bits, stops it with an error that names the variable. Run `make dev-keys` for a local pair. |
 | `RABBITMQ_URL` | Broker, for the event consumer (#42) |
 
 Database calls use a 2 s connect timeout and a 150 ms statement timeout. When the database is unreachable or
@@ -120,7 +120,7 @@ slow, the passenger endpoints answer `503 DEPENDENCY_UNAVAILABLE`, and every oth
 
 ## Tests
 
-- Unit: `python -m pytest -m "not integration" notification/tests tests/test_platform_auth.py
+- Unit: `python -m pytest -m "not integration" notification/tests tests/test_auth.py
   tests/test_platform_db.py`.
 - Integration, against a real PostgreSQL: `make test-integration` (runs `notification/tests/integration/`
   among others).

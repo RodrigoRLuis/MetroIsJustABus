@@ -5,7 +5,7 @@ Assumptions recorded while planning (confirm in review):
 - `adopt-in-app-notifications` (ADR-007, FR-SUB-03 without channels) merges before this change (TD-002).
   Confirmed: it merged in #80.
 - Core does not issue tokens yet (#49). Tests sign RS256 tokens with a key pair generated inside the test run;
-  no key is committed.
+  no key is committed. Since #83 merged, core issues them; see group 6.
 - Integration tests use the existing harness: a real PostgreSQL 17 through `TEST_POSTGRES_URL`
   (`make test-integration` locally, service containers in CI) and `database_factory` for a fresh migrated
   database per test, reached with the application role as in the deployed topology.
@@ -26,7 +26,7 @@ Assumptions recorded while planning (confirm in review):
   `test_nfr_sec_01_none_and_hs256_tokens_return_401` (including HS256 signed with the public key),
   `test_nfr_sec_01_wrong_issuer_audience_or_claims_return_401`, `test_nfr_sec_01_staff_token_returns_403`,
   `test_nfr_sec_01_token_not_logged_or_returned` and `test_nfr_sec_01_placeholder_public_key_is_configuration_error`.
-  (Refs: NFR-SEC-01, TD-008)
+  (Refs: NFR-SEC-01, TD-008) Superseded by 6.1: after #83 merged, notification uses core's module instead.
 - [x] 1.3 Add `connect(url, component)` and `DependencyUnavailable` to `shared/platform_common/db.py` per TD-009,
   without changing `core/database.py`. Verify: `tests/test_platform_db.py` passes with
   `test_nfr_com_05_connection_has_connect_and_statement_timeouts` and
@@ -112,6 +112,28 @@ Assumptions recorded while planning (confirm in review):
   token issued by core (#49), the removal on `core.account.deleted` (#42), and the merge of
   `adopt-in-app-notifications`. Verify: `openspec validate add-subscriptions-and-preferences --strict` exits 0.
   (Refs: NFR-MNT-01, NFR-TST-09)
+
+## 6. Core's token verification (#83)
+
+- [x] 6.1 Merge `main` with #83 and resolve the add/add conflict in `shared/platform_common/auth.py` by keeping
+  core's module; remove `tests/test_platform_auth.py`; build the `TokenVerifier` in `create_app` with
+  `load_public_key` and `install_auth`; move every route to `require_auth("passenger")` and
+  `g.principal.account_id` per TD-008. Verify: `notification/tests/test_subscription_api.py` passes with
+  `test_nfr_sec_01_missing_or_placeholder_public_key_stops_startup` and
+  `test_nfr_sec_01_token_not_logged_or_returned`, `tests/test_auth.py` passes with
+  `test_nfr_sec_01_non_canonical_subject_rejected`, and `shared/` differs from `main` only in `db.py`.
+  (Refs: NFR-SEC-01, TD-008)
+- [x] 6.2 Check end to end with compose: a passenger registered and logged in through core's
+  `POST /api/v1/sessions` uses that token on notification's endpoints, and notification exits at startup with
+  the placeholder `JWT_PUBLIC_KEY`. Verify: the subscription list answers `200`, a subscription is created for
+  the account of core's `GET /api/v1/accounts/me`, no token or a tampered one answers `401`, no token or password
+  appears in the logs, and `docker compose run notification` with the placeholder exits non-zero naming the
+  variable without its value. (Refs: NFR-SEC-01, FR-SUB-01, TD-008)
+- [x] 6.3 Update `design.md` (TD-008), `proposal.md`, `docs/notification.md` and `review.md`, and rerun the full
+  validation. Verify: `python -m ruff check shared core ticketing notification tests testsupport conftest.py
+  infra`, `CI=true python -m pytest --cov=shared --cov=core --cov=ticketing --cov=notification`,
+  `openspec validate --all --strict` and `docker compose --env-file .env.example config` exit 0.
+  (Refs: NFR-MNT-01, NFR-TST-09, TD-008)
 
 ## Workflow follow-up
 

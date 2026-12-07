@@ -14,7 +14,7 @@ import pytest
 from notification.app import create_app
 from notification.notifications.service import Position, encode_cursor
 from testsupport.notification_api import UNREACHABLE, assert_error, send
-from testsupport.tokens import NOW, signer
+from testsupport.tokens import NOW, NOW_AT, signer
 
 LIST = "/api/v1/notifications"
 ONE = "/api/v1/notifications/{notification_id}"
@@ -30,7 +30,7 @@ OPERATIONS = [(LIST, LIST), (ONE, f"{LIST}/{SOME_ID}")]
 @pytest.fixture
 def client():
     return create_app(
-        database_url=UNREACHABLE, public_key=signer().public_pem, clock=lambda: NOW
+        database_url=UNREACHABLE, public_key=signer().public_pem, clock=lambda: NOW_AT
     ).test_client()
 
 

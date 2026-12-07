@@ -13,7 +13,7 @@ import pytest
 
 from notification.app import create_app
 from testsupport import contracts
-from testsupport.tokens import NOW, signer
+from testsupport.tokens import NOW_AT, signer
 
 pytestmark = pytest.mark.integration
 
@@ -31,7 +31,7 @@ def notification_db(database_factory):
 @pytest.fixture
 def app(notification_db):
     return create_app(
-        database_url=notification_db.app_url, public_key=signer().public_pem, clock=lambda: NOW
+        database_url=notification_db.app_url, public_key=signer().public_pem, clock=lambda: NOW_AT
     )
 
 
@@ -340,7 +340,7 @@ def test_nfr_com_03_subscription_endpoints_match_contract(client, owner):
     down = create_app(
         database_url="postgresql://notification_app:unused@127.0.0.1:1/notification_db",
         public_key=signer().public_pem,
-        clock=lambda: NOW,
+        clock=lambda: NOW_AT,
     ).test_client()
     bad = {"target_type": "route", "target_id": "x"}
 
