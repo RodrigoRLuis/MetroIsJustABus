@@ -9,7 +9,7 @@ consumer, and coordinate breaking changes with the owner of every consumer.
 | Path | Contents |
 |------|----------|
 | `openapi/core-v1.yaml` | HTTP API of core (OpenAPI 3.1). Every core endpoint; `x-implemented` and `x-feature` say which feature implements it. |
-| `openapi/notification-v1.yaml` | HTTP API of notification (OpenAPI 3.1): health, version, the passenger's subscriptions and notification preferences (FEAT-NOT-02). |
+| `openapi/notification-v1.yaml` | HTTP API of notification (OpenAPI 3.1): health, version, the passenger's subscriptions and notification preferences (FEAT-NOT-02), and the passenger's notification history (FEAT-NOT-06). |
 | `openapi/ticketing-v1.yaml`, `openapi/web-backend-v1.yaml` | HTTP APIs of the other components (health and version so far). |
 | `schemas/common-v1.schema.json` | Shared value types: UUID, UTC instant, date, local time (`00:00` to `47:59`), days of week. |
 | `schemas/error-v1.schema.json` | Error body of every component: `error.code`, `error.message`, `error.correlation_id`. |

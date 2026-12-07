@@ -185,7 +185,7 @@ def test_nfr_sec_01_notification_endpoints_require_passenger_token():
         assert security == [{"bearerAuth": ["passenger"]}], where
         assert error_code(document, operation, "401") == "AUTHENTICATION_REQUIRED", where
         assert error_code(document, operation, "403") == "FORBIDDEN", where
-    assert checked == 6
+    assert checked == 8
 
 
 def error_code(document: dict, operation: dict, status: str) -> str | None:
@@ -194,6 +194,72 @@ def error_code(document: dict, operation: dict, status: str) -> str | None:
         return None
     _, resolved = contracts.response_object(document, response)
     return resolved["content"]["application/json"]["example"]["error"]["code"]
+
+
+def notification_examples(node) -> list[dict]:
+    """Every stored notification shown in an example, wherever it sits (single, page item)."""
+    if isinstance(node, dict):
+        if {"change_type", "snapshot"} <= set(node):
+            return [node]
+        return [found for value in node.values() for found in notification_examples(value)]
+    if isinstance(node, list):
+        return [found for item in node for found in notification_examples(item)]
+    return []
+
+
+def event_data_schema_uri(event_type: str) -> str:
+    path, document = event_schemas()[event_type]
+    return contracts.resolve(document["properties"]["data"]["$ref"], contracts.uri(path))[0]
+
+
+def test_nfr_com_03_notification_example_snapshots_match_core_schemas():
+    # Checked against the event contracts themselves, not against the mapping inside Notification.
+    path = contracts.NOTIFICATION_OPENAPI
+    found = [
+        notification
+        for _, _, instance in contracts.examples(path)
+        for notification in notification_examples(instance)
+    ]
+    assert len(found) >= 3
+    for notification in found:
+        schema_uri = event_data_schema_uri(notification["change_type"])
+        problems = contracts.errors(schema_uri, notification["snapshot"])
+        assert not problems, f"{notification['notification_id']}: {problems}"
+
+
+def test_nfr_com_03_notification_snapshot_schema_follows_event_contracts():
+    document = contracts.load(contracts.NOTIFICATION_OPENAPI)
+    base = contracts.uri(contracts.NOTIFICATION_OPENAPI)
+    schemas = document["components"]["schemas"]
+    change_types = schemas["ChangeType"]["enum"]
+    mapped = []
+    for branch in schemas["Notification"]["oneOf"]:
+        snapshot_uri = contracts.resolve(branch["properties"]["snapshot"]["$ref"], base)[0]
+        for change_type in branch["properties"]["change_type"]["enum"]:
+            mapped.append(change_type)
+            assert snapshot_uri == event_data_schema_uri(change_type), change_type
+    assert sorted(mapped) == sorted(change_types)
+    for change_type in change_types:
+        _, event = event_schemas()[change_type]
+        assert "notification" in event["x-consumers"], change_type
+    # Creations and account deletion reach notification but never notify a passenger (TD-003).
+    routed = {
+        event_type
+        for event_type, (_, event) in event_schemas().items()
+        if "notification" in event["x-consumers"]
+    }
+    assert routed - set(change_types) == {
+        "core.stop.created",
+        "core.line.created",
+        "core.account.deleted",
+    }
+
+
+def test_nfr_mnt_02_notification_change_types_match_database():
+    document = contracts.load(contracts.NOTIFICATION_OPENAPI)
+    migration = contracts.REPO_ROOT / "notification" / "migrations" / "004_notifications.sql"
+    in_database = set(re.findall(r"'(core\.[a-z_]+\.[a-z_]+)'", migration.read_text()))
+    assert in_database == set(document["components"]["schemas"]["ChangeType"]["enum"])
 
 
 def test_nfr_com_03_login_declares_invalid_credentials():
