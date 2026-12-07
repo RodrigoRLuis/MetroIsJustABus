@@ -1,0 +1,1 @@
+DROP TABLE ticket_type_creation_requests;

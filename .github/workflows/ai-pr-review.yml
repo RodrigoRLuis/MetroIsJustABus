@@ -190,7 +190,7 @@ jobs:
         if: steps.key.outputs.any == 'true'
         run: |
           python -m pip install --upgrade pip
-          pip install -r core/requirements.txt pytest-cov typeguard
+          pip install -r core/requirements.txt -r ticketing/requirements.txt pytest-cov typeguard
           npm install -g @fission-ai/openspec
 
       # Codex runs without network access, so every agent gets the GitHub data as files up front.

@@ -43,3 +43,77 @@ Implements: NFR-COM-03, NFR-TST-04, NFR-ARC-04
 #### Scenario: Trip backfill fails
 - **WHEN** validation needs an unknown trip and Core cannot be reached within the backfill budget
 - **THEN** the contract specifies a 503 dependency error and no consumed journey.
+
+### Requirement: Staff maintain ticket types
+
+Ticketing SHALL accept authenticated staff creation and full replacement of ticket type configurations and preserve previously issued terms. Staff creation SHALL require a nonempty Idempotency-Key scoped to the authenticated staff account.
+Implements: FR-TKT-01, FR-TKT-09, NFR-SEC-01, NFR-COM-06
+
+#### Scenario: Publish and revise
+- **WHEN** staff creates a valid type and subsequently changes its price
+- **THEN** creation returns 201 with a stable UUID and revision 1, replacement returns 200 with the new terms, and an existing purchase still refers to its original revision.
+
+#### Scenario: Retry after a lost creation response
+- **WHEN** the same staff account repeats the same valid request with the same key, including concurrent submissions or a retry after the type changes
+- **THEN** both receive the original 201 representation and only one type and first revision are created.
+
+#### Scenario: Missing key or conflicting reuse
+- **WHEN** an authorized caller omits the key or supplies an empty key
+- **THEN** the service returns 400 INVALID_INPUT.
+- **WHEN** that caller reuses a committed key with different terms
+- **THEN** the service returns 409 IDEMPOTENCY_CONFLICT and the catalogue is unchanged.
+
+#### Scenario: Interrupted creation
+- **WHEN** a database outage interrupts creation after the parent insert and before the first revision commits
+- **THEN** the response is 503 DEPENDENCY_UNAVAILABLE and the parent, revision and request record are all absent after recovery.
+- **WHEN** staff retries the same key after recovery
+- **THEN** exactly one complete type is created.
+
+#### Scenario: Catalogue input boundaries
+- **WHEN** name or conditions contain only whitespace, price in cents falls outside 0 through 2147483647, or validity in minutes or permitted journeys falls outside 1 through 2147483647
+- **THEN** POST and PUT return 400 INVALID_INPUT; the inclusive endpoints of each numeric range are valid with otherwise valid fields.
+
+#### Scenario: Disable and repeat
+- **WHEN** staff sets an existing type inactive and repeats the identical PUT
+- **THEN** both calls return the same representation and the second creates no extra revision.
+
+#### Scenario: Invalid configuration
+- **WHEN** a staff request supplies invalid price, currency, validity, journeys, name, conditions or active flag
+- **THEN** Ticketing returns 400 INVALID_INPUT and commits no partial configuration.
+
+#### Scenario: Missing authorization
+- **WHEN** credentials are missing or invalid, or the verified subject is a passenger
+- **THEN** the former returns 401 AUTHENTICATION_REQUIRED and the latter returns 403 FORBIDDEN, without changing catalogue data.
+
+#### Scenario: Concurrent staff updates
+- **WHEN** two different commercial changes to one type commit concurrently
+- **THEN** each is preserved as a distinct revision and readers see complete committed terms.
+
+#### Scenario: Missing type
+- **WHEN** staff replaces a well-formed unknown type ID
+- **THEN** Ticketing returns 404 NOT_FOUND.
+
+#### Scenario: Publish an existing type with no revision
+- **WHEN** staff sends a valid replacement for an existing type that has no commercial revision
+- **THEN** Ticketing publishes revision 1 under its existing ID and an identical retry returns the same revision.
+
+#### Scenario: Database lock timeout
+- **WHEN** another transaction holds a lock beyond the catalogue statement timeout
+- **THEN** Ticketing returns 503 DEPENDENCY_UNAVAILABLE and rolls back the interrupted write. A retry can succeed after the lock is released.
+
+#### Scenario: Exact monetary input and text storage
+- **WHEN** a price contains a fractional cent or a name or conditions field contains a NUL character
+- **THEN** both creation and replacement return 400 INVALID_INPUT and leave the stored configuration unchanged.
+
+### Requirement: Passengers consult available ticket types
+
+Ticketing SHALL expose the current price, currency, validity, usage conditions and permitted journeys of active types through its public list and detail operations.
+Implements: FR-TKT-02
+
+#### Scenario: Browse the catalogue
+- **WHEN** a visitor lists types or requests an active type without credentials
+- **THEN** the list contains each active type once with its latest terms and detail returns the same representation.
+
+#### Scenario: Empty or unavailable
+- **WHEN** the catalogue has no active types
+- **THEN** the list returns 200 with an empty array, and detail for an inactive or unknown ID returns 404 NOT_FOUND.
