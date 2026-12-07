@@ -251,8 +251,8 @@ Baseline before any code change: `python -m pytest -q -m "not integration"`: 159
 | Claim | Why deferred | Follow-up |
 |---|---|---|
 | End-to-end with a token issued by core's `POST /api/v1/sessions` | Core does not issue tokens yet (FEAT-CORE-02, #49). Tests and the smoke check sign tokens with the claims of `access-token-v1.schema.json` and a generated RS256 pair. | When #49 merges: log in through core and call `GET /api/v1/subscriptions` with that token (end-to-end tests, #62). |
-| Subscriptions and preferences removed on `core.account.deleted` (ADR-006) | Needs the event consumer, which this change does not build. | #42 (FEAT-NOT-03). |
-| FR-SUB-03 wording without channels in `requirements.md` | The rewording is in the change `adopt-in-app-notifications` (ADR-006), which is not on `main`. | Merge `adopt-in-app-notifications` before this change. The PR states the order. |
+| Subscriptions and preferences removed on `core.account.deleted` (ADR-007) | Needs the event consumer, which this change does not build. | #42 (FEAT-NOT-03). |
+| FR-SUB-03 wording without channels in `requirements.md` | The rewording is in the change `adopt-in-app-notifications` (ADR-007), which is not on `main`. | Merge `adopt-in-app-notifications` before this change. The PR states the order. |
 | `make test-integration` itself on this machine | Its RabbitMQ container exits with an `.erlang.cookie` eacces error under OrbStack (see 1.3). The same command ran against equivalent containers. | CI runs `make`'s images unchanged on Linux; the PR's CI run is the evidence. |
 
 ## Summary
@@ -270,7 +270,23 @@ Baseline before any code change: `python -m pytest -q -m "not integration"`: 159
 | 4.3 Acceptance tests | PASS |
 | 4.4 Documentation | PASS |
 | 5.1 Full validation and compose smoke | PASS |
-| End-to-end with core's token, account-deletion cleanup, ADR-006 merge, local `make test-integration` | DEFERRED (follow-ups above) |
+| End-to-end with core's token, account-deletion cleanup, ADR-007 merge, local `make test-integration` | DEFERRED (follow-ups above) |
 
 Requirements delivered: FR-SUB-01, FR-SUB-02, FR-SUB-03, NFR-SEC-01, NFR-SEC-08, NFR-COM-03, NFR-COM-05,
 NFR-DAT-01, NFR-DEP-08.
+
+## Update after merging `main` (2026-12-07)
+
+- `adopt-in-app-notifications` (#80) is on `main`, recorded as ADR-007, because ADR-006 went to production
+  deployment (#78) first. Every reference in this change's files (`notification-v1.yaml`,
+  `docs/notification.md` and the planning and review artifacts) now says ADR-007. `requirements.md` on `main`
+  has FR-SUB-03 without channels, so the deferred claim "FR-SUB-03 wording without channels" is closed.
+- `main` was merged into this branch (no rebase, so the published history is unchanged). The only conflict was
+  `EXPECTED_TABLES` in `tests/integration/test_migrations.py`: the ticketing tables were kept exactly as on
+  `main` (#76) and the notification tables of this change were added. Afterwards the branch differs from `main`
+  only in this change's files.
+- Re-validation on the merged branch, with core, notification and ticketing requirements installed and the
+  same PostgreSQL 17 and RabbitMQ containers: `python -m ruff check shared core ticketing notification tests
+  testsupport conftest.py infra` exit 0; `CI=true python -m pytest --cov=shared --cov=core --cov=ticketing
+  --cov=notification` 393 passed, exit 0; `openspec validate --all --strict` 6 passed, exit 0;
+  `docker compose --env-file .env.example config` exit 0. Verdict: PASS.

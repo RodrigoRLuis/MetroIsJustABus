@@ -4,7 +4,7 @@ info:
   version: 1.0.0
   description: >-
     Notification owns passengers' subscriptions, notification preferences, matching of core changes to
-    subscribers, delivery and notification history. Delivery is in-app only (ADR-006). Every request may carry
+    subscribers, delivery and notification history. Delivery is in-app only (ADR-007). Every request may carry
     X-Correlation-Id; notification creates one when it is missing and returns it on every response. Every error
     body is the shared Error schema; clients branch on error.code. Passenger endpoints verify the access token
     locally with core's public key (ADR-005) and act only on the account in its sub claim.

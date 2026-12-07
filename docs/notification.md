@@ -1,7 +1,7 @@
 # Notification service
 
 Notification owns passengers' subscriptions, notification preferences, the matching of core changes to
-subscribers, delivery and notification history (FR-SUB, FR-NOT). Delivery is in-app only (ADR-006).
+subscribers, delivery and notification history (FR-SUB, FR-NOT). Delivery is in-app only (ADR-007).
 Notification never calls core (ADR-001). It learns about changes only from core events, and it verifies access
 tokens itself with core's public key (ADR-005).
 
@@ -59,7 +59,7 @@ are applied by the one-off `notification-migrate` step (ADR-004).
 | `subscriptions` | One row per passenger and target, with `active` | From subscribe until the passenger removes it (the row is deleted, not kept as history) or the account is deleted. Pausing keeps the row. A subscription to a trip that has run stays until removed. |
 | `notification_preferences` | One row per account that has set preferences | Until the account is deleted; replacing overwrites the row. No row means all four event types. |
 
-When an account is deleted, its subscriptions and preferences are deleted too (ADR-006). The consumer of
+When an account is deleted, its subscriptions and preferences are deleted too (ADR-007). The consumer of
 `core.account.deleted` does this (#42).
 
 ## Configuration
