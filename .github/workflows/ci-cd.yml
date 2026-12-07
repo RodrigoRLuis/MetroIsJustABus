@@ -53,7 +53,7 @@ jobs:
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -r core/requirements.txt pytest-cov typeguard
+          pip install -r core/requirements.txt -r ticketing/requirements.txt pytest-cov typeguard
 
       - name: Wait for RabbitMQ Management API
         run: |
