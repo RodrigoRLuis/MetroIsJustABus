@@ -48,6 +48,7 @@ export interface BackendClientOptions {
 export interface RequestOptions {
   correlationId?: string;
   timeoutMs?: number;
+  token?: string;
 }
 
 export class BackendClient {
@@ -68,7 +69,8 @@ export class BackendClient {
     const resolved = typeof options === "string" ? { correlationId: options } : options;
     const cid = resolved?.correlationId ?? generateCorrelationId();
     const timeoutMs = resolved?.timeoutMs ?? this.timeoutMs;
-    const attempt = () => this.request<T>("GET", path, cid, timeoutMs);
+    const attempt = () =>
+      this.request<T>("GET", path, cid, timeoutMs, undefined, undefined, resolved?.token);
 
     try {
       return await attempt();
@@ -99,27 +101,61 @@ export class BackendClient {
     if (options?.idempotencyKey) {
       extraHeaders["Idempotency-Key"] = options.idempotencyKey;
     }
-    return this.request<T>("POST", path, cid, timeoutMs, JSON.stringify(body), extraHeaders);
+    return this.request<T>(
+      "POST",
+      path,
+      cid,
+      timeoutMs,
+      JSON.stringify(body),
+      extraHeaders,
+      options?.token
+    );
+  }
+
+  async patch<T>(path: string, body: unknown, options?: RequestOptions): Promise<T> {
+    const cid = options?.correlationId ?? generateCorrelationId();
+    const timeoutMs = options?.timeoutMs ?? this.timeoutMs;
+    return this.request<T>(
+      "PATCH",
+      path,
+      cid,
+      timeoutMs,
+      JSON.stringify(body),
+      { "Content-Type": "application/json" },
+      options?.token
+    );
+  }
+
+  async delete<T = void>(path: string, options?: RequestOptions): Promise<T> {
+    const cid = options?.correlationId ?? generateCorrelationId();
+    const timeoutMs = options?.timeoutMs ?? this.timeoutMs;
+    return this.request<T>("DELETE", path, cid, timeoutMs, undefined, undefined, options?.token);
   }
 
   private async request<T>(
-    method: "GET" | "POST",
+    method: "GET" | "POST" | "PATCH" | "DELETE",
     path: string,
     correlationId: string,
     timeoutMs: number,
     body?: string,
-    extraHeaders?: Record<string, string>
+    extraHeaders?: Record<string, string>,
+    token?: string
   ): Promise<T> {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
 
     try {
+      const headers: Record<string, string> = {
+        "X-Correlation-Id": correlationId,
+        ...extraHeaders,
+      };
+      if (token) {
+        headers.Authorization = `Bearer ${token}`;
+      }
+
       const response = await this.fetchImpl(`${this.baseUrl}${path}`, {
         method,
-        headers: {
-          "X-Correlation-Id": correlationId,
-          ...extraHeaders,
-        },
+        headers,
         body,
         signal: controller.signal,
       });
@@ -143,6 +179,10 @@ export class BackendClient {
         }
 
         throw new ApiError(code, message, envelopeCid, response.status);
+      }
+
+      if (response.status === 204) {
+        return undefined as T;
       }
 
       return (await response.json()) as T;
