@@ -3,6 +3,7 @@
 Assumptions recorded while planning (confirm in review):
 
 - `adopt-in-app-notifications` (ADR-007, FR-SUB-03 without channels) merges before this change (TD-002).
+  Confirmed: it merged in #80.
 - Core does not issue tokens yet (#49). Tests sign RS256 tokens with a key pair generated inside the test run;
   no key is committed.
 - Integration tests use the existing harness: a real PostgreSQL 17 through `TEST_POSTGRES_URL`
@@ -118,5 +119,5 @@ Assumptions recorded while planning (confirm in review):
   `feat(notification)` as its first user, CI under `ci(infra)`), each with the footer
   `Refs: <IDs>, add-subscriptions-and-preferences/<task>`.
 - PR: one approval from a reviewer who is not the author, with green CI. The PR states that
-  `adopt-in-app-notifications` merges first, and asks the web owner (#60) to look at the contract.
+  `adopt-in-app-notifications` merged first (#80), and asks the web owner (#60) to look at the contract.
 - Archive the change as the last commit of the PR when a human asks, then close #41.

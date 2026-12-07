@@ -39,6 +39,7 @@ EXPECTED_TABLES = {
     "ticketing": {
         "processed_events", "trip_read_model", "ticket_types", "ticket_type_revisions",
         "purchases", "tickets", "validations", "trip_occupancy_observations",
+        "ticket_type_creation_requests",
     },
     "notification": {
         "processed_events",
