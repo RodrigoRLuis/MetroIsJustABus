@@ -5,9 +5,10 @@ subscribers, delivery and notification history (FR-SUB, FR-NOT). Delivery is in-
 Notification never calls core (ADR-001). It learns about changes only from core events, and it verifies access
 tokens itself with core's public key (ADR-005).
 
-Status: subscriptions and preferences are implemented (FEAT-NOT-02, change
-`add-subscriptions-and-preferences`). Event consumption (#42), matching (#43), delivery (#44), history (#45)
-and time windows (#46) follow.
+Status: subscriptions and preferences (FEAT-NOT-02, change `add-subscriptions-and-preferences`) and the
+notification history API with its store (FEAT-NOT-06, change `add-notification-history`) are implemented.
+Event consumption (#42), matching (#43), delivery (#44) and time windows (#46) follow. Until delivery exists,
+nothing writes notifications, so every passenger's history is empty in a deployed system.
 
 ## Passenger API
 
@@ -23,6 +24,8 @@ always the token's `sub`; a request never names an account.
 | `DELETE /api/v1/subscriptions/{subscription_id}` | `204` | 400, 401, 403, `SUBSCRIPTION_NOT_FOUND` 404, 503 |
 | `GET /api/v1/notification-preferences` | `200` with `{event_types}` | 401, 403, 503 |
 | `PUT /api/v1/notification-preferences` `{event_types}` | `200` with the stored `{event_types}` | 400, 401, 403, 503 |
+| `GET /api/v1/notifications?limit=&cursor=` | `200` with one page `{items, next_cursor}` of the passenger's notifications, newest first | `VALIDATION_ERROR` 400, 401, 403, 503 |
+| `GET /api/v1/notifications/{notification_id}` | `200` with the notification | 400, 401, 403, `NOTIFICATION_NOT_FOUND` 404, 503 |
 
 Rules that clients rely on:
 
@@ -31,7 +34,12 @@ Rules that clients rely on:
 - One subscription per passenger and target, enforced by a database constraint. Retrying a subscribe is safe:
   it answers `409 SUBSCRIPTION_ALREADY_EXISTS`, which web can show as "already subscribed".
 - At most 100 subscriptions per passenger. For that reason the list is not paginated.
-- A subscription id of another account answers `404 SUBSCRIPTION_NOT_FOUND`, exactly like an unknown id.
+- A subscription id of another account answers `404 SUBSCRIPTION_NOT_FOUND`, exactly like an unknown id. The
+  same holds for notifications (`404 NOTIFICATION_NOT_FOUND`).
+- The notification list is ordered by `delivered_at`, then `notification_id`, newest first. `limit` is 1 to
+  100 (default 20). Pass `next_cursor` as `cursor` to read the next page; it is `null` on the last page. The
+  cursor is opaque: do not build or parse it. A notification delivered while the passenger pages shows up on
+  a new first page, never on a later one, so the pages never repeat or skip a notification.
 - Every error body is `{"error": {"code", "message", "correlation_id"}}`. Branch on `code`, never on
   `message`.
 
@@ -48,6 +56,40 @@ notifications.
 | `diversion` | `core.trip.diverted`; `core.disruption.*` with type `diversion` |
 | `schedule_change` | `core.trip.updated`, `core.trip.withdrawn`, `core.schedule.published`, `core.schedule.withdrawn`, `core.line.updated`, `core.line.deactivated`, `core.stop.updated`, `core.stop.deactivated` |
 
+## Notifications
+
+Under ADR-006 delivery is in-app: a notification is delivered when notification stores it for the account, and
+web shows it by polling `GET /api/v1/notifications`. That list is also the passenger's notification history
+(FR-NOT-06). A notification never changes after delivery: a later change to the same trip, for example, is a
+new notification.
+
+| Field | Meaning |
+|---|---|
+| `notification_id` | Notification's own id |
+| `event_type` | The event type of interest (`delay`, `cancellation`, `diversion`, `schedule_change`), as in the preferences |
+| `change_type` | The core event that caused it (below) |
+| `occurred_at` | When the change happened in core: the event's `occurred_at` |
+| `delivered_at` | When notification delivered it. This is the delivery status: a passenger can only read delivered notifications |
+| `snapshot` | The event's `data`, unchanged: the trip, disruption, schedule, line or stop as core published it with the change |
+
+A notification carries no text. Web builds the sentence from `event_type` and `change_type` with its translation
+files, and renders the snapshot with the components it uses for core's resources. A disruption snapshot
+includes the staff's passenger-facing `description`.
+
+`change_type` is one of 16 core event types. The snapshot follows that event's data schema in `contracts/`:
+
+| `change_type` | `snapshot` schema |
+|---|---|
+| `core.trip.delayed`, `.cancelled`, `.reinstated`, `.diverted`, `.updated`, `.withdrawn` | `schemas/trip-event-data-v1.schema.json` |
+| `core.disruption.registered`, `.updated`, `.resolved`, `.withdrawn` | `schemas/disruption-v1.schema.json` |
+| `core.schedule.published`, `.withdrawn` | `schemas/schedule-summary-v1.schema.json` |
+| `core.line.updated`, `.deactivated` | `schemas/line-v1.schema.json` |
+| `core.stop.updated`, `.deactivated` | `schemas/stop-v1.schema.json` |
+
+Creations (`core.line.created`, `core.stop.created`) and `core.account.deleted` never notify anyone. Because
+the notification contract refers to these core schemas, a breaking change to one of them needs a coordinated
+change to `notification-v1.yaml` as well.
+
 ## Data, lifecycle and retention
 
 Notification's own PostgreSQL database (`notification_db`). Migrations live in `notification/migrations/` and
@@ -58,9 +100,11 @@ are applied by the one-off `notification-migrate` step (ADR-004).
 | `processed_events` | Ids of consumed core events, for deduplication | Used by the event consumer (#42) |
 | `subscriptions` | One row per passenger and target, with `active` | From subscribe until the passenger removes it (the row is deleted, not kept as history) or the account is deleted. Pausing keeps the row. A subscription to a trip that has run stays until removed. |
 | `notification_preferences` | One row per account that has set preferences | Until the account is deleted; replacing overwrites the row. No row means all four event types. |
+| `notifications` | One row per delivered notification: account, core event, event and change type, instants, snapshot. At most one per account and core event (unique constraint) | From delivery (#44) until the account is deleted. Never updated: the application role has no `UPDATE` right, so history cannot be rewritten. No time-based limit. |
 
-When an account is deleted, its subscriptions and preferences are deleted too (ADR-006). The consumer of
-`core.account.deleted` does this (#42).
+When an account is deleted, its subscriptions, preferences and notifications are deleted too (ADR-006). The
+consumer of `core.account.deleted` does this (#42). Snapshots hold core's public network data; the only
+personal data in these tables is the account id.
 
 ## Configuration
 
