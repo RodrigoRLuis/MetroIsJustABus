@@ -336,3 +336,22 @@ NFR-SEC-08, NFR-DAT-01, NFR-DAT-03, NFR-OBS-01, NFR-OBS-03, NFR-OBS-04, NFR-DEP-
 
 Validation of this record: `openspec validate add-core-event-consumer --strict` (exit 0) with every task in
 `tasks.md` marked done.
+
+## Update after merging #84's branch again (2026-12-07)
+
+- `main` gained #85 (ticket type management), which conflicted with #81 in the CI install line. #81 resolved
+  it, #81's branch was merged into #84's, and #84's branch (`6ad5e33`) was merged into this one, without a
+  rebase and without conflicts. `EXPECTED_TABLES` has the ticketing tables exactly as on `main` plus the five
+  notification tables, and the install line covers core, ticketing and notification. The `jsonschema` and
+  `rfc3339-validator` pins of `notification/requirements.txt` equal core's. Afterwards the branch differs from
+  `main` only in the files of #81, #84 and this change.
+- Re-validation on the merged branch, against new PostgreSQL 17 and RabbitMQ 4 containers:
+  - `python -m ruff check shared core ticketing notification tests testsupport conftest.py infra`: exit 0;
+  - `CI=true python -m pytest --cov=shared --cov=core --cov=ticketing --cov=notification`: 599 passed (151
+    integration), exit 0, with `notification/events/` at 100% and `notification/worker.py` at 99% line
+    coverage;
+  - `openspec validate --all --strict`: 8 passed, exit 0;
+  - `docker compose --env-file .env.example config`: exit 0.
+
+  #85 changed neither the compose file nor the notification image, so the compose smoke of 6.1 was not run
+  again. Verdict: PASS.
