@@ -1,0 +1,103 @@
+# Tasks
+
+Assumptions recorded while planning (confirm in review):
+
+- The core owner approves ADR-010 before implementation starts, and confirms that a disruption's `trip_ids`
+  include every trip whose events carry its `cause_disruption_id`, and when `core.trip.updated` is published.
+  If the decision changes, the design is updated with the notification owner's agreement before any code.
+- #81, #84 and #86 merge before this change. This branch starts from #86's branch and is updated from `main`
+  once they are squash-merged.
+- No contract and no migration change: delivery fills the existing `notifications` table, and the history API of
+  #84 reads it.
+- Core does not relay its outbox to the broker yet (FEAT-CORE-07). Tests and the smoke check publish events to
+  the broker themselves, and the end-to-end test publishes through core's `EventPublisher`.
+- Integration tests use the existing harness: a real PostgreSQL 17 through `TEST_POSTGRES_URL` with
+  `database_factory`, and a real RabbitMQ through `TEST_RABBITMQ_URL`, as in #86.
+
+## 1. Decision
+
+- [ ] 1.1 Ask the core owner to approve `docs/adr/010-matching-from-event-relations.md` and to confirm the two
+  assumptions above. Record the answer and set the ADR's status to Accepted, or stop and revise the design.
+  Verify: the ADR says Accepted and review.md links the approval. (Refs: FR-NOT-01, NFR-COM-04, TD-001, TD-002)
+
+## 2. Matching rules
+
+- [ ] 2.1 Add `notification/events/matching.py` with `targets_of(event)` and `interest_of(event)` per TD-001,
+  TD-002 and TD-003. Verify: `notification/tests/test_matching.py` passes with
+  `test_fr_not_01_trip_targets_trip_line_and_stops`, `test_fr_not_01_diverted_trip_targets_alternative_stop`,
+  `test_fr_not_01_disruption_targets_expanded_scope`, `test_fr_not_01_schedule_line_and_stop_targets`,
+  `test_fr_not_03_trip_event_caused_by_disruption_targets_nothing` and
+  `test_fr_sub_03_event_type_of_interest_per_core_event` (every event type routed to notification, every
+  disruption type, and none for `core.account.deleted`, `core.line.created` and `core.stop.created`). Every
+  example in `contracts/events/` gives targets of the three subscription types only. (Refs: FR-NOT-01, FR-NOT-03,
+  FR-SUB-03, TD-001, TD-002, TD-003)
+
+## 3. Delivery
+
+- [ ] 3.1 Add `EventRepository.deliver(...)` with the statement of TD-004, call it from `EventService.handle` for
+  an accepted change with an event type and at least one target, and carry the count in `Result`. Verify:
+  `notification/tests/test_event_service.py` passes with
+  `test_fr_not_02_accepted_change_is_delivered_with_its_targets`,
+  `test_fr_not_03_duplicate_or_stale_change_delivers_nothing` and
+  `test_fr_not_01_change_without_interest_or_targets_delivers_nothing`. (Refs: FR-NOT-01, FR-NOT-02,
+  FR-NOT-03, TD-004, TD-006, TD-008)
+- [ ] 3.2 Add acceptance tests against a real migrated database in
+  `notification/tests/integration/test_delivery.py`. Verify: `test_fr_not_01_direct_match_on_trip`,
+  `test_fr_not_01_indirect_match_through_line_and_stops`, `test_fr_not_01_diversion_reaches_alternative_stop`,
+  `test_fr_not_01_disruption_reaches_expanded_scope`, `test_fr_not_01_schedule_line_and_stop_changes`,
+  `test_fr_not_01_paused_or_unrelated_subscription_not_notified`, `test_fr_sub_03_preferences_filter_the_change`,
+  `test_fr_sub_03_disruption_type_decides_event_type`, `test_fr_sub_03_empty_preferences_receive_nothing`,
+  `test_fr_not_03_one_notification_through_several_subscriptions` and
+  `test_fr_not_04_delivery_keeps_occurred_at_and_records_delivered_at_utc` (an event at `2026-10-25T01:30:00Z`).
+  The application role is used, as in the deployed topology. (Refs: FR-NOT-01, FR-NOT-02, FR-NOT-03, FR-NOT-04,
+  FR-SUB-03, NFR-DAT-03, NFR-TST-02, TD-001, TD-003, TD-004)
+- [ ] 3.3 Add failure tests with the worker against a real RabbitMQ and PostgreSQL, next to #86's worker tests.
+  Verify: `test_fr_not_04_database_down_change_delivered_once_after_recovery`,
+  `test_nfr_rel_01_redelivery_after_commit_delivers_no_second_notification`,
+  `test_fr_not_05_restart_mid_queue_delivers_each_change_once` and
+  `test_fr_not_03_trip_event_caused_by_disruption_adds_no_notification`. (Refs: FR-NOT-03, FR-NOT-04, FR-NOT-05,
+  NFR-REL-01, NFR-TST-06, TD-002, TD-005)
+- [ ] 3.4 Log the count of delivered notifications in the worker's outcome line. Verify:
+  `test_nfr_obs_01_accepted_change_logged_with_count_without_account_ids` (two passengers matched, the line says
+  `accepted, 2 notifications` with the event's `correlation_id`, and neither account id appears in the captured
+  logs). (Refs: NFR-OBS-01, NFR-SEC-06, TD-007)
+
+## 4. End to end
+
+- [ ] 4.1 Add `tests/integration/test_core_to_notification_delivery.py`: publish `core.trip.cancelled` through
+  core's `EventPublisher` with core's real routing, run the worker, and read the history through notification's
+  API with each passenger's token. Verify: `test_fr_not_02_core_change_reaches_passenger_history` (the
+  subscriber of the line lists it with `event_type` `cancellation`, `change_type` `core.trip.cancelled` and the
+  trip as snapshot, validated against `notification-v1.yaml`; another passenger's list is empty) and
+  `test_nfr_prf_03_delivered_within_60_seconds` (`delivered_at` less than 60 s after `occurred_at`). (Refs:
+  FR-NOT-02, NFR-PRF-03, NFR-TST-04, TD-004)
+
+## 5. Documentation
+
+- [ ] 5.1 Update `docs/notification.md`: which passengers a change reaches (TD-001, TD-002), how preferences
+  apply, delivery and its failure behaviour, and the log line. Verify: each event family, `cause_disruption_id`,
+  `delivered_at` and ADR-010 are named in the document (`grep`). (Refs: NFR-MNT-03, TD-001 to TD-007)
+
+## 6. Integration checks
+
+- [ ] 6.1 Run the full validation as CI does, plus a compose smoke check. Verify: `python -m ruff check shared
+  core ticketing notification tests testsupport conftest.py infra`, `CI=true python -m pytest --cov=shared
+  --cov=core --cov=ticketing --cov=notification`, `openspec validate --all --strict` and `docker compose
+  --env-file .env.example config` exit 0. With the compose topology up, a passenger registered and logged in
+  through core subscribes to a line, a `core.trip.delayed` for a trip of that line is published to the broker,
+  and the passenger's `GET /api/v1/notifications` lists it within 60 s of its `occurred_at`. No account id or
+  token appears in the logs. (Refs: NFR-CI-01, NFR-TST-02, NFR-TST-03, NFR-PRF-03, FR-NOT-02)
+- [ ] 6.2 Write `openspec/changes/add-notification-matching-and-delivery/review.md`: one entry per claim with the
+  command, exit code and a PASS or DEFERRED verdict, including a mutation check of the matching rules and of the
+  delivery statement (NFR-TST-09). Mark DEFERRED, with follow-ups: the end-to-end check from a change committed
+  in core (FEAT-CORE-07, the outbox relay) and the notification screen in the web app (#60). Verify:
+  `openspec validate add-notification-matching-and-delivery --strict` exits 0. (Refs: NFR-MNT-01, NFR-TST-07,
+  NFR-TST-09)
+
+## Workflow follow-up
+
+- Branch `feat/add-notification-matching-and-delivery`. Commits `<type>(notification): ...`, the ADR and specs
+  under `spec(spec)`, each with the footer `Refs: <IDs>, add-notification-matching-and-delivery/<task>`.
+- PR: stacked on #86 while #81, #84 and #86 are open, with the compare link to #86's branch. One approval from a
+  reviewer who is not the author, with green CI, and the core owner's approval of ADR-010. Closes #43 and #44.
+- Archive the change as the last commit of the PR when a human asks.
