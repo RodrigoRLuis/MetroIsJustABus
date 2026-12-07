@@ -41,6 +41,11 @@ none sleeps or reads the real clock. Concurrency tests reuse the `in_parallel` h
   `travel_minutes`, and `travel_minutes` `2.5` or `-1` are rejected; the Line schema requires `travel_minutes`),
   and verify `python -m pytest tests/test_contracts.py` passes, including the `core.line.*` event examples.
   (Refs: FR-NET-02, FR-NET-05, NFR-COM-08, TD-008)
+- [x] 1.5 Bound travel times in the contracts: add `maximum: 1440` to `travel_minutes` in `core-v1.yaml` (the
+  stops of `LineInput` and `LineUpdate`) and in `line-v1.schema.json`, with the bound and its reason in both
+  descriptions. Extend `test_fr_net_02_line_contract_takes_travel_times` so that `1441` is rejected and `1440`
+  accepted by `LineInput` and the Line schema, and verify `python -m pytest tests/test_contracts.py` passes.
+  (Refs: FR-NET-02, FR-NET-05, NFR-COM-08, TD-008)
 
 ## 2. Database rules
 
@@ -63,6 +68,13 @@ none sleeps or reads the real clock. Concurrency tests reuse the `in_parallel` h
   `test_fr_net_05_migration_008_rollback_refused_while_lines_have_stops` (rollback exits non-zero, `008` stays
   applied, rows and travel times unchanged) and `test_nfr_dep_08_core_migrations_roll_back_cleanly` pass with
   `make test-integration`. (Refs: FR-NET-05, NFR-ARC-04, NFR-DEP-08, TD-008)
+- [x] 2.3 In `008_network_rules.sql`, make `line_stops_travel_minutes_check` `CHECK (travel_minutes BETWEEN 0 AND
+  1440)` under the same name, with the reason in its comment; `008_network_rules.rollback.sql` still drops it by
+  name. Add `1441` (`CheckViolation`) to `test_fr_net_05_line_stop_without_valid_travel_time_rejected_in_database`
+  and verify it, `test_fr_net_05_migration_008_rollback_keeps_valid_network`,
+  `test_fr_net_05_migration_008_rollback_refused_while_lines_have_stops` and
+  `test_nfr_dep_08_core_migrations_roll_back_cleanly` pass with `make test-integration`. (Refs: FR-NET-05,
+  NFR-ARC-04, NFR-DEP-08, TD-008)
 
 ## 3. Stops
 
@@ -155,6 +167,10 @@ none sleeps or reads the real clock. Concurrency tests reuse the `in_parallel` h
   resolve them (withdraw schedules first, use a diversion for a temporary closure). Remove the outdated-schedules
   text. Verify each documented request runs as written against `make compose-up` with a staff token from
   `core.accounts.bootstrap_staff`. (Refs: FR-NET-01, FR-NET-02, FR-NET-07, NFR-MNT-01, TD-008)
+- [x] 4.7 Reject `travel_minutes` above `1440` in the service rule shared by `createLine` and `updateLine` with
+  `400 VALIDATION_ERROR`. Add `0, 30, 1441` to unit `test_fr_net_05_invalid_travel_times_rejected`, add unit
+  `test_fr_net_05_travel_time_of_24_hours_accepted` (`0, 30, 1440`), and add the bound to the README section of
+  4.6. Verify `python -m pytest core/tests/test_network_service.py` passes. (Refs: FR-NET-02, FR-NET-05, TD-008)
 
 ## 5. Integration and review
 
@@ -173,12 +189,14 @@ none sleeps or reads the real clock. Concurrency tests reuse the `in_parallel` h
 - Inform the notification and web owners in the pull request that stop coordinates are now required, that lines
   take and return `stops` with `travel_minutes` instead of `stop_ids`, and that `LINE_IN_USE` and
   `LINE_NOT_ACTIVE` are new error codes; interface changes need their approval.
-- Note on #51 that publishing a schedule must lock its line `FOR SHARE` and check it is active; that trips are
+- Note on #51 that publishing a schedule must lock its line `FOR SHARE` and check it is active; that departures
+  must stay within `00:00`-`23:59`, so that with travel times of at most `1440` stop times stay within `47:59`; that trips are
   generated from departure plus the line's travel times and a line edit recomputes future, unstarted trips, which
   modifies the `platform-foundation` rule that `scheduled_at` never changes; and that it decides what becomes of
   `schedule_stops` and `schedules.outdated`, which this change no longer writes.
 - Note on #53 that registering or updating a diversion must lock its alternative stops `FOR SHARE` and check they
   are active.
-- Note on #61 that the line form needs a travel time for each stop (`0` for the first, never decreasing) and that
+- Note on #61 that the line form needs a travel time for each stop (`0` for the first, never decreasing, at most
+  `1440`) and that
   web should ask staff to confirm before saving a sequence that repeats a stop.
 - Archive the change as the last commit of the implementation pull request, after a human asks.

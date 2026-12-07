@@ -285,15 +285,21 @@ def test_fr_net_02_line_contract_takes_travel_times():
     assert contracts.errors(f"{CORE_SCHEMAS}/LineUpdate", {"stop_ids": [a, b]})
     without_time = [stops[0], {"stop_id": b}]
     assert contracts.errors(f"{CORE_SCHEMAS}/LineInput", {**valid, "stops": without_time})
-    for minutes in (2.5, -1):
+    for minutes in (2.5, -1, 1441):
         invalid = [stops[0], {"stop_id": b, "travel_minutes": minutes}]
         assert contracts.errors(f"{CORE_SCHEMAS}/LineInput", {**valid, "stops": invalid}), minutes
         assert contracts.errors(f"{CORE_SCHEMAS}/LineUpdate", {"stops": invalid}), minutes
+    longest = [stops[0], {"stop_id": b, "travel_minutes": 1440}]
+    assert contracts.errors(f"{CORE_SCHEMAS}/LineInput", {**valid, "stops": longest}) == []
 
     line = contracts.load(contracts.CONTRACTS / "schemas" / "line-v1.schema.json")["examples"][0]
     assert contracts.errors(LINE_SCHEMA, line) == []
     untimed = {**line, "stops": [{"sequence": 1, "stop_id": a}, {"sequence": 2, "stop_id": b}]}
     assert contracts.errors(LINE_SCHEMA, untimed)
+    *earlier, last = line["stops"]
+    for minutes, valid_time in ((1440, True), (1441, False)):
+        timed = {**line, "stops": [*earlier, {**last, "travel_minutes": minutes}]}
+        assert (contracts.errors(LINE_SCHEMA, timed) == []) is valid_time, minutes
 
 
 def admin_operation(document: dict, path: str, method: str) -> dict:

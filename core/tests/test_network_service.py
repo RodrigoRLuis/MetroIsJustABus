@@ -216,8 +216,14 @@ def test_fr_net_05_circular_and_out_and_back_sequences_accepted(service, pattern
 
 @pytest.mark.parametrize(
     "minutes",
-    [[2, 5, 9], [0, 5, 3], [0, 2.5, 6], [0, "4", 6], [0, True, 6], [True, 4, 6], [0, None, 6]],
-    ids=["first-not-0", "decreasing", "decimal", "string", "boolean", "boolean-first", "null"],
+    [
+        [2, 5, 9], [0, 5, 3], [0, 2.5, 6], [0, "4", 6], [0, True, 6], [True, 4, 6], [0, None, 6],
+        [0, 30, 1441],
+    ],
+    ids=[
+        "first-not-0", "decreasing", "decimal", "string", "boolean", "boolean-first", "null",
+        "above-24-hours",
+    ],
 )
 def test_fr_net_05_invalid_travel_times_rejected(service, store, outbox, minutes):
     a, b, c = stops(service, 3)
@@ -240,6 +246,14 @@ def test_fr_net_05_equal_travel_times_accepted(service):
     line = service.create_line("7", "Seven", sent, CID)
 
     assert [s["travel_minutes"] for s in line.snapshot()["stops"]] == [0, 3, 3, 7]
+
+
+def test_fr_net_05_travel_time_of_24_hours_accepted(service):
+    sent = timed(stops(service, 3), [0, 30, 1440])
+
+    line = service.create_line("7", "Seven", sent, CID)
+
+    assert [s["travel_minutes"] for s in line.snapshot()["stops"]] == [0, 30, 1440]
 
 
 def test_fr_net_05_sequence_with_deactivated_or_unknown_stop_rejected(service):

@@ -19,7 +19,7 @@
         "properties": {
           "sequence": {"type": "integer", "minimum": 1},
           "stop_id": {"$ref": "common-v1.schema.json#/$defs/uuid"},
-          "travel_minutes": {"description": "Minutes from the line's first stop: 0 for the first stop, never decreasing along the sequence.", "type": "integer", "minimum": 0}
+          "travel_minutes": {"description": "Minutes from the line's first stop: 0 for the first stop, never decreasing along the sequence, at most 1440 (24 h) so that a departure (00:00-23:59) plus travel time never exceeds 47:59.", "type": "integer", "minimum": 0, "maximum": 1440}
         }
       }
     },

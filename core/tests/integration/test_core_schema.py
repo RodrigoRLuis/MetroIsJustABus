@@ -329,7 +329,9 @@ def test_fr_net_05_stop_without_coordinates_rejected_in_database(connection, lat
     assert connection.execute("SELECT count(*) FROM stops").fetchone()[0] == 0
 
 
-@pytest.mark.parametrize("travel_minutes", [None, -1], ids=["null", "negative"])
+@pytest.mark.parametrize(
+    "travel_minutes", [None, -1, 1441], ids=["null", "negative", "above-24-hours"]
+)
 def test_fr_net_05_line_stop_without_valid_travel_time_rejected_in_database(
     connection, travel_minutes
 ):

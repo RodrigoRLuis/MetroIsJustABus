@@ -28,6 +28,9 @@ from platform_common.events import event_envelope
 CODE_MAX, NAME_MAX = 20, 200
 # Stop coordinates are NUMERIC(9, 6): rounding before comparing makes a repeated update a no-op.
 COORDINATE_STEP = Decimal("0.000001")
+# 24 h: with departures at 00:00-23:59 (FEAT-CORE-04), departure plus travel time never exceeds
+# 47:59, the latest stop time a trip can store (TD-008).
+MAX_TRAVEL_MINUTES = 1440
 
 
 class NetworkStore(Protocol):
@@ -85,8 +88,8 @@ def coordinate(value: float | Decimal) -> Decimal:
 
 def sequence(stops: list[tuple[uuid.UUID, Any]]) -> tuple[LineStop, ...]:
     """TD-004: a stop twice in a row is rejected; circular and out-and-back repeats are not.
-    TD-008: travel_minutes is an integer, 0 at the first stop and never decreasing; equal values
-    are two stops reached in the same minute."""
+    TD-008: travel_minutes is an integer, 0 at the first stop, never decreasing and at most
+    MAX_TRAVEL_MINUTES; equal values are two stops reached in the same minute."""
     result: list[LineStop] = []
     for stop_id, minutes in stops:
         # bool is an int in Python, but true is not a travel time.
@@ -98,6 +101,8 @@ def sequence(stops: list[tuple[uuid.UUID, Any]]) -> tuple[LineStop, ...]:
             raise InvalidNetworkData("stops must not name the same stop twice in a row.")
         if result and minutes < result[-1].travel_minutes:
             raise InvalidNetworkData("travel_minutes must not decrease along the stops.")
+        if minutes > MAX_TRAVEL_MINUTES:
+            raise InvalidNetworkData(f"travel_minutes must be at most {MAX_TRAVEL_MINUTES}.")
         result.append(LineStop(stop_id, minutes))
     return tuple(result)
 

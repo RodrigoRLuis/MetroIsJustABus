@@ -168,7 +168,8 @@ to each stop. Every endpoint needs a staff token (`401 AUTHENTICATION_REQUIRED` 
   same stop twice in a row (`400`), but circular (`A, B, C, A`) and out-and-back (`A, B, C, B, D`)
   lines are fine. Every stop in it must exist and be active (`422 STOP_NOT_ACTIVE`).
 - `travel_minutes` is the whole number of minutes from the line's first stop: `0` for the first stop,
-  and for each later stop at least the previous stop's value (two stops in the same minute are fine).
+  and for each later stop at least the previous stop's value (two stops in the same minute are fine),
+  and at most `1440` (24 hours), so that a departure plus travel time never passes `47:59`.
   Anything else is `400 VALIDATION_ERROR`. Changing only travel times is an update like any other.
   Travel times reach trips only once schedules exist (FEAT-CORE-04): a trip's stop times will be its
   departure plus these travel times.

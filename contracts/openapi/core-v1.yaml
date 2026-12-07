@@ -1181,7 +1181,8 @@ components:
       description: >-
         The stop sequence in order; sequence numbers are assigned from 1. travel_minutes is the time from the
         line's first stop: 0 for the first stop, and for each later stop at least the previous stop's value
-        (equal is allowed). Otherwise 400 VALIDATION_ERROR (TD-008).
+        (equal is allowed), at most 1440 (24 h) so that a departure (00:00-23:59) plus travel time never
+        exceeds 47:59. Otherwise 400 VALIDATION_ERROR (TD-008).
       type: array
       minItems: 2
       items:
@@ -1190,7 +1191,7 @@ components:
         additionalProperties: false
         properties:
           stop_id: {$ref: "../schemas/common-v1.schema.json#/$defs/uuid"}
-          travel_minutes: {type: integer, minimum: 0}
+          travel_minutes: {type: integer, minimum: 0, maximum: 1440}
     LineInput:
       type: object
       required: [code, name, stops]
