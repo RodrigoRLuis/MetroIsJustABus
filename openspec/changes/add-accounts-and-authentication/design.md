@@ -33,7 +33,7 @@ See proposal.md for motivation and specs/ for the required behaviour.
 - Ticketing and notification adopting the token check (their features), and their reaction to
   `core.account.deleted` (#73, #74).
 - Rate limiting, lockout, refresh tokens, password change or reset, staff management endpoints.
-- Publishing events from the outbox (FEAT-CORE-03).
+- Publishing events from the outbox (FEAT-CORE-07).
 
 ## Decisions
 
@@ -211,7 +211,7 @@ that merge deploys immediately.
 | Interaction | Mode and why | Contract | Timeout and retries | Dependency down | Duplicates | Consistency |
 |---|---|---|---|---|---|---|
 | web -> core: register, login, profile, delete | Synchronous REST: the passenger waits for the answer (NFR-COM-01) | `contracts/openapi/core-v1.yaml` | Set by web (FEAT-WEB-02). Web may retry the idempotent calls (GET, PATCH, DELETE, login); registration is not retried automatically, and a retry after a lost answer gets `409` | Core down: web shows the error and stays usable for cached public data; core's database down: `503 DEPENDENCY_UNAVAILABLE` | Registration: unique index gives `409`; deletion: conditional update gives one event (TD-006) | Single database, one transaction |
-| core -> notification: `core.account.deleted` | Asynchronous event through the outbox: the deletion must not wait for notification (NFR-COM-02, NFR-AVL-01) | `contracts/events/core.account.deleted-v1.schema.json` | Relay and broker retries arrive with FEAT-CORE-03 | Broker or notification down: the event waits in the outbox | Consumers deduplicate on `event_id` | Outbox written in the deletion's transaction (invariant 6) |
+| core -> notification: `core.account.deleted` | Asynchronous event through the outbox: the deletion must not wait for notification (NFR-COM-02, NFR-AVL-01) | `contracts/events/core.account.deleted-v1.schema.json` | Relay and broker retries arrive with FEAT-CORE-07 | Broker or notification down: the event waits in the outbox | Consumers deduplicate on `event_id` | Outbox written in the deletion's transaction (invariant 6) |
 | ticketing, notification <- core's key | No runtime call: the public key comes from configuration (ADR-005) | `contracts/tokens/access-token-v1.schema.json` | None needed | Core down does not affect token checks elsewhere | Not applicable | Key pair rotated together (TD-010) |
 
 ### Data
@@ -234,7 +234,7 @@ Outbox rows of `core.account.deleted` hold only the account id.
 - [The development key is generated in the job, so the CI run does not exercise how production receives its
   key] → production's path is the VM's `.env` (ADR-006), which no GitHub mechanism would test either; a missing
   or invalid key fails startup with a message naming it in every environment (spec scenario).
-- [`core.account.deleted` waits in the outbox until FEAT-CORE-03] → notification cannot react before then; no data
+- [`core.account.deleted` waits in the outbox until FEAT-CORE-07] → notification cannot react before then; no data
   is lost.
 
 ## Migration Plan

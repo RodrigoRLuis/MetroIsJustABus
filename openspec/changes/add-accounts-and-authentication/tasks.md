@@ -118,7 +118,7 @@ generate their own RSA key pair; none sleeps or reads the real clock.
 - [x] 8.2 Write `review.md` in this change folder with Claim, Command, Exit code and Verdict (PASS or DEFERRED)
   for each requirement and task. Expected DEFERRED claims, each with a follow-up: login rate limiting
   (NFR-SEC-08, new issue), token checks in ticketing and notification (their features), rejection of deleted
-  accounts' tokens outside core (#74), publishing `core.account.deleted` (FEAT-CORE-03 relay).
+  accounts' tokens outside core (#74), publishing `core.account.deleted` (FEAT-CORE-07 relay).
   (Refs: NFR-MNT-01, NFR-TST-09)
 
 ## Workflow follow-up

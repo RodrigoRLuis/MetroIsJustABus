@@ -288,7 +288,7 @@ Re-implemented on 2026-12-07: the first version mapped the keys from secrets of 
 - **Tokens of deleted accounts outside core.** Core rejects them on `/accounts/me`, but ticketing and
   notification will accept them until they expire (at most 30 minutes, ADR-005). Follow-up: issue #74.
 - **Publishing `core.account.deleted`.** The event is written to the outbox, but nothing publishes it yet.
-  Follow-up: the outbox relay of FEAT-CORE-03.
+  Follow-up: the outbox relay of FEAT-CORE-07.
 
 ## Changes beyond the task list
 

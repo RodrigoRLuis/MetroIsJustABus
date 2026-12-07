@@ -23,7 +23,7 @@ NFR-SEC-01 (Must), NFR-SEC-02 (Must), NFR-SEC-06 (Must)
 - Implement account deletion (`DELETE /api/v1/accounts/me`): personal fields are cleared, the id is kept, and
   `core.account.deleted` is appended to the outbox in the same transaction. Only passengers can delete their
   account; staff get `403 FORBIDDEN`. The event stays in the outbox until the relay is delivered with
-  FEAT-CORE-03.
+  FEAT-CORE-07.
 - Store passwords as argon2id hashes; never log passwords or tokens.
 - Add a shared token check (`platform_common.auth`) that verifies the access token and an optional required
   role before any business logic. Core uses it now; ticketing and notification adopt it in their own features.
@@ -63,7 +63,7 @@ NFR-SEC-01 (Must), NFR-SEC-02 (Must), NFR-SEC-06 (Must)
   endpoints.
 - **contracts/**: `openapi/core-v1.yaml` (`x-implemented: true` on five operations, `403` on account deletion).
   Token claims schema and `core.account.deleted` schema unchanged.
-- **Events**: `core.account.deleted` is written to the outbox (publishing starts with the relay in FEAT-CORE-03).
+- **Events**: `core.account.deleted` is written to the outbox (publishing starts with the relay in FEAT-CORE-07).
 - **Dependencies**: `PyJWT[crypto]` and `argon2-cffi` in `core/requirements.txt`. Ticketing and notification add
   `PyJWT[crypto]` to their own `requirements.txt` when they adopt the shared token check.
 - **Deployment configuration**: `.github/workflows/ci-cd.yml` deploy job generates its key pair in a first
