@@ -37,9 +37,9 @@
 - Exit code: 1
 - Verdict: PASS — the error explicitly reports missing `RABBITMQ_DEFAULT_USER` (and other required values in the intentionally empty file).
 - Claim: The production VM environment contains `RABBITMQ_DEFAULT_USER` and `RABBITMQ_MANAGEMENT_URL`.
-- Command: Not run; production VM access is unavailable.
-- Exit code: N/A
-- Verdict: DEFERRED — the authorized VM operator must add and confirm both variable names in `/opt/metroisjustabus/.env` before merge. No production values are recorded here.
+- Command: Recorded the authorized operator's confirmation, relayed by the user from PR #75; no environment values were requested or recorded.
+- Exit code: N/A (human confirmation)
+- Verdict: PASS — the operator confirmed both variable names are configured in `/opt/metroisjustabus/.env`.
 
 ## Operations documentation
 
