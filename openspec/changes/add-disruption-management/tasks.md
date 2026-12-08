@@ -34,9 +34,11 @@ row against its event schema. Unit tests run with `make test`, endpoint tests wi
   (Refs: FR-DIS-01, FR-DIS-02, NFR-SEC-01, NFR-COM-06, TD-010)
 - [ ] 2.2 Add `core/migrations/010_disruption_registration.sql` and its rollback: `idempotency_key` and
   `request_hash` nullable on `disruptions`, a check that both are set or both null, and a unique constraint on
-  `idempotency_key`. Extend `core/tests/integration/test_core_schema.py` with
-  `test_nfr_com_06_disruption_idempotency_key_unique` (a second row with the same key is refused by the database) and
-  a rollback check. Verify with `make test-integration`. (Refs: NFR-COM-06, NFR-REL-01, TD-009)
+  `idempotency_key`; `trips_named BOOLEAN NOT NULL DEFAULT false` with a check that it is true for delays and false
+  for diversions. Extend `core/tests/integration/test_core_schema.py` with
+  `test_nfr_com_06_disruption_idempotency_key_unique` (a second row with the same key is refused by the database),
+  `test_fr_dis_04_trips_named_fits_type` and a rollback check. Verify with `make test-integration`.
+  (Refs: NFR-COM-06, NFR-REL-01, FR-DIS-04, TD-009, TD-011)
 
 ## 3. Effects function
 

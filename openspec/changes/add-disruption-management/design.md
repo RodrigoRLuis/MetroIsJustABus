@@ -220,6 +220,28 @@ Serves: NFR-COM-03.
 withdraw, `422 INVALID_DISRUPTION_SCOPE` on update, and descriptions stating TD-002 to TD-004. No schema, event or
 version changes.
 
+### TD-011: The disruption records whether it names its trips
+
+Serves: FR-DIS-04, FR-DIS-01.
+
+A cancellation names either lines and a window or specific trips (TD-008 of `add-core-schema-and-contracts`).
+Once stored, the two forms fill the same tables: a cancellation by trips has its trips' lines in
+`disruption_lines`, and a cancellation by lines has every trip it covered in `disruption_trips` (TD-006). Yet they
+match differently (TD-002): a trip generated later inside the window of a cancellation by lines is cancelled, and
+never by a cancellation by trips. So migration `010` adds `disruptions.trips_named BOOLEAN NOT NULL DEFAULT false`:
+
+- true for a delay and for a cancellation by trips, whose `disruption_trips` rows are the trips staff named;
+- false for a diversion and for a cancellation by lines, whose `disruption_trips` rows are the trips matched;
+- a check enforces true for delays and false for diversions, so only a cancellation can take either value.
+
+The effects function and generation read the form from this column. The contract is unchanged: the form is the
+input's `line_ids` or `trip_ids`, and the snapshot keeps both lists.
+
+- Rejected: a `named` flag on each `disruption_trips` row. The form belongs to the disruption, and every read of
+  it would need a join.
+- Rejected: only cancellations by lines. A single run would need a narrow window, and the contract's `trip_ids` on
+  cancellations would be narrowed (decided with the core owner on 2026-12-08).
+
 ### Interactions across components
 
 | Interaction | Mode | Contract | Timeout and retries | Dependency down | Duplicates | Consistency |
@@ -231,8 +253,9 @@ No new path is added.
 
 ### Data
 
-- Owner: core. Migration `010_disruption_registration.sql` adds two nullable columns and a unique constraint; the
-  previous release ignores them. Its rollback script drops them.
+- Owner: core. Migration `010_disruption_registration.sql` adds two nullable columns with a unique constraint
+  (TD-009) and `trips_named` with a default (TD-011); the previous release ignores them. Its rollback script drops
+  them.
 - Lifecycle: disruptions are never deleted; resolved and withdrawn ones stay as history (TD-016 of
   `add-core-schema-and-contracts`). `disruption_trips` only grows.
 

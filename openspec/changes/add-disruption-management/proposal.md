@@ -82,7 +82,8 @@ NFR-COM-06 (Must), NFR-REL-01 (Must), NFR-REL-02 (Must), NFR-DAT-03 (Must)
     `not_served` and `alternative_stop_id` with stop times;
   - `core/network/repository.py`: reuses the stop `FOR SHARE` lock and the bounded lock wait for alternative stops.
 - **Migration** `010_disruption_registration.sql`: `idempotency_key` and `request_hash` on `disruptions` with a
-  unique key. Additive and nullable, so the previous release keeps working; a rollback script drops them.
+  unique key, and `trips_named`, which tells a cancellation by trips from one by lines. Additive, nullable or
+  defaulted, so the previous release keeps working; a rollback script drops them.
 - **contracts/** `openapi/core-v1.yaml`: `x-implemented: true` on the five operations; the optional
   `Idempotency-Key` header and `409 IDEMPOTENCY_CONFLICT` on registration; `409 CONCURRENT_CHANGE` on registration
   and update; `422 INVALID_DISRUPTION_SCOPE` on update; descriptions of the matching rules. Backward-compatible.
