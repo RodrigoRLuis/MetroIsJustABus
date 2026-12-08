@@ -426,3 +426,6 @@ Validation of this record: `openspec validate add-core-event-consumer --strict` 
     still healthy with 0 restarts.
 
   Command: a scratchpad script (`e2e86.zsh`), exit 0. Verdict: PASS.
+- The planning documents no longer say that #83 is open. The context, a non-goal and a risk in `design.md`, and
+  the core line of `proposal.md`, now say that core writes `core.account.deleted` to its outbox, which no relay
+  publishes yet. Only these documents changed; `tasks.md` keeps task 6.2 as it was carried out.

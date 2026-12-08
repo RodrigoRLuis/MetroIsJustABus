@@ -65,9 +65,9 @@ None. `notifications` is created by `add-notification-history`, which merges fir
 - **shared**: `platform_common.db.connect` takes an optional statement timeout. The default stays 150 ms, so
   the existing callers do not change.
 - **core**: no code change. Core's routing (`core/messaging.py`) already declares the queue and its bindings,
-  and the worker declares the same durable queue so that it can start first. Until core relays its outbox
-  (and #83 emits `core.account.deleted`), the worker has nothing to consume in a deployed system. The core
-  owner is asked to review this reliance on core's topology.
+  and the worker declares the same durable queue so that it can start first. Until core relays its outbox,
+  where #83 already writes `core.account.deleted`, the worker has nothing to consume in a deployed system.
+  The core owner is asked to review this reliance on core's topology.
 - **ticketing, web**: no change.
 - **contracts/**: no change. The worker reads `contracts/events/` and `contracts/schemas/`, and it takes the
   event types and the queue it consumes from their `x-consumers` and `x-queues`.

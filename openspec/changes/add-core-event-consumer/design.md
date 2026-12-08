@@ -10,8 +10,8 @@ See proposal.md (Why). The current state that shapes the approach:
   `add-core-schema-and-contracts` TD-013). Messages are persistent (`delivery_mode` 2) and published with
   confirms. 19 event types reach notification: stop, line and schedule events, every trip event except
   `core.trip.scheduled`, the four disruption events, and `core.account.deleted`.
-- Core declares that topology only when it first publishes. Core has its outbox table, but no relay publishes
-  from it yet, and `core.account.deleted` comes with core's account feature (#83, open). In a deployed system
+- Core declares that topology only when it first publishes. Core has its outbox table, and since #83 deleting
+  an account appends `core.account.deleted` to it, but no relay publishes from it yet. In a deployed system
   the queue may not exist yet when notification starts, and no event arrives until core publishes.
 - Every event uses the shared envelope (`core-event-v1.schema.json`: `event_id`, `event_type`,
   `event_version` 1, `occurred_at`, `producer`, `correlation_id`, `data`). The envelope schema forbids extra
@@ -42,7 +42,7 @@ See proposal.md (Why). The current state that shapes the approach:
 
 - Matching changes to subscribers, and how notification learns line, stop and trip relations (#43 and its ADR).
 - Writing notifications and their retries (#44).
-- Core's outbox relay and `core.account.deleted` itself (core, #83).
+- Core's outbox relay, and `core.account.deleted` itself (core; #83 writes it to the outbox).
 - Declaring a dead-letter queue, which is core's topology (TD-002, #75), metrics (no metrics stack exists yet),
   and purging `processed_events` (Data).
 
@@ -267,9 +267,10 @@ Lifecycle and retention (NFR-DAT-01):
 
 - [#81 and #84 are not merged] → The PR states the merge order (#81, #84, then this). This branch starts from
   #84's branch.
-- [Core does not publish yet] → In a deployed system the worker idles until core relays its outbox, and
-  `core.account.deleted` waits for #83. Tests publish to the broker directly, and one test publishes through
-  core's `EventPublisher`. The end-to-end check from a committed core change is deferred to core's relay.
+- [Core does not publish yet] → In a deployed system the worker idles until core relays its outbox, which
+  already holds `core.account.deleted` since #83. Tests publish to the broker directly, and one test publishes
+  through core's `EventPublisher`. The end-to-end check from a committed core change is deferred to core's
+  relay.
 - [A rejected message needs a person to look at it] → It is logged at `ERROR` with the reason and `event_id`,
   and core's dead-letter policy keeps it in `notification.core-events.v1.dlq` (TD-002). Nothing replays it:
   `docs/broker-topology.md` says how to inspect the queue before purging it.
