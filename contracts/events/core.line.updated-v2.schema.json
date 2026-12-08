@@ -1,0 +1,69 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "core.line.updated v2",
+  "description": "Event core.line.updated, version 2, inside the shared core event envelope. Data is the Line snapshot, including its stop sequence, after the change.",
+  "x-consumers": [
+    "notification"
+  ],
+  "x-queues": [
+    "notification.core-events.v1"
+  ],
+  "allOf": [
+    {
+      "$ref": "core-event-v1.schema.json"
+    }
+  ],
+  "properties": {
+    "event_type": {
+      "const": "core.line.updated"
+    },
+    "event_version": {
+      "const": 2
+    },
+    "producer": {
+      "const": "core"
+    },
+    "data": {
+      "$ref": "../schemas/line-v2.schema.json"
+    }
+  },
+  "examples": [
+    {
+      "event_id": "2d530101-76db-5c74-929a-f8bf15f4eac2",
+      "event_type": "core.line.updated",
+      "event_version": 2,
+      "occurred_at": "2026-10-02T08:05:00Z",
+      "producer": "core",
+      "correlation_id": "3c0a6f9e-2b7d-4e51-8a3f-9d6c1b2e4f70",
+      "data": {
+        "line_id": "a5b13220-b950-4065-9009-2f59b6881e59",
+        "code": "3",
+        "name": "Praça do Comércio - Alcântara Mar",
+        "status": "active",
+        "stops": [
+          {
+            "sequence": 1,
+            "stop_id": "738985b6-f41c-4484-8e96-2bc80d79c5bf",
+            "travel_minutes": 0
+          },
+          {
+            "sequence": 2,
+            "stop_id": "ac755c98-3dba-4d79-ac7a-3a286d0e8c24",
+            "travel_minutes": 4
+          },
+          {
+            "sequence": 3,
+            "stop_id": "329cf1b7-fff7-4297-bc23-5323304680bb",
+            "travel_minutes": 9
+          },
+          {
+            "sequence": 4,
+            "stop_id": "5960491c-bd51-4170-a4c9-ecfb884e5a97",
+            "travel_minutes": 13
+          }
+        ],
+        "updated_at": "2026-10-02T08:05:00Z"
+      }
+    }
+  ]
+}

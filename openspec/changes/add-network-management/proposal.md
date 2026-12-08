@@ -47,6 +47,13 @@ NFR-SEC-01 (Must), NFR-REL-02 (Must)
 - This change writes no schedule, trip or stop time. How a line edit reaches schedules and trips is part of
   FEAT-CORE-04: trips are generated from departure plus travel times, and a line edit recomputes future trips that
   have not started.
+- A line's code is fixed at creation; an update naming `code` is rejected with `400 VALIDATION_ERROR`. A line that
+  needs another code is a new line: staff create it, move its schedules (FEAT-CORE-04), then deactivate the old
+  one. Line names, stop names and coordinates stay editable; past trips, tickets and validations refer to them by
+  id and show their current values (FR-NET-07, TD-011).
+- A network write that waits longer than its lock timeout for a row another network write holds answers
+  `409 CONCURRENT_CHANGE` (new) and changes nothing; a slow or unreachable database stays `503
+  DEPENDENCY_UNAVAILABLE` (TD-012).
 - Repeating a deactivation returns the current state; an update that changes nothing, travel times included,
   returns the current state. Neither produces an event. A change of travel times only is an update with one
   `core.line.updated` event.
@@ -56,12 +63,18 @@ NFR-SEC-01 (Must), NFR-REL-02 (Must)
 - Contract: the six operations are marked implemented; `deactivateLine` gains `422 LINE_IN_USE`; `updateLine`
   gains `422 LINE_NOT_ACTIVE` next to `STOP_NOT_ACTIVE`; `updateStop` gains `422 STOP_NOT_ACTIVE`; the two staff
   list operations are added; stop coordinates become required; `LineInput` and `LineUpdate` take
-  `stops: [{stop_id, travel_minutes}]` instead of `stop_ids`, and the Line snapshot's stops gain `travel_minutes`.
+  `stops: [{stop_id, travel_minutes}]` instead of `stop_ids`, and the Line snapshot's stops gain `travel_minutes`;
+  `LineUpdate` no longer takes `code`, so `updateLine` loses `409 LINE_CODE_TAKEN`; `updateStop`,
+  `deactivateStop`, `createLine`, `updateLine` and `deactivateLine` gain `409 CONCURRENT_CHANGE`.
   Because no client sends stops or lines yet, the stricter stop input and the new line input are coordinated in this
-  change rather than versioned.
+  change rather than versioned. The changed Stop and Line snapshots are new `stop-v2` and `line-v2` schemas, and
+  `core.stop.*` and `core.line.*` events move to `event_version` 2; the v1 schemas stay unchanged, as the event
+  compatibility gate from #102 requires (TD-013).
 - Out of scope: reactivation, public network reads (FEAT-CORE-05), schedules and the effect of line changes on
   schedules and trips (FEAT-CORE-04), the outbox relay
-  (FEAT-CORE-07), audit trail of staff changes (FEAT-CORE-08), optimistic locking of line edits.
+  (FEAT-CORE-07), audit trail of staff changes (FEAT-CORE-08), optimistic locking of line edits, versioned or
+  effective-dated names and coordinates (FR-NET-07 is met by stable ids and fixed line codes, TD-011; to be agreed
+  with the team on #50).
 
 ## Capabilities
 
@@ -90,18 +103,27 @@ None. The rules in `platform-foundation` (database constraints, per-event-type s
 - **contracts/**: `openapi/core-v1.yaml` (six operations implemented, `LINE_IN_USE`, `LINE_NOT_ACTIVE`,
   `STOP_NOT_ACTIVE` on `updateStop`, two admin list operations,
   `StopInput` requires coordinates, `STOP_IN_USE` description, `LineInput` and `LineUpdate` take `stops` with
-  `travel_minutes` (integer, 0 to 1440), `updateLine` no longer mentions outdated schedules); `schemas/stop-v1.schema.json` coordinates
-  no longer nullable; `schemas/line-v1.schema.json` stops require `travel_minutes` (integer, 0 to 1440). Event schemas of `core.stop.*`
-  and `core.line.*` reference the Stop and Line schemas and change with them; their `event_version`
-  stays 1 because no event of these types has been published yet.
+  `travel_minutes` (integer, 0 to 1440), `updateLine` no longer mentions outdated schedules, `LineUpdate` without `code`, `CONCURRENT_CHANGE` on the five
+  operations that lock rows, stop and line responses referencing the v2 data schemas); new
+  `schemas/stop-v2.schema.json` (coordinates required) and `schemas/line-v2.schema.json` (stops require
+  `travel_minutes`, integer, 0 to 1440); new `events/core.stop.{created,updated,deactivated}-v2.schema.json` and
+  `events/core.line.{created,updated,deactivated}-v2.schema.json` referencing them; `README.md` layout table lists
+  the v2 schemas. `stop-v1`, `line-v1` and the v1 event schemas stay unchanged until notification has moved
+  (TD-013), as the event compatibility gate from #102 requires.
 - **Events**: `core.stop.created`, `.updated`, `.deactivated`; `core.line.created`, `.updated`, `.deactivated`
-  are written to the outbox, delivered once FEAT-CORE-07 adds the relay.
+  are written to the outbox with `event_version` 2 (TD-013), delivered once FEAT-CORE-07 adds the relay.
+- **shared**: `platform_common.events.event_envelope` gains an `event_version` argument that defaults to `1`, so
+  other producers are unchanged.
 - **ticketing**: not affected (binds only `core.trip.#`).
-- **notification**: no code change; it binds network events and receives them once the relay exists. Owner is
-  informed of the non-nullable coordinates and of `travel_minutes` in line snapshots.
+- **notification**: no code change in this change; it binds network events and receives them once the relay
+  exists. Owner is informed of the non-nullable coordinates and of `travel_minutes` in line snapshots. Before
+  FEAT-CORE-07 publishes network events, notification must accept `core.stop.*` and `core.line.*` v2: its worker
+  (#86) keeps one validator per event type and version, and its contract (#84) refers to `line-v2` and `stop-v2`
+  (TD-013).
 - **web**: no code change; FEAT-WEB-06 (#61) builds the staff network screens against these endpoints. Its line
   form needs a travel time for each stop (`0` for the first, never decreasing, at most `1440`) and sends `stops` instead of
-  `stop_ids`. Suggested for web: ask staff to confirm before saving a sequence that repeats a stop.
+  `stop_ids`; a line's code is shown but not editable after creation; on `409 CONCURRENT_CHANGE` the client offers
+  a retry. Suggested for web: ask staff to confirm before saving a sequence that repeats a stop.
 - **FEAT-CORE-04**: publishing a schedule must lock its line and check that it is active, so a line cannot be
   deactivated while one of its schedules is being published. Schedules hold only departure times; trips are
   generated from departure plus the line's travel times, and a line edit recomputes future trips that have not

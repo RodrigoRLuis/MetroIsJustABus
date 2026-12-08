@@ -50,6 +50,15 @@ branch `feat/add-schedules-and-trips` is based on it.
   later `updated_at` to `core.trip.scheduled-v1`, for the recomputed trip. Add
   `test_fr_net_06_schedule_summary_has_no_outdated_flag`, and verify `tests/test_contracts.py` passes, including
   every event example. (Refs: FR-NET-06, NFR-COM-03, TD-008, TD-012)
+- [x] 1.4 Move the summary change to `event_version` 2, after merging #93 with #102's gate: restore
+  `contracts/schemas/schedule-summary-v1.schema.json` and the v1 `core.schedule.published` and
+  `core.schedule.withdrawn` event schemas to their `main` content; add `schemas/schedule-summary-v2.schema.json`
+  without `outdated`, and `events/core.schedule.{published,withdrawn}-v2.schema.json` referencing it, with the
+  `x-consumers` and `x-queues` of v1 and one example each; point the schedule responses of `core-v1.yaml` at
+  `schedule-summary-v2`; list the v2 files in `contracts/README.md`. Point
+  `test_fr_net_06_schedule_summary_has_no_outdated_flag` at the v2 schemas, and verify
+  `python -m pytest tests/test_contracts.py` passes, including `test_nfr_com_08_event_compatibility_gate`.
+  (Refs: FR-NET-06, NFR-COM-08, TD-012)
 
 ## 2. Database and test data
 
@@ -195,6 +204,12 @@ branch `feat/add-schedules-and-trips` is based on it.
   each documented request runs as written against `make compose-up` with a staff token from
   `core.accounts.bootstrap_staff`. (Refs: FR-NET-03, FR-NET-04, NFR-MNT-03, TD-005, TD-006)
 
+- [x] 4.7 Write the schedule events with `event_version` 2 (TD-012): pass `event_version=2` from the schedule
+  service. Assert `event_version` 2, and validity against the v2 schema, in
+  `test_fr_net_03_publish_generates_trips_of_window` and
+  `test_fr_net_04_withdraw_published_keeps_started_and_past_trips`. Verify with `make test` and
+  `make test-integration`. (Refs: FR-NET-06, NFR-COM-08, TD-012)
+
 ## 5. Line edits
 
 - [x] 5.1 Give `NetworkService` a `TripRecompute` protocol, wired to `TripPlanner` in `core/network/api.py`, and
@@ -265,7 +280,8 @@ branch `feat/add-schedules-and-trips` is based on it.
 ## Workflow follow-up
 
 - Inform the owners in the pull request; interface changes need their approval:
-  - notification: the Schedule summary drops `outdated`;
+  - notification: the Schedule summary drops `outdated`, and the schedule events move to `event_version` 2,
+    which notification must accept before the relay (FEAT-CORE-07) publishes them;
   - web: `ScheduleInput` takes `{departure, capacity}`, `TemplateTrip` computes its stop times with `stop_id`, and
     `TRIP_STATE_INVALID` and `LINE_NOT_ACTIVE` are new on the schedule and capacity operations;
   - ticketing: `core.trip.scheduled` repeats for a recomputed trip with the same `trip_id`, and

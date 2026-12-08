@@ -36,7 +36,7 @@ none sleeps or reads the real clock. Concurrency tests reuse the `in_parallel` h
   first-is-0 and never-decreasing rule), update the `createLine` example, and drop the outdated-schedules sentence
   from `updateLine`; in `contracts/schemas/line-v1.schema.json` add required `travel_minutes` (integer, minimum 0)
   to the stop items, add it to the examples, and replace the description's sentence on schedules with a reference
-  to TD-008. Keep `event_version` 1 of the `core.line.*` event schemas. Add
+  to TD-008 (the snapshot change moves to `line-v2` in 1.7). Add
   `test_fr_net_02_line_contract_takes_travel_times` (`LineInput` with `stop_ids`, a stop without
   `travel_minutes`, and `travel_minutes` `2.5` or `-1` are rejected; the Line schema requires `travel_minutes`),
   and verify `python -m pytest tests/test_contracts.py` passes, including the `core.line.*` event examples.
@@ -46,6 +46,24 @@ none sleeps or reads the real clock. Concurrency tests reuse the `in_parallel` h
   descriptions. Extend `test_fr_net_02_line_contract_takes_travel_times` so that `1441` is rejected and `1440`
   accepted by `LineInput` and the Line schema, and verify `python -m pytest tests/test_contracts.py` passes.
   (Refs: FR-NET-02, FR-NET-05, NFR-COM-08, TD-008)
+- [x] 1.6 Fix line codes and add the lock-wait conflict in `core-v1.yaml`: remove `code` from `LineUpdate`, from
+  `updateLine`'s description and its `409 LineCodeTaken`; add a response `ConcurrentChange` (`409`,
+  `CONCURRENT_CHANGE`) to `updateStop`, `deactivateStop`, `updateLine` and `deactivateLine`, and give `createLine`'s
+  `409` named examples of `LINE_CODE_TAKEN` and `CONCURRENT_CHANGE`. Add
+  `test_fr_net_07_line_update_contract_has_no_code` (`LineUpdate` with `code` is rejected) and
+  `test_nfr_rel_03_locking_operations_declare_concurrent_change`, and verify
+  `python -m pytest tests/test_contracts.py` passes. (Refs: FR-NET-02, FR-NET-07, NFR-REL-03, TD-011, TD-012)
+- [x] 1.7 Move the snapshot changes to `event_version` 2, after merging `main` (#102): restore
+  `contracts/schemas/stop-v1.schema.json`, `line-v1.schema.json` and the six v1 `core.stop.*` and `core.line.*`
+  event schemas to their `main` content; add `schemas/stop-v2.schema.json` and `schemas/line-v2.schema.json` with the
+  changes of 1.1, 1.4 and 1.5, and `events/core.stop.{created,updated,deactivated}-v2.schema.json` and
+  `events/core.line.{created,updated,deactivated}-v2.schema.json` referencing them, with the `x-consumers` and
+  `x-queues` of v1 and one example each; point the stop and line schemas of `core-v1.yaml` to the v2 data schemas;
+  list the v2 files in the `contracts/README.md` layout table. Point `test_fr_net_01_stop_contract_requires_coordinates`
+  and `test_fr_net_02_line_contract_takes_travel_times` at the v2 schemas, add
+  `test_nfr_com_08_network_events_have_v2_schemas` (each of the six network event types has a v2 schema whose `data`
+  references `stop-v2` or `line-v2`), and verify `python -m pytest tests/test_contracts.py` passes, including
+  `test_nfr_com_08_event_compatibility_gate`. (Refs: FR-NET-01, FR-NET-02, FR-NET-06, NFR-COM-08, TD-013)
 
 ## 2. Database rules
 
@@ -171,6 +189,31 @@ none sleeps or reads the real clock. Concurrency tests reuse the `in_parallel` h
   `400 VALIDATION_ERROR`. Add `0, 30, 1441` to unit `test_fr_net_05_invalid_travel_times_rejected`, add unit
   `test_fr_net_05_travel_time_of_24_hours_accepted` (`0, 30, 1440`), and add the bound to the README section of
   4.6. Verify `python -m pytest core/tests/test_network_service.py` passes. (Refs: FR-NET-02, FR-NET-05, TD-008)
+- [x] 4.8 Fix a line's code at creation: the `updateLine` handler rejects `code` as an unknown field with
+  `400 VALIDATION_ERROR`; drop `code` from `update_line` in service and repository and from the no-op comparison.
+  Change the rename part of `test_fr_net_05_line_code_taken_in_other_case` to creation only, and replace any test
+  that renames a line's code. Add integration `test_fr_net_07_line_code_cannot_change` (`PATCH` with `code` answers
+  `400`, the line keeps its code, no event is written). In the README section of 4.6, state that the code is fixed
+  and how to replace a line (create the new one, move its schedules, deactivate the old one). Verify
+  `python -m pytest core/tests/test_network_service.py core/tests/integration/test_network_endpoints.py` passes.
+  (Refs: FR-NET-02, FR-NET-07, TD-009, TD-011)
+- [x] 4.9 Answer a lock wait that runs out with `409 CONCURRENT_CHANGE`: start the transactions of `updateStop`,
+  `deactivateStop`, `createLine`, `updateLine` and `deactivateLine` with `SET LOCAL lock_timeout = '100ms'`; in the
+  repository, turn `psycopg.errors.LockNotAvailable` into a `ConcurrentChange` domain error inside the connection
+  block, so `core/database.py` does not wrap it as `DependencyUnavailable`; map it to `409 CONCURRENT_CHANGE` in the
+  handler. Add integration `test_nfr_rel_03_lock_wait_past_timeout_is_concurrent_change` (a second connection holds
+  `FOR UPDATE` on a stop, ordered by a barrier, not by sleeping; deactivating it answers `409`, the stop stays active,
+  no event is written) and keep `503 DEPENDENCY_UNAVAILABLE` for a statement timeout without a lock wait. Add the
+  retry advice to the README section of 4.6. Verify the race tests of 4.5 and
+  `test_fr_net_05_concurrent_line_creation_one_code_one_event` still pass.
+  (Refs: FR-NET-05, NFR-REL-03, TD-007, TD-012)
+- [x] 4.10 Write network events with `event_version` 2: give `platform_common.events.event_envelope` an
+  `event_version` argument that defaults to `1`, and pass `2` from the network service. Add unit
+  `test_fr_net_06_network_events_use_version_2` (all six event types), extend integration
+  `test_fr_net_01_staff_create_stop` and `test_fr_net_02_staff_create_line_with_sequence` so the outbox event has
+  `event_version` 2 and validates against its v2 schema, and verify
+  `python -m pytest core/tests/test_network_service.py core/tests/integration/test_network_endpoints.py tests/test_messaging.py`
+  passes. (Refs: FR-NET-06, NFR-COM-08, TD-013)
 
 ## 5. Integration and review
 
@@ -179,16 +222,26 @@ none sleeps or reads the real clock. Concurrency tests reuse the `in_parallel` h
   NFR-TST-05)
 - [x] 5.2 Write `review.md` in this change folder with Claim, Command, Exit code and Verdict (PASS or DEFERRED) for
   each requirement and task, replacing the evidence of reopened tasks and the FR-NET-07 claim on outdated marking.
+  The FR-NET-07 row claims stable ids and fixed line codes (TD-011), with names and coordinates shown as current by
+  decision; add evidence for 1.6, 4.8 and 4.9; replace the reviewer note on lock waits with TD-012; add evidence for
+  1.7 and 4.10 and replace the rationale for keeping `event_version` 1 with TD-013; use the test counts of this run,
+  matching the pull request body.
   Expected DEFERRED claims, each with a follow-up: publishing network events from the outbox (FEAT-CORE-07 relay),
   the line lock when publishing a schedule (FEAT-CORE-04, #51), line edits reaching future trips through travel
   times (FEAT-CORE-04, #51), the alternative stop lock when saving a diversion (FEAT-CORE-06, #53), staff network
-  screens with travel times in the line form (FEAT-WEB-06, #61). (Refs: NFR-MNT-01, NFR-TST-09)
+  screens with travel times in the line form (FEAT-WEB-06, #61), notification accepting `core.stop.*` and
+  `core.line.*` v2 before the relay publishes them (#86, #84). (Refs: NFR-MNT-01, NFR-TST-09)
 
 ## Workflow follow-up
 
 - Inform the notification and web owners in the pull request that stop coordinates are now required, that lines
-  take and return `stops` with `travel_minutes` instead of `stop_ids`, and that `LINE_IN_USE` and
-  `LINE_NOT_ACTIVE` are new error codes; interface changes need their approval.
+  take and return `stops` with `travel_minutes` instead of `stop_ids`, that `LINE_IN_USE`, `LINE_NOT_ACTIVE` and
+  `CONCURRENT_CHANGE` are new error codes, and that `LineUpdate` no longer takes `code`; interface changes need
+  their approval.
+- Record the FR-NET-07 decision (TD-011: stable ids and fixed line codes, names and coordinates shown as current) on
+  #50 and get the team's agreement before merge.
+- Update the pull request body: drop the "Stacked on #83" note, keep `Closes #50` so the issue is linked, and use the
+  test counts of `review.md`.
 - Note on #51 that publishing a schedule must lock its line `FOR SHARE` and check it is active; that departures
   must stay within `00:00`-`23:59`, so that with travel times of at most `1440` stop times stay within `47:59`; that trips are
   generated from departure plus the line's travel times and a line edit recomputes future, unstarted trips, which
@@ -199,4 +252,9 @@ none sleeps or reads the real clock. Concurrency tests reuse the `in_parallel` h
 - Note on #61 that the line form needs a travel time for each stop (`0` for the first, never decreasing, at most
   `1440`) and that
   web should ask staff to confirm before saving a sequence that repeats a stop.
+- Reply to the notification owner's review on #93 with the decision to publish `core.stop.*` and `core.line.*` v2
+  (TD-013) and what notification moves before FEAT-CORE-07 publishes network events: one validator per event type
+  and version in the #86 worker, and `line-v2` and `stop-v2` in the #84 contract.
+- Update the pull request body: the contracts section and the notification owner note say `event_version` stays 1;
+  replace that with the v2 schemas of TD-013.
 - Archive the change as the last commit of the implementation pull request, after a human asks.

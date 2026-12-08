@@ -31,8 +31,10 @@ See proposal.md - Why. The current state that shapes the approach:
 
 **Non-Goals:**
 
-- Versioned or effective-dated stops and lines: names and coordinates are labels on stable IDs, and past trips
-  keep their own stop ids and times in `trip_stop_times`, so they need no history of sequences or travel times.
+- Versioned or effective-dated names and coordinates. Trips, tickets and validations refer to stops and lines by
+  id and show their current names when read; a line's code never changes (TD-011), so the code they ran under is
+  the code they show. Past trips keep their own stop ids and times in `trip_stop_times`, so they need no history of
+  sequences or travel times either. To be agreed with the team on #50.
 - Recomputing trips after a line edit: FEAT-CORE-04 (TD-008).
 - Pagination or search on the admin lists: the network has hundreds of stops at most.
 - Audit trail of who changed what (FEAT-CORE-08).
@@ -124,11 +126,11 @@ for a later release, and it rejects nothing the new index allows.
 
 Serves: FR-NET-01, FR-NET-05, NFR-COM-08.
 
-Migration `008` sets `latitude` and `longitude` `NOT NULL`. `StopInput` requires both and `stop-v1.schema.json`
-drops `null`. Narrowing a response field is backward-compatible for consumers. Narrowing the request is not, but
-no client creates stops yet, so it is coordinated in this change instead of versioning the operation; the
-notification and web owners are informed. The event schemas of `core.stop.*` and `core.line.*` keep
-`event_version` 1 because no event of these types has been published.
+Migration `008` sets `latitude` and `longitude` `NOT NULL`. `StopInput` requires both, and the Stop snapshot
+`stop-v2.schema.json` drops `null`. Narrowing a response field is backward-compatible for consumers. Narrowing the
+request is not, but no client creates stops yet, so it is coordinated in this change instead of versioning the
+operation; the notification and web owners are informed. For events the narrowed snapshot is a breaking change, so
+`core.stop.*` moves to `event_version` 2 and `stop-v1` stays unchanged (TD-013).
 
 - Rejected: both or neither. Every stop needs a position for the staff and passenger screens.
 - Rejected: keep coordinates optional. Same reason.
@@ -151,7 +153,8 @@ COMMITTED, a stop deactivation and a line write can both pass their checks and b
 Whichever transaction locks first wins; the other waits, then re-checks against committed data and gets
 `STOP_IN_USE` or `STOP_NOT_ACTIVE`. `FOR SHARE` lets line writes that use the same stop run side by side.
 Deactivation locks one row, so no lock cycle is possible. Two edits of one line run one after the other; the
-last write wins.
+last write wins. A wait longer than the lock timeout ends with `409 CONCURRENT_CHANGE` and changes nothing
+(TD-012).
 
 - Rejected: SERIALIZABLE isolation. Correct, but every endpoint needs a retry loop for serialization failures.
 - Rejected: a trigger. Hides a business rule in SQL, away from the service tests.
@@ -169,9 +172,9 @@ not started, and trips already running or past keep their stop times (FR-NET-07)
 validates the travel times. It writes no schedule or trip.
 
 - **Input.** `LineInput` and `LineUpdate` take `stops: [{stop_id, travel_minutes}]` instead of `stop_ids`; the
-  Line snapshot's stops gain a required `travel_minutes`. No client sends lines yet, so the new input is
-  coordinated in this change, as with stop coordinates (TD-006). The `core.line.*` events keep `event_version` 1,
-  because none has been published.
+  stops of the Line snapshot `line-v2.schema.json` gain a required `travel_minutes`. No client sends lines yet, so
+  the new input is coordinated in this change, as with stop coordinates (TD-006). The `core.line.*` events move to
+  `event_version` 2 and `line-v1` stays unchanged (TD-013).
 - **Rule.** `travel_minutes` is an integer (not a decimal, string or boolean) from `0` to `1440`. The first stop
   has `0`, and each later stop has at least the previous stop's value. Equal values are allowed: two stops reached in the same minute.
   A repeated stop on a circular line has its own value at each sequence number. Anything else is `400
@@ -206,7 +209,7 @@ Serves: FR-NET-06, NFR-REL-02.
 
 Each create, update or deactivation appends one `core.stop.*` or `core.line.*` event with the full Stop or Line
 snapshot through `Outbox.append`, in the same transaction as the change. An update that changes nothing (for a
-line: code, name, and stops with their travel times) and a repeated deactivation return `200` with the current
+line: name, and stops with their travel times; the code cannot change, TD-011) and a repeated deactivation return `200` with the current
 snapshot, leave `updated_at` alone and append nothing.
 Publishing stays with FEAT-CORE-07.
 
@@ -227,12 +230,86 @@ and Line schemas.
   endpoints would need role checks.
 - Rejected: implement the public lists here. Moves FEAT-CORE-05's scope and still hides deactivated items.
 
+### TD-011: A line's code is fixed at creation
+
+Serves: FR-NET-02, FR-NET-07.
+
+`LineUpdate` has no `code`, so a `PATCH` naming it is rejected as an unknown field with `400 VALIDATION_ERROR` and
+changes nothing. Trips, tickets and validations refer to a line by id and show its code when read; a code that
+never changes keeps every past trip, ticket and validation showing the code it was sold and run under. Codes stay
+unique across deactivated lines (TD-005), so a code names one line for good. A line that needs another code is a
+new line: staff create it, move its schedules (FEAT-CORE-04), then deactivate the old one. Line names, stop names
+and coordinates stay editable: they describe the same line or place, and past records show their current values.
+There is no database rule: making a column immutable needs a trigger (rejected as in TD-007), and core has no other
+writer of `lines.code`.
+
+- Rejected: stable ids only, codes editable. A past ticket of line `15E` would show another code after a rename.
+- Rejected: effective-dated codes and names, a history table resolved at read time. Every read of trips, tickets
+  and validations would join the history, for a Should requirement that the code alone already answers.
+- Rejected: fix stop names too. Correcting a typo or following an official renaming would need a new stop and
+  every line that serves it to be edited.
+
+### TD-012: A lock wait that runs out answers 409
+
+Serves: NFR-REL-03, FR-NET-05.
+
+The five network writes that lock rows (`updateStop`, `deactivateStop`, `createLine`, `updateLine`,
+`deactivateLine`) start their transaction with `SET LOCAL lock_timeout = '100ms'`, below core's
+`statement_timeout` of 150 ms. A lock wait that runs out raises `LockNotAvailable` (SQLSTATE `55P03`); the network
+repository turns it into a `ConcurrentChange` domain error inside the connection block, before `core/database.py`
+would wrap every `OperationalError` as `DependencyUnavailable`, and the handler answers `409 CONCURRENT_CHANGE`.
+The transaction rolls back, so nothing changes. A statement that is slow for any other reason still reaches
+`statement_timeout` and answers `503 DEPENDENCY_UNAVAILABLE`. A retry is safe: nothing was committed, and
+deactivations are idempotent. `createStop` locks nothing. Two creates of the same code wait on the unique index;
+the second answers `409 LINE_CODE_TAKEN`, or `409 CONCURRENT_CHANGE` if the first holds its insert longer than the
+timeout.
+
+- Rejected: keep `503`. Tells the client the database is down when another staff member is editing the same item.
+- Rejected: map `QueryCanceled` (statement timeout) to `409`. It cannot tell a lock wait from a slow query or a
+  struggling database.
+- Rejected: change the mapping for all of core in `core/database.py`. Other modules own their concurrency rules
+  (tickets and occupancy use constraints or optimistic locking).
+
+### TD-013: Network events move to `event_version` 2
+
+Serves: FR-NET-06, NFR-COM-08.
+
+The Stop and Line snapshots change in ways `contracts/README.md` (Versioning) calls breaking: coordinates become
+required numbers (TD-006) and line stops require `travel_minutes` (TD-008). The event compatibility gate added by
+#102 compares every event schema, and the data schemas it references, with the pull request base, and refuses a
+breaking change under an unchanged `event_version` as well as a removed version. So:
+
+- `schemas/stop-v1.schema.json`, `schemas/line-v1.schema.json` and the six v1 event schemas of `core.stop.*` and
+  `core.line.*` stay exactly as they are on `main`.
+- New `schemas/stop-v2.schema.json` (coordinates required) and `schemas/line-v2.schema.json` (stops require
+  `travel_minutes`, an integer from `0` to `1440`) carry the snapshots core produces.
+- New `events/core.stop.{created,updated,deactivated}-v2.schema.json` and
+  `events/core.line.{created,updated,deactivated}-v2.schema.json` reference them, with the same `x-consumers` and
+  `x-queues` as v1 and one example each.
+- The stop and line responses of `core-v1.yaml` reference the v2 data schemas. Narrowing a response is compatible
+  for HTTP clients, so the path stays `/api/v1`.
+- Core writes every network event with `event_version` 2. `platform_common.events.event_envelope` gains an
+  `event_version` argument that defaults to `1`, so other producers are unchanged.
+- The v1 schemas stay until notification has moved, as `contracts/README.md` requires; core never writes a v1
+  network event. Removing them is a later change agreed with notification.
+- Notification validates `core.stop.*` and `core.line.*` v2 before core's outbox relay (FEAT-CORE-07) publishes
+  network events: its worker (#86) keeps one validator per event type and version, and its contract (#84) refers to
+  `line-v2` and `stop-v2`. Raised by the notification owner on #93.
+
+- Rejected: keep v1 with a recorded exception for events never published. No consumer has seen a v1 network event,
+  but the exception changes #102's rule for one case and needs its owner's agreement, and an exception list weakens
+  the gate for every later change.
+- Rejected: an additive v1 change (coordinates stay nullable, `travel_minutes` optional). Passes the gate, but the
+  schema would promise less than core sends, and consumers could not rely on travel times.
+- Rejected: v2 event schemas that reference `stop-v1` and `line-v1` changed in place. The v1 event schemas
+  reference the same data schemas, so the gate still fails.
+
 ### Interactions across components
 
 | Interaction                                   | Mode, and why                                                     | Contract                                         | Timeout / retries                                 | Dependency down                                       | Duplicates                                                         | Consistency                                       |
 |-----------------------------------------------|-------------------------------------------------------------------|--------------------------------------------------|---------------------------------------------------|-------------------------------------------------------|--------------------------------------------------------------------|---------------------------------------------------|
-| core -> broker -> notification: network events | async: notification must not slow down or block staff edits (NFR-COM-04) | `contracts/events/core.stop.*`, `core.line.*` | relay retries from the outbox (FEAT-CORE-07)     | broker down: events wait in the outbox; staff edits succeed | no event for no-ops or repeated deactivations; consumers dedupe on `event_id` and ignore stale `updated_at` | outbox row in the change's transaction (invariant 6) |
-| web -> core: admin endpoints                  | sync: staff need the result to continue                           | `contracts/openapi/core-v1.yaml`                 | client side, per web's shell                     | core database down: `503 DEPENDENCY_UNAVAILABLE`      | deactivation idempotent; create is not retried by the client      | single database transaction                      |
+| core -> broker -> notification: network events | async: notification must not slow down or block staff edits (NFR-COM-04) | `contracts/events/core.stop.*-v2`, `core.line.*-v2` (TD-013) | relay retries from the outbox (FEAT-CORE-07)     | broker down: events wait in the outbox; staff edits succeed | no event for no-ops or repeated deactivations; consumers dedupe on `event_id` and ignore stale `updated_at` | outbox row in the change's transaction (invariant 6) |
+| web -> core: admin endpoints                  | sync: staff need the result to continue                           | `contracts/openapi/core-v1.yaml`                 | client retries on `409 CONCURRENT_CHANGE`         | core database down: `503 DEPENDENCY_UNAVAILABLE`      | deactivation idempotent; create is not retried by the client      | single database transaction                      |
 
 ### Data
 
@@ -246,12 +323,17 @@ and `schedule_stops` stay is decided in FEAT-CORE-04, and dropping them would be
 
 - [Requiring coordinates is a stricter request contract] → No client creates stops yet; web and notification
   owners are informed in the PR.
+- [Renaming a stop or a line's name shows on past trips, tickets and validations] → Accepted: names describe the
+  same place or line, and the code they ran under never changes (TD-011). To be agreed with the team on #50.
+- [A `100ms` lock timeout fails a write that waits behind a slow edit] → Network writes are short single
+  transactions; the client retries on `409 CONCURRENT_CHANGE` (TD-012).
 - [`lower()` follows the database collation for non-ASCII codes] → Line codes are short ASCII in practice;
   an integration test covers `15E` against `15e`.
 - [A stop deactivation waits while a line write holding `FOR SHARE` on it is open] → Line writes are single short
   transactions; no remote call happens inside them.
 - [Snapshots in `core.stop.*` and `core.line.*` change shape: non-nullable coordinates, `travel_minutes` on line
-  stops] → No event of these types has been published; the schema change lands before the relay (FEAT-CORE-07).
+  stops] → They are v2 events with new `stop-v2` and `line-v2` data schemas, and v1 stays unchanged (TD-013).
+  Notification accepts v2 before core's outbox relay (FEAT-CORE-07) publishes them.
 - [The `47:59` guarantee of TD-008 also needs departures within `00:00`-`23:59`] → FEAT-CORE-04 enforces that
   range, decided in the same exploration and noted on #51. The stop time constraint of `006_trips.sql` still
   rejects any stop time past `47:59`.
@@ -262,7 +344,8 @@ and `schedule_stops` stay is decided in FEAT-CORE-04, and dropping them would be
 
 ## Migration Plan
 
-1. Update `core-v1.yaml`, `stop-v1.schema.json`, `line-v1.schema.json` and the contract tests first.
+1. Update `core-v1.yaml`, add `stop-v2.schema.json`, `line-v2.schema.json` and the v2 network event schemas
+   (TD-013), and the contract tests first.
 2. Add migration `008` with its rollback file; prove it on an empty and on an already-migrated database, and
    prove that the rollback refuses while a line has stops.
 3. Deploy core; the migrate step applies `008` before core starts.

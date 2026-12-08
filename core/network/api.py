@@ -15,6 +15,7 @@ from core.database import connect
 from core.network.model import (
     ACTIVE,
     DEACTIVATED,
+    ConcurrentChange,
     InvalidNetworkData,
     LineCodeTaken,
     LineInUse,
@@ -105,6 +106,8 @@ def status_filter() -> str | None:
 
 STOP_FIELDS = {"name": string, "latitude": number(-90, 90), "longitude": number(-180, 180)}
 LINE_FIELDS = {"code": string, "name": string, "stops": line_stops}
+# A line's code is fixed at creation, so an update naming it is an unknown field (TD-011).
+LINE_UPDATE_FIELDS = {"name": string, "stops": line_stops}
 
 
 @blueprint.get(STOPS)
@@ -170,7 +173,7 @@ def create_line() -> Any:
 @require_auth(role=STAFF)
 def update_line(line_id: str) -> Any:
     line_uuid = parse_uuid("line_id", line_id)
-    fields = body(LINE_FIELDS, required=set())
+    fields = body(LINE_UPDATE_FIELDS, required=set())
     with connect(database_url()) as connection:
         line = service(connection).update_line(line_uuid, fields, g.correlation_id)
     log(f"Line update handled line_id={line.line_id}")
@@ -244,6 +247,11 @@ ERRORS: dict[type[Exception], tuple[str, str, int]] = {
         422,
     ),
     LineNotActive: ("LINE_NOT_ACTIVE", "A deactivated line cannot be changed.", 422),
+    ConcurrentChange: (
+        "CONCURRENT_CHANGE",
+        "Another change of the same data is in progress; try again.",
+        409,
+    ),
 }
 
 

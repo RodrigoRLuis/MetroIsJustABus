@@ -17,7 +17,13 @@ CORRELATION_ID = "3c0a6f9e-2b7d-4e51-8a3f-9d6c1b2e4f70"
 
 
 def event_schema(event_type: str) -> str:
-    return contracts.uri(contracts.CONTRACTS / "events" / f"{event_type}-v1.schema.json")
+    """Schema of the version core writes, which is the latest one (network events are at v2)."""
+    paths = (contracts.CONTRACTS / "events").glob(f"{event_type}-v*.schema.json")
+    return contracts.uri(max(paths, key=_schema_version))
+
+
+def _schema_version(path) -> int:
+    return int(path.name.removesuffix(".schema.json").rsplit("-v", 1)[1])
 
 
 def assert_error(response, status: int, code: str) -> None:

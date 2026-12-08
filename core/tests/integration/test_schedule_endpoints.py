@@ -336,7 +336,6 @@ def test_nfr_sec_01_passenger_or_anonymous_cannot_read_schedules(client, staff, 
 
 TRIPS = "/api/v1/trips"
 TRIP_SCHEMA = contracts.uri(contracts.CONTRACTS / "schemas" / "trip-v1.schema.json")
-SUMMARY_SCHEMA = contracts.uri(contracts.CONTRACTS / "schemas" / "schedule-summary-v1.schema.json")
 
 
 def publish(client, headers, schedule_id):
@@ -414,6 +413,7 @@ def test_fr_net_03_publish_generates_trips_of_window(client, owner, staff, line)
     assert len(generated) == 19
     [schedule_event] = schedule_events(owner)
     assert schedule_event["event_type"] == "core.schedule.published"
+    assert schedule_event["event_version"] == 2
     assert schedule_event["data"] == body
     assert contracts.errors(event_schema("core.schedule.published"), schedule_event) == []
     trip_published = trip_events(owner)
@@ -636,6 +636,7 @@ def test_fr_net_04_withdraw_published_keeps_started_and_past_trips(
     } == kept
     written = new_events(owner, before)
     assert event_types(written) == ["core.schedule.withdrawn"] + ["core.trip.withdrawn"] * 15
+    assert written[0]["event_version"] == 2
     for event in written:
         assert contracts.errors(event_schema(event["event_type"]), event) == []
         assert event["correlation_id"] == CORRELATION_ID
