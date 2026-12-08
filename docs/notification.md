@@ -116,6 +116,12 @@ For each message, one at a time:
    dead-letter policy moves the message to `notification.core-events.v1.dlq`, where it waits for inspection;
    nothing replays it. See [broker-topology.md](broker-topology.md) before purging that queue. The next message
    is then processed.
+
+   Since #93, core writes every `core.stop.*` and `core.line.*` event with `event_version` 2, so this worker
+   rejects all of them, and they would wait in `notification.core-events.v1.dlq`. Nothing publishes them yet,
+   because core's outbox relay does not exist (FEAT-CORE-07, #54). `accept-network-events-v2` (#106) makes the
+   worker accept version 2, and it must be deployed before the relay ships. Otherwise every line and stop
+   change is dead-lettered, and nothing replays it.
 2. **Apply, in one transaction.** The `event_id` goes into `processed_events`. If it is already there, the event
    is a `duplicate` and nothing else happens. Otherwise:
 
