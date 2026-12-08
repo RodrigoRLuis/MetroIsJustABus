@@ -2,6 +2,7 @@
 
 import uuid
 from collections import defaultdict
+from datetime import datetime
 from typing import Any
 
 import psycopg
@@ -21,6 +22,26 @@ class TripRepository:
         return cursor.execute(
             f"SELECT {TRIP_COLUMNS} FROM trips WHERE id = %s::uuid", (trip_id,)
         ).fetchone()
+
+    def lock_trip(self, trip_id: uuid.UUID) -> dict[str, Any] | None:
+        """The trip locked FOR UPDATE, with its first stop's expected_at (TD-007 of
+        add-schedules-and-trips)."""
+        cursor = self.connection.cursor(row_factory=dict_row)
+        return cursor.execute(
+            "SELECT trips.id, trips.line_id, trips.schedule_id, trips.service_day, trips.status,"
+            " trips.capacity, trips.updated_at, first_stop.expected_at AS first_expected_at"
+            " FROM trips"
+            " LEFT JOIN trip_stop_times first_stop"
+            "   ON first_stop.trip_id = trips.id AND first_stop.sequence = 1"
+            " WHERE trips.id = %s::uuid FOR UPDATE OF trips",
+            (trip_id,),
+        ).fetchone()
+
+    def set_capacity(self, trip_id: uuid.UUID, capacity: int, now: datetime) -> None:
+        self.connection.execute(
+            "UPDATE trips SET capacity = %s, updated_at = %s WHERE id = %s",
+            (capacity, now, trip_id),
+        )
 
     def find_trips(
         self, filters: TripFilter, after: Position | None, limit: int
