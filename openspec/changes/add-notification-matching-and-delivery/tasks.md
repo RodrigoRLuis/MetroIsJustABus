@@ -66,13 +66,13 @@ Assumptions recorded while planning (confirm in review):
   `test_fr_not_04_delivery_keeps_occurred_at_and_records_delivered_at_utc` (an event at `2026-10-25T01:30:00Z`).
   The application role is used, as in the deployed topology. (Refs: FR-NOT-01, FR-NOT-02, FR-NOT-03, FR-NOT-04,
   FR-SUB-03, NFR-DAT-03, NFR-TST-02, TD-001, TD-003, TD-004)
-- [ ] 3.3 Add failure tests with the worker against a real RabbitMQ and PostgreSQL, next to #86's worker tests.
+- [x] 3.3 Add failure tests with the worker against a real RabbitMQ and PostgreSQL, next to #86's worker tests.
   Verify: `test_fr_not_04_database_down_change_delivered_once_after_recovery`,
   `test_nfr_rel_01_redelivery_after_commit_delivers_no_second_notification`,
   `test_fr_not_05_restart_mid_queue_delivers_each_change_once` and
   `test_fr_not_03_trip_event_caused_by_disruption_adds_no_notification`. (Refs: FR-NOT-03, FR-NOT-04, FR-NOT-05,
   NFR-REL-01, NFR-TST-06, TD-002, TD-005)
-- [ ] 3.4 Log the count of delivered notifications in the worker's outcome line. Verify:
+- [x] 3.4 Log the count of delivered notifications in the worker's outcome line. Verify:
   `test_nfr_obs_01_accepted_change_logged_with_count_without_account_ids` (two passengers matched, the line says
   `accepted, 2 notifications` with the event's `correlation_id`, and neither account id appears in the captured
   logs). (Refs: NFR-OBS-01, NFR-SEC-06, TD-007)

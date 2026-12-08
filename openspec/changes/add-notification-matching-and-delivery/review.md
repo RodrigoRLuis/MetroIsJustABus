@@ -120,3 +120,37 @@ The branch starts from #86's branch and merges `main` after #81, #84, #86 and #1
     notification and the count is still 1. `DISTINCT` stays, as TD-004 describes, and the unique key backs it.
 - Exit code: 0
 - Verdict: PASS
+
+### 3.3 Failures with the worker
+
+- Claim: with the worker against a real RabbitMQ 4 and PostgreSQL 17, a database that drops during the delivery
+  statement rolls back the whole transaction: after the retries of 1, 2, 4 and 8 s the worker exits with 1, the
+  change is still in the queue, and neither a processed record nor a notification exists. The restarted worker
+  delivers it once, and a further run adds nothing. A redelivery after a lost acknowledgement is a duplicate and
+  adds no second notification. A worker stopped after two of five changes and restarted delivers each of the
+  five once. A trip event caused by a disruption, arriving before the disruption's event, adds nothing; the
+  disruption's event gives the passenger who follows the trip and its line one notification.
+- Command: `CI=true TEST_POSTGRES_URL=... TEST_RABBITMQ_URL=... python -m pytest -q
+  notification/tests/integration/test_event_worker.py` (13 passed), with
+  `test_fr_not_04_database_down_change_delivered_once_after_recovery`,
+  `test_nfr_rel_01_redelivery_after_commit_delivers_no_second_notification`,
+  `test_fr_not_05_restart_mid_queue_delivers_each_change_once` and
+  `test_fr_not_03_trip_event_caused_by_disruption_adds_no_notification`. The database-down case makes
+  `deliver` raise `psycopg.OperationalError` inside `db.connect`, because #86's
+  `test_fr_not_05_database_down_event_stays_in_queue` already covers an unreachable database.
+- Independent check (mutation): with `caused_by_disruption` returning `False`, the caused-trip test failed
+  (1 failed); restored.
+- Exit code: 0
+- Verdict: PASS
+
+### 3.4 Log line
+
+- Claim: the worker's outcome line for an accepted change is `<event type> <event id>: accepted, <n>
+  notifications`, as JSON with the event's `correlation_id`, and no account id appears in any captured log,
+  pika's included. `Result.describe()` gives it since 3.1.
+- Command: `test_nfr_obs_01_accepted_change_logged_with_count_without_account_ids` in the same run (two
+  passengers matched through the trip and a stop; one JSON line with `accepted, 2 notifications` and
+  `corr-delivery`).
+- Independent check (mutation): with `describe()` ignoring the count, the test failed (1 failed); restored.
+- Exit code: 0
+- Verdict: PASS
