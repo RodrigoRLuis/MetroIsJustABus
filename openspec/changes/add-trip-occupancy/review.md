@@ -1,0 +1,13 @@
+# Issue 38 verification
+
+Codex implemented the current occupancy and staff history APIs, local snapshot lookup with Core backfill, and a Ticketing worker that projects accepted validation rows into PostgreSQL observations. The change reuses migration 003. The initial contract test ran before the API handlers were written.
+
+| Claim | Command or evidence | Exit | Verdict |
+| --- | --- | --- | --- |
+| OpenAPI documents existing response shapes, history bounds and the dependency error. | `python -m pytest -q -p no:cacheprovider ticketing/tests/test_ticketing_contract.py` | 0 | PASS, 9 tests |
+| The occupancy service rejects malformed Core payloads without persisting a snapshot or returning a false estimate. | `python -m pytest -q -p no:cacheprovider ticketing/tests/test_occupancy_service.py` | 0 | PASS, 3 tests |
+| Public and staff reads, cache-miss backfill, newer snapshot preservation, storage failure, capacity bounds, concurrent projection, rollback, replay, and existing Ticketing and contract regressions. | `python -m pytest -q -p no:cacheprovider --tb=short ticketing/tests/test_occupancy.py ticketing/tests/test_ticketing_contract.py ticketing/tests/test_backfill.py ticketing/tests/test_catalogue.py ticketing/tests/test_purchases.py ticketing/tests/test_ticket_api.py tests/test_contracts.py` | 0 | PASS, 251 tests against disposable PostgreSQL 16 |
+| Ticketing lint, Compose configuration and strict OpenSpec validation. | `python -m ruff check ticketing`, `docker compose --env-file .env.example config -q`, `openspec validate --all --strict` | 0, 0, 0 | PASS |
+| Web owner review of the public read and cold-read behaviour for #59. | Review request pending publication. | — | DEFERRED. Request review on the contract PR and record the result. |
+| Delivery of Core trip updates to cached snapshots. | The first phase exercises local reads, persisted REST backfill and version checks. The current Ticketing consumer is not connected to the queue. | — | DEFERRED. Wire the existing trip event queue to persistent snapshot refresh before claiming live Core capacity updates. |
+| Terminal alighting rule and end-to-end update from a #37 boarding. | Projection tests use committed test validations. | — | DEFERRED. Confirm the rule with the team, then exercise the complete flow with the #37 endpoint and deployment smoke tests. |

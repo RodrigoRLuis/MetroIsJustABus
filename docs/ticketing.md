@@ -1,6 +1,6 @@
 # Ticketing data and interfaces
 
-The [Ticketing v1 contract](../contracts/openapi/ticketing-v1.yaml) describes the live catalogue, purchase and ticket lookup operations, plus the planned validation and occupancy operations.
+The [Ticketing v1 contract](../contracts/openapi/ticketing-v1.yaml) describes the catalogue, purchase, ticket lookup and occupancy reads. Boarding validation and validation history are tracked in #37.
 
 ## Ticket type catalogue
 
@@ -27,6 +27,14 @@ Use a passenger bearer token to call `GET /api/v1/tickets` or `GET /api/v1/ticke
 A ticket is usable from `valid_from` through the instant before `valid_until` while it is issued and has journeys remaining. A ticket without journeys is exhausted. An issued ticket with journeys becomes expired at `valid_until`. Ticket reads derive the effective state without modifying stored history.
 
 Ticketing returns 503 when its database is unavailable or the read times out. Web uses the consultation profile of 200 ms per attempt and one retry after 50 ms for retryable failures.
+
+## Trip occupancy
+
+`GET /api/v1/trips/{trip_id}/occupancy` returns the estimate, planned capacity and available capacity. A known trip starts with zero projected boardings. Ticketing reuses a stored trip snapshot and backfills a missing one from Core. An unknown trip returns 404. Unavailable storage or exhausted backfill returns 503. A cold read can exceed the Web consultation timeout while Ticketing fills its local cache.
+
+Staff can call `GET /api/v1/admin/trips/{trip_id}/occupancy` with optional UTC `from` (inclusive) and `until` (exclusive) bounds. The endpoint returns observations in chronological order with the capacity recorded at the time, or an empty list for a known trip without matching observations.
+
+The Ticketing process polls for committed accepted validations and records one observation per validation. Rejected validations do not contribute. The published estimate is bounded by the current capacity. When projection resumes after a failure, it finds unprocessed rows in PostgreSQL. Roll back by redeploying the previous Ticketing image and retaining validations and observations. Live boardings depend on the accepted validation path in #37. The terminal alighting estimate is pending agreement.
 
 ## Core boundary
 
