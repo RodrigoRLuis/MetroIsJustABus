@@ -3,7 +3,7 @@
 ## Purpose
 
 Lets staff build and maintain the bus network (stops, lines with their ordered stop sequence and the travel time
-to each stop), keeps network data consistent, keeps past trips referring to the stops they served, and records
+to each stop), keeps network data consistent, keeps past trips referring to the stops they served and the line code they ran under, and records
 every network change as an event for passengers' notifications.
 
 ## ADDED Requirements
@@ -45,6 +45,8 @@ Implements: FR-NET-01, FR-NET-05, NFR-SEC-01
 
 Core SHALL let staff change the name or coordinates of an active stop, with the same rules as creation. An update
 of a deactivated stop SHALL be rejected with `422 STOP_NOT_ACTIVE`, and an unknown stop with `404 STOP_NOT_FOUND`.
+A stop's name and coordinates describe the same place: past trips, tickets and validations refer to the stop by
+id and show its current values.
 
 Implements: FR-NET-01, FR-NET-05, FR-NET-07, NFR-SEC-01
 
@@ -187,14 +189,15 @@ Implements: FR-NET-02, FR-NET-05, NFR-ARC-04
 
 #### Scenario: Same code in another case
 
-- **WHEN** staff create or rename a line to `15e` while line `15E` exists
+- **WHEN** staff create a line `15e` while line `15E` exists
 - **THEN** core answers `409` with error code `LINE_CODE_TAKEN`
-- **AND** no line is created or changed.
+- **AND** no line is created.
 
 #### Scenario: Concurrent creation of one code
 
 - **WHEN** two staff requests create lines `7` and `7` at the same time
-- **THEN** exactly one answers `201` and the other answers `409 LINE_CODE_TAKEN`
+- **THEN** exactly one answers `201` and the other answers `409 LINE_CODE_TAKEN`, or `409 CONCURRENT_CHANGE` if
+  the first holds its insert longer than the lock timeout
 - **AND** exactly one line with that code and one event exist.
 
 ### Requirement: Stop sequences are consistent
@@ -255,16 +258,24 @@ Implements: FR-NET-02, FR-NET-05
 
 ### Requirement: Staff update active lines
 
-Core SHALL let staff change the code, name or stops (sequence and travel times) of an active line, with the rules
-of creation. An update of a deactivated line SHALL be rejected with `422 LINE_NOT_ACTIVE`, and an unknown line
-with `404 LINE_NOT_FOUND`.
+Core SHALL let staff change the name or stops (sequence and travel times) of an active line, with the rules of
+creation. A line's code SHALL be fixed at creation: an update naming `code` SHALL be rejected with
+`400 VALIDATION_ERROR` and change nothing. An update of a deactivated line SHALL be rejected with
+`422 LINE_NOT_ACTIVE`, and an unknown line with `404 LINE_NOT_FOUND`.
 
-Implements: FR-NET-02, FR-NET-05, NFR-SEC-01
+Implements: FR-NET-02, FR-NET-05, FR-NET-07, NFR-SEC-01
 
 #### Scenario: Rename a line
 
 - **WHEN** staff send `PATCH /api/v1/admin/lines/{line_id}` with name `Praça do Comércio - Belém`
 - **THEN** core answers `200` with the new name, the same code and sequence, and a later `updated_at`.
+
+#### Scenario: Change a line's code
+
+- **WHEN** staff send `PATCH /api/v1/admin/lines/{line_id}` with code `15F` for line `15E`
+- **THEN** core answers `400` with error code `VALIDATION_ERROR`
+- **AND** the line keeps code `15E`, so its past trips, tickets and validations still show `15E`, and no event is
+  written.
 
 #### Scenario: Replace the stop sequence
 
@@ -345,6 +356,25 @@ Implements: FR-NET-05, NFR-REL-03
 - **WHEN** two staff update the same line at the same time
 - **THEN** both answer `200`, the line holds the values of the request that committed last, and each committed
   update has its own event.
+
+### Requirement: A lock wait that runs out is a conflict
+
+Core SHALL answer `409 CONCURRENT_CHANGE` and change nothing when a network write waits longer than its lock
+timeout for a row that another network write holds. A statement that times out for any other reason SHALL answer
+`503 DEPENDENCY_UNAVAILABLE`.
+
+Implements: NFR-REL-03, FR-NET-05
+
+#### Scenario: Stop held by another write past the lock timeout
+
+- **WHEN** staff deactivate stop `D` while another transaction holds a lock on `D` for longer than the lock timeout
+- **THEN** core answers `409` with error code `CONCURRENT_CHANGE`
+- **AND** `D` stays active and no event is written.
+
+#### Scenario: Slow statement without a lock wait
+
+- **WHEN** a network write's statement runs past core's statement timeout without waiting for a lock
+- **THEN** core answers `503` with error code `DEPENDENCY_UNAVAILABLE` and nothing is changed.
 
 ### Requirement: Staff list all stops and lines
 

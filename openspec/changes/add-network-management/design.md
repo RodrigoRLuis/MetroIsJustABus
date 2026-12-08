@@ -31,8 +31,10 @@ See proposal.md - Why. The current state that shapes the approach:
 
 **Non-Goals:**
 
-- Versioned or effective-dated stops and lines: names and coordinates are labels on stable IDs, and past trips
-  keep their own stop ids and times in `trip_stop_times`, so they need no history of sequences or travel times.
+- Versioned or effective-dated names and coordinates. Trips, tickets and validations refer to stops and lines by
+  id and show their current names when read; a line's code never changes (TD-011), so the code they ran under is
+  the code they show. Past trips keep their own stop ids and times in `trip_stop_times`, so they need no history of
+  sequences or travel times either. To be agreed with the team on #50.
 - Recomputing trips after a line edit: FEAT-CORE-04 (TD-008).
 - Pagination or search on the admin lists: the network has hundreds of stops at most.
 - Audit trail of who changed what (FEAT-CORE-08).
@@ -151,7 +153,8 @@ COMMITTED, a stop deactivation and a line write can both pass their checks and b
 Whichever transaction locks first wins; the other waits, then re-checks against committed data and gets
 `STOP_IN_USE` or `STOP_NOT_ACTIVE`. `FOR SHARE` lets line writes that use the same stop run side by side.
 Deactivation locks one row, so no lock cycle is possible. Two edits of one line run one after the other; the
-last write wins.
+last write wins. A wait longer than the lock timeout ends with `409 CONCURRENT_CHANGE` and changes nothing
+(TD-012).
 
 - Rejected: SERIALIZABLE isolation. Correct, but every endpoint needs a retry loop for serialization failures.
 - Rejected: a trigger. Hides a business rule in SQL, away from the service tests.
@@ -206,7 +209,7 @@ Serves: FR-NET-06, NFR-REL-02.
 
 Each create, update or deactivation appends one `core.stop.*` or `core.line.*` event with the full Stop or Line
 snapshot through `Outbox.append`, in the same transaction as the change. An update that changes nothing (for a
-line: code, name, and stops with their travel times) and a repeated deactivation return `200` with the current
+line: name, and stops with their travel times; the code cannot change, TD-011) and a repeated deactivation return `200` with the current
 snapshot, leave `updated_at` alone and append nothing.
 Publishing stays with FEAT-CORE-07.
 
@@ -227,12 +230,52 @@ and Line schemas.
   endpoints would need role checks.
 - Rejected: implement the public lists here. Moves FEAT-CORE-05's scope and still hides deactivated items.
 
+### TD-011: A line's code is fixed at creation
+
+Serves: FR-NET-02, FR-NET-07.
+
+`LineUpdate` has no `code`, so a `PATCH` naming it is rejected as an unknown field with `400 VALIDATION_ERROR` and
+changes nothing. Trips, tickets and validations refer to a line by id and show its code when read; a code that
+never changes keeps every past trip, ticket and validation showing the code it was sold and run under. Codes stay
+unique across deactivated lines (TD-005), so a code names one line for good. A line that needs another code is a
+new line: staff create it, move its schedules (FEAT-CORE-04), then deactivate the old one. Line names, stop names
+and coordinates stay editable: they describe the same line or place, and past records show their current values.
+There is no database rule: making a column immutable needs a trigger (rejected as in TD-007), and core has no other
+writer of `lines.code`.
+
+- Rejected: stable ids only, codes editable. A past ticket of line `15E` would show another code after a rename.
+- Rejected: effective-dated codes and names, a history table resolved at read time. Every read of trips, tickets
+  and validations would join the history, for a Should requirement that the code alone already answers.
+- Rejected: fix stop names too. Correcting a typo or following an official renaming would need a new stop and
+  every line that serves it to be edited.
+
+### TD-012: A lock wait that runs out answers 409
+
+Serves: NFR-REL-03, FR-NET-05.
+
+The five network writes that lock rows (`updateStop`, `deactivateStop`, `createLine`, `updateLine`,
+`deactivateLine`) start their transaction with `SET LOCAL lock_timeout = '100ms'`, below core's
+`statement_timeout` of 150 ms. A lock wait that runs out raises `LockNotAvailable` (SQLSTATE `55P03`); the network
+repository turns it into a `ConcurrentChange` domain error inside the connection block, before `core/database.py`
+would wrap every `OperationalError` as `DependencyUnavailable`, and the handler answers `409 CONCURRENT_CHANGE`.
+The transaction rolls back, so nothing changes. A statement that is slow for any other reason still reaches
+`statement_timeout` and answers `503 DEPENDENCY_UNAVAILABLE`. A retry is safe: nothing was committed, and
+deactivations are idempotent. `createStop` locks nothing. Two creates of the same code wait on the unique index;
+the second answers `409 LINE_CODE_TAKEN`, or `409 CONCURRENT_CHANGE` if the first holds its insert longer than the
+timeout.
+
+- Rejected: keep `503`. Tells the client the database is down when another staff member is editing the same item.
+- Rejected: map `QueryCanceled` (statement timeout) to `409`. It cannot tell a lock wait from a slow query or a
+  struggling database.
+- Rejected: change the mapping for all of core in `core/database.py`. Other modules own their concurrency rules
+  (tickets and occupancy use constraints or optimistic locking).
+
 ### Interactions across components
 
 | Interaction                                   | Mode, and why                                                     | Contract                                         | Timeout / retries                                 | Dependency down                                       | Duplicates                                                         | Consistency                                       |
 |-----------------------------------------------|-------------------------------------------------------------------|--------------------------------------------------|---------------------------------------------------|-------------------------------------------------------|--------------------------------------------------------------------|---------------------------------------------------|
 | core -> broker -> notification: network events | async: notification must not slow down or block staff edits (NFR-COM-04) | `contracts/events/core.stop.*`, `core.line.*` | relay retries from the outbox (FEAT-CORE-07)     | broker down: events wait in the outbox; staff edits succeed | no event for no-ops or repeated deactivations; consumers dedupe on `event_id` and ignore stale `updated_at` | outbox row in the change's transaction (invariant 6) |
-| web -> core: admin endpoints                  | sync: staff need the result to continue                           | `contracts/openapi/core-v1.yaml`                 | client side, per web's shell                     | core database down: `503 DEPENDENCY_UNAVAILABLE`      | deactivation idempotent; create is not retried by the client      | single database transaction                      |
+| web -> core: admin endpoints                  | sync: staff need the result to continue                           | `contracts/openapi/core-v1.yaml`                 | client retries on `409 CONCURRENT_CHANGE`         | core database down: `503 DEPENDENCY_UNAVAILABLE`      | deactivation idempotent; create is not retried by the client      | single database transaction                      |
 
 ### Data
 
@@ -246,6 +289,10 @@ and `schedule_stops` stay is decided in FEAT-CORE-04, and dropping them would be
 
 - [Requiring coordinates is a stricter request contract] → No client creates stops yet; web and notification
   owners are informed in the PR.
+- [Renaming a stop or a line's name shows on past trips, tickets and validations] → Accepted: names describe the
+  same place or line, and the code they ran under never changes (TD-011). To be agreed with the team on #50.
+- [A `100ms` lock timeout fails a write that waits behind a slow edit] → Network writes are short single
+  transactions; the client retries on `409 CONCURRENT_CHANGE` (TD-012).
 - [`lower()` follows the database collation for non-ASCII codes] → Line codes are short ASCII in practice;
   an integration test covers `15E` against `15e`.
 - [A stop deactivation waits while a line write holding `FOR SHARE` on it is open] → Line writes are single short
