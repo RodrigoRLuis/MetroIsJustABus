@@ -7,7 +7,7 @@
   "properties": {
     "event_id": {"type": "string", "format": "uuid"},
     "event_type": {"type": "string", "minLength": 1},
-    "event_version": {"const": 1},
+    "event_version": {"type": "integer", "minimum": 1},
     "occurred_at": {"type": "string", "format": "date-time"},
     "producer": {"type": "string", "minLength": 1},
     "correlation_id": {"type": "string", "minLength": 1},

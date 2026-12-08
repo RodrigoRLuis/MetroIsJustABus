@@ -5,11 +5,11 @@ a test changes it on purpose.
 """
 
 import copy
+import json
 import uuid
 from datetime import datetime
 from typing import Any
 
-from platform_common.events import serialize_event
 from testsupport.contracts import CONTRACTS, load
 
 
@@ -35,5 +35,9 @@ def core_event(
 
 
 def body(event: dict[str, Any]) -> bytes:
-    """The message body as core publishes it."""
-    return serialize_event(event)
+    """The message body in core's wire format, as serialize_event writes it, but not validated.
+
+    Since #102, serialize_event refuses an event that breaks its contract. These tests also send
+    such events on purpose, to check that the worker rejects them, so the body is built here.
+    """
+    return json.dumps(event, separators=(",", ":"), sort_keys=True).encode("utf-8")

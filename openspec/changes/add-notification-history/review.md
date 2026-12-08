@@ -353,3 +353,26 @@ Validation of this record: `openspec validate add-notification-history --strict`
   token or password in the logs, and exit 1 with the placeholder public key, without printing the value. Exit 0.
 
   Verdict: PASS.
+
+## Update after merging #81's branch with #99, #102 and #91 (2026-12-08)
+
+- #81's branch merged `main` again, which gained #99, #102 (event contract versioning) and #91. That branch
+  was merged here without a rebase and without textual conflicts.
+- #102 changed `event_schemas()` in `tests/test_contracts.py` to key the event catalogue by type and version.
+  This change's `test_nfr_com_03_notification_example_snapshots_match_core_schemas` and
+  `test_nfr_com_03_notification_snapshot_schema_follows_event_contracts` still looked events up by type alone,
+  so they failed with a `KeyError`. They now look up version 1 (`NOTIFIED_EVENT_VERSION`), because
+  `notification-v1.yaml` stores the data of v1 events, and the set of routed types counts v1 contracts only.
+  The tests check the same things as before. Independent check (NFR-TST-09): with the version set to 2, both
+  tests failed; without `core.line.created` in the expected set, the second one failed. The file was restored
+  from a copy, compared identical, and both passed.
+- Re-validation on the merged branch, against PostgreSQL 17 and RabbitMQ 4 with Management:
+  - `python -m ruff check shared core ticketing notification tests testsupport conftest.py infra`: exit 0;
+  - `CI=true python -m pytest --cov=shared --cov=core --cov=ticketing --cov=notification`, with
+    `EVENT_CONTRACT_BASE_REF` set to `origin/main` as CI sets it to the base: 673 passed, 1 skipped (176
+    integration), exit 0. Line coverage stays at 100% in `notification/notifications/`;
+  - `openspec validate --all --strict`: 8 passed, exit 0;
+  - `docker compose --env-file .env.example config`: exit 0.
+- The end-to-end check with compose (`e2e84.zsh`) ran again and every step passed, as before. Exit 0.
+
+  Verdict: PASS.
