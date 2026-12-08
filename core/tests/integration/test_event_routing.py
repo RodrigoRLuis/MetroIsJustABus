@@ -168,6 +168,19 @@ def test_nfr_com_02_event_waits_in_queue_while_consumer_down(connections):
     assert json.loads(body)["event_id"] == published["event_id"]
 
 
+def test_nfr_com_06_published_message_carries_event_id_and_correlation_id(connections):
+    published = event("core.disruption.registered")
+    EventPublisher(connections()).publish(published)
+
+    channel = connections().channel()
+    method, properties, body = channel.basic_get(queue=NOTIFICATION_QUEUE, auto_ack=True)
+    assert method is not None
+    assert properties.delivery_mode == 2
+    assert properties.message_id == published["event_id"]
+    assert properties.correlation_id == published["correlation_id"]
+    assert json.loads(body)["event_id"] == published["event_id"]
+
+
 def test_nfr_com_04_unroutable_mandatory_publish_fails(connections):
     # Every contract event type is bound, so make one unroutable: core.trip.scheduled has only
     # the ticketing binding (TD-002).
@@ -296,6 +309,14 @@ def test_nfr_rel_02_persistent_event_survives_broker_restart(broker_url, connect
     publisher_connection = connections()
     EventPublisher(publisher_connection).publish(published)
     publisher_connection.close()
+    # A copy waiting in notification's retry queue, as the worker leaves it (add-event-delivery-
+    # retries TD-005): no expiration of its own, so the policy's 8 s ceiling returns it.
+    retried = event("core.disruption.registered")
+    retry_connection = connections()
+    to_retry_queue(retry_connection, retried)
+    # Closed before the restart, like the publisher's: a connection the restart kills would fail
+    # the fixture's teardown.
+    retry_connection.close()
 
     compose = [
         "docker",
@@ -334,10 +355,15 @@ def test_nfr_rel_02_persistent_event_survives_broker_restart(broker_url, connect
     for queue in ALL_QUEUES:
         channel.queue_declare(queue=queue, durable=True, passive=True)
 
-    for queue in PRIMARY_QUEUES:
-        assert [message["event_id"] for message in received(consumer, queue)] == [
-            published["event_id"]
-        ]
+    assert [message["event_id"] for message in received(consumer, TICKETING_QUEUE)] == [
+        published["event_id"]
+    ]
+    in_notification = {message["event_id"] for message in received(consumer, NOTIFICATION_QUEUE)}
+    if retried["event_id"] not in in_notification:
+        returned = first_message(connections(), NOTIFICATION_QUEUE, within=10)
+        assert returned is not None, "the retry copy did not survive the restart"
+        in_notification.add(returned[1]["event_id"])
+    assert in_notification == {published["event_id"], retried["event_id"]}
 
     routed_after_restart = event("core.trip.cancelled")
     channel.confirm_delivery()
@@ -356,3 +382,62 @@ def test_nfr_rel_02_persistent_event_survives_broker_restart(broker_url, connect
         assert [message["event_id"] for message in received(consumer, queue)] == [
             routed_after_restart["event_id"]
         ]
+
+
+def first_message(connection: pika.BlockingConnection, queue: str, within: float):
+    """Consume the first message that reaches the queue, or None after `within` seconds.
+
+    The broker's own TTL drives these tests, so they wait on the broker with a deadline instead
+    of sleeping; nothing in the code under test reads a clock.
+    """
+    channel = connection.channel()
+    for method, properties, body in channel.consume(queue, inactivity_timeout=within):
+        if method is not None:
+            channel.basic_ack(method.delivery_tag)
+        channel.cancel()
+        return None if method is None else (properties, json.loads(body))
+    return None
+
+
+def to_retry_queue(connection: pika.BlockingConnection, published: dict, **properties) -> None:
+    """Put a copy in notification's retry queue the way the worker does (TD-005)."""
+    channel = connection.channel()
+    channel.confirm_delivery()
+    channel.basic_publish(
+        exchange="notification.retry",
+        routing_key="",
+        body=serialize_event(published),
+        properties=pika.BasicProperties(
+            delivery_mode=2, headers={"retry_count": 1}, **properties
+        ),
+        mandatory=True,
+    )
+
+
+def test_nfr_com_05_expired_retry_returns_to_own_queue_only(connections):
+    # core.trip.cancelled is bound to both consumers: dead-lettering back through core.events.v1
+    # would give ticketing a second copy.
+    published = event("core.trip.cancelled")
+    to_retry_queue(connections(), published, expiration="50")
+
+    delivered = first_message(connections(), NOTIFICATION_QUEUE, within=5)
+
+    assert delivered is not None
+    properties, message = delivered
+    assert message["event_id"] == published["event_id"]
+    assert properties.headers["retry_count"] == 1
+    consumer = connections()
+    assert received(consumer, TICKETING_QUEUE) == []
+    assert received(consumer, f"{NOTIFICATION_QUEUE}.retry") == []
+
+
+def test_nfr_com_05_retry_without_expiration_returns_within_ceiling(connections):
+    published = event("core.disruption.registered")
+    to_retry_queue(connections(), published)
+
+    # The policy's message-ttl of 8 s is the ceiling; the margin covers the broker's timer.
+    delivered = first_message(connections(), NOTIFICATION_QUEUE, within=10)
+
+    assert delivered is not None
+    assert delivered[1]["event_id"] == published["event_id"]
+    assert received(connections(), TICKETING_QUEUE) == []

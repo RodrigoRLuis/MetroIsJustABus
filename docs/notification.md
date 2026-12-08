@@ -108,7 +108,8 @@ ones (TD-003 of `accept-network-events-v2`).
 queue `notification.core-events.v1`, which core binds to the 19 event types whose contract in
 `contracts/events/` lists notification in `x-consumers`. The worker takes its queue name and those event types
 from the same contracts. It declares the queue (durable, no arguments) so that it can start before core has
-published, and leaves the bindings to core. The passenger API does not use the broker.
+published, and leaves the bindings and policies to the broker's declarative definitions
+(`infra/rabbitmq/definitions.json`). The passenger API does not use the broker.
 
 For each message, one at a time:
 
@@ -137,14 +138,23 @@ For each message, one at a time:
 Staleness compares `occurred_at` as instants, so offsets and daylight-saving changes cannot reorder changes. Two
 changes with the same `occurred_at` are both applied.
 
-Failures follow the notification delivery budget: 2 s per attempt, then retries after 1, 2, 4 and 8 s.
+Failures follow the notification delivery budget: 2 s per attempt, then retries after 1, 2, 4 and 8 s. The worker
+first decides what kind of failure it has (TD-006 of `add-event-delivery-retries`), because only a failure of
+this one event may use up this event's retries:
 
 | Failure | Behaviour |
 |---|---|
-| Database unreachable or too slow | The event is retried. After the last attempt it goes back to the queue, and the worker exits with status 1 |
+| Malformed or unsupported event | Rejected without requeue at once, to `notification.core-events.v1.dlq` (step 1). Retrying cannot fix it |
+| Database unreachable or too slow | The event is retried in the worker after 1, 2, 4 and 8 s. After the last attempt it goes back to the queue unacknowledged, and the worker exits with status 1. It does not use the retry queue: an outage fails every event, and would otherwise push the whole queue into the dead-letter queue within seconds |
+| Any other error with a valid event | The event is specific to this message, so the worker retries it later and moves on. It publishes a copy to the `notification.retry` exchange, with the AMQP header `retry_count` (1 to 4) and a per-message expiration of 1, 2, 4 or 8 s, and acknowledges the original only once the broker has confirmed the copy. The copy waits in `notification.core-events.v1.retry`; when it expires, the queue's `notification-retry` policy returns it to `notification.core-events.v1`, and never to ticketing. When the fourth retry also fails, the worker rejects the event without requeue, so it reaches `notification.core-events.v1.dlq`, and logs one `ERROR` line with the event type, `event_id`, `correlation_id`, the number of attempts and the error type. Each retry logs a `WARNING` line. The events behind the failing one are processed meanwhile |
+| The broker does not confirm the retry copy | No copy exists, so the original goes back to the queue unacknowledged, and the worker handles it as a lost connection (next row) |
 | Broker unreachable at start or after a lost connection | The connection is retried. After the last attempt the worker exits with status 1. Five lost connections in a row without progress also end it |
-| Any other error with a valid event | The event goes back to the queue, and the worker exits with status 1. The event is kept rather than lost, so a bug stops the queue until the fix is deployed |
 | SIGTERM (`docker compose stop`) | The current event is finished, then the worker closes the connection |
+
+If the worker stops after the broker confirmed a retry copy and before it acknowledged the original, the event is
+delivered from both queues; the `processed_events` record applies it once (step 2). The same event may then also
+reach the dead-letter queue twice, with the same `event_id`. Inspect and purge the dead-letter queue as
+[broker-topology.md](broker-topology.md) describes.
 
 After an exit, compose's `restart: unless-stopped` starts the worker again, and the events wait in the queue
 throughout. The healthcheck (`python -m notification.worker --healthcheck`) passes while the worker's heartbeat
