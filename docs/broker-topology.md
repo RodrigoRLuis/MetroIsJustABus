@@ -2,11 +2,11 @@
 
 ## Source of truth
 
-RabbitMQ owns the topology declaratively via `infra/rabbitmq/definitions.json`, loaded at startup by `infra/rabbitmq/rabbitmq.conf` (`management.load_definitions = /etc/rabbitmq/definitions.json`). The definitions declare the durable `core.events.v1` topic exchange, each consumer's durable primary, retry, and dead-letter queues and exchanges, the per-event routing keys assigned in `contracts/events/`, and consumer-specific dead-letter policies.
+RabbitMQ owns the topology declaratively via `infra/rabbitmq/definitions.json`, loaded at startup by `infra/rabbitmq/rabbitmq.conf` (`definitions.import_backend = local_filesystem` and `definitions.local.path = /etc/rabbitmq/definitions.json`). The definitions declare the durable `core.events.v1` topic exchange, each consumer's durable primary, retry, and dead-letter queues and exchanges, the per-event routing keys assigned in `contracts/events/`, and consumer-specific dead-letter policies.
 
 Core does not declare topology or call the RabbitMQ Management API at runtime. Instead, `core/messaging.py` (`EventPublisher.publish`) publishes persistent events with `mandatory=True` and publisher confirms (`confirm_delivery`), so any unroutable event or missing topology fails explicitly rather than being silently dropped.
 
-`management.load_definitions` is additive and will not silently delete existing queues or legacy `#` bindings. If upgrading an existing `rabbitmq-data` volume that still has stale `#` bindings or incompatible queue arguments, stop Core and both consumers, safely drain or export messages, remove stale `#` bindings or recreate the incompatible queue manually, and restart RabbitMQ.
+`definitions.local.path` import is additive and will not silently delete existing queues or legacy `#` bindings. If upgrading an existing `rabbitmq-data` volume that still has stale `#` bindings or incompatible queue arguments, stop Core and both consumers, safely drain or export messages, remove stale `#` bindings or recreate the incompatible queue manually, and restart RabbitMQ.
 
 The broker uses the `rabbitmq-data` named volume. Configure `RABBITMQ_DEFAULT_USER`, `RABBITMQ_PASSWORD`, and `RABBITMQ_URL`; the broker user and password must match the credentials in `RABBITMQ_URL`. Do not commit or include production values in logs or PR evidence. The default Compose configuration does not publish RabbitMQ or Management ports on the host. The integration-only `docker-compose.integration.yml` override binds AMQP to `127.0.0.1:5673` and Management to `127.0.0.1:15673` for host-run tests; do not include that override in a normal deployment.
 

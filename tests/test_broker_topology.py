@@ -42,7 +42,8 @@ def test_nfr_dep_03_declarative_topology_configuration():
     assert "command" not in rabbitmq
     assert "127.0.0.1:15673:15672" in integration["services"]["rabbitmq"]["ports"]
     rabbitmq_conf = (ROOT / "infra" / "rabbitmq" / "rabbitmq.conf").read_text(encoding="utf-8")
-    assert "management.load_definitions = /etc/rabbitmq/definitions.json" in rabbitmq_conf
+    assert "definitions.import_backend = local_filesystem" in rabbitmq_conf
+    assert "definitions.local.path = /etc/rabbitmq/definitions.json" in rabbitmq_conf
 
 
 def test_nfr_dep_03_ci_broker_loads_declarative_definitions():
