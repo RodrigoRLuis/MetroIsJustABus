@@ -112,7 +112,7 @@ row against its event schema. Unit tests run with `make test`, endpoint tests wi
 
   Verify with `make test` and `make test-integration`. (Refs: FR-DIS-01, FR-DIS-04, FR-DIS-05, FR-DIS-06,
   FR-INF-07, NFR-SEC-01, NFR-COM-06, NFR-REL-01, NFR-REL-02, TD-006, TD-008, TD-009)
-- [ ] 5.3 Measure a registration at nominal volume: one line with 90 days of trips, an open-ended line cancellation.
+- [x] 5.3 Measure a registration at nominal volume: one line with 90 days of trips, an open-ended line cancellation.
   Add `test_fr_dis_04_long_cancellation_within_statement_timeout` to `test_disruption_endpoints.py`, using the
   existing nominal-volume generator, and record the measured time in `review.md`. Verify with
   `make test-integration`. (Refs: FR-DIS-04, NFR-PRF-01, TD-005)

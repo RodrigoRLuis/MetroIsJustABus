@@ -6,9 +6,10 @@ minutes); Cais do Sodré is an active stop off the line. One published schedule 
 Monday 2026-12-07 at 07:15, 10:00, 15:00 and 21:00. Lisbon is on UTC in December, so local times
 and UTC instants read the same."""
 
+import time
 import uuid
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 
 import pytest
 
@@ -21,6 +22,7 @@ from core.network.service import NetworkService
 from core.outbox import Outbox
 from core.schedules.planner import TripPlanner
 from core.schedules.repository import ScheduleRepository
+from testsupport import consultation_volume as volume
 from testsupport import contracts, core_api
 from testsupport.clock import FixedClock
 from testsupport.core_api import (
@@ -41,6 +43,7 @@ DISRUPTIONS = "/api/v1/admin/disruptions"
 PREVIEW = f"{DISRUPTIONS}/preview"
 SCHEDULES = "/api/v1/admin/schedules"
 DEPARTURES = ["07:15", "10:00", "15:00", "21:00"]
+NOMINAL_START = date(2026, 12, 1)
 # Long enough that a race's wait for a lock never turns into a CONCURRENT_CHANGE while the test
 # polls for it.
 RACE_LOCK_TIMEOUT_MS = 30_000
@@ -464,3 +467,49 @@ def test_nfr_rel_02_broker_down_registration_succeeds(
         " GROUP BY event_type ORDER BY event_type"
     ).fetchall()
     assert waiting == [("core.disruption.registered", 1), ("core.trip.cancelled", 4)]
+
+
+# FR-DIS-04, NFR-PRF-01: registration at nominal volume -----------------------------------------
+
+
+def test_fr_dis_04_long_cancellation_within_statement_timeout(database_factory, clock):
+    """An open-ended cancellation of one line of the nominal volume (90 days, 55 departures a
+    day) covers about 4,600 trips. Every statement must stay inside core's 150 ms statement timeout,
+    which would answer 503 (design risk of add-disruption-management). The time is printed for
+    review.md; it is not asserted, so the test does not depend on the runner's speed."""
+    core_db = database_factory("core")
+    with core_db.connect_owner(autocommit=True) as owner:
+        owner.execute(volume.nominal_sql(NOMINAL_START))
+        # Covered: the line's trips from the window's start that are not withdrawn. Those the
+        # seed already cancelled are linked but write no event, as their state does not change.
+        line_id, covered, scheduled = owner.execute(
+            "SELECT lines.id::text, count(trips.id),"
+            " count(trips.id) FILTER (WHERE trips.status = 'scheduled') FROM lines"
+            " JOIN trips ON trips.line_id = lines.id AND trips.status <> 'withdrawn'"
+            " AND trips.service_day >= DATE '2026-12-07'"
+            " WHERE lines.code = 'N1' GROUP BY lines.id"
+        ).fetchone()
+        owner.execute("ANALYZE")
+        app = create_app(database_url=core_db.app_url, clock=clock)
+        token = app.extensions["core.token_issuer"].issue(uuid.uuid4(), "staff", clock())
+        body = {
+            "type": "cancellation",
+            "description": "Line N1 does not run until further notice.",
+            "starts_at": "2026-12-07T00:00:00Z",
+            "line_ids": [line_id],
+        }
+
+        started = time.perf_counter()
+        response = app.test_client().post(
+            DISRUPTIONS, json=body, headers={"Authorization": f"Bearer {token}"}
+        )
+        elapsed = time.perf_counter() - started
+
+        assert response.status_code == 201, response.json
+        assert len(response.json["trip_ids"]) == covered
+        cancelled = owner.execute(
+            "SELECT count(*) FROM outbox_events WHERE event_type = 'core.trip.cancelled'"
+        ).fetchone()[0]
+        assert cancelled == scheduled
+    print(f"\nRegistration covering {covered} trips ({scheduled} cancelled now) took"
+          f" {elapsed * 1000:.0f} ms.")
