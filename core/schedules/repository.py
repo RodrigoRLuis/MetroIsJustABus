@@ -196,6 +196,29 @@ class ScheduleRepository:
         )
         return [planned_trip(row) for row in rows]
 
+    def find_trips(self, trip_ids: Sequence[uuid.UUID]) -> list[PlannedTrip]:
+        rows = self._rows(
+            PLANNED_TRIP + " WHERE trips.id = ANY(%s::uuid[]) ORDER BY trips.id",
+            (sorted(set(trip_ids)),),
+        )
+        return [planned_trip(row) for row in rows]
+
+    def trips_between(
+        self, line_ids: Sequence[uuid.UUID], start: datetime, end: datetime | None
+    ) -> list[PlannedTrip]:
+        """Trips of the lines, not withdrawn, with a stop scheduled in [start, end): every trip a
+        line cancellation or a diversion can cover (add-disruption-management, TD-002)."""
+        rows = self._rows(
+            PLANNED_TRIP + " WHERE trips.line_id = ANY(%(lines)s::uuid[])"
+            " AND trips.status <> 'withdrawn' AND EXISTS ("
+            "   SELECT 1 FROM trip_stop_times stop WHERE stop.trip_id = trips.id"
+            "   AND stop.scheduled_at >= %(start)s"
+            "   AND (%(end)s::timestamptz IS NULL OR stop.scheduled_at < %(end)s))"
+            " ORDER BY trips.id",
+            {"lines": sorted(set(line_ids)), "start": start, "end": end},
+        )
+        return [planned_trip(row) for row in rows]
+
     def lock_trips(self, trip_ids: Sequence[uuid.UUID]) -> list[PlannedTrip]:
         """The trips FOR UPDATE in trip_id order, after their lines (TD-008 of
         add-disruption-management), in chunks for the statement timeout."""

@@ -74,3 +74,67 @@ class Disruption:
             "trip_ids": [str(value) for value in self.trip_ids],
             "updated_at": utc_instant(self.updated_at),
         }
+
+
+DELAY = "delay"
+CANCELLATION = "cancellation"
+DIVERSION = "diversion"
+
+
+@dataclass(frozen=True)
+class DisruptionInput:
+    """A registration body, validated in shape by the handler (DisruptionInput of core-v1.yaml)."""
+
+    type: str
+    description: str
+    starts_at: datetime
+    ends_at: datetime | None = None
+    line_ids: tuple[uuid.UUID, ...] = ()
+    trip_ids: tuple[uuid.UUID, ...] = ()
+    # Diverted stops, each with its alternative or None.
+    stops: tuple[tuple[uuid.UUID, uuid.UUID | None], ...] = ()
+    delay_minutes: int | None = None
+    delay_from_sequence: int | None = None
+
+    @property
+    def trips_named(self) -> bool:
+        """TD-011: a delay and a cancellation by trips name their trips."""
+        return self.type == DELAY or (self.type == CANCELLATION and bool(self.trip_ids))
+
+
+@dataclass(frozen=True)
+class Scope:
+    """What a registration affects (TD-006): the lines, the diverted stops with their alternative,
+    and the trips it covers now; for the named forms, the trips staff named."""
+
+    line_ids: tuple[uuid.UUID, ...]
+    stops: tuple[tuple[uuid.UUID, uuid.UUID | None], ...]
+    trip_ids: tuple[uuid.UUID, ...]
+
+    def preview(self) -> dict[str, Any]:
+        """DisruptionPreview of core-v1.yaml."""
+        return {
+            "line_ids": [str(value) for value in self.line_ids],
+            "stop_ids": [str(stop_id) for stop_id, _ in self.stops],
+            "trip_ids": [str(value) for value in self.trip_ids],
+        }
+
+
+class WindowInvalid(ValueError):
+    """ends_at is at or before starts_at (400 VALIDATION_ERROR on registration)."""
+
+
+class InvalidScope(Exception):
+    """The scope does not fit the disruption type (422 INVALID_DISRUPTION_SCOPE)."""
+
+
+class DisruptionNotFound(LookupError):
+    """No disruption with this id (404 DISRUPTION_NOT_FOUND)."""
+
+
+class DisruptionClosed(Exception):
+    """The disruption is already resolved or withdrawn (422 DISRUPTION_CLOSED)."""
+
+
+class IdempotencyConflict(Exception):
+    """The Idempotency-Key was used for a different body (409 IDEMPOTENCY_CONFLICT)."""

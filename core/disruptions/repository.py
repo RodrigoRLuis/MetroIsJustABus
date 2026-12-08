@@ -13,6 +13,7 @@ import psycopg
 from psycopg.rows import dict_row
 
 from core.disruptions.model import Disruption
+from core.network.repository import LOCK_TIMEOUT_MS, NetworkRepository, lock_wait_is_conflict
 
 # The declared scope is aggregated per disruption, sorted, through the join tables' primary keys.
 DISRUPTION = """
@@ -127,8 +128,49 @@ def disruption(row: dict[str, Any]) -> Disruption:
 
 
 class DisruptionRepository:
-    def __init__(self, connection: psycopg.Connection):
+    def __init__(self, connection: psycopg.Connection, lock_timeout_ms: int = LOCK_TIMEOUT_MS):
         self.connection = connection
+        # Stop locks and the bounded lock wait are the network repository's (TD-008).
+        self.network = NetworkRepository(connection, lock_timeout_ms)
+
+    def _rows(self, query: str, params: tuple | dict = ()) -> list[dict[str, Any]]:
+        with lock_wait_is_conflict():
+            cursor = self.connection.cursor(row_factory=dict_row)
+            return cursor.execute(query, params).fetchall()
+
+    def limit_lock_wait(self) -> None:
+        self.network.limit_lock_wait()
+
+    # Scope (TD-006, TD-008 of add-disruption-management) ---------------------------------------
+
+    def line_statuses(self, line_ids: Sequence[uuid.UUID], lock: bool) -> dict[uuid.UUID, str]:
+        """With `lock`, FOR NO KEY UPDATE in line_id order: a registration and a publication or
+        line edit of the same line wait for each other (TD-008)."""
+        suffix = " FOR NO KEY UPDATE" if lock else ""
+        rows = self._rows(
+            f"SELECT id, status FROM lines WHERE id = ANY(%s::uuid[]) ORDER BY id{suffix}",
+            (sorted(set(line_ids)),),
+        )
+        return {row["id"]: row["status"] for row in rows}
+
+    def stop_statuses(self, stop_ids: Sequence[uuid.UUID], lock: bool) -> dict[uuid.UUID, str]:
+        """With `lock`, FOR SHARE: the stop cannot be deactivated until the diversion commits."""
+        if lock:
+            return self.network.share_lock_stops(list(stop_ids))
+        rows = self._rows(
+            "SELECT id, status FROM stops WHERE id = ANY(%s::uuid[])", (list(set(stop_ids)),)
+        )
+        return {row["id"]: row["status"] for row in rows}
+
+    def served_stops(self, line_ids: Sequence[uuid.UUID]) -> dict[uuid.UUID, set[uuid.UUID]]:
+        rows = self._rows(
+            "SELECT line_id, stop_id FROM line_stops WHERE line_id = ANY(%s::uuid[])",
+            (list(set(line_ids)),),
+        )
+        served: dict[uuid.UUID, set[uuid.UUID]] = {}
+        for row in rows:
+            served.setdefault(row["line_id"], set()).add(row["stop_id"])
+        return served
 
     def _all(self, query: str, params: dict[str, Any]) -> list[Disruption]:
         cursor = self.connection.cursor(row_factory=dict_row)

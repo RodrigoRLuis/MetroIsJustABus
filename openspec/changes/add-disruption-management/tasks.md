@@ -88,7 +88,7 @@ row against its event schema. Unit tests run with `make test`, endpoint tests wi
 
 ## 5. Registration and preview
 
-- [ ] 5.1 Add scope validation and matching to `core/disruptions/service.py` (one function shared by register and
+- [x] 5.1 Add scope validation and matching to `core/disruptions/service.py` (one function shared by register and
   preview), with the repository reads it needs. Unit tests in `core/tests/test_disruption_service.py`, one per
   rejected scope: `test_fr_dis_01_delay_names_one_trip`, `test_fr_dis_01_delay_sequence_within_trip`,
   `test_fr_dis_01_cancellation_lines_or_trips_not_both`, `test_fr_dis_01_diverted_stop_on_named_line`,

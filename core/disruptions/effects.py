@@ -124,6 +124,15 @@ def stored_row(row: dict[str, Any]) -> dict[str, Any]:
     return {key: row[key] for key in STOP_KEYS}
 
 
+def stored_plan(rows: Sequence[dict[str, Any]]) -> list[StopTime]:
+    """A trip's stored stop times as its plan, without effects (TD-003: a started trip keeps it)."""
+    return [
+        StopTime(row["sequence"], row["stop_id"], row["local_minutes"], row["scheduled_at"],
+                 row["scheduled_at"])
+        for row in rows
+    ]
+
+
 def finished(stored: Sequence[dict[str, Any]], now: datetime) -> bool:
     return bool(stored) and stored[-1]["expected_at"] <= now
 

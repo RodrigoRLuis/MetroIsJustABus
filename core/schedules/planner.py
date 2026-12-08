@@ -17,7 +17,7 @@ from datetime import date, datetime
 from typing import Any, Protocol
 
 from core.disruptions import effects
-from core.disruptions.effects import TripState
+from core.disruptions.effects import TripState, stored_plan
 from core.disruptions.model import Disruption
 from core.network.model import ACTIVE, LineStop
 from core.schedules.model import (
@@ -412,15 +412,6 @@ class TripPlanner:
         self.outbox.append(
             event_envelope(event_type, data, correlation_id, "core", occurred_at=now)
         )
-
-
-def stored_plan(rows: Sequence[dict[str, Any]]) -> list[StopTime]:
-    """A trip's stored stop times as its plan, without effects (TD-003: a started trip keeps it)."""
-    return [
-        StopTime(row["sequence"], row["stop_id"], row["local_minutes"], row["scheduled_at"],
-                 row["scheduled_at"])
-        for row in rows
-    ]
 
 
 def change_event(
