@@ -78,6 +78,13 @@ class EventOutbox(Protocol):
     def append(self, event: dict[str, Any]) -> None: ...
 
 
+class TripRecompute(Protocol):
+    """The trip planner of core/schedules, as the network service needs it (TD-003 of
+    add-schedules-and-trips)."""
+
+    def recompute_line(self, line_id: uuid.UUID, now: datetime, correlation_id: str) -> None: ...
+
+
 def trimmed(field: str, value: str, maximum: int) -> str:
     text = value.strip()
     if not text:
@@ -113,10 +120,13 @@ def sequence(stops: list[tuple[uuid.UUID, Any]]) -> tuple[LineStop, ...]:
 
 
 class NetworkService:
-    def __init__(self, store: NetworkStore, clock: Clock, outbox: EventOutbox):
+    def __init__(
+        self, store: NetworkStore, clock: Clock, outbox: EventOutbox, trips: TripRecompute
+    ):
         self.store = store
         self.clock = clock
         self.outbox = outbox
+        self.trips = trips
 
     def _event(self, event_type: str, snapshot: dict[str, Any], at: datetime, cid: str) -> None:
         self.outbox.append(
@@ -230,8 +240,11 @@ class NetworkService:
         now = self.clock()
         self.store.update_line(line_id, name, now)
         if stops_changed:
-            # No schedule or trip is written: FEAT-CORE-04 recomputes future trips (TD-008).
             self.store.replace_line_stops(line_id, stops)
+            # Under the line's lock and in its transaction, so every trip that has not started
+            # matches the committed line; a rename recomputes nothing (TD-003, TD-004 of
+            # add-schedules-and-trips).
+            self.trips.recompute_line(line_id, now, correlation_id)
         line = self.store.find_line(line_id)
         self._event("core.line.updated", line.snapshot(), now, correlation_id)
         return line

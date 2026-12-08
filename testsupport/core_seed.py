@@ -1,7 +1,9 @@
-"""Insert core rows directly, for tests of the schema and of the trip read endpoints.
+"""Insert core rows directly, for tests of the schema, of the trip read endpoints and of ticketing's
+core trip contract.
 
-Trip generation is FEAT-CORE-04; until then tests seed trips with explicit UTC instants, as the spec
-scenarios state them.
+Trips seeded here carry explicit UTC instants, as the spec scenarios state them, instead of going
+through core's trip planner. Template trips are departures (TD-001 of add-schedules-and-trips);
+their stop times are computed, never stored.
 """
 
 import uuid
@@ -61,42 +63,29 @@ def insert_schedule(
     valid_from: date = date(2026, 12, 1),
     valid_to: date = date(2026, 12, 31),
     priority: int = 0,
-    copy_stops: bool = True,
 ) -> str:
     row = connection.execute(
         "INSERT INTO schedules (line_id, name, status, days_of_week, valid_from, valid_to,"
         " priority) VALUES (%s, 'Test schedule', %s, %s, %s, %s, %s) RETURNING id",
         (line_id, status, list(days_of_week), valid_from, valid_to, priority),
     ).fetchone()
-    schedule_id = str(row[0])
-    if copy_stops:
-        connection.execute(
-            "INSERT INTO schedule_stops (schedule_id, sequence, stop_id)"
-            " SELECT %s, sequence, stop_id FROM line_stops WHERE line_id = %s",
-            (schedule_id, line_id),
-        )
-    return schedule_id
+    return str(row[0])
 
 
 def insert_schedule_trip(
     connection: psycopg.Connection,
     schedule_id: str,
     *,
+    departure: str,
     capacity: int = 80,
-    local_times: tuple[str, ...] = (),
 ) -> str:
+    """Insert a template trip; departure is its local time "HH:MM", 00:00 to 23:59."""
     row = connection.execute(
-        "INSERT INTO schedule_trips (schedule_id, capacity) VALUES (%s, %s) RETURNING id",
-        (schedule_id, capacity),
+        "INSERT INTO schedule_trips (schedule_id, departure_minutes, capacity)"
+        " VALUES (%s, %s, %s) RETURNING id",
+        (schedule_id, minutes(departure), capacity),
     ).fetchone()
-    schedule_trip_id = str(row[0])
-    for sequence, local_time in enumerate(local_times, start=1):
-        connection.execute(
-            "INSERT INTO schedule_trip_stop_times (schedule_trip_id, schedule_id, sequence,"
-            " local_minutes) VALUES (%s, %s, %s, %s)",
-            (schedule_trip_id, schedule_id, sequence, minutes(local_time)),
-        )
-    return schedule_trip_id
+    return str(row[0])
 
 
 @dataclass(frozen=True)
@@ -157,8 +146,9 @@ def seed_trip(
     updated_at: str | None = None,
     capacity: int = 80,
 ) -> SeededTrip:
-    """Create stops, line, published schedule, template trip and one trip; stop_times are
-    (local_time, scheduled_at UTC). Pass line_id to add another trip to an existing line."""
+    """Create stops, line, draft schedule, template trip and one trip; stop_times are
+    (local_time, scheduled_at UTC), and the first local time is the template's departure. Pass
+    line_id to add another trip to an existing line."""
     if line_id is None:
         stop_ids = [insert_stop(connection, f"Stop {index}") for index in range(len(stop_times))]
         line_id = insert_line(connection, stop_ids)
@@ -176,7 +166,7 @@ def seed_trip(
         days_of_week=(service_day.isoweekday(),),
     )
     schedule_trip_id = insert_schedule_trip(
-        connection, schedule_id, capacity=capacity, local_times=tuple(t for t, _ in stop_times)
+        connection, schedule_id, departure=stop_times[0][0], capacity=capacity
     )
     trip_id = insert_trip(
         connection,

@@ -26,6 +26,8 @@ from core.network.model import (
 from core.network.repository import NetworkRepository
 from core.network.service import NetworkService
 from core.outbox import Outbox
+from core.schedules.planner import TripPlanner
+from core.schedules.repository import ScheduleRepository
 from core.trips.api import UUID_PATTERN
 from platform_common.auth import require_auth
 from platform_common.runtime import error_response, required_env
@@ -43,8 +45,10 @@ def database_url() -> str:
 
 
 def service(connection: Any) -> NetworkService:
+    outbox = Outbox(connection)
+    planner = TripPlanner(ScheduleRepository(connection), outbox)
     return NetworkService(
-        NetworkRepository(connection), current_app.extensions["core.clock"], Outbox(connection)
+        NetworkRepository(connection), current_app.extensions["core.clock"], outbox, planner
     )
 
 

@@ -115,8 +115,9 @@ def test_nfr_com_03_every_event_type_has_schema():
         assert document["properties"]["event_version"] == {"const": version}, event_type
         assert document["properties"]["data"]["$ref"].startswith("../schemas/"), event_type
         assert document["x-consumers"] == expected_consumers(event_type), event_type
-        assert len(document["examples"]) == 1, event_type
-        assert document["examples"][0]["event_type"] == event_type
+        # core.trip.scheduled has a second example: the same trip, recomputed.
+        assert len(document["examples"]) == (2 if event_type == "core.trip.scheduled" else 1)
+        assert {example["event_type"] for example in document["examples"]} == {event_type}
     for event_type, versions in versions_by_event.items():
         assert sorted(versions) == list(range(1, max(versions) + 1)), event_type
 
@@ -739,3 +740,136 @@ def test_fr_net_01_admin_network_operations_implemented_and_staff_only():
         assert status["name"] == "status" and status["in"] == "query"
         assert status["schema"] == {"enum": ["active", "deactivated"]}
         assert error_code(document, listing, "400") == "VALIDATION_ERROR"
+
+
+SCHEDULE_INPUT = {
+    "line_id": "a5b13220-b950-4065-9009-2f59b6881e59",
+    "name": "Line 3 weekdays, December",
+    "days_of_week": [1, 2, 3, 4, 5],
+    "valid_from": "2026-12-01",
+    "valid_to": "2026-12-31",
+    "priority": 0,
+    "trips": [{"departure": "07:15", "capacity": 80}],
+}
+
+
+def test_fr_net_03_schedule_contract_takes_departures():
+    schedule_input = f"{CORE_SCHEMAS}/ScheduleInput"
+    assert contracts.errors(schedule_input, SCHEDULE_INPUT) == []
+    double_run = [{"departure": "08:00", "capacity": 80}, {"departure": "08:00", "capacity": 60}]
+    assert contracts.errors(schedule_input, {**SCHEDULE_INPUT, "trips": double_run}) == []
+    copied = {"capacity": 80, "stop_times": [{"sequence": 1, "local_time": "07:15"}]}
+    invalid_trips = [
+        copied,
+        {"departure": "07:15", "capacity": 80, "stop_times": []},
+        {"departure": "24:00", "capacity": 80},
+        {"departure": "7:15", "capacity": 80},
+        {"departure": "07:15", "capacity": 0},
+        {"departure": "07:15"},
+        {"capacity": 80},
+    ]
+    for trip in invalid_trips:
+        assert contracts.errors(schedule_input, {**SCHEDULE_INPUT, "trips": [trip]}), trip
+    for departure, valid in (("00:00", True), ("23:59", True), ("24:00", False)):
+        trips = [{"departure": departure, "capacity": 1}]
+        problems = contracts.errors(schedule_input, {**SCHEDULE_INPUT, "trips": trips})
+        assert (problems == []) is valid, departure
+
+    template_trip = f"{CORE_SCHEMAS}/TemplateTrip"
+    stop_id = "738985b6-f41c-4484-8e96-2bc80d79c5bf"
+    trip = {
+        "schedule_trip_id": "be9cf72e-1232-464f-aa8c-d252ae80e51b",
+        "departure": "23:30",
+        "capacity": 80,
+        "stop_times": [{"sequence": 1, "stop_id": stop_id, "local_time": "24:45"}],
+    }
+    assert contracts.errors(template_trip, trip) == []
+    assert contracts.errors(template_trip, {k: v for k, v in trip.items() if k != "departure"})
+    without_stop = [{"sequence": 1, "local_time": "24:45"}]
+    assert contracts.errors(template_trip, {**trip, "stop_times": without_stop})
+    detail = contracts.load(contracts.CORE_OPENAPI)["components"]["schemas"]["ScheduleDetail"]
+    assert "stops" not in detail["properties"] and detail["required"] == ["trips"]
+
+
+SCHEDULE_OPERATIONS = {
+    "listSchedules": ("schedules", "get", {}),
+    "createSchedule": (
+        "schedules",
+        "post",
+        {"404": ["LINE_NOT_FOUND"], "422": ["INVALID_SCHEDULE", "LINE_NOT_ACTIVE"]},
+    ),
+    "getSchedule": ("schedules/{schedule_id}", "get", {"404": ["SCHEDULE_NOT_FOUND"]}),
+    "publishSchedule": (
+        "schedules/{schedule_id}/publication",
+        "post",
+        {
+            "404": ["SCHEDULE_NOT_FOUND"],
+            "409": ["SCHEDULE_CONFLICT"],
+            "422": ["INVALID_SCHEDULE", "LINE_NOT_ACTIVE", "SCHEDULE_STATE_INVALID"],
+        },
+    ),
+    "withdrawSchedule": (
+        "schedules/{schedule_id}/withdrawal",
+        "post",
+        {"404": ["SCHEDULE_NOT_FOUND"], "422": []},
+    ),
+    "overrideTripCapacity": (
+        "trips/{trip_id}/capacity",
+        "put",
+        {"404": ["TRIP_NOT_FOUND"], "422": ["TRIP_STATE_INVALID"]},
+    ),
+}
+
+
+def test_fr_net_04_schedule_operations_implemented_and_declare_errors():
+    document = contracts.load(contracts.CORE_OPENAPI)
+    for operation_id, (path, method, codes) in SCHEDULE_OPERATIONS.items():
+        operation = admin_operation(document, path, method)
+        assert operation["operationId"] == operation_id
+        assert operation["x-implemented"] is True, operation_id
+        assert operation["x-feature"] == "FEAT-CORE-04", operation_id
+        assert operation["security"] == [{"bearerAuth": ["staff"]}], operation_id
+        assert error_code(document, operation, "401") == "AUTHENTICATION_REQUIRED", operation_id
+        assert error_code(document, operation, "403") == "FORBIDDEN", operation_id
+        for status, expected in codes.items():
+            declared = sorted(response_codes(document, operation, status))
+            assert declared == expected, (operation_id, status)
+
+    publish = admin_operation(document, "schedules/{schedule_id}/publication", "post")
+    assert "200 with its current state" in publish["description"]
+    assert "today" in publish["description"] and "reinstated" in publish["description"]
+    withdraw = admin_operation(document, "schedules/{schedule_id}/withdrawal", "post")
+    assert "no event" in withdraw["description"] and "200 with the current state" in (
+        withdraw["description"]
+    )
+    assert "recomputed" in withdraw["description"]
+    capacity = admin_operation(document, "trips/{trip_id}/capacity", "put")
+    assert "no event" in capacity["description"]
+
+
+SUMMARY_SCHEMA = contracts.uri(contracts.CONTRACTS / "schemas" / "schedule-summary-v2.schema.json")
+
+
+def test_fr_net_06_schedule_summary_has_no_outdated_flag():
+    summary = contracts.load(contracts.CONTRACTS / "schemas" / "schedule-summary-v2.schema.json")
+    assert "outdated" not in summary["required"]
+    assert "outdated" not in summary["properties"]
+    for example in summary["examples"]:
+        assert "outdated" not in example
+        assert contracts.errors(SUMMARY_SCHEMA, example) == []
+    schemas = event_schemas()
+    for event_type in ("core.schedule.published", "core.schedule.withdrawn"):
+        path, document = schemas[(event_type, 2)]
+        data_ref = document["properties"]["data"]["$ref"]
+        assert data_ref == "../schemas/schedule-summary-v2.schema.json", event_type
+        for example in document["examples"]:
+            assert "outdated" not in example["data"], event_type
+            assert contracts.errors(contracts.uri(path), example) == [], event_type
+
+    path, document = schemas[("core.trip.scheduled", 1)]
+    generated, recomputed = document["examples"]
+    assert recomputed["data"]["trip_id"] == generated["data"]["trip_id"]
+    assert recomputed["data"]["updated_at"] > generated["data"]["updated_at"]
+    assert recomputed["occurred_at"] == recomputed["data"]["updated_at"]
+    assert recomputed["event_id"] != generated["event_id"]
+    assert contracts.errors(contracts.uri(path), recomputed) == []

@@ -98,6 +98,16 @@ class MemoryOutbox:
         self.events.append(event)
 
 
+class FakePlanner:
+    """Records which lines the service asked to recompute (TD-003 of add-schedules-and-trips)."""
+
+    def __init__(self):
+        self.recomputed: list[tuple] = []
+
+    def recompute_line(self, line_id, now, correlation_id):
+        self.recomputed.append((line_id, now, correlation_id))
+
+
 @pytest.fixture
 def clock():
     return FixedClock(NOW)
@@ -114,8 +124,13 @@ def outbox():
 
 
 @pytest.fixture
-def service(store, clock, outbox):
-    return NetworkService(store, clock, outbox)
+def planner():
+    return FakePlanner()
+
+
+@pytest.fixture
+def service(store, clock, outbox, planner):
+    return NetworkService(store, clock, outbox, planner)
 
 
 def stops(service, count):
@@ -310,3 +325,17 @@ def test_fr_net_06_line_update_without_change_writes_no_event(service, outbox, c
     assert (renamed.code, renamed.name, renamed.updated_at) == ("15E", "Belém", clock())
     assert outbox.events[-1]["event_type"] == "core.line.updated"
     assert outbox.events[-1]["data"] == renamed.snapshot()
+
+
+def test_fr_net_07_rename_does_not_recompute(service, planner, clock):
+    a, b, c = stops(service, 3)
+    line = service.create_line("15E", "Algés", timed([a, b, c], [0, 40, 75]), CID)
+    clock.advance(60)
+
+    service.update_line(line.line_id, {"name": "Belém"}, CID)
+    service.update_line(line.line_id, {"stops": timed([a, b, c], [0, 40, 75])}, CID)
+    assert planner.recomputed == []
+
+    service.update_line(line.line_id, {"stops": timed([a, b, c], [0, 45, 75])}, CID)
+    service.update_line(line.line_id, {"stops": timed([a, c], [0, 45])}, CID)
+    assert planner.recomputed == [(line.line_id, clock(), CID)] * 2

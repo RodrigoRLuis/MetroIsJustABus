@@ -1,20 +1,24 @@
-"""HTTP handlers for GET /api/v1/trips and GET /api/v1/trips/{trip_id}: validate input, call the
-service, map results and errors. Both endpoints are public (FR-INF-09, TD-014)."""
+"""HTTP handlers for GET /api/v1/trips and GET /api/v1/trips/{trip_id}, which are public (FR-INF-09,
+TD-014), and for the staff capacity override PUT /api/v1/admin/trips/{trip_id}/capacity (FR-OCC-01):
+validate input, call the service, map results and errors."""
 
 import base64
 import binascii
 import json
+import logging
 import re
 import uuid
 from datetime import date, datetime
 from typing import Any
 
-from flask import Blueprint, current_app, jsonify, request
+from flask import Blueprint, current_app, g, jsonify, request
 
 from core.database import connect
+from core.outbox import Outbox
 from core.trips.model import Position, TripFilter
 from core.trips.repository import TripRepository
-from core.trips.service import TripNotFound, TripService
+from core.trips.service import TripNotFound, TripService, TripStateInvalid
+from platform_common.auth import require_auth
 from platform_common.runtime import error_response, required_env
 
 DEFAULT_LIMIT = 100
@@ -27,8 +31,11 @@ INSTANT_PATTERN = re.compile(
     r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$"
 )
 LIMIT_PATTERN = re.compile(r"^\d{1,4}$")
+# trips.capacity is an INTEGER column: larger values are a malformed request.
+CAPACITY_MAX = 2_147_483_647
 
 blueprint = Blueprint("trips", __name__)
+logger = logging.getLogger("core.trips")
 
 
 class RequestInvalid(ValueError):
@@ -97,7 +104,9 @@ def optional(name: str, parse: Any) -> Any:
 
 
 def service(connection: Any) -> TripService:
-    return TripService(TripRepository(connection))
+    return TripService(
+        TripRepository(connection), current_app.extensions["core.clock"], Outbox(connection)
+    )
 
 
 def database_url() -> str:
@@ -131,6 +140,39 @@ def list_trips() -> Any:
         items, next_position = service(connection).list_trips(filters, after, limit)
     next_cursor = encode_cursor(next_position) if next_position else None
     return jsonify({"items": items, "next_cursor": next_cursor})
+
+
+def capacity_body() -> int:
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict) or set(payload) != {"capacity"}:
+        raise RequestInvalid("The body must be a JSON object with exactly capacity.")
+    capacity = payload["capacity"]
+    # bool is an int in Python, but true is not a number of seats.
+    valid = isinstance(capacity, int) and not isinstance(capacity, bool)
+    if not valid or not 1 <= capacity <= CAPACITY_MAX:
+        raise RequestInvalid(f"capacity must be an integer from 1 to {CAPACITY_MAX}.")
+    return capacity
+
+
+@blueprint.put("/api/v1/admin/trips/<trip_id>/capacity")
+@require_auth(role="staff")
+def override_trip_capacity(trip_id: str) -> Any:
+    trip_uuid = parse_uuid("trip_id", trip_id)
+    capacity = capacity_body()
+    with connect(database_url()) as connection:
+        trip = service(connection).override_capacity(trip_uuid, capacity, g.correlation_id)
+    logger.info(
+        f"Trip capacity override handled trip_id={trip['trip_id']}",
+        extra={"component": "core", "correlation_id": g.correlation_id},
+    )
+    return jsonify(trip)
+
+
+@blueprint.errorhandler(TripStateInvalid)
+def trip_state_invalid(error: TripStateInvalid) -> Any:
+    return error_response(
+        "TRIP_STATE_INVALID", "Only a scheduled trip that has not started can be changed.", 422
+    )
 
 
 @blueprint.errorhandler(RequestInvalid)
