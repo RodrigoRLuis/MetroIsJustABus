@@ -2,11 +2,11 @@
 
 ## Context
 
-- `add-network-management` (#93, not merged yet) makes stop coordinates and line travel times required. Its
-  TD-013 adds `schemas/stop-v2.schema.json`, `schemas/line-v2.schema.json` and the six
-  `core.{stop,line}.{created,updated,deactivated}-v2` event contracts. These have the same `x-consumers`
-  (`notification`) and `x-queues` (`notification.core-events.v1`) as v1. Core writes every network event as
-  version 2, and the v1 contracts stay unchanged until notification has moved.
+- `add-network-management` (#93, not merged when planned, merged on 2026-12-08) makes stop coordinates and
+  line travel times required. Its TD-013 adds `schemas/stop-v2.schema.json`, `schemas/line-v2.schema.json` and
+  the six `core.{stop,line}.{created,updated,deactivated}-v2` event contracts. These have the same
+  `x-consumers` (`notification`) and `x-queues` (`notification.core-events.v1`) as v1. Core writes every
+  network event as version 2, and the v1 contracts stay unchanged until notification has moved.
 - `add-core-event-consumer` (#86) validates each message against `contracts/events/` and loads only the v1
   contract of each type (its TD-002 and task 7.1). On a branch with #93's contracts, all six v1 network
   examples pass, and all six v2 examples are rejected with `event_version: const 1`.
@@ -103,6 +103,10 @@ and merges #93's branch. In that merge, `tests/test_contracts.py` keeps #81's no
 #93's squash-merge, `main` is merged into this branch. That merge removes the unarchived
 `openspec/changes/add-network-management/` folder this branch got from #93's branch, because `main` holds the
 archived copy.
+
+Changed while applying: #93 merged on 2026-12-08 at `de17f8f`, the commit this branch had merged, and without
+archiving `add-network-management`. `main` holds that change unarchived too, so the folder stays, and the merge
+of `main` (through #86's branch) changed no file.
 
 The MODIFIED requirement needs the `notifications` spec in `openspec/specs/`. It is created when #84 and #86
 archive, and both merge before this change.

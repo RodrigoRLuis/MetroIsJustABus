@@ -11,7 +11,7 @@ Assumptions recorded while planning (confirm in review):
 
 ## 1. History contract
 
-- [ ] 1.1 Add the `event_version` 2 branches for `core.line.updated` and `.deactivated` (`line-v2`) and
+- [x] 1.1 Add the `event_version` 2 branches for `core.line.updated` and `.deactivated` (`line-v2`) and
   `core.stop.updated` and `.deactivated` (`stop-v2`) to `Notification` in `contracts/openapi/notification-v1.yaml`.
   Update the `event_version` description, and add a v2 line notification to the list example, newer than the
   existing item. Name the v2 snapshots in the notification line under Versioning in `contracts/README.md`.
@@ -23,11 +23,13 @@ Assumptions recorded while planning (confirm in review):
   Verify: `python -m pytest -q tests/test_contracts.py -k notification` passes with
   `test_nfr_com_03_notification_snapshot_schema_follows_event_contracts` and
   `test_nfr_com_03_notification_example_snapshots_match_core_schemas`. With the v2 line branch pointing at
-  `line-v1`, they fail. (Refs: FR-NOT-06, NFR-COM-03, NFR-COM-08, TD-003)
+  `line-v1`, the first one fails. Changed while applying: the plan said both fail, but `line-v1` allows fields
+  it does not define, so a v2 snapshot also follows it and the example test passes. (Refs: FR-NOT-06,
+  NFR-COM-03, NFR-COM-08, TD-003)
 
 ## 2. Worker
 
-- [ ] 2.1 In `notification/events/contract.py`:
+- [x] 2.1 In `notification/events/contract.py`:
   - name the handled versions per type: `(1, 2)` for `core.stop.*` and `core.line.*`, `(1,)` for the rest;
   - key the validators by type and version;
   - pick the validator from `event_type` and `event_version`, with the reasons of TD-001;
@@ -37,7 +39,7 @@ Assumptions recorded while planning (confirm in review):
   `add-core-event-consumer` 7.1 to `core.trip.updated`. Verify: `notification/tests/test_event_contract.py`
   passes with:
   - `test_fr_net_06_v2_network_event_examples_are_valid`;
-  - `test_nfr_com_08_every_consumed_event_example_is_valid` (v1, with its version);
+  - `test_nfr_com_03_every_consumed_event_example_is_valid` (v1, with its version);
   - `test_nfr_sec_08_v2_network_events_that_break_their_contract_are_rejected` (a stop without
     `travel_minutes`, a `null` latitude);
   - `test_nfr_com_08_network_version_notification_does_not_handle_is_rejected` (`event_version: enum [1, 2]`);
@@ -45,7 +47,7 @@ Assumptions recorded while planning (confirm in review):
 
   Without version 2 in the network set, the v2 tests fail. (Refs: FR-NET-06, NFR-COM-03, NFR-COM-08,
   NFR-SEC-08, TD-001, TD-002)
-- [ ] 2.2 Add `test_fr_net_06_core_v2_network_events_reach_notification_worker` to
+- [x] 2.2 Add `test_fr_net_06_core_v2_network_events_reach_notification_worker` to
   `tests/integration/test_core_to_notification_events.py`:
   - core's `EventPublisher` publishes `core.line.updated` and `core.stop.updated` v2, and `core.stop.updated`
     v1;
@@ -61,7 +63,7 @@ Assumptions recorded while planning (confirm in review):
 
 ## 3. History endpoints
 
-- [ ] 3.1 `testsupport/notifications.insert_notification` takes a version. Add acceptance tests in
+- [x] 3.1 `testsupport/notifications.insert_notification` takes a version. Add acceptance tests in
   `notification/tests/integration/test_notification_endpoints.py`:
   - `test_fr_not_06_read_v2_line_notification`: `event_version` 2, `travel_minutes` in the snapshot, and the
     response follows the contract;
@@ -71,13 +73,13 @@ Assumptions recorded while planning (confirm in review):
 
 ## 4. Documentation
 
-- [ ] 4.1 Update `docs/notification.md`: the versions the worker accepts per event type, the `event_version`
+- [x] 4.1 Update `docs/notification.md`: the versions the worker accepts per event type, the `event_version`
   field, and the v2 rows of the snapshot schema table. Verify: `grep` finds `line-v2` and `stop-v2` and the
   handled versions in the document. (Refs: NFR-MNT-03, TD-001, TD-003)
 
 ## 5. Integration checks
 
-- [ ] 5.1 Run the full validation as CI does. Verify: these exit 0:
+- [x] 5.1 Run the full validation as CI does. Verify: these exit 0:
   - `python -m ruff check shared core ticketing notification tests testsupport conftest.py infra`;
   - `CI=true python -m pytest --cov=shared --cov=core --cov=ticketing --cov=notification`, with
     `EVENT_CONTRACT_BASE_REF` set;
@@ -85,12 +87,13 @@ Assumptions recorded while planning (confirm in review):
   - `docker compose --env-file .env.example config`.
 
   (Refs: NFR-CI-01, NFR-TST-02, NFR-TST-04)
-- [ ] 5.2 Write `openspec/changes/accept-network-events-v2/review.md`: one entry per claim with the command,
+- [x] 5.2 Write `openspec/changes/accept-network-events-v2/review.md`: one entry per claim with the command,
   exit code and a PASS or DEFERRED verdict. Mark DEFERRED, with follow-ups:
   - a real network event from core's relay (FEAT-CORE-07);
   - the merge of `main` after #93.
 
-  Verify: `openspec validate accept-network-events-v2 --strict` exits 0. (Refs: NFR-MNT-01, NFR-TST-09)
+  Verify: `openspec validate accept-network-events-v2 --strict` exits 0. Changed while applying: #93 merged
+  during apply, so the merge of `main` is PASS, not DEFERRED. (Refs: NFR-MNT-01, NFR-TST-09)
 
 ## Workflow follow-up
 
