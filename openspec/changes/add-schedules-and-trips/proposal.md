@@ -61,7 +61,8 @@ FR-OCC-01 (Must), NFR-DAT-03 (Must), NFR-SEC-01 (Must), NFR-REL-02 (Must), NFR-C
   - `ScheduleDetail.stops` is removed.
   - `TemplateTrip` gains `departure`, and its `stop_times` are computed, each with its `stop_id`. This also changes
     the trips of `Timetable` (FEAT-CORE-05).
-  - The Schedule summary drops `outdated`.
+  - The Schedule summary drops `outdated`. It becomes `schedule-summary-v2`, and the schedule events move to
+    `event_version` 2, because the event compatibility gate (#102) refuses a removed field under version 1.
   - `createSchedule` and `publishSchedule` gain `422 LINE_NOT_ACTIVE`.
   - `overrideTripCapacity` gains `422 TRIP_STATE_INVALID`.
   - The six schedule and capacity operations are marked implemented.
@@ -116,8 +117,8 @@ None.
   - `openapi/core-v1.yaml`: `ScheduleInput`, `TemplateTrip`, `TemplateStopTime`, `ScheduleDetail` and the
     descriptions of the six FEAT-CORE-04 operations; `422 LINE_NOT_ACTIVE` on `createSchedule` and
     `publishSchedule`; the new `TripStateInvalid` response;
-  - `schemas/schedule-summary-v1.schema.json` without `outdated`, together with the examples of the
-    `core.schedule.published` and `core.schedule.withdrawn` event schemas, which keep `event_version` 1.
+  - new `schemas/schedule-summary-v2.schema.json` without `outdated`, and new
+    `events/core.schedule.{published,withdrawn}-v2.schema.json` referencing it; the v1 schemas stay unchanged.
 - **Events**: `core.schedule.published`, `.withdrawn`; `core.trip.scheduled`, `.withdrawn`, `.reinstated`,
   `.updated`. They are written to the outbox and delivered once FEAT-CORE-07 adds the relay. Routing is
   unchanged: `core.trip.scheduled` goes to ticketing only.
@@ -125,8 +126,9 @@ None.
   `trip_id` and a newer `updated_at`, and replaces its copy. Its owner is informed of this, and that
   `testsupport/core_seed.py`, used by ticketing's core trip contract test, now writes template trips with a
   departure.
-- **notification**: no code change. Its owner is informed that the Schedule summary drops `outdated`, and that a
-  line edit reaches it once, as `core.line.updated`, not as one event per trip.
+- **notification**: no code change in this change. Core writes the schedule events with `event_version` 2, which
+  notification must accept before the outbox relay (FEAT-CORE-07) publishes them: a coordinated follow-up with
+  its owner. A line edit reaches it once, as `core.line.updated`, not as one event per trip.
 - **web**: no code change. FEAT-WEB-06 (#61) builds the staff schedule screens against the new `ScheduleInput`,
   and FEAT-CORE-05 serves `Timetable` with the new `TemplateTrip`.
 - **FEAT-CORE-06**: adds the disruption effects to the shared stop-time function, so that generation, recompute

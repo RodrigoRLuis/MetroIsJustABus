@@ -330,14 +330,30 @@ In `core-v1.yaml`:
 - The six operations' descriptions follow TD-005 and TD-006 and lose the TD-005 copy sentence of
   `add-core-schema-and-contracts`. They get `x-implemented: true`.
 
-The Schedule summary schema drops `outdated`, together with the examples of the two schedule event schemas.
-
-No client sends schedules or reads these shapes yet, and no schedule event has been published. So the change is
-coordinated here, as FEAT-CORE-03 did for lines, and `event_version` stays 1. The notification, ticketing and web
+The Schedule summary drops `outdated`. No client sends schedules or reads these shapes yet, so the HTTP side is
+coordinated here, as FEAT-CORE-03 did for lines, and the path stays `/api/v1`. The notification, ticketing and web
 owners are named in the PR.
 
-- Rejected: `/api/v2` or `event_version` 2. Versioning protects consumers, and there are none for these shapes.
-- Rejected: keeping `outdated` as always `false`. A field that never changes misleads its readers.
+For events, removing a required field is a breaking change (`contracts/README.md`, Versioning). The event
+compatibility gate of #102 compares every event schema and the data schemas it references with the pull request
+base, and refuses such a change under an unchanged `event_version`. So the schedule events move to version 2, as
+the network events did (TD-013 of `add-network-management`):
+
+- `schemas/schedule-summary-v1.schema.json` and the v1 event schemas of `core.schedule.published` and
+  `core.schedule.withdrawn` stay exactly as they are on `main`.
+- New `schemas/schedule-summary-v2.schema.json` without `outdated` carries the summary core produces, and the
+  schedule responses of `core-v1.yaml` reference it. Narrowing a response is compatible for HTTP clients.
+- New `events/core.schedule.{published,withdrawn}-v2.schema.json` reference it, with the `x-consumers` and
+  `x-queues` of v1 and one example each.
+- Core writes both schedule events with `event_version` 2. The v1 schemas stay until notification has moved;
+  core never writes a v1 schedule event.
+- Notification lists the versions it handles per event type, so it must accept the v2 schedule events before
+  core's outbox relay (FEAT-CORE-07) publishes them. That is a coordinated follow-up with the notification owner.
+
+- Rejected: keeping `outdated` in v1, always `false`. Passes the gate without consumer work, but the field would
+  carry no information (decided with the core owner on 2026-12-08, after the gate reached this branch).
+- Rejected: keeping v1 with a recorded exception for events never published. As in TD-013 of
+  `add-network-management`, an exception weakens the gate for every later change.
 
 ### Interactions across components
 
@@ -380,14 +396,16 @@ Owned by core.
 - [`FOR NO KEY UPDATE` differs from the `FOR SHARE` in the brief and in TD-007 of `add-network-management`] →
   Stronger, so FEAT-CORE-03's guarantee still holds. The reason is recorded in TD-007, and a race test covers two
   concurrent publications.
-- [Removing `outdated` from the Schedule summary narrows an event schema without a version bump] → No schedule
-  event has been published, and no consumer reads the field (checked on the notification and web branches).
+- [Removing `outdated` from the Schedule summary is a breaking event change] → The schedule events move to
+  `event_version` 2 with `schedule-summary-v2`, and v1 stays unchanged (TD-012). Notification accepts the v2
+  schedule events before core's outbox relay (FEAT-CORE-07) publishes them.
 - [The rule that `scheduled_at` never changes was relied on elsewhere] → Every reader so far compares instants
   for trips still to run, and those are recomputed together with their stop times, in one transaction.
 
 ## Migration Plan
 
-1. Update `core-v1.yaml`, `schedule-summary-v1.schema.json`, the schedule event examples and the contract tests.
+1. Update `core-v1.yaml`, add `schedule-summary-v2.schema.json` and the v2 schedule event schemas (TD-012), and
+   update the contract tests.
 2. Add `009_schedule_departures.sql` and its rollback. Prove both on an empty database and on one migrated to
    `008` with network data, and prove that the rollback refuses while a template trip exists. Update
    `testsupport/core_seed.py`.
