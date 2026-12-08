@@ -9,7 +9,7 @@ Assumptions recorded while planning (confirm in review):
 
 ## 1. History contract
 
-- [ ] 1.1 Add the `event_version` 2 branch for `core.schedule.published` and `.withdrawn`
+- [x] 1.1 Add the `event_version` 2 branch for `core.schedule.published` and `.withdrawn`
   (`schedule-summary-v2`) to `Notification` in `contracts/openapi/notification-v1.yaml`, and update the
   `event_version` description. Name `schedule-summary-v2` in the notification line under Versioning in
   `contracts/README.md`. Verify: `python -m pytest -q tests/test_contracts.py -k notification` passes, and
@@ -19,7 +19,7 @@ Assumptions recorded while planning (confirm in review):
 
 ## 2. Worker
 
-- [ ] 2.1 In `notification/events/contract.py`, add `SCHEDULE_EVENT_TYPES` and handle `(1, 2)` for them.
+- [x] 2.1 In `notification/events/contract.py`, add `SCHEDULE_EVENT_TYPES` and handle `(1, 2)` for them.
   Verify: `notification/tests/test_event_contract.py` passes with:
   - `test_nfr_com_03_consumed_event_types_and_queue_come_from_contracts` (versions `[1, 2]` for the eight
     network and schedule types);
@@ -30,7 +30,7 @@ Assumptions recorded while planning (confirm in review):
 
   Without the schedule types in the handled set, the v2 tests fail. (Refs: FR-NET-06, NFR-COM-03, NFR-COM-08,
   NFR-SEC-08, TD-001)
-- [ ] 2.2 Add `test_fr_net_06_core_v2_schedule_events_reach_notification_worker` to
+- [x] 2.2 Add `test_fr_net_06_core_v2_schedule_events_reach_notification_worker` to
   `tests/integration/test_core_to_notification_events.py`:
   - core's `EventPublisher` publishes `core.schedule.withdrawn` v1 and `core.schedule.published` v2 of one
     schedule, the v2 one twice;
@@ -46,7 +46,7 @@ Assumptions recorded while planning (confirm in review):
 
 ## 3. History endpoints
 
-- [ ] 3.1 Add acceptance tests in `notification/tests/integration/test_notification_endpoints.py`:
+- [x] 3.1 Add acceptance tests in `notification/tests/integration/test_notification_endpoints.py`:
   - `test_fr_not_06_read_v2_schedule_notification`: `event_version` 2, no `outdated` in the snapshot, and the
     response follows the contract;
   - `test_nfr_sec_01_other_passengers_v2_schedule_notification_returns_404`.
@@ -55,13 +55,13 @@ Assumptions recorded while planning (confirm in review):
 
 ## 4. Documentation
 
-- [ ] 4.1 Update `docs/notification.md`: the versions the worker accepts per event type and the v2 schedule row
+- [x] 4.1 Update `docs/notification.md`: the versions the worker accepts per event type and the v2 schedule row
   of the snapshot schema table. Verify: `grep` finds `schedule-summary-v2` and the handled versions of the
   schedule events in the document. (Refs: NFR-MNT-03, TD-001, TD-002)
 
 ## 5. Integration checks
 
-- [ ] 5.1 Run the full validation as CI does. Verify: these exit 0:
+- [x] 5.1 Run the full validation as CI does. Verify: these exit 0:
   - `python -m ruff check shared core ticketing notification tests testsupport conftest.py infra`;
   - `CI=true python -m pytest --cov=shared --cov=core --cov=ticketing --cov=notification`, with
     `EVENT_CONTRACT_BASE_REF=$(git rev-parse origin/main)`, its full SHA recorded;
@@ -69,7 +69,7 @@ Assumptions recorded while planning (confirm in review):
   - `docker compose --env-file .env.example config`.
 
   (Refs: NFR-CI-01, NFR-TST-02, NFR-TST-04)
-- [ ] 5.2 Write `openspec/changes/accept-schedule-events-v2/review.md`: one entry per claim with the command,
+- [x] 5.2 Write `openspec/changes/accept-schedule-events-v2/review.md`: one entry per claim with the command,
   exit code and a PASS or DEFERRED verdict. Mark DEFERRED, with follow-ups:
   - a real schedule event from core's relay (FEAT-CORE-07, #54);
   - the merge of `main` after #98.
