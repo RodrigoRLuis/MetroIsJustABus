@@ -2,7 +2,7 @@
 
 ## 1. Occupancy contract and reads
 
-- [ ] 1.1 Complete the existing public and staff GET descriptions and examples in Ticketing OpenAPI. Specify history bounds and 503 responses. Run `test_fr_occ_05_occupancy_contract` and request the Web owner's review for #59, including the cold-read timeout behaviour. (Refs: FR-OCC-04, FR-OCC-05, NFR-COM-05, NFR-SEC-01, TD-001)
+- [x] 1.1 Complete the existing public and staff GET descriptions and examples in Ticketing OpenAPI. Specify history bounds and 503 responses. Run `test_fr_occ_05_occupancy_contract` and request the Web owner's review for #59, including the cold-read timeout behaviour. (Refs: FR-OCC-04, FR-OCC-05, NFR-COM-05, NFR-SEC-01, TD-001)
 - [x] 1.2 Implement snapshot lookup and persist successful Core backfill without replacing a newer local row. Verify scheduled capacity and baseline zero in `test_fr_occ_01_known_trip_capacity`. Verify known trips during an outage, definitive 404, Core exhaustion and PostgreSQL errors in `test_nfr_com_05_occupancy_backfill`. (Refs: FR-OCC-01, FR-OCC-03, NFR-COM-05, TD-001)
 - [x] 1.3 Implement the public estimate and staff history APIs. Run `test_fr_occ_03_current_occupancy`, `test_fr_occ_04_occupancy_history`, `test_nfr_sec_01_occupancy_history_access` and `test_nfr_com_05_occupancy_history_storage_failure` on PostgreSQL. Cover empty history, invalid bounds and historical capacity. (Refs: FR-OCC-03, FR-OCC-04, FR-OCC-05, NFR-SEC-01, NFR-COM-05, TD-001)
 - [ ] 1.4 Wire the Ticketing trip queue to persisted snapshot updates. Verify that newer Core trip events refresh cached capacity and that replay and older snapshots leave it intact in `test_fr_occ_01_refresh_cached_trip_capacity`. (Refs: FR-OCC-01, FR-OCC-03, NFR-COM-02, TD-001)
