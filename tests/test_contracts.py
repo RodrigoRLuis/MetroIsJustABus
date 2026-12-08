@@ -454,11 +454,11 @@ def notification_examples(node) -> list[dict]:
 # Each Notification names the event_version of its snapshot (add-notification-history TD-010).
 # Its branches follow the versions notification's worker handles: v1 for every change type, and
 # v2 for line and stop changes (accept-network-events-v2 TD-001, TD-003). event_schemas() is keyed
-# by type and version (#102).
-NOTIFIED_EVENT_VERSION = 1
+# by type and version (#102). Every event type routed to notification has a BASE_EVENT_VERSION.
+BASE_EVENT_VERSION = 1
 
 
-def event_data_schema_uri(event_type: str, version: int = NOTIFIED_EVENT_VERSION) -> str:
+def event_data_schema_uri(event_type: str, version: int = BASE_EVENT_VERSION) -> str:
     path, document = event_schemas()[(event_type, version)]
     return contracts.resolve(document["properties"]["data"]["$ref"], contracts.uri(path))[0]
 
@@ -503,7 +503,7 @@ def test_nfr_com_03_notification_snapshot_schema_follows_event_contracts():
     routed = {
         event_type
         for (event_type, version), (_, event) in event_schemas().items()
-        if version == NOTIFIED_EVENT_VERSION and "notification" in event["x-consumers"]
+        if version == BASE_EVENT_VERSION and "notification" in event["x-consumers"]
     }
     assert routed - set(change_types) == {
         "core.stop.created",
