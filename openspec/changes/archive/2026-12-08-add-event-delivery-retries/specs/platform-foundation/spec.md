@@ -140,7 +140,7 @@ Implements: NFR-COM-06, NFR-REL-06, NFR-REL-02
 
 ### Requirement: Per-consumer event routing
 
-RabbitMQ declarative broker definitions SHALL bind each consumer queue only to the event types listed in `contracts/events/`: trip events to ticketing; disruption events, trip events other than `core.trip.scheduled`, stop, line and schedule events and `core.account.deleted` to notification. Core SHALL publish persistent events with `mandatory=True` and publisher confirms without declaring topology at runtime. Each message SHALL carry the event's `event_id` as its message id and its `correlation_id`.
+The broker definitions SHALL bind each consumer queue only to its event types in `contracts/events/`: trip events to ticketing; disruption, stop, line and schedule events, trip events other than `core.trip.scheduled` and `core.account.deleted` to notification. Core SHALL publish events persistent, mandatory and confirmed, with `event_id` as message id and the `correlation_id`, without declaring topology.
 
 Implements: NFR-COM-02, NFR-COM-03, NFR-COM-04, NFR-COM-06, NFR-OBS-03
 
