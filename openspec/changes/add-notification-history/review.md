@@ -426,3 +426,29 @@ review's follow-ups are handled too.
   - `docker compose --env-file .env.example config`: exit 0.
 
   Verdict: PASS.
+
+## Update after merging `main` with #93 and #81 (2026-12-08)
+
+- `main` was merged here twice more, without a rebase:
+  - after #93 (`db04819`): one conflict in `tests/test_contracts.py`, where #81's notification token test sits
+    next to #93's new `error_codes` and `response_codes` helpers. The resolution keeps the test and uses #93's
+    `error_code`, which replaces the one this branch had;
+  - after #81 merged (`3adcde4`): no file conflicted. This branch and `main` had two merge bases, which GitHub
+    reported as a conflict, and the merge leaves `main` as the only one. `add-subscriptions-and-preferences`
+    is archived on `main` and its main spec `openspec/specs/subscriptions/spec.md` exists.
+- This closes the deferred claim "`add-subscriptions-and-preferences` is on `main`" of 5.2.
+- Re-validation at `3adcde4`, against PostgreSQL 17 and RabbitMQ 4 with Management:
+  - `python -m ruff check shared core ticketing notification tests testsupport conftest.py infra`: exit 0;
+  - `CI=true python -m pytest --cov=shared --cov=core --cov=ticketing --cov=notification`, with
+    `EVENT_CONTRACT_BASE_REF=$(git rev-parse origin/main)`, the full SHA
+    `d54a1ca0a5217de10f3a9dd56b8eb12b0430d868`: 846 passed, 1 skipped (267 integration), exit 0. Line
+    coverage stays at 100% in `notification/notifications/`;
+  - `openspec validate --all --strict`: 9 passed, exit 0;
+  - `docker compose --env-file .env.example config`: exit 0.
+- Before the archive, these match what was delivered, and no drift was found:
+  - `requirements.md` (FR-NOT-03, FR-NOT-06, FR-HIS-01);
+  - `contracts/openapi/notification-v1.yaml` (`/api/v1/notifications` and
+    `/api/v1/notifications/{notification_id}`, served by `notification/notifications/api.py`);
+  - `docs/notification.md`.
+
+  Verdict: PASS.
