@@ -742,11 +742,11 @@ def test_fr_net_04_schedule_operations_implemented_and_declare_errors():
     assert "no event" in capacity["description"]
 
 
-SUMMARY_SCHEMA = contracts.uri(contracts.CONTRACTS / "schemas" / "schedule-summary-v1.schema.json")
+SUMMARY_SCHEMA = contracts.uri(contracts.CONTRACTS / "schemas" / "schedule-summary-v2.schema.json")
 
 
 def test_fr_net_06_schedule_summary_has_no_outdated_flag():
-    summary = contracts.load(contracts.CONTRACTS / "schemas" / "schedule-summary-v1.schema.json")
+    summary = contracts.load(contracts.CONTRACTS / "schemas" / "schedule-summary-v2.schema.json")
     assert "outdated" not in summary["required"]
     assert "outdated" not in summary["properties"]
     for example in summary["examples"]:
@@ -754,7 +754,9 @@ def test_fr_net_06_schedule_summary_has_no_outdated_flag():
         assert contracts.errors(SUMMARY_SCHEMA, example) == []
     schemas = event_schemas()
     for event_type in ("core.schedule.published", "core.schedule.withdrawn"):
-        path, document = schemas[(event_type, 1)]
+        path, document = schemas[(event_type, 2)]
+        data_ref = document["properties"]["data"]["$ref"]
+        assert data_ref == "../schemas/schedule-summary-v2.schema.json", event_type
         for example in document["examples"]:
             assert "outdated" not in example["data"], event_type
             assert contracts.errors(contracts.uri(path), example) == [], event_type

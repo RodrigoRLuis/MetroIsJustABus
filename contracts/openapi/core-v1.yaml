@@ -744,7 +744,7 @@ paths:
           description: Schedule published, or the current state when it already was
           content:
             application/json:
-              schema: {$ref: "../schemas/schedule-summary-v1.schema.json"}
+              schema: {$ref: "../schemas/schedule-summary-v2.schema.json"}
         "400": {$ref: "#/components/responses/ValidationError"}
         "401": {$ref: "#/components/responses/AuthenticationRequired"}
         "403": {$ref: "#/components/responses/Forbidden"}
@@ -788,7 +788,7 @@ paths:
           description: Schedule withdrawn, or the current state when it already was
           content:
             application/json:
-              schema: {$ref: "../schemas/schedule-summary-v1.schema.json"}
+              schema: {$ref: "../schemas/schedule-summary-v2.schema.json"}
         "400": {$ref: "#/components/responses/ValidationError"}
         "401": {$ref: "#/components/responses/AuthenticationRequired"}
         "403": {$ref: "#/components/responses/Forbidden"}
@@ -1337,7 +1337,7 @@ components:
         A schedule with its template trips. Their stop times are computed from each departure and the
         line's current stops and travel times.
       allOf:
-        - $ref: "../schemas/schedule-summary-v1.schema.json"
+        - $ref: "../schemas/schedule-summary-v2.schema.json"
       required: [trips]
       properties:
         trips:
@@ -1372,7 +1372,7 @@ components:
       properties:
         items:
           type: array
-          items: {$ref: "../schemas/schedule-summary-v1.schema.json"}
+          items: {$ref: "../schemas/schedule-summary-v2.schema.json"}
     Timetable:
       type: object
       required: [line_id, date, schedule_id, trips, notices]

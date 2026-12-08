@@ -27,6 +27,9 @@ from platform_common.events import event_envelope
 
 # The window holds at most 90 service days (TD-003 of add-core-schema-and-contracts).
 MAX_WINDOW_DAYS = 90
+# The Schedule summary dropped the required `outdated`, a breaking change to the v1 event schemas,
+# so both schedule events are written as version 2 (TD-012).
+SCHEDULE_EVENT_VERSION = 2
 
 
 class ScheduleStore(Protocol):
@@ -183,5 +186,12 @@ class ScheduleService:
 
     def _event(self, event_type: str, schedule: Schedule, now: datetime, cid: str) -> None:
         self.outbox.append(
-            event_envelope(event_type, schedule.summary(), cid, "core", occurred_at=now)
+            event_envelope(
+                event_type,
+                schedule.summary(),
+                cid,
+                "core",
+                occurred_at=now,
+                event_version=SCHEDULE_EVENT_VERSION,
+            )
         )

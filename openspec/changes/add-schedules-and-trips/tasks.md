@@ -50,7 +50,7 @@ branch `feat/add-schedules-and-trips` is based on it.
   later `updated_at` to `core.trip.scheduled-v1`, for the recomputed trip. Add
   `test_fr_net_06_schedule_summary_has_no_outdated_flag`, and verify `tests/test_contracts.py` passes, including
   every event example. (Refs: FR-NET-06, NFR-COM-03, TD-008, TD-012)
-- [ ] 1.4 Move the summary change to `event_version` 2, after merging #93 with #102's gate: restore
+- [x] 1.4 Move the summary change to `event_version` 2, after merging #93 with #102's gate: restore
   `contracts/schemas/schedule-summary-v1.schema.json` and the v1 `core.schedule.published` and
   `core.schedule.withdrawn` event schemas to their `main` content; add `schemas/schedule-summary-v2.schema.json`
   without `outdated`, and `events/core.schedule.{published,withdrawn}-v2.schema.json` referencing it, with the
@@ -204,10 +204,11 @@ branch `feat/add-schedules-and-trips` is based on it.
   each documented request runs as written against `make compose-up` with a staff token from
   `core.accounts.bootstrap_staff`. (Refs: FR-NET-03, FR-NET-04, NFR-MNT-03, TD-005, TD-006)
 
-- [ ] 4.7 Write the schedule events with `event_version` 2 (TD-012): pass `event_version=2` from the schedule
-  service. Add unit `test_fr_net_06_schedule_events_use_version_2` (published and withdrawn, each valid against
-  its v2 schema), and assert `event_version` 2 in the publication and withdrawal integration tests. Verify with
-  `make test` and `make test-integration`. (Refs: FR-NET-06, NFR-COM-08, TD-012)
+- [x] 4.7 Write the schedule events with `event_version` 2 (TD-012): pass `event_version=2` from the schedule
+  service. Assert `event_version` 2, and validity against the v2 schema, in
+  `test_fr_net_03_publish_generates_trips_of_window` and
+  `test_fr_net_04_withdraw_published_keeps_started_and_past_trips`. Verify with `make test` and
+  `make test-integration`. (Refs: FR-NET-06, NFR-COM-08, TD-012)
 
 ## 5. Line edits
 
