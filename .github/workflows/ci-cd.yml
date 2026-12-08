@@ -40,9 +40,12 @@ jobs:
       TEST_RABBITMQ_URL: amqp://test:test@localhost:5672/
       RABBITMQ_URL: amqp://test:test@localhost:5672/
       RABBITMQ_MANAGEMENT_URL: http://localhost:15672/api
+      EVENT_CONTRACT_BASE_REF: ${{ github.event.pull_request.base.sha || github.event.before }}
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -150,6 +153,9 @@ jobs:
 
       - name: Build container images
         run: docker compose --env-file .env.example build
+
+      - name: Smoke-test event contracts in backend images
+        run: python tests/smoke_event_contract_images.py
 
       - name: Deploy to development environment
         run: |
