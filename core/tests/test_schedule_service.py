@@ -72,6 +72,9 @@ class MemoryPlannerStore:
     def stop_times_of(self, trip_ids):
         return {trip_id: self.times[trip_id] for trip_id in trip_ids}
 
+    def lock_trips(self, trip_ids):
+        return [self.trips[trip_id] for trip_id in sorted(set(trip_ids)) if trip_id in self.trips]
+
     def _store(self, trip, times, now):
         self.trips[trip.trip_id] = replace(trip, first_expected_at=times[0]["expected_at"])
         self.times[trip.trip_id] = times
@@ -409,3 +412,127 @@ def test_fr_dis_03_delay_survives_line_edit():
     trip_planner.recompute_line(LINE, NOW, CID)
     assert outbox.types() == ["core.trip.scheduled"]
     assert store.times[trip_id][1]["expected_at"] == utc("2026-12-08T08:10:00Z")
+
+
+# TripPlanner.rebuild after a disruption write (TD-003, TD-007 of add-disruption-management) -------
+
+DAY = date(2026, 12, 8)
+
+
+def delayed_day() -> tuple[MemoryPlannerStore, Schedule, uuid.UUID]:
+    """The base schedule's 07:15 trip of Tuesday 2026-12-08, stops A 07:15, B 07:55, C 08:30."""
+    store = MemoryPlannerStore()
+    base = store.publish(0, date(2026, 12, 7), date(2026, 12, 18), departures=("07:15",))
+    return store, base, store.seed(base, DAY)
+
+
+def rebuild(store, trip_planner, disruption, *trip_ids):
+    """Register or change `disruption` in the store and rebuild the trips, as the service does."""
+    known = disruption.disruption_id
+    store.disruptions = [d for d in store.disruptions if d.disruption_id != known]
+    store.disruptions.append(disruption)
+    trip_planner.rebuild(list(trip_ids), disruption.disruption_id, NOW, CID)
+
+
+def test_fr_dis_06_trip_event_type_by_change():
+    store, _, trip_id = delayed_day()
+    trip_planner, outbox = planner(store)
+    cancellation = registered("cancellation", "2026-12-08T07:00:00Z", "2026-12-08T08:00:00Z")
+    delay = registered("delay", "2026-12-08T07:00:00Z", trip_ids=(trip_id,), delay_minutes=10,
+                       delay_from_sequence=2)
+    diversion = registered("diversion", "2026-12-08T07:00:00Z", "2026-12-08T09:00:00Z",
+                           stop_ids=(B,), alternatives=((B, D),))
+    withdrawn = {"withdrawn_at": NOW}
+    steps = [
+        (cancellation, "core.trip.cancelled", CANCELLED),
+        (replace(cancellation, **withdrawn), "core.trip.reinstated", SCHEDULED),
+        (delay, "core.trip.delayed", SCHEDULED),
+        (replace(delay, **withdrawn), "core.trip.delayed", SCHEDULED),
+        (diversion, "core.trip.diverted", SCHEDULED),
+        (replace(diversion, **withdrawn), "core.trip.diverted", SCHEDULED),
+    ]
+    for disruption, event_type, status in steps:
+        rebuild(store, trip_planner, disruption, trip_id)
+
+        event = outbox.events[-1]
+        assert (event["event_type"], event["data"]["status"]) == (event_type, status)
+        assert event["data"]["cause_disruption_id"] == str(disruption.disruption_id)
+        assert store.trips[trip_id].status == status
+    assert len(outbox.events) == len(steps)
+
+    # After every withdrawal the trip is back to its plan: no delay, every stop served.
+    assert [row["expected_at"] for row in store.times[trip_id]] == [
+        row["scheduled_at"] for row in store.times[trip_id]
+    ]
+    assert outbox.events[3]["data"]["stops"][1]["expected_at"] == "2026-12-08T07:55:00Z"
+    assert not any(row["not_served"] for row in store.times[trip_id])
+
+
+def test_fr_dis_06_unchanged_trip_writes_no_event():
+    store, _, trip_id = delayed_day()
+    trip_planner, outbox = planner(store)
+    updated = store.updated[trip_id]
+
+    other_day = registered("cancellation", "2026-12-09T07:00:00Z", "2026-12-09T08:00:00Z")
+    rebuild(store, trip_planner, other_day, trip_id)
+
+    assert outbox.events == []
+    assert store.updated[trip_id] == updated
+
+
+def test_fr_dis_02_reinstated_trip_follows_current_line():
+    store, _, trip_id = delayed_day()
+    trip_planner, outbox = planner(store)
+    cancellation = registered("cancellation", "2026-12-08T00:00:00Z", "2026-12-09T00:00:00Z")
+    rebuild(store, trip_planner, cancellation, trip_id)
+    # A line edit leaves the cancelled trip as it is (FR-NET-07).
+    store.stops = [LineStop(A, 0), LineStop(D, 20), LineStop(B, 45), LineStop(C, 80)]
+    trip_planner.recompute_line(LINE, NOW, CID)
+    assert [row["stop_id"] for row in store.times[trip_id]] == [A, B, C]
+
+    rebuild(store, trip_planner, replace(cancellation, withdrawn_at=NOW), trip_id)
+
+    assert store.trips[trip_id].status == SCHEDULED
+    assert [(row["stop_id"], row["scheduled_at"]) for row in store.times[trip_id]] == [
+        (A, utc("2026-12-08T07:15:00Z")), (D, utc("2026-12-08T07:35:00Z")),
+        (B, utc("2026-12-08T08:00:00Z")), (C, utc("2026-12-08T08:35:00Z")),
+    ]
+    assert outbox.types() == ["core.trip.cancelled", "core.trip.reinstated"]
+    assert len(outbox.events[-1]["data"]["stops"]) == 4
+
+
+def test_fr_dis_02_lifted_cancellation_withdraws_trip_of_losing_schedule():
+    store, _, base_trip = delayed_day()
+    trip_planner, outbox = planner(store)
+    cancellation = registered("cancellation", "2026-12-08T00:00:00Z", "2026-12-09T00:00:00Z")
+    rebuild(store, trip_planner, cancellation, base_trip)
+    # A holiday override published meanwhile: reconciliation leaves the cancelled base trip, and
+    # the holiday trip is generated cancelled too.
+    store.publish(1, DAY, DAY, departures=("09:00",))
+    trip_planner.reconcile(LINE, DAY, DAY, NOW, CID)
+    [holiday_trip] = [t for t in store.trips if t != base_trip]
+    assert store.trips[base_trip].status == store.trips[holiday_trip].status == CANCELLED
+
+    rebuild(store, trip_planner, replace(cancellation, withdrawn_at=NOW), base_trip, holiday_trip)
+
+    assert store.trips[base_trip].status == WITHDRAWN
+    assert store.trips[holiday_trip].status == SCHEDULED
+    lifted = {e["data"]["trip_id"]: e for e in outbox.events[-2:]}
+    assert lifted[str(base_trip)]["event_type"] == "core.trip.withdrawn"
+    assert lifted[str(holiday_trip)]["event_type"] == "core.trip.reinstated"
+    assert {e["data"]["cause_disruption_id"] for e in lifted.values()} == {
+        str(cancellation.disruption_id)
+    }
+
+
+def test_fr_dis_02_lifted_cancellation_on_deactivated_line_withdraws_trip():
+    store, _, trip_id = delayed_day()
+    trip_planner, outbox = planner(store)
+    cancellation = registered("cancellation", "2026-12-08T00:00:00Z", "2026-12-09T00:00:00Z")
+    rebuild(store, trip_planner, cancellation, trip_id)
+    store.status = DEACTIVATED
+
+    rebuild(store, trip_planner, replace(cancellation, withdrawn_at=NOW), trip_id)
+
+    assert store.trips[trip_id].status == WITHDRAWN
+    assert outbox.types()[-1] == "core.trip.withdrawn"

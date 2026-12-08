@@ -77,7 +77,7 @@ row against its event schema. Unit tests run with `make test`, endpoint tests wi
   `test_fr_dis_04_publication_waits_for_registration_on_same_line` (TD-008 race). Verify with `make test` and
   `make test-integration`, with every existing planner test still passing.
   (Refs: FR-DIS-03, FR-DIS-04, FR-DIS-05, FR-DIS-06, FR-NET-03, FR-NET-07, TD-005, TD-006, TD-007, TD-008)
-- [ ] 4.2 Add `TripPlanner.rebuild(trip_ids, cause_disruption_id, now, correlation_id)`: recompute each trip under
+- [x] 4.2 Add `TripPlanner.rebuild(trip_ids, cause_disruption_id, now, correlation_id)`: recompute each trip under
   TD-003 (fresh plan for a trip that is reinstated before it starts), write the changed ones, and choose each event
   by TD-007. Unit tests: `test_fr_dis_06_trip_event_type_by_change` (one case per table row, including delay and
   diversion removal), `test_fr_dis_06_unchanged_trip_writes_no_event`,

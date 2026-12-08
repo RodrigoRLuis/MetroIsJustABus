@@ -196,6 +196,20 @@ class ScheduleRepository:
         )
         return [planned_trip(row) for row in rows]
 
+    def lock_trips(self, trip_ids: Sequence[uuid.UUID]) -> list[PlannedTrip]:
+        """The trips FOR UPDATE in trip_id order, after their lines (TD-008 of
+        add-disruption-management), in chunks for the statement timeout."""
+        ordered = sorted(set(trip_ids))
+        found: list[PlannedTrip] = []
+        for part in chunks(ordered):
+            rows = self._rows(
+                PLANNED_TRIP + " WHERE trips.id = ANY(%s::uuid[]) ORDER BY trips.id"
+                " FOR UPDATE OF trips",
+                (list(part),),
+            )
+            found.extend(planned_trip(row) for row in rows)
+        return found
+
     def unstarted_trips(
         self, line_id: uuid.UUID, now: datetime, first: date
     ) -> list[PlannedTrip]:
