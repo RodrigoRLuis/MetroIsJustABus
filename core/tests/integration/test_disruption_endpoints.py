@@ -651,3 +651,157 @@ def test_nfr_sec_01_passenger_cannot_update_disruption(client, owner, token, sta
     assert_error(patch(client, {}, disruption_id, {"description": "x"}), 401,
                  "AUTHENTICATION_REQUIRED")
     assert state(owner) == before
+
+
+# FR-DIS-02, FR-HIS-01: resolve and withdraw -------------------------------------------------------
+
+
+def resolve(client, headers, disruption_id):
+    return client.post(f"{DISRUPTIONS}/{disruption_id}/resolution", headers=headers)
+
+
+def withdraw(client, headers, disruption_id):
+    return client.post(f"{DISRUPTIONS}/{disruption_id}/withdrawal", headers=headers)
+
+
+def move_to(clock, instant: str) -> None:
+    clock.advance((at(instant) - clock()).total_seconds())
+
+
+def test_fr_dis_02_resolve_delay_restores_later_stops(client, owner, token, staff, network, clock):
+    # The 10:00 trip serves its stops at 10:00, 10:10 and 10:20; delayed by 10 minutes.
+    trip_id = network.trips["10:00"]
+    disruption_id = registered(client, staff, delay(trip_id))
+    move_to(clock, "2026-12-07T10:15:00Z")
+    before = events(owner)
+
+    response = resolve(client, token("staff"), disruption_id)
+
+    assert response.status_code == 200, response.json
+    assert contracts.validate_response(f"{DISRUPTIONS}/{{disruption_id}}/resolution", "post",
+                                       200, response.json) == []
+    assert (response.json["status"], response.json["resolved_at"]) == (
+        "resolved", "2026-12-07T10:15:00Z"
+    )
+    late = [stop_row(owner, trip_id, sequence)[1] - stop_row(owner, trip_id, sequence)[0]
+            for sequence in (1, 2, 3)]
+    # Served at 10:10 (passed) and scheduled before the resolution: late; scheduled at 10:20,
+    # after it: on time again.
+    assert late == [timedelta(minutes=10), timedelta(minutes=10), timedelta(0)]
+    added = added_events(before, owner)
+    assert [event["event_type"] for event in added] == [
+        "core.disruption.resolved", "core.trip.delayed"
+    ]
+    for event in added:
+        assert contracts.errors(event_schema(event["event_type"]), event) == []
+
+
+def test_fr_his_01_resolved_disruption_is_timetable_notice(client, token, staff, network, clock):
+    disruption_id = registered(client, staff, diversion(network))
+    move_to(clock, "2026-12-07T12:00:00Z")
+    assert resolve(client, token("staff"), disruption_id).status_code == 200
+
+    table = client.get(f"/api/v1/lines/{network.line_id}/timetable",
+                       query_string={"date": "2026-12-07"})
+
+    assert table.status_code == 200, table.json
+    notices = {notice["disruption_id"]: notice["status"] for notice in table.json["notices"]}
+    assert notices == {disruption_id: "resolved"}
+
+
+def test_fr_his_01_resolve_after_trips_ran_changes_nothing(
+    client, owner, token, staff, network, clock
+):
+    disruption_id = registered(client, staff, diversion(network))
+    move_to(clock, "2026-12-08T00:00:00Z")  # every trip of the day has finished
+    trips_before, before = state(owner)[4:6], events(owner)
+
+    response = resolve(client, token("staff"), disruption_id)
+
+    assert response.status_code == 200, response.json
+    assert response.json["status"] == "resolved"
+    assert state(owner)[4:6] == trips_before
+    assert [event["event_type"] for event in added_events(before, owner)] == [
+        "core.disruption.resolved"
+    ]
+
+
+def test_fr_dis_02_withdraw_cancellation_follows_current_line(client, owner, staff, network):
+    disruption_id = registered(client, staff, line_cancellation(network))
+    marques = new_stop(client, staff, "Marquês de Pombal")
+    stops = [network.santos, network.rato, network.saldanha, marques]
+    edited = client.patch(f"/api/v1/admin/lines/{network.line_id}", headers=staff, json={
+        "stops": [{"stop_id": stop, "travel_minutes": minutes}
+                  for stop, minutes in zip(stops, [0, 10, 20, 30])],
+    })
+    assert edited.status_code == 200, edited.json
+    before = events(owner)
+
+    response = withdraw(client, staff, disruption_id)
+
+    assert response.status_code == 200, response.json
+    assert contracts.validate_response(f"{DISRUPTIONS}/{{disruption_id}}/withdrawal", "post",
+                                       200, response.json) == []
+    assert response.json["status"] == "withdrawn"
+    assert trips_by_departure(owner) == network.trips  # the same trip ids
+    assert set(statuses(owner).values()) == {"scheduled"}
+    for trip_id in network.trips.values():
+        served = owner.execute(
+            "SELECT stop_id::text FROM trip_stop_times WHERE trip_id = %s ORDER BY sequence",
+            (trip_id,),
+        ).fetchall()
+        assert [row[0] for row in served] == stops
+    reinstated = [event for event in added_events(before, owner)
+                  if event["event_type"] == "core.trip.reinstated"]
+    assert len(reinstated) == 4
+    assert {event["data"]["cause_disruption_id"] for event in reinstated} == {disruption_id}
+
+
+def test_fr_dis_06_withdrawn_delay_writes_delayed_snapshot(client, owner, staff, network):
+    trip_id = network.trips["10:00"]
+    disruption_id = registered(client, staff, delay(trip_id))
+    before = events(owner)
+
+    assert withdraw(client, staff, disruption_id).status_code == 200
+
+    added = added_events(before, owner)
+    assert [event["event_type"] for event in added] == [
+        "core.disruption.withdrawn", "core.trip.delayed"
+    ]
+    for event in added:
+        assert contracts.errors(event_schema(event["event_type"]), event) == []
+    snapshot = added[1]["data"]
+    assert snapshot["cause_disruption_id"] == disruption_id
+    assert all(stop["expected_at"] == stop["scheduled_at"] for stop in snapshot["stops"])
+
+
+@pytest.mark.parametrize("first", [resolve, withdraw])
+def test_fr_dis_02_repeated_resolution_or_withdrawal_422(client, owner, staff, network, first):
+    disruption_id = registered(client, staff, line_cancellation(network))
+    assert first(client, staff, disruption_id).status_code == 200
+    before = state(owner)
+
+    for repeat in (resolve, withdraw):
+        response = repeat(client, staff, disruption_id)
+
+        assert_error(response, 422, "DISRUPTION_CLOSED")
+    assert state(owner) == before
+
+
+def test_fr_dis_02_resolve_or_withdraw_unknown_404(client, staff):
+    for action, path in ((resolve, "resolution"), (withdraw, "withdrawal")):
+        response = action(client, staff, uuid.uuid4())
+
+        assert_error(response, 404, "DISRUPTION_NOT_FOUND")
+        assert contracts.validate_response(f"{DISRUPTIONS}/{{disruption_id}}/{path}", "post",
+                                           404, response.json) == []
+
+
+def test_nfr_sec_01_passenger_cannot_resolve_or_withdraw(client, owner, token, staff, network):
+    disruption_id = registered(client, staff, line_cancellation(network))
+    before = state(owner)
+
+    for action in (resolve, withdraw):
+        assert_error(action(client, token("passenger"), disruption_id), 403, "FORBIDDEN")
+        assert_error(action(client, {}, disruption_id), 401, "AUTHENTICATION_REQUIRED")
+    assert state(owner) == before

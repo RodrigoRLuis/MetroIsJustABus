@@ -126,7 +126,7 @@ row against its event schema. Unit tests run with `make test`, endpoint tests wi
   `test_fr_dis_02_update_closed_disruption_422`, `test_fr_dis_02_update_unknown_404`,
   `test_nfr_sec_01_passenger_cannot_update_disruption`. Verify with `make test-integration`.
   (Refs: FR-DIS-02, FR-DIS-03, NFR-SEC-01, TD-006, TD-007, TD-008)
-- [ ] 6.2 Implement `resolveDisruption` and `withdrawDisruption` with their events. Endpoint tests:
+- [x] 6.2 Implement `resolveDisruption` and `withdrawDisruption` with their events. Endpoint tests:
   `test_fr_dis_02_resolve_delay_restores_later_stops`, `test_fr_his_01_resolved_disruption_is_timetable_notice`,
   `test_fr_his_01_resolve_after_trips_ran_changes_nothing`, `test_fr_dis_02_withdraw_cancellation_follows_current_line`,
   `test_fr_dis_06_withdrawn_delay_writes_delayed_snapshot`, `test_fr_dis_02_repeated_resolution_or_withdrawal_422`,
