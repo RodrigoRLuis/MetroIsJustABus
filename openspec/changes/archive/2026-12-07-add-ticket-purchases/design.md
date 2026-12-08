@@ -6,7 +6,7 @@ Migration 003 supplies a unique purchase per account and key, a unique ticket pe
 
 ### TD-001 — Run a deterministic payment simulation
 
-FR-TKT-04, FR-TKT-05. Apply ADR-008 in a local service dependency that receives the server-selected amount and currency. Propose a Ticketing environment setting with approve as the default and decline for demonstration and acceptance tests. Reject invalid settings at startup. Inject the simulator in tests. It has no side effects outside the purchase transaction. Random failures would make demos unpredictable and a client-controlled outcome would change the public input contract.
+FR-TKT-04, FR-TKT-05. Apply ADR-009 in a local service dependency that receives the server-selected amount and currency. Propose a Ticketing environment setting with approve as the default and decline for demonstration and acceptance tests. Reject invalid settings at startup. Inject the simulator in tests. It has no side effects outside the purchase transaction. Random failures would make demos unpredictable and a client-controlled outcome would change the public input contract.
 
 ### TD-002 — Serialize one purchase intent and lock the selected type
 

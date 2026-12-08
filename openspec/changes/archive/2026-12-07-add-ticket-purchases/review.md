@@ -1,6 +1,6 @@
 # Issue 35 verification
 
-The Ticketing owner confirmed simulated payment and requested a local review before publication. Codex prepared ADR-008, implemented the purchase service, HTTP handler and repository, and added contract, service and PostgreSQL tests. The change reuses the tables from migration 003. A transaction-scoped lock serializes each passenger's purchase intent. Tests cover legacy raw keys and new digest-backed keys, replay after restart and catalogue changes, and rollback between the purchase and ticket writes.
+The Ticketing owner confirmed simulated payment and requested a local review before publication. Codex prepared ADR-009, implemented the purchase service, HTTP handler and repository, and added contract, service and PostgreSQL tests. The change reuses the tables from migration 003. A transaction-scoped lock serializes each passenger's purchase intent. Tests cover legacy raw keys and new digest-backed keys, replay after restart and catalogue changes, and rollback between the purchase and ticket writes.
 
 | Claim | Command or evidence | Exit | Verdict |
 | --- | --- | --- | --- |
@@ -15,7 +15,7 @@ The initial combined test run returned exit 1 with 173 passes, six failures and 
 
 ## Local review before publication
 
-The feature catalogue now links the confirmed payment decision in ADR-008. The decline integration test submits the same purchase intent from two concurrent HTTP handlers and checks that the simulator receives the catalogue price and currency exactly once. A third request after switching the simulator to approval still returns the original decline. The database contains one failed purchase and zero tickets.
+The feature catalogue now links the confirmed payment decision in ADR-009. The decline integration test submits the same purchase intent from two concurrent HTTP handlers and checks that the simulator receives the catalogue price and currency exactly once. A third request after switching the simulator to approval still returns the original decline. The database contains one failed purchase and zero tickets.
 
 | Claim | Command | Exit | Verdict |
 | --- | --- | --- | --- |

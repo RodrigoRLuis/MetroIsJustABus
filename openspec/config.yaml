@@ -68,7 +68,7 @@ context: |
 
 
   # Payment decision
-  - Ticketing simulates payment locally for FR-TKT-04 (ADR-008).
+  - Ticketing simulates payment locally for FR-TKT-04 (ADR-009).
 
   # Invariants
   1. Tickets, validations, subscriptions and notifications are always scoped to the authenticated account.

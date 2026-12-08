@@ -48,7 +48,7 @@ Notes:
 
 - FEAT-TKT-01 to FEAT-TKT-04 and FEAT-TKT-07 do not yet name individual requirement IDs. They
   should be refined to specific IDs from `requirements.md`.
-- FEAT-TKT-03 uses locally simulated payment. See [ADR-008](docs/adr/008-simulated-ticket-payment.md).
+- FEAT-TKT-03 uses locally simulated payment. See [ADR-009](docs/adr/009-simulated-ticket-payment.md).
 
 ## 3. Notification Service
 

@@ -1,6 +1,6 @@
 ## Why
 
-With the catalogue delivered in #34, registered passengers need to buy an available ticket type at its published price. Issue #35 introduces the simulated payment decision recorded in ADR-008.
+With the catalogue delivered in #34, registered passengers need to buy an available ticket type at its published price. Issue #35 introduces the simulated payment decision recorded in ADR-009.
 
 Requirements: FR-TKT-03 (Must), FR-TKT-04 (Must), FR-TKT-05 (Must), FR-TKT-08 (Must), NFR-SEC-01 (Must), NFR-REL-01 (Must)
 

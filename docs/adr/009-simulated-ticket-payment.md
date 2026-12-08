@@ -1,4 +1,4 @@
-# ADR-008: Simulated payment for ticket purchases
+# ADR-009: Simulated payment for ticket purchases
 
 - Status: Accepted
 - Date: 2026-12-07
@@ -6,7 +6,7 @@
 
 ## Context
 
-The purchase flow needs a payment decision before ticket issuance. On 2026-12-07, Simão (@simaocampanudo), the Ticketing owner, confirmed that the project team had agreed to simulate payment for this delivery.
+The purchase flow needs a payment decision before ticket issuance. On 2026-12-07, Simão (@simaocampanudo), the Ticketing owner, confirmed that the project team had agreed to simulate payment for this delivery. Rodrigo Luís confirmed the agreement in the [Web review of PR #91](https://github.com/RodrigoRLuis/MetroIsJustABus/pull/91#issuecomment-7498428541).
 
 ## Decision
 
