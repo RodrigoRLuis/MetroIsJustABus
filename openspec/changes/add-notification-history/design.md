@@ -249,7 +249,8 @@ are core's public network data.
 
 - [`add-subscriptions-and-preferences` is not merged] → ADR-007 merged in #80. The PR states the merge order
   (#81, then this). This branch starts from #81's branch. `main` and #81's later commits reach it through
-  merges, never a rebase, so the published history stays as reviewers saw it.
+  merges, never a rebase, so the published history stays as reviewers saw it. Changed while applying: #81
+  merged on 2026-12-08 (`d54a1ca`), and `main` is merged here (`3adcde4`).
 - [Nothing writes notifications until #44] → In a deployed system both endpoints return an empty history.
   Tests insert rows, and the end-to-end check from a core change to the passenger's list is deferred to #44.
 - [The table is designed before #44] → Its columns are the ones ADR-007 fixes. #44 adds anything else with its
@@ -265,10 +266,11 @@ are core's public network data.
   over several days, with 500 trips, is about 20 kB, so a page of 100 such notifications is about 2 MB. #44
   measures real sizes with delivery. If pages are too large, notification lowers the maximum `limit`, or core
   bounds `trip_ids`, which the core owner offered in the review of #84.
+
 ## Migration Plan
 
 1. `adopt-in-app-notifications` merged in #80. Merge `add-subscriptions-and-preferences` (#81) first, then
-   this change.
+   this change. Changed while applying: #81 merged on 2026-12-08.
 2. Deploy as usual: `notification-migrate` applies `004_notifications`, then the new notification image starts.
 3. Rollback: redeploy the previous notification image. It ignores the table, which stays.
    `004_notifications.rollback.sql` drops it and is meant only for disposable databases or an explicitly

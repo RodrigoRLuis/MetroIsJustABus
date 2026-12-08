@@ -368,8 +368,8 @@ Validation of this record: `openspec validate add-notification-history --strict`
 - Re-validation on the merged branch, against PostgreSQL 17 and RabbitMQ 4 with Management:
   - `python -m ruff check shared core ticketing notification tests testsupport conftest.py infra`: exit 0;
   - `CI=true python -m pytest --cov=shared --cov=core --cov=ticketing --cov=notification`, with
-    `EVENT_CONTRACT_BASE_REF` set to `origin/main` as CI sets it to the base: 673 passed, 1 skipped (176
-    integration), exit 0. Line coverage stays at 100% in `notification/notifications/`;
+    `EVENT_CONTRACT_BASE_REF=$(git rev-parse origin/main)`, the full SHA of the base as CI sets it: 673 passed,
+    1 skipped (176 integration), exit 0. Line coverage stays at 100% in `notification/notifications/`;
   - `openspec validate --all --strict`: 8 passed, exit 0;
   - `docker compose --env-file .env.example config`: exit 0.
 - The end-to-end check with compose (`e2e84.zsh`) ran again and every step passed, as before. Exit 0.
@@ -420,8 +420,8 @@ review's follow-ups are handled too.
 - Re-validation, against PostgreSQL 17 and RabbitMQ 4 with Management:
   - `python -m ruff check shared core ticketing notification tests testsupport conftest.py infra`: exit 0;
   - `CI=true python -m pytest --cov=shared --cov=core --cov=ticketing --cov=notification`, with
-    `EVENT_CONTRACT_BASE_REF` set to `origin/main`: 677 passed, 1 skipped (180 integration),
-    exit 0. Line coverage stays at 100% in `notification/notifications/`;
+    `EVENT_CONTRACT_BASE_REF=$(git rev-parse origin/main)`, the full SHA of the base: 677 passed, 1 skipped (180
+    integration), exit 0. Line coverage stays at 100% in `notification/notifications/`;
   - `openspec validate --all --strict`: 8 passed, exit 0;
   - `docker compose --env-file .env.example config`: exit 0.
 
@@ -429,14 +429,20 @@ review's follow-ups are handled too.
 
 ## Update after merging `main` with #93 and #81 (2026-12-08)
 
-- `main` was merged here twice more, without a rebase:
+- `main` was merged here three more times, without a rebase:
   - after #93 (`db04819`): one conflict in `tests/test_contracts.py`, where #81's notification token test sits
     next to #93's new `error_codes` and `response_codes` helpers. The resolution keeps the test and uses #93's
     `error_code`, which replaces the one this branch had;
+  - with GitHub's "Update branch" (`cefefd3`), after #103, #109 and #110: no conflict. It changes only
+    ticketing, the ticketing contract and the CI and AI review workflows, no file of this change;
   - after #81 merged (`3adcde4`): no file conflicted. This branch and `main` had two merge bases, which GitHub
     reported as a conflict, and the merge leaves `main` as the only one. `add-subscriptions-and-preferences`
     is archived on `main` and its main spec `openspec/specs/subscriptions/spec.md` exists.
 - This closes the deferred claim "`add-subscriptions-and-preferences` is on `main`" of 5.2.
+- Corrected after the reviews of `3adcde4`: the re-validations after #99, #102 and #91 and after the core
+  owner's review said `EVENT_CONTRACT_BASE_REF` was "set to `origin/main`". The compatibility gate refuses that
+  value, because it accepts only a full commit SHA. Those runs used `$(git rev-parse origin/main)`, and the two
+  entries now say so. `design.md` now records that #81 merged.
 - Re-validation at `3adcde4`, against PostgreSQL 17 and RabbitMQ 4 with Management:
   - `python -m ruff check shared core ticketing notification tests testsupport conftest.py infra`: exit 0;
   - `CI=true python -m pytest --cov=shared --cov=core --cov=ticketing --cov=notification`, with
