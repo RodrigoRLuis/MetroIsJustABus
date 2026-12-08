@@ -14,3 +14,12 @@ class FixedClock:
 
     def advance(self, seconds: float) -> None:
         self.now += timedelta(seconds=seconds)
+
+
+class TickingClock(FixedClock):
+    """Each reading is one millisecond after the previous one, as a real clock moves on while
+    concurrent requests wait for each other's locks."""
+
+    def __call__(self) -> datetime:
+        self.now += timedelta(milliseconds=1)
+        return self.now

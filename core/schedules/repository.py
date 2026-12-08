@@ -1,8 +1,9 @@
 """Persistence of schedules, template trips and generated trips: SQL only, no business rules.
 
 Locks follow TD-007 of add-schedules-and-trips: publication and withdrawal lock the line FOR NO KEY
-UPDATE, then the schedule FOR UPDATE. Bulk statements run in chunks, so that each one stays inside
-core's statement timeout however many trips a publication or a line edit touches.
+UPDATE, then the schedule FOR UPDATE, then the trips they may change. Bulk statements run in
+chunks, so that each one stays inside core's statement timeout however many trips a publication or
+a line edit touches.
 """
 
 import uuid
@@ -188,9 +189,21 @@ class ScheduleRepository:
 
     # Trips -------------------------------------------------------------------------------------
 
+    def lock_trips(self, line_id: uuid.UUID, first: date, last: date | None) -> None:
+        """The line's trips from `first` (to `last`, if given) FOR UPDATE, before the request
+        reads its now (TD-007)."""
+        query = "SELECT id FROM trips WHERE line_id = %s AND service_day >= %s"
+        params: list[Any] = [line_id, first]
+        if last is not None:
+            query += " AND service_day <= %s"
+            params.append(last)
+        self.connection.execute(query + " ORDER BY id FOR UPDATE", params)
+
     def trips_on_days(self, line_id: uuid.UUID, first: date, last: date) -> list[PlannedTrip]:
+        # Locked again, so the planner never builds a snapshot from an unlocked read (TD-007).
         rows = self._rows(
-            PLANNED_TRIP + " WHERE trips.line_id = %s AND trips.service_day BETWEEN %s AND %s",
+            PLANNED_TRIP + " WHERE trips.line_id = %s AND trips.service_day BETWEEN %s AND %s"
+            " FOR UPDATE OF trips",
             (line_id, first, last),
         )
         return [planned_trip(row) for row in rows]
@@ -202,7 +215,7 @@ class ScheduleRepository:
         narrows the scan, since every trip of an earlier day departed before today began."""
         rows = self._rows(
             PLANNED_TRIP + " WHERE trips.line_id = %s AND trips.status = 'scheduled'"
-            " AND trips.service_day >= %s AND first_stop.expected_at > %s",
+            " AND trips.service_day >= %s AND first_stop.expected_at > %s FOR UPDATE OF trips",
             (line_id, first, now),
         )
         return [planned_trip(row) for row in rows]

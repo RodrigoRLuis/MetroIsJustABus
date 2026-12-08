@@ -9,8 +9,9 @@ import os
 import signal
 import uuid
 
+import pika
 import pytest
-from pika.exceptions import AMQPConnectionError, ChannelClosedByBroker, StreamLostError
+from pika.exceptions import AMQPConnectionError, ChannelClosedByBroker, NackError, StreamLostError
 
 from notification import worker as worker_module
 from notification.events.service import Outcome, Result
@@ -38,7 +39,10 @@ class Method:
 
 class FakeBroker:
     """One queue with RabbitMQ's rules: unacknowledged messages return when their connection closes,
-    a nack with requeue puts the message back, a reject without requeue drops it."""
+    a nack with requeue puts the message back, a reject without requeue drops it (to the DLQ).
+
+    A confirmed publish to the retry exchange lands in `retried`; `publish_error` makes the next one
+    fail as an unconfirmed publish does. `properties` holds a message's AMQP properties by body."""
 
     def __init__(self, *bodies: bytes):
         self.ready: list[bytes] = list(bodies)
@@ -47,6 +51,10 @@ class FakeBroker:
         self.connections: list[FakeConnection] = []
         self.ack_error: Exception | None = None
         self.declare_error: Exception | None = None
+        self.publish_error: Exception | None = None
+        self.retried: list[tuple[bytes, object]] = []
+        self.dead_lettered: list[bytes] = []
+        self.properties: dict[bytes, object] = {}
 
     def connect(self) -> "FakeConnection":
         connection = FakeConnection(self)
@@ -88,6 +96,19 @@ class FakeChannel:
     def basic_qos(self, prefetch_count):
         self.broker.calls.append(("basic_qos", prefetch_count))
 
+    def confirm_delivery(self):
+        self.broker.calls.append(("confirm_delivery",))
+
+    def basic_publish(self, exchange, routing_key, body, properties, mandatory):
+        self.broker.calls.append(
+            ("publish", exchange, properties.headers["retry_count"], properties.expiration)
+        )
+        if self.broker.publish_error is not None:
+            error, self.broker.publish_error = self.broker.publish_error, None
+            raise error
+        assert mandatory is True
+        self.broker.retried.append((body, properties))
+
     def consume(self, queue, inactivity_timeout):
         self.broker.calls.append(("consume", queue, inactivity_timeout))
         idle_ticks = 0
@@ -96,7 +117,8 @@ class FakeChannel:
                 self.broker.next_tag += 1
                 tag = self.broker.next_tag
                 self.connection.unacked[tag] = self.broker.ready.pop(0)
-                yield Method(tag), None, self.connection.unacked[tag]
+                message = self.connection.unacked[tag]
+                yield Method(tag), self.broker.properties.get(message), message
             else:
                 idle_ticks += 1
                 # A worker that never stops fails the test instead of hanging it.
@@ -111,7 +133,9 @@ class FakeChannel:
         self.broker.calls.append(("ack", delivery_tag))
 
     def basic_reject(self, delivery_tag, requeue):
-        self.connection.unacked.pop(delivery_tag)
+        message = self.connection.unacked.pop(delivery_tag)
+        if not requeue:
+            self.broker.dead_lettered.append(message)
         self.broker.calls.append(("reject", delivery_tag, requeue))
 
     def basic_nack(self, delivery_tag, requeue):
@@ -317,22 +341,136 @@ def test_nfr_avl_04_connection_that_keeps_closing_exits(tmp_path, caplog):
     assert caplog.records[-1].getMessage() == "The broker keeps closing the connection; exiting."
 
 
-def test_nfr_com_05_unexpected_error_requeues_and_exits(tmp_path, monkeypatch):
-    sent = core_event("core.trip.delayed")
-    broker = FakeBroker(body(sent))
+def retried_message(event: dict, retries: int | None = None) -> tuple[bytes, pika.BasicProperties]:
+    """A message as core publishes it, or as it comes back from the retry queue after `retries`."""
+    headers = None if retries is None else {"retry_count": retries, "x-death": [{"count": 1}]}
+    return body(event), pika.BasicProperties(
+        content_type="application/json",
+        delivery_mode=2,
+        message_id=event["event_id"],
+        correlation_id=event["correlation_id"],
+        headers=headers,
+    )
+
+
+def broker_with(*messages: tuple[bytes, pika.BasicProperties]) -> FakeBroker:
+    broker = FakeBroker(*(message for message, _ in messages))
+    broker.properties = dict(messages)
+    return broker
+
+
+@pytest.mark.parametrize(
+    ("retries", "expected_count", "expected_expiration"),
+    [(None, 1, "1000"), (1, 2, "2000"), (2, 3, "4000"), (3, 4, "8000")],
+)
+def test_nfr_com_05_failed_event_retried_with_backoff_header(
+    tmp_path, caplog, retries, expected_count, expected_expiration
+):
+    sent = core_event("core.trip.delayed", correlation_id="corr-retry")
+    message, properties = retried_message(sent, retries)
+    broker = broker_with((message, properties))
     handler = Handler(broker, [KeyError("bug")])
 
-    with pytest.raises(KeyError):
-        make_worker(broker, handler, tmp_path).run()
+    with caplog.at_level(logging.INFO, logger="notification.worker"):
+        assert make_worker(broker, handler, tmp_path).run() == 0
 
-    # A bug is not retried and does not lose the event.
-    assert names(broker.calls, "handle", "nack") == [
+    # The confirmed copy first, then the acknowledgement of the original.
+    assert names(broker.calls, "handle", "publish", "ack", "nack", "reject") == [
         ("handle", sent["event_id"]),
-        ("nack", 1, True),
+        ("publish", "notification.retry", expected_count, expected_expiration),
+        ("ack", 1),
     ]
-    assert broker.ready == [body(sent)]
+    [(copy_body, copy)] = broker.retried
+    assert copy_body == message
+    assert copy.delivery_mode == 2
+    assert copy.message_id == sent["event_id"]
+    assert copy.correlation_id == "corr-retry"
+    assert copy.headers["retry_count"] == expected_count
+    assert broker.ready == [] and broker.dead_lettered == []
+    warning = caplog.records[-1]
+    assert warning.levelno == logging.WARNING
+    assert f"retry {expected_count} of 4" in warning.getMessage()
+    assert warning.correlation_id == "corr-retry"
 
-    # main turns the error into exit status 1.
+
+def test_nfr_com_05_event_dead_lettered_after_fourth_retry(tmp_path, caplog):
+    sent = core_event("core.trip.delayed", correlation_id="corr-dlq")
+    message, properties = retried_message(sent, retries=4)
+    broker = broker_with((message, properties))
+    handler = Handler(broker, [KeyError("bug")])
+
+    with caplog.at_level(logging.INFO, logger="notification.worker"):
+        assert make_worker(broker, handler, tmp_path).run() == 0
+
+    assert names(broker.calls, "publish", "ack", "nack", "reject") == [("reject", 1, False)]
+    assert broker.dead_lettered == [message]
+    assert broker.retried == []
+    line = json.loads(JsonFormatter().format(caplog.records[-1]))
+    assert line["level"] == "ERROR"
+    assert line["correlation_id"] == "corr-dlq"
+    assert sent["event_id"] in line["message"] and "core.trip.delayed" in line["message"]
+    assert "KeyError" in line["message"] and "all 5 attempts" in line["message"]
+
+
+def test_nfr_avl_04_failing_event_does_not_block_queue(tmp_path):
+    failing, valid = core_event("core.trip.delayed"), core_event("core.stop.updated")
+    broker = broker_with(retried_message(failing), retried_message(valid))
+    handler = Handler(broker, [KeyError("bug")])
+
+    # The worker keeps consuming: the event behind the failing one is processed in the same run.
+    assert make_worker(broker, handler, tmp_path).run() == 0
+
+    assert [str(event.event_id) for event in handler.events] == [valid["event_id"]]
+    assert names(broker.calls, "publish", "ack") == [
+        ("publish", "notification.retry", 1, "1000"),
+        ("ack", 1),
+        ("ack", 2),
+    ]
+    assert len(broker.connections) == 1
+
+
+def test_nfr_com_05_unconfirmed_retry_copy_requeues_original(tmp_path, caplog):
+    sent = core_event("core.trip.delayed")
+    broker = broker_with(retried_message(sent))
+    broker.publish_error = NackError([])
+    handler = Handler(broker, [KeyError("bug")])
+
+    with caplog.at_level(logging.INFO, logger="notification.worker"):
+        assert make_worker(broker, handler, tmp_path).run() == 0
+
+    # No copy exists, so the original went back; the worker reconnected and processed it.
+    assert names(broker.calls, "handle", "publish", "nack", "close", "connect", "ack") == [
+        ("connect",),
+        ("handle", sent["event_id"]),
+        ("publish", "notification.retry", 1, "1000"),
+        ("nack", 1, True),
+        ("close",),
+        ("connect",),
+        ("handle", sent["event_id"]),
+        ("ack", 2),
+        ("close",),
+    ]
+    assert broker.retried == [] and broker.dead_lettered == []
+    assert any(
+        "the retry could not be scheduled" in record.getMessage() for record in caplog.records
+    )
+
+
+def test_nfr_com_05_database_outage_does_not_use_retry_path(tmp_path):
+    sent = core_event("core.trip.delayed")
+    broker = broker_with(retried_message(sent))
+    handler = Handler(broker, [db.DependencyUnavailable("down")] * len(BACKOFF_SECONDS + (0,)))
+
+    assert make_worker(broker, handler, tmp_path).run() == 1
+
+    # Back in the queue with its full retry budget: no copy, no header written, no DLQ.
+    assert names(broker.calls, "publish", "reject", "nack") == [("nack", 1, True)]
+    assert broker.ready == [body(sent)]
+    assert broker.retried == [] and broker.dead_lettered == []
+
+
+def test_nfr_avl_04_unexpected_worker_error_exits_with_status_1(monkeypatch):
+    # Anything the worker does not handle stops the process; the container then restarts it.
     monkeypatch.setenv("RABBITMQ_URL", "amqp://unused")
     monkeypatch.setenv("NOTIFICATION_DATABASE_URL", "postgresql://unused")
     monkeypatch.setattr(worker_module, "install_signal_handlers", lambda worker: None)

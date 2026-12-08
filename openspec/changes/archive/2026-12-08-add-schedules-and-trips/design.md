@@ -175,7 +175,8 @@ Serves: FR-NET-04, FR-NET-05, NFR-COM-06.
 | publish    | checks, `published`, reconcile, events              | `200`, current state, no event  | `422 SCHEDULE_STATE_INVALID`    |
 | withdraw   | `withdrawn` (discarded), no event, no trip          | `withdrawn`, reconcile, events  | `200`, current state, no event  |
 
-Publish checks, in order:
+Publish checks for a draft, in order (a published or withdrawn schedule is answered by the table first, so a retry
+after a line deactivation still answers `200`):
 
 1. the line is active (`422 LINE_NOT_ACTIVE`);
 2. `valid_to` is not before today in Lisbon (`422 INVALID_SCHEDULE`);
@@ -197,13 +198,15 @@ publication, when it matters.
 
 ### TD-007: Locks serialize publications, withdrawals and line edits per line
 
-Serves: FR-NET-04, FR-NET-05, NFR-REL-03.
+Serves: FR-NET-04, FR-NET-05, FR-OCC-01, NFR-REL-03.
 
 | Operation                                   | Locks, in order                                                         |
 |---------------------------------------------|-------------------------------------------------------------------------|
-| publish, withdraw                           | line `FOR NO KEY UPDATE`, then check it is active (publish); schedule `FOR UPDATE` |
-| update a line (FEAT-CORE-03, now with recompute) | line `FOR UPDATE`; new stops `FOR SHARE`; trips through their `UPDATE` |
-| override a trip's capacity                  | trip `FOR UPDATE`                                                       |
+| publish, withdraw                           | line `FOR NO KEY UPDATE`, then check it is active (publish of a draft); schedule `FOR UPDATE`; the trips reconcile reads `FOR UPDATE OF trips` |
+| update a line (FEAT-CORE-03, now with recompute) | line `FOR UPDATE`; new stops `FOR SHARE`; every trip of the line from today, whatever its status, `FOR UPDATE` |
+| override a trip's capacity                  | trip `FOR UPDATE OF trips`                                              |
+
+Each request reads `now` after its last lock.
 
 The brief, and TD-007 of `add-network-management`, asked for `FOR SHARE` on the line when publishing. That
 blocks a line deactivation, but two publications of the same line would both hold it at once. Each would then
@@ -217,7 +220,19 @@ Every path takes the line before any trip, and the capacity override takes only 
 possible. A stop cannot be deactivated while a publication generates trips at it: the stop is in the line's
 sequence, so FEAT-CORE-03's rule answers `STOP_IN_USE` and no extra stop lock is needed.
 
+Reconcile and recompute lock the trips they read. Without that lock, a recompute could read a trip of capacity
+`80`, wait while a capacity override sets `100` and commits `core.trip.updated` with the old stop times, and then
+write `core.trip.scheduled` with the new stop times and capacity `80`. Core's row would be right, but ticketing
+would get two snapshots that are each partly stale. With the lock, the second request reads the row the first one
+committed, so each event carries the committed row. Reading `now` after the trip locks makes the later commit
+carry the later `updated_at` and `occurred_at`, so ticketing, which keeps the newest snapshot, ends on the row
+core holds. A recompute therefore locks every trip of the line from today, then reads `now`, then picks those
+not yet started.
+
 - Rejected: `FOR SHARE` as in the brief. It allows the race above.
+- Rejected: building the trip events from `UPDATE ... RETURNING` without the trip lock. The capacity would be
+  right, but the recompute's `now` could predate the override's, and ticketing would drop the newer stop times as
+  stale.
 - Rejected: SERIALIZABLE. Every schedule endpoint would need a retry loop.
 - Rejected: an advisory lock per line. It does the same as the row lock, but nothing else that locks the line
   would know about it.
