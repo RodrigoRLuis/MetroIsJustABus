@@ -61,9 +61,9 @@ None. `notifications` is created by `add-notification-history` (#84), which merg
   `INSERT ... SELECT` per change), the worker's outcome log, unit and integration tests. No new migration: the
   tables and the `(target_type, target_id)` index of #81 and #84 already serve the query.
 - **core**: no code change. The decision relies on what core's events carry (TD-012 of
-  `add-core-schema-and-contracts`). The core owner is asked to approve ADR-010 and to confirm two assumptions:
-  a disruption's `trip_ids` include every trip whose events carry its `cause_disruption_id`, and
-  `core.trip.updated` is published for changes a passenger should hear about, not for every internal update.
+  `add-core-schema-and-contracts`). The core owner agreed to ADR-010 on 2026-12-08 and confirmed both
+  assumptions: a disruption's `trip_ids` hold every trip whose events carry its `cause_disruption_id`, and
+  `core.trip.updated` is written only for a capacity change, so it notifies nobody.
 - **ticketing, web**: no change. Web's notification screen (#60) reads the history API of #84, which these
   notifications fill.
 - **contracts/**: no change. The `Notification` schema of `notification-v1.yaml` already ties each snapshot to

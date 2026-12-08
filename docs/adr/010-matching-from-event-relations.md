@@ -1,7 +1,7 @@
 # ADR-010: Notification Matches Subscribers on the Relations Carried in Core Events
 
-- Status: Proposed
-- Date: 2026-12-07
+- Status: Proposed. The core owner agreed on 2026-12-08; it becomes Accepted once that answer is on #43.
+- Date: 2026-12-07, updated 2026-12-08 with the core owner's answers
 
 ## Context
 
@@ -47,13 +47,23 @@ it causes as a single relevant change (FR-NOT-03).
 - A stop event reaches only the stop's subscribers, because the stop snapshot names no line. Passengers
   subscribed to a line are not told about a change to one of its stops unless core also publishes a line or
   trip event for it. This is accepted for the final delivery.
-- Correct matching for a disruption depends on core expanding its scope completely: its `trip_ids` must include
-  every trip whose events carry its `cause_disruption_id`.
+- Every trip event with a `cause_disruption_id` is about a trip in that disruption's `trip_ids`, as the core
+  owner confirmed on 2026-12-08. `trip_ids` holds every trip the disruption has ever affected, because core never
+  removes a trip from it (TD-006 of `add-disruption-management`). A trip that leaves a shortened window gets a
+  trip event with the cause and stays in `trip_ids`, so the disruption's own event reaches its subscribers. A
+  trip that a schedule generates later inside the window is linked with `core.trip.scheduled`, which notification
+  does not receive; the disruption's next event reaches its subscribers.
+- A line edit that changes travel times recomputes the line's trips that have not started, and core writes
+  `core.trip.scheduled` for them, which only ticketing receives (TD-008 of `add-schedules-and-trips`).
+  Notification hears about the edit once, through `core.line.updated`. It reaches the subscribers of the line and
+  of its stops, but not passengers subscribed only to one of those trips. This limit is accepted, as the core
+  owner asked.
 - A subscription to an id that core never names in an event never matches, as #81's TD-005 already accepts.
 - If line subscribers must later hear about changes to their stops, this ADR can be superseded by a local copy
   of line and stop relations fed by line events, without changing the contracts.
 - The decision affects notification and core. It needs the approval of the core owner, who owns the events and
-  their snapshots, and of the notification owner.
+  their snapshots, and of the notification owner. The core owner agreed on 2026-12-08, and confirmed that no
+  contract change is needed.
 
 ## Alternatives
 

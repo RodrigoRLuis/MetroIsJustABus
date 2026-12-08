@@ -65,8 +65,9 @@ Implements: FR-NOT-01, NFR-COM-06
 ### Requirement: Apply each passenger's preferences
 
 Notification SHALL deliver a change only to passengers whose preferences include the change's event type of
-interest: `delay`, `cancellation`, `diversion` or `schedule_change`, mapped from the core event type and, for a
-disruption, from its type. A passenger with no stored preferences SHALL get all four.
+interest: `delay`, `cancellation`, `diversion` or `schedule_change`, mapped from the core event type, from a
+disruption's type, and from the status of a trip reinstated without a cause. A capacity change
+(`core.trip.updated`) SHALL notify nobody. A passenger with no stored preferences SHALL get all four.
 
 Implements: FR-SUB-03, FR-NOT-01
 
@@ -81,6 +82,21 @@ Implements: FR-SUB-03, FR-NOT-01
 - **GIVEN** Ana is subscribed to line 3 and wants only `diversion`
 - **WHEN** core publishes `core.disruption.registered` for a disruption of type `diversion` on line 3
 - **THEN** Ana gets a notification with event type `diversion`.
+
+#### Scenario: Reinstated trip by its status
+
+- **GIVEN** Ana is subscribed to trip T and wants only `cancellation`, and Rui is subscribed to trip T and wants
+  only `schedule_change`
+- **WHEN** core publishes `core.trip.reinstated` for trip T without a cause and with `status` `cancelled`, and
+  later one with `status` `scheduled`
+- **THEN** Ana gets a notification with event type `cancellation` for the first, and Rui gets one with event type
+  `schedule_change` for the second.
+
+#### Scenario: Capacity change
+
+- **GIVEN** Ana is subscribed to trip T and has no stored preferences
+- **WHEN** core publishes `core.trip.updated` for trip T
+- **THEN** Ana gets no notification, and the event is still recorded as processed.
 
 #### Scenario: No event types wanted
 

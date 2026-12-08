@@ -5,8 +5,12 @@ Assumptions recorded while planning (confirm in review):
 - The core owner approves ADR-010 before implementation starts, and confirms that a disruption's `trip_ids`
   include every trip whose events carry its `cause_disruption_id`, and when `core.trip.updated` is published.
   If the decision changes, the design is updated with the notification owner's agreement before any code.
+  Answered on 2026-12-08 by private message: agreed, `trip_ids` only grow, and `core.trip.updated` is written
+  only for a capacity change. The core owner also asked to record a second accepted limit (a line edit that
+  recomputes trips) and to read a reinstated trip's `status`. TD-001 to TD-003 and the spec now say so.
 - #81, #84 and #86 merge before this change. This branch starts from #86's branch and is updated from `main`
-  once they are squash-merged.
+  once they are squash-merged. Confirmed: they merged on 2026-12-08 with #106, and `main` is merged here
+  (`3d4ad5b`).
 - No contract and no migration change: delivery fills the existing `notifications` table, and the history API of
   #84 reads it.
 - Core does not relay its outbox to the broker yet (FEAT-CORE-07). Tests and the smoke check publish events to
@@ -18,7 +22,9 @@ Assumptions recorded while planning (confirm in review):
 
 - [ ] 1.1 Ask the core owner to approve `docs/adr/010-matching-from-event-relations.md` and to confirm the two
   assumptions above. Record the answer and set the ADR's status to Accepted, or stop and revise the design.
-  Verify: the ADR says Accepted and review.md links the approval. (Refs: FR-NOT-01, NFR-COM-04, TD-001, TD-002)
+  Verify: the ADR says Accepted and review.md links the approval. Changed while planning: the answer came by
+  private message on 2026-12-08, and the ADR, design and spec now follow it; the task stays open until the core
+  owner posts it on #43. (Refs: FR-NOT-01, NFR-COM-04, TD-001, TD-002)
 
 ## 2. Matching rules
 
@@ -28,7 +34,9 @@ Assumptions recorded while planning (confirm in review):
   `test_fr_not_01_disruption_targets_expanded_scope`, `test_fr_not_01_schedule_line_and_stop_targets`,
   `test_fr_not_03_trip_event_caused_by_disruption_targets_nothing` and
   `test_fr_sub_03_event_type_of_interest_per_core_event` (every event type routed to notification, every
-  disruption type, and none for `core.account.deleted`, `core.line.created` and `core.stop.created`). Every
+  disruption type, and none for `core.account.deleted`, `core.line.created`, `core.stop.created` and
+  `core.trip.updated`) and `test_fr_sub_03_reinstated_trip_interest_follows_its_status` (`cancelled` to
+  `cancellation`, `scheduled` to `schedule_change`, and none with a cause). Every
   example in `contracts/events/` gives targets of the three subscription types only. (Refs: FR-NOT-01, FR-NOT-03,
   FR-SUB-03, TD-001, TD-002, TD-003)
 
@@ -46,7 +54,8 @@ Assumptions recorded while planning (confirm in review):
   `test_fr_not_01_indirect_match_through_line_and_stops`, `test_fr_not_01_diversion_reaches_alternative_stop`,
   `test_fr_not_01_disruption_reaches_expanded_scope`, `test_fr_not_01_schedule_line_and_stop_changes`,
   `test_fr_not_01_paused_or_unrelated_subscription_not_notified`, `test_fr_sub_03_preferences_filter_the_change`,
-  `test_fr_sub_03_disruption_type_decides_event_type`, `test_fr_sub_03_empty_preferences_receive_nothing`,
+  `test_fr_sub_03_disruption_type_decides_event_type`, `test_fr_sub_03_reinstated_trip_by_its_status`,
+  `test_fr_sub_03_capacity_change_notifies_nobody`, `test_fr_sub_03_empty_preferences_receive_nothing`,
   `test_fr_not_03_one_notification_through_several_subscriptions` and
   `test_fr_not_04_delivery_keeps_occurred_at_and_records_delivered_at_utc` (an event at `2026-10-25T01:30:00Z`).
   The application role is used, as in the deployed topology. (Refs: FR-NOT-01, FR-NOT-02, FR-NOT-03, FR-NOT-04,
@@ -75,8 +84,10 @@ Assumptions recorded while planning (confirm in review):
 ## 5. Documentation
 
 - [ ] 5.1 Update `docs/notification.md`: which passengers a change reaches (TD-001, TD-002), how preferences
-  apply, delivery and its failure behaviour, and the log line. Verify: each event family, `cause_disruption_id`,
-  `delivered_at` and ADR-010 are named in the document (`grep`). (Refs: NFR-MNT-03, TD-001 to TD-007)
+  apply, with the event type table of #81 changed for `core.trip.updated` and `core.trip.reinstated` (TD-003),
+  delivery and its failure behaviour, and the log line. Verify: each event family, `cause_disruption_id`,
+  `delivered_at` and ADR-010 are named in the document, and `core.trip.updated` is no longer in the table
+  (`grep`). (Refs: NFR-MNT-03, TD-001 to TD-007)
 
 ## 6. Integration checks
 

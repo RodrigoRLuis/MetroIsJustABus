@@ -28,7 +28,14 @@ See proposal.md (Why). The current state that shapes the approach:
   relevant change.
 - The project context lists as open how notification gets the relations it needs for indirect matching:
   carried in core events, a local copy fed by events, or entered in notification. It must be settled with the
-  team and recorded as an ADR.
+  team and recorded as an ADR. The core owner agreed to the first option (ADR-010) on 2026-12-08.
+- Since #106, the worker accepts line and stop events at versions 1 and 2, and #120 does the same for schedule
+  events. `line-v2` keeps `stops[].stop_id` and `schedule-summary-v2` keeps `line_id`, so matching reads the same
+  fields at both versions.
+- The core owner confirmed on 2026-12-08 that every event's `occurred_at` equals its snapshot's `updated_at`
+  (TD-012 of `add-core-schema-and-contracts`), and that for each entity it gets newer with every committed
+  change; two races on trips are fixed in #116 before it merges. So #86's stale check on `occurred_at` stands,
+  which answers the question left open in #86's review.
 
 ## Goals / Non-Goals
 
@@ -68,9 +75,12 @@ A passenger is affected when one of their active subscriptions has one of those 
 option of the open decision, recorded as ADR-010 for the core owner's approval. Notification keeps no copy of
 the network, adds no contract and no communication path, and never calls core.
 
-The limit is accepted. A stop event names no line, so it reaches only the stop's subscribers. If line
-subscribers must hear about changes to their stops later, ADR-010 can be superseded by a local copy fed by line
-events.
+Two limits are accepted. A stop event names no line, so it reaches only the stop's subscribers. A line edit
+that changes travel times recomputes the line's trips that have not started, and core writes
+`core.trip.scheduled` for them, which only ticketing receives (TD-008 of `add-schedules-and-trips`); the edit
+reaches the subscribers of the line and its stops through `core.line.updated`, but not passengers subscribed
+only to one of those trips. The core owner asked for this second limit to be recorded. If line subscribers must
+hear about changes to their stops later, ADR-010 can be superseded by a local copy fed by line events.
 
 - **A local copy of the network fed by core's events.** Rejected for now: notification would keep and order a
   second copy of lines, stops and trips, with gaps it cannot backfill, because it cannot call core. It would add
@@ -87,8 +97,10 @@ disruption that cancels forty trips is one notification per passenger, not forty
 TD-012, and the order in which the events arrive does not matter. A trip event without a cause (for example,
 staff delaying one trip) is matched as in TD-001.
 
-The core owner is asked to confirm, with ADR-010, that a disruption's `trip_ids` always include every trip whose
-events carry its id.
+The core owner confirmed this on 2026-12-08: a disruption's `trip_ids` hold every trip it has ever affected,
+because core never removes a trip from it (TD-006 of `add-disruption-management`). When a window is shortened,
+the trips that leave it get a trip event with the cause and stay in `trip_ids`, so the disruption's updated event
+reaches their subscribers with the new window.
 
 - **Notify trip subscribers on the trip event and others on the disruption.** Rejected: a trip subscriber is
   also in the disruption's scope, so they would get both.
@@ -99,15 +111,24 @@ events carry its id.
 
 Serves: FR-SUB-03, FR-NOT-01.
 
-`interest_of(event)` implements the mapping of #81's TD-003. A trip event maps by its type (`delayed` to
-`delay`, `cancelled` and `reinstated` to `cancellation`, `diverted` to `diversion`, `updated` and `withdrawn` to
-`schedule_change`). A disruption event maps by its data's `type`. Schedule, line and stop events map to
+`interest_of(event)` implements the mapping of #81's TD-003, with two changes from the core owner's answers of
+2026-12-08. A trip event maps by its type: `delayed` to `delay`, `cancelled` to `cancellation`, `diverted` to
+`diversion`, `withdrawn` to `schedule_change`. `core.trip.updated` maps to none, because core writes it only for
+a capacity change (TD-008 of `add-schedules-and-trips`). A `core.trip.reinstated` without a cause comes from a
+schedule, and core sends it with `status` `cancelled` when the trip comes back inside an open cancellation. So it
+maps by the snapshot's `status`, not by the event name: `cancelled` to `cancellation`, otherwise
+`schedule_change`, like the `core.trip.withdrawn` it reverses. A reinstatement with a cause notifies nobody
+(TD-002). A disruption event maps by its data's `type`. Schedule, line and stop events map to
 `schedule_change`. `core.account.deleted` is not a notification, and `core.line.created` and
 `core.stop.created` concern nothing anyone can be subscribed to yet, so they map to none and deliver nothing. A
 passenger is notified when the event type is in their stored `event_types`, or when they have no stored
 preferences.
 
 - **Store the core event type in preferences.** Rejected in #81's TD-003 already.
+- **Keep `core.trip.reinstated` as `cancellation`.** Rejected: a reinstatement without a cause brings back a trip
+  that a schedule had withdrawn, and with `status` `cancelled` the trip is not running at all.
+- **Keep `core.trip.updated` as `schedule_change`.** Rejected: a capacity change does not change when or where a
+  trip runs, and passengers who want schedule changes would get noise.
 
 ### TD-004: Deliver in one statement, in the event's transaction
 
@@ -199,14 +220,12 @@ notification is kept until the account is deleted, and it is never updated. The 
 
 ## Risks / Trade-offs
 
-- [The core owner disagrees with ADR-010] → Implementation waits for the decision. A local copy would add a
-  migration and an event-fed table to this change, while the delivery decisions (TD-003 to TD-007) stay.
-- [A disruption's `trip_ids` miss a trip whose events carry its id] → That trip's subscribers would miss the
-  change. Mitigation: confirmed with the core owner as part of ADR-010. An integration test pins the expected
-  shape with the contract's example.
-- [`core.trip.updated` is published for internal updates] → Passengers who want `schedule_change` would get
-  noise. Mitigation: confirmed with the core owner. If needed, `core.trip.updated` maps to no event type, with a
-  change to #81's TD-003 mapping.
+- [The core owner's agreement to ADR-010 is not on record yet] → It came by private message on 2026-12-08.
+  Task 1.1 waits for it on #43 before the ADR becomes Accepted.
+- [A disruption's `trip_ids` miss a trip whose events carry its id] → Ruled out by the core owner on 2026-12-08:
+  `trip_ids` only grow (TD-002). An integration test pins the expected shape with the contract's example.
+- [Core starts writing `core.trip.updated` for a change passengers should hear about] → The core owner said no
+  other case is planned. A new case would need `interest_of` and `docs/notification.md` to change together.
 - [A disruption on a busy line matches many subscriptions] → One statement inserts them all. The worker's 2 s
   statement limit applies. At the project's scale (hundreds of passengers) this stays far below it.
 - [Changes consumed before deployment are not notified] → Accepted (Non-Goals). Nothing is deployed with real
