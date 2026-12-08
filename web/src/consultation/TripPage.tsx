@@ -1,5 +1,6 @@
 import { useCallback } from "react";
 import { instant, type Trip } from "../api/coreNetwork";
+import type { TicketingClient } from "../api/ticketing";
 import { useResource } from "../api/useResource";
 import { lisbonClockTime } from "../format/time";
 import { useI18n } from "../i18n";
@@ -15,6 +16,7 @@ import {
   useStopName,
 } from "./shared";
 import { DisruptionSummary } from "./DisruptionsPage";
+import { TripOccupancy } from "./TripOccupancy";
 
 function delayMinutes(scheduledAt: string, expectedAt: string): number {
   return Math.round((instant(expectedAt) - instant(scheduledAt)) / 60_000);
@@ -46,7 +48,7 @@ export function TripStatus({ trip }: { trip: Trip }) {
 }
 
 /** One trip with the expected time at each stop (FR-INF-05). */
-export function TripPage({ tripId }: { tripId: string }) {
+export function TripPage({ tripId, ticketing }: { tripId: string; ticketing: TicketingClient }) {
   const { t } = useI18n();
   const { network } = useConsultation();
 
@@ -94,6 +96,7 @@ export function TripPage({ tripId }: { tripId: string }) {
       <p>
         <TripStatus trip={data} />
       </p>
+      <TripOccupancy trip={data} ticketing={ticketing} />
       {disruptions.error && <DisruptionsUnavailable onRetry={disruptions.reload} />}
       {affecting(disruptions.data, "trip", data.trip_id).map((d) => (
         <DisruptionSummary key={d.disruption_id} disruption={d} />
