@@ -5,8 +5,10 @@ name: AI PR review
 # as a reviewer, or by hand from the Actions tab (AI PR review > Run workflow). It runs again after every push to the
 # PR for each listed team member who is still a requested reviewer or whose latest review is not an approval, so
 # fixes pushed after a review are reviewed again; that run checks the earlier review's points first. Draft PRs, the
-# PR author and a push that only archives the OpenSpec change (the last commit before merge) are skipped. The comment is a draft opinion, not an approval: the human gate in
-# openspec/config.yaml (one approval from a non-author reviewer) still applies.
+# PR author, a push that only archives the OpenSpec change (the last commit before merge) and a push that leaves the
+# PR's own changes as they were (such as merging the base branch in to update it) are skipped. The comment is a draft
+# opinion, not an approval: the human gate in openspec/config.yaml (one approval from a non-author reviewer) still
+# applies.
 #
 # .github/ai-reviewers.json lists each reviewer's agents in order of preference. The first one runs; the second runs
 # only if the first has no key, fails (for example a usage limit) or writes no comment.
@@ -75,6 +77,7 @@ jobs:
           PENDING: ${{ toJSON(github.event.pull_request.requested_reviewers.*.login) }}
           BEFORE: ${{ github.event.before }}
           AFTER: ${{ github.event.after }}
+          BASE: ${{ github.event.pull_request.base.ref }}
         run: |
           cfg=.github/ai-reviewers.json
           if [ "$EVENT" = workflow_dispatch ]; then
@@ -91,6 +94,22 @@ jobs:
               ! grep -qvE '^openspec/(changes|specs)/' <<< "$changed"; then
               echo "enabled=false" >> "$GITHUB_OUTPUT"
               echo "::notice::The new commits only archive the OpenSpec change; no AI review."
+              exit 0
+            fi
+            # Merging the base branch in to update the PR adds the base's files to the push but leaves the PR's own
+            # changes as they were. compare/BASE...HEAD is the PR diff from the merge base, so if it reads the same
+            # before and after the push, there is nothing new to review. A merge that changed the PR's files (a
+            # resolved conflict, or a base change in the same file) gives a different patch and is reviewed. Over 300
+            # files the API truncates the list, so the push is reviewed; patches the API leaves out compare by blob.
+            pr_diff() {
+              gh api "repos/$GITHUB_REPOSITORY/compare/$BASE...$1" --jq '
+                if (.files | length) >= 300 then empty else
+                  [.files[] | {filename, previous_filename, status, patch: (.patch // .sha)}] | sort_by(.filename)
+                end' 2> /dev/null
+            }
+            if old=$(pr_diff "$BEFORE") && new=$(pr_diff "$AFTER") && [ -n "$old" ] && [ "$old" = "$new" ]; then
+              echo "enabled=false" >> "$GITHUB_OUTPUT"
+              echo "::notice::The push leaves the PR's own changes as they were (for example a merge of $BASE); no AI review."
               exit 0
             fi
             # A new push: everyone still asked to review, plus everyone whose latest submitted review is not an
