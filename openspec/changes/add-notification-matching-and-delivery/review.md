@@ -26,3 +26,15 @@ The branch starts from #86's branch and merges `main` after #81, #84, #86 and #1
   `openspec validate add-notification-matching-and-delivery --strict` (`Change ... is valid`).
 - Exit code: 0
 - Verdict: PASS
+
+### 1.2 Project context
+
+- Claim: `openspec/config.yaml` no longer lists indirect matching under the open decisions. A new matching
+  decision names ADR-010 and keeps the sentence that notification needs no passenger contact data (ADR-007), as
+  #91 did for the payment step and ADR-009. The notification owner asked for it on 2026-12-08, after the
+  approval of 1.1.
+- Command: `grep -n 'ADR-010' openspec/config.yaml` (line 71, under `# Matching decision`);
+  `grep -n -i 'indirect' openspec/config.yaml` (exit 1: no match); `openspec validate --all --strict`
+  (11 passed). No test reads `config.yaml` (`grep` over the test folders finds none).
+- Exit code: 0 for the first and last commands; 1 for the second, as expected
+- Verdict: PASS

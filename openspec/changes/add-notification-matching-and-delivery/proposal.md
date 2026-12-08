@@ -76,4 +76,6 @@ None. `notifications` is created by `add-notification-history` (#84), which merg
   direct, indirect and non-matching changes, preferences, paused subscriptions, duplicates, a stale change, a
   database outage and a restart; an end-to-end test from core's publisher to the passenger's history.
 - **Deployment configuration**: none.
+- **Project context**: `openspec/config.yaml` lists the matching decision (ADR-010) instead of the open
+  decision it settles.
 - **Documents**: `docs/notification.md` (matching rules, delivery, what a passenger receives) and ADR-010.

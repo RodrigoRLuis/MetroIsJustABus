@@ -25,6 +25,12 @@ Assumptions recorded while planning (confirm in review):
   Verify: the ADR says Accepted and review.md links the approval. Changed while planning: the answer came first by
   private message on 2026-12-08, and the ADR, design and spec follow it; the core owner posted the same answer on
   #43 that day. (Refs: FR-NOT-01, NFR-COM-04, TD-001, TD-002)
+- [x] 1.2 Move the matching question out of the open decisions of `openspec/config.yaml` into a matching
+  decision that names ADR-010, as #91 did for the payment step and ADR-009. Keep the sentence that notification
+  needs no passenger contact data (ADR-007). Verify: `grep -n 'ADR-010' openspec/config.yaml` finds the new
+  line, the open decisions no longer name indirect matching, and `openspec validate --all --strict` exits 0.
+  Added while applying, with the notification owner's agreement on 2026-12-08. (Refs: FR-NOT-01, NFR-MNT-02,
+  NFR-MNT-03)
 
 ## 2. Matching rules
 
