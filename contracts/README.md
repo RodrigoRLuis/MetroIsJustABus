@@ -29,13 +29,31 @@ Every schema carries `examples`, and `tests/test_contracts.py` validates every d
 
 ## Versioning
 
-- Adding an optional field keeps the version. Consumers must ignore fields they do not know.
-- Any other change (removing or renaming a field, making a field required, changing a type or meaning)
-  bumps the version: `event_version` and a new `<event_type>-v2.schema.json` for events, a new
-  `/api/v2/` path and `core-v2.yaml` for HTTP, a new `access-token-v2.schema.json` for tokens. The old
-  version stays until every consumer has moved.
+- Adding an optional event field keeps `event_version`. Consumers must ignore fields they do not know.
+- A breaking event change (removing or renaming a field, making a field required, changing its type or
+  enum, or tightening a constraint) bumps `event_version` and adds a new
+  `<event_type>-v<N>.schema.json`. Keep the prior versioned schema until every consumer has moved.
+- CI compares changed event schemas, including referenced data schemas, with the pull request base
+  revision. A breaking change under an unchanged event version fails the compatibility check. CI sets
+  `EVENT_CONTRACT_BASE_REF` to that revision (and fails if it is unset when `CI=true`); local runs
+  default to the `git merge-base` with `origin/main` (or `main`) and fail if neither resolves.
+- Breaking HTTP changes use a new `/api/v2/` path and `core-v2.yaml`; breaking token changes use a
+  new `access-token-v2.schema.json`. Keep each old version until its consumers have moved.
 - Delivery is at-least-once and possibly out of order. Consumers deduplicate on `event_id` and replace
   their copy only when the snapshot's `updated_at` is newer.
+
+## Runtime event validation
+
+Core validates events before outbox persistence and serialization/publication. Ticketing and Notification
+validate incoming events before deduplication or processing, and accept only event types assigned to
+them by `x-consumers`. All three backend images include the canonical `contracts/` tree at `/app/contracts`
+and the pinned JSON Schema and date-time format validators.
+
+After building the images, verify that each can load and validate a catalogued event with:
+
+```text
+python tests/smoke_event_contract_images.py
+```
 
 ## Event types and queue bindings
 

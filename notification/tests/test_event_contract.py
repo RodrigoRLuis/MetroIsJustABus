@@ -9,6 +9,7 @@ import pytest
 from jsonschema import Draft202012Validator
 
 from notification.events.contract import Contracts, MalformedEvent, load_contracts, parse
+from platform_common.events import serialize_event
 from testsupport.contracts import CONTRACTS, load
 from testsupport.core_events import body, core_event
 
@@ -54,6 +55,15 @@ def test_nfr_com_03_every_consumed_event_example_is_valid(event_type):
     assert event.occurred_at.tzinfo is not None
     assert event.correlation_id == "corr-1"
     assert event.data == sent["data"]
+
+
+@pytest.mark.parametrize("event_type", sorted(routed_to_notification()))
+def test_nfr_com_03_test_bodies_match_core_wire_format(event_type):
+    # body() skips serialize_event's validation so tests can send broken events; for a valid event
+    # it must still produce exactly the bytes core publishes.
+    sent = core_event(event_type)
+
+    assert body(sent) == serialize_event(sent)
 
 
 def test_nfr_dat_03_occurred_at_with_offset_is_read_as_an_instant():
