@@ -43,7 +43,8 @@ See proposal.md (Why). The current state that shapes the approach:
 - Matching changes to subscribers, and how notification learns line, stop and trip relations (#43 and its ADR).
 - Writing notifications and their retries (#44).
 - Core's outbox relay and `core.account.deleted` itself (core, #83).
-- A dead-letter queue (TD-002), metrics (no metrics stack exists yet), and purging `processed_events` (Data).
+- Declaring a dead-letter queue, which is core's topology (TD-002, #75), metrics (no metrics stack exists yet),
+  and purging `processed_events` (Data).
 
 ## Decisions
 
@@ -74,17 +75,20 @@ unknown envelope keys, and the data schemas' open objects, make the worker a tol
 `contracts/README.md` asks.
 
 A message that fails is rejected with `basic_reject(requeue=False)` and logged at `ERROR` with the reason
-(the failing JSON path and schema keyword, never the value) and the `event_id` when it has one. The broker then
-drops it, and the next event is consumed.
+(the failing JSON path and schema keyword, never the value) and the `event_id` when it has one. Core's
+dead-letter policy (#75) then moves it to `notification.core-events.v1.dlq`, where it is kept for inspection,
+and the next event is consumed.
 
 - **Hand-written field checks.** Rejected: they would repeat the contracts and drift from them.
 - **Strict validation, including unknown envelope fields.** Rejected: if core added an optional field and
   published before notification was redeployed, notification would reject valid events and lose them.
 - **Requeue malformed messages.** Rejected: with one unacknowledged event at a time, the same message would
   come back at once and block the queue for good.
-- **A dead-letter queue.** Deferred: dead-lettering changes the queue's arguments or needs a broker policy,
-  and both belong to core's topology. Proposed as a follow-up with the core owner. Until then the `ERROR` log
-  line is the record of a rejected message.
+- **A dead-letter queue declared by notification.** Rejected: dead-lettering changes the queue's arguments or
+  needs a broker policy, and both belong to core's topology. This was first deferred as a follow-up with the
+  core owner, and #75 added it on core's side: a policy set through the Management API sends the queue's
+  rejected messages to the `notification.dead-letter` exchange and its `.dlq` queue, without declaration
+  arguments. The worker's plain durable declaration of the queue therefore stays compatible.
 
 ### TD-003: Acknowledge after commit, deduplicate in the same transaction
 
@@ -266,8 +270,9 @@ Lifecycle and retention (NFR-DAT-01):
 - [Core does not publish yet] → In a deployed system the worker idles until core relays its outbox, and
   `core.account.deleted` waits for #83. Tests publish to the broker directly, and one test publishes through
   core's `EventPublisher`. The end-to-end check from a committed core change is deferred to core's relay.
-- [A rejected message is dropped] → It is logged at `ERROR` with the reason and `event_id`. A dead-letter queue
-  is the follow-up with the core owner (TD-002).
+- [A rejected message needs a person to look at it] → It is logged at `ERROR` with the reason and `event_id`,
+  and core's dead-letter policy keeps it in `notification.core-events.v1.dlq` (TD-002). Nothing replays it:
+  `docs/broker-topology.md` says how to inspect the queue before purging it.
 - [A bug blocks the queue] → It is chosen over losing events (TD-005). The worker turns unhealthy and restarts,
   and the `ERROR` lines name the event.
 - [A passenger can still write for up to 30 minutes after their account is deleted] → An access token cannot be
