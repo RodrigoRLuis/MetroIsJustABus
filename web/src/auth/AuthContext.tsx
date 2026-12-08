@@ -3,10 +3,11 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
-import { ApiError } from "../api/client";
+import { ApiError, toApiError } from "../api/client";
 import type {
   Account,
   AccountRole,
@@ -105,10 +106,14 @@ export function AuthProvider({
   // Bumped by reloadAccount() so the profile effect re-runs without changing the token.
   const [reloadCount, setReloadCount] = useState(0);
   const [sessionExpired, setSessionExpired] = useState<boolean>(false);
+  // Bumped whenever the session ends. Another service's 401 can end it while the account read is
+  // still running, before React runs that effect's cleanup, so its late answer must be ignored.
+  const sessionGeneration = useRef(0);
 
   const claims = token ? decodeJwtClaims(token, nowSeconds()) : null;
 
   const clearSession = useCallback((expired = false) => {
+    sessionGeneration.current += 1;
     try {
       window.sessionStorage.removeItem(SESSION_STORAGE_KEY);
     } catch {
@@ -125,19 +130,21 @@ export function AuthProvider({
       setAccount(null);
       return;
     }
+    const generation = sessionGeneration.current;
     let cancelled = false;
+    const stale = () => cancelled || generation !== sessionGeneration.current;
     setLoading(true);
     setLoadError(null);
     accountsClient
       .getOwnAccount(token)
       .then((loaded) => {
-        if (!cancelled) {
+        if (!stale()) {
           setAccount(loaded);
           setSessionExpired(false);
         }
       })
       .catch((error) => {
-        if (cancelled) {
+        if (stale()) {
           return;
         }
         if (error instanceof ApiError && error.status === 401) {
@@ -145,11 +152,7 @@ export function AuthProvider({
           return;
         }
         // Keep the still-valid token on outages so the user can retry (TD-004, NFR-AVL-03).
-        setLoadError(
-          error instanceof ApiError
-            ? error
-            : new ApiError("DEPENDENCY_UNAVAILABLE", String(error), "", 0)
-        );
+        setLoadError(toApiError(error));
       })
       .finally(() => {
         if (!cancelled) {

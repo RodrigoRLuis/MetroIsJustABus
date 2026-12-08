@@ -17,6 +17,7 @@ import {
 } from "./shared";
 import { DisruptionSummary } from "./DisruptionsPage";
 import { TripOccupancy } from "./TripOccupancy";
+import { FollowControl } from "../notifications/FollowControl";
 
 function delayMinutes(scheduledAt: string, expectedAt: string): number {
   return Math.round((instant(expectedAt) - instant(scheduledAt)) / 60_000);
@@ -97,6 +98,7 @@ export function TripPage({ tripId, ticketing }: { tripId: string; ticketing: Tic
         <TripStatus trip={data} />
       </p>
       <TripOccupancy trip={data} ticketing={ticketing} />
+      <FollowControl targetType="trip" targetId={data.trip_id} />
       {disruptions.error && <DisruptionsUnavailable onRetry={disruptions.reload} />}
       {affecting(disruptions.data, "trip", data.trip_id).map((d) => (
         <DisruptionSummary key={d.disruption_id} disruption={d} />
