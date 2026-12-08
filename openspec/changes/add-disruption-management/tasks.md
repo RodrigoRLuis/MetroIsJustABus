@@ -1,0 +1,150 @@
+# Tasks
+
+Test names below are the names the acceptance and failure tests carry. They live in these files:
+
+- unit tests of the effects function and scope validation: new `core/tests/test_disruption_effects.py` and
+  `core/tests/test_disruption_service.py` (fake stores);
+- unit tests of the planner with effects: the existing `core/tests/test_schedule_service.py`;
+- unit tests of the handlers without a database: new `core/tests/test_disruption_api.py`;
+- endpoint tests against real PostgreSQL: new `core/tests/integration/test_disruption_endpoints.py`, and the
+  existing `test_schedule_endpoints.py` and `test_network_endpoints.py` for the planner and stop paths;
+- contract tests: `tests/test_contracts.py`.
+
+Tests inject the clock (`testsupport/clock.py`), and none sleeps or reads the real clock. Every response in the
+endpoint tests is validated against `core-v1.yaml` with `testsupport.contracts.validate_response`, and every outbox
+row against its event schema. Unit tests run with `make test`, endpoint tests with `make test-integration`.
+
+## 1. Base branch
+
+- [x] 1.1 Refresh the stack: merge the latest `origin/feat/add-network-management` into
+  `feat/add-schedules-and-trips`, that into `feat/add-passenger-consultation`, and that into this branch, resolving
+  conflicts on each branch. Verify `limit_lock_wait`, `lock_wait_is_conflict` and `share_lock_stops` exist in
+  `core/network/repository.py`, and `make test` and `make test-integration` pass on this branch before any change.
+  (Refs: NFR-COM-06, TD-008)
+
+## 2. Contract and migration
+
+- [ ] 2.1 In `contracts/openapi/core-v1.yaml`, on the five FEAT-CORE-06 operations: set `x-implemented: true`; add
+  the optional `Idempotency-Key` header and a `409 IDEMPOTENCY_CONFLICT` response to `registerDisruption`; add
+  `409 CONCURRENT_CHANGE` to register, update, resolve and withdraw; add `422 INVALID_DISRUPTION_SCOPE` to update;
+  state TD-002 to TD-004 in the descriptions. Change no schema. Add
+  `test_fr_dis_01_disruption_operations_staff_and_implemented`, checking for each operation: `x-implemented` true,
+  `security` requires `staff`, and the declared `401`, `403`, `404`, `409`, `422` and `503` codes. Verify
+  `python -m pytest tests/test_contracts.py` passes, including the event compatibility gate.
+  (Refs: FR-DIS-01, FR-DIS-02, NFR-SEC-01, NFR-COM-06, TD-010)
+- [ ] 2.2 Add `core/migrations/010_disruption_registration.sql` and its rollback: `idempotency_key` and
+  `request_hash` nullable on `disruptions`, a check that both are set or both null, and a unique constraint on
+  `idempotency_key`. Extend `core/tests/integration/test_core_schema.py` with
+  `test_nfr_com_06_disruption_idempotency_key_unique` (a second row with the same key is refused by the database) and
+  a rollback check. Verify with `make test-integration`. (Refs: NFR-COM-06, NFR-REL-01, TD-009)
+
+## 3. Effects function
+
+- [ ] 3.1 Add `core/disruptions/effects.py` with `apply(trip, planned, stored, disruptions, now)` and the effective
+  window of TD-002, reusing the window definition of the read side. Unit tests in
+  `core/tests/test_disruption_effects.py`:
+  - `test_fr_dis_04_line_cancellation_cancels_departures_inside_window` (the 13:40, 14:20, 15:50, 16:05 example);
+  - `test_fr_dis_04_named_trip_cancelled_while_running`;
+  - `test_fr_dis_04_cancellation_reaches_trip_past_midnight` (service day `2026-12-18`, `24:35`);
+  - `test_fr_dis_03_delay_shifts_from_sequence` and `test_fr_dis_03_delay_ignores_window_start`;
+  - `test_fr_dis_03_delay_across_clocks_going_back` (`2026-10-25`);
+  - `test_fr_dis_05_diversion_marks_stops_inside_window_only` and
+    `test_fr_dis_05_diversion_without_alternative`;
+  - `test_fr_dis_07_delay_does_not_move_trip_into_cancellation`;
+  - `test_fr_dis_02_resolution_ends_effect_on_later_stops` and `test_fr_dis_02_withdrawal_reverts_unpassed_stops`;
+  - `test_fr_his_01_passed_stops_and_finished_trips_frozen`.
+
+  Verify with `make test`. (Refs: FR-DIS-02, FR-DIS-03, FR-DIS-04, FR-DIS-05, FR-DIS-07, FR-HIS-01, NFR-DAT-03,
+  TD-001, TD-002, TD-003)
+- [ ] 3.2 Add the combination rules of TD-004 to `apply`. Unit tests: `test_fr_dis_03_delays_add_by_sequence`,
+  `test_fr_dis_05_latest_diversion_wins_then_earlier_returns`,
+  `test_fr_dis_04_withdrawn_cancellation_keeps_delay`, and `test_fr_dis_03_result_independent_of_order` (the same
+  disruptions in every order give the same result). Verify with `make test`.
+  (Refs: FR-DIS-03, FR-DIS-04, FR-DIS-05, TD-004)
+
+## 4. Planner applies effects
+
+- [ ] 4.1 In `core/schedules/`, add the `DisruptionReader` store method (TD-005), apply `effects.apply` after
+  `stop_times()` in generation, reinstatement and recompute, write `not_served` and `alternative_stop_id` with stop
+  times, link newly covered trips in `disruption_trips` (TD-006), and keep `core.trip.scheduled` with the effects in
+  the snapshot (TD-007). Unit tests in `core/tests/test_schedule_service.py`:
+  `test_fr_dis_04_generated_trip_inside_cancellation_is_cancelled`,
+  `test_fr_dis_05_generated_trip_inside_diversion_not_served`,
+  `test_fr_dis_05_reinstated_trip_gets_diversion`, `test_fr_dis_03_delay_survives_line_edit`. Integration tests in
+  `test_schedule_endpoints.py`: `test_fr_dis_06_trip_generated_cancelled_writes_scheduled_snapshot` and
+  `test_fr_dis_04_publication_waits_for_registration_on_same_line` (TD-008 race). Verify with `make test` and
+  `make test-integration`, with every existing planner test still passing.
+  (Refs: FR-DIS-03, FR-DIS-04, FR-DIS-05, FR-DIS-06, FR-NET-03, FR-NET-07, TD-005, TD-006, TD-007, TD-008)
+- [ ] 4.2 Add `TripPlanner.rebuild(trip_ids, cause_disruption_id, now, correlation_id)`: recompute each trip under
+  TD-003 (fresh plan for a trip that is reinstated before it starts), write the changed ones, and choose each event
+  by TD-007. Unit tests: `test_fr_dis_06_trip_event_type_by_change` (one case per table row, including delay and
+  diversion removal), `test_fr_dis_06_unchanged_trip_writes_no_event`,
+  `test_fr_dis_02_reinstated_trip_follows_current_line`. Verify with `make test`.
+  (Refs: FR-DIS-02, FR-DIS-06, FR-NET-06, TD-003, TD-005, TD-007)
+
+## 5. Registration and preview
+
+- [ ] 5.1 Add scope validation and matching to `core/disruptions/service.py` (one function shared by register and
+  preview), with the repository reads it needs. Unit tests in `core/tests/test_disruption_service.py`, one per
+  rejected scope: `test_fr_dis_01_delay_names_one_trip`, `test_fr_dis_01_delay_sequence_within_trip`,
+  `test_fr_dis_01_cancellation_lines_or_trips_not_both`, `test_fr_dis_01_diverted_stop_on_named_line`,
+  `test_fr_dis_01_inactive_line_rejected`, `test_fr_dis_01_finished_or_withdrawn_trip_rejected`,
+  `test_fr_dis_01_window_ends_after_start`. Verify with `make test`. (Refs: FR-DIS-01, FR-DIS-03, FR-DIS-04,
+  FR-DIS-05, TD-006)
+- [ ] 5.2 Implement `registerDisruption` and `previewDisruption`: staff handlers in `core/disruptions/api.py`, the
+  repository writes (disruption row, join tables), the locks of TD-008 with `limit_lock_wait()`, the
+  `Idempotency-Key` flow of TD-009, `planner.rebuild`, and the `core.disruption.registered` event. Handler unit
+  tests in `core/tests/test_disruption_api.py` for `400`, `401` and `403`. Endpoint tests:
+  - `test_fr_dis_01_register_planned_diversion` (201, expanded ids, status `planned`);
+  - `test_fr_dis_01_preview_writes_nothing` (same ids as a later registration; no row, trip change or event);
+  - `test_fr_dis_06_registration_writes_disruption_and_trip_events` (4 `core.trip.cancelled` with
+    `cause_disruption_id`, each valid against its schema);
+  - `test_fr_inf_07_cancelled_trip_in_departures_and_trip_read`;
+  - `test_nfr_com_06_retried_registration_returns_first_result`, `test_nfr_com_06_key_reused_for_other_body_409`,
+    `test_nfr_com_06_concurrent_same_key_one_disruption`;
+  - `test_fr_dis_05_deactivated_alternative_stop_rejected`, `test_fr_dis_05_diversion_races_stop_deactivation`;
+  - `test_nfr_com_06_concurrent_delays_add_or_conflict`, `test_nfr_com_06_lock_wait_answers_409`;
+  - `test_nfr_rel_02_outbox_failure_stores_nothing` (503) and `test_nfr_rel_02_broker_down_registration_succeeds`.
+
+  Verify with `make test` and `make test-integration`. (Refs: FR-DIS-01, FR-DIS-04, FR-DIS-05, FR-DIS-06,
+  FR-INF-07, NFR-SEC-01, NFR-COM-06, NFR-REL-01, NFR-REL-02, TD-006, TD-008, TD-009)
+- [ ] 5.3 Measure a registration at nominal volume: one line with 90 days of trips, an open-ended line cancellation.
+  Add `test_fr_dis_04_long_cancellation_within_statement_timeout` to `test_disruption_endpoints.py`, using the
+  existing nominal-volume generator, and record the measured time in `review.md`. Verify with
+  `make test-integration`. (Refs: FR-DIS-04, NFR-PRF-01, TD-005)
+
+## 6. Update, resolve and withdraw
+
+- [ ] 6.1 Implement `updateDisruption`: lock order of TD-008, re-matching when `ends_at` moves (TD-006),
+  `planner.rebuild`, and `core.disruption.updated` only when something changed. Endpoint tests:
+  `test_fr_dis_02_delay_update_replaces_minutes`, `test_fr_dis_02_shortened_cancellation_reinstates_trips`,
+  `test_fr_dis_02_description_only_writes_one_event`, `test_fr_dis_02_delay_minutes_on_cancellation_422`,
+  `test_fr_dis_02_update_closed_disruption_422`, `test_fr_dis_02_update_unknown_404`,
+  `test_nfr_sec_01_passenger_cannot_update_disruption`. Verify with `make test-integration`.
+  (Refs: FR-DIS-02, FR-DIS-03, NFR-SEC-01, TD-006, TD-007, TD-008)
+- [ ] 6.2 Implement `resolveDisruption` and `withdrawDisruption` with their events. Endpoint tests:
+  `test_fr_dis_02_resolve_delay_restores_later_stops`, `test_fr_his_01_resolved_disruption_is_timetable_notice`,
+  `test_fr_his_01_resolve_after_trips_ran_changes_nothing`, `test_fr_dis_02_withdraw_cancellation_follows_current_line`,
+  `test_fr_dis_06_withdrawn_delay_writes_delayed_snapshot`, `test_fr_dis_02_repeated_resolution_or_withdrawal_422`,
+  `test_fr_dis_02_resolve_or_withdraw_unknown_404`, `test_nfr_sec_01_passenger_cannot_resolve_or_withdraw`. Verify
+  with `make test-integration`. (Refs: FR-DIS-02, FR-DIS-04, FR-DIS-06, FR-HIS-01, NFR-SEC-01, TD-003, TD-007)
+
+## 7. Documentation and review
+
+- [ ] 7.1 Add a "Disruption management" section to `README.md`: the five operations, the matching rules, how to
+  change a delay (update, do not register a second), how to change a scope (withdraw and register), the
+  `Idempotency-Key`, and the `delay_from_sequence` caveat after a line edit. Update the `core/disruptions/__init__.py`
+  docstring. Verify the documented `curl` example for a preview runs against the local compose stack.
+  (Refs: FR-DIS-01, FR-DIS-02)
+- [ ] 7.2 Run the full suites and `openspec validate add-disruption-management --strict`. Verify `make test`,
+  `make test-integration` and the validation all exit 0. (Refs: FR-DIS-01, FR-DIS-06)
+- [ ] 7.3 Write `review.md` in the change folder: one claim per spec requirement and per failure scenario, each with
+  the command run, its exit code and a PASS or DEFERRED verdict, with reason and follow-up for any DEFERRED one.
+  Record the follow-ups: diversion timing and departures at the alternative stop (#53), the staff disruption
+  history read (FEAT-CORE-08), and staff screens (FEAT-WEB-06). (Refs: FR-DIS-01 to FR-DIS-07)
+
+## Workflow follow-up
+
+- Open the PR stacked on #105 and say so in its body. Rebase as #93, #98 and #105 merge.
+- Archive as the last commit of the PR, after #93 and #98 are archived, so the `network-management` main spec exists
+  for the MODIFIED delta.
