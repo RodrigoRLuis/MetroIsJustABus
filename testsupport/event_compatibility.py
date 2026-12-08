@@ -459,10 +459,26 @@ def check_event_contract_compatibility(base_revision: str) -> list[str]:
 
 
 def required_event_contract_base_revision() -> str:
-    """Return the CI-provided base commit, failing when the compatibility check is unconfigured."""
+    """Return the CI-provided base commit, or fall back to git merge-base locally."""
     revision = os.environ.get("EVENT_CONTRACT_BASE_REF", "").strip()
-    if not revision:
+    if revision:
+        return revision
+
+    if os.environ.get("CI", "").strip().lower() == "true":
         raise RuntimeError(
             "EVENT_CONTRACT_BASE_REF is required to run the event contract compatibility gate"
         )
-    return revision
+
+    for target in ("origin/main", "main"):
+        result = subprocess.run(
+            ["git", "merge-base", target, "HEAD"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if result.returncode == 0 and result.stdout.strip():
+            return result.stdout.strip()
+
+    raise RuntimeError(
+        "EVENT_CONTRACT_BASE_REF is unset and could not resolve git merge-base with origin/main or main"
+    )

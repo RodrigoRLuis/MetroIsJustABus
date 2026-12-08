@@ -345,6 +345,7 @@ def test_nfr_com_08_event_compatibility_gate():
 
 
 def test_nfr_com_08_event_compatibility_gate_fails_without_base(monkeypatch):
+    monkeypatch.setenv("CI", "true")
     monkeypatch.delenv("EVENT_CONTRACT_BASE_REF", raising=False)
     with pytest.raises(RuntimeError, match="EVENT_CONTRACT_BASE_REF is required"):
         required_event_contract_base_revision()
