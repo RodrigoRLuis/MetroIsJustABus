@@ -61,6 +61,8 @@ class ScheduleStore(Protocol):
 
 
 class TripReconcile(Protocol):
+    def lock_trips(self, line_id: uuid.UUID, first: date, last: date | None = None) -> None: ...
+
     def reconcile(
         self, line_id: uuid.UUID, first: date, last: date, now: datetime, correlation_id: str
     ) -> None: ...
@@ -152,13 +154,15 @@ class ScheduleService:
 
     def publish(self, schedule_id: uuid.UUID, correlation_id: str) -> Schedule:
         line_status, schedule = self._lock(schedule_id)
-        if line_status != ACTIVE:
-            raise LineNotActive()
+        # The lifecycle table before the checks of a draft, so a retry after the line was
+        # deactivated still answers 200 (TD-006).
         if schedule.status == PUBLISHED:
             return schedule
         if schedule.status == WITHDRAWN:
             raise ScheduleStateInvalid("A withdrawn schedule cannot be published.")
-        now = self.clock()
+        if line_status != ACTIVE:
+            raise LineNotActive()
+        now = self._lock_trips(schedule)
         # A window that started in the past generates from today; one that ended cannot.
         if schedule.valid_to < lisbon_date(now):
             raise InvalidSchedule("The schedule's window lies entirely in the past.")
@@ -173,7 +177,8 @@ class ScheduleService:
         _, schedule = self._lock(schedule_id)
         if schedule.status == WITHDRAWN:
             return schedule
-        now = self.clock()
+        # A draft has no trips, so its withdrawal reconciles nothing and locks none.
+        now = self._lock_trips(schedule) if schedule.status == PUBLISHED else self.clock()
         withdrawn = self.store.set_status(schedule_id, WITHDRAWN, now)
         if schedule.status == DRAFT:
             # Discarded: no passenger ever saw the draft, so there is nothing to tell (TD-006).
@@ -183,6 +188,15 @@ class ScheduleService:
             withdrawn.line_id, withdrawn.valid_from, withdrawn.valid_to, now, correlation_id
         )
         return withdrawn
+
+    def _lock_trips(self, schedule: Schedule) -> datetime:
+        """Lock the trips reconcile may change, then read now (TD-007). The day read before the
+        lock is never later than now's, so every trip reconcile reads is locked."""
+        today = lisbon_date(self.clock())
+        self.planner.lock_trips(
+            schedule.line_id, max(schedule.valid_from, today), schedule.valid_to
+        )
+        return self.clock()
 
     def _event(self, event_type: str, schedule: Schedule, now: datetime, cid: str) -> None:
         self.outbox.append(
