@@ -21,8 +21,9 @@ See proposal.md (Why). The current state that shapes the approach:
   foundation left a stub `notification/consumer.py` that `tests/test_messaging.py` imports.
 - `add-subscriptions-and-preferences` (#81) adds `subscriptions` and `notification_preferences`, and
   `add-notification-history` (#84) adds `notifications`. Neither is on `main` yet, so this branch starts from
-  #84's branch. ADR-007 decides that an account's subscriptions, preferences and notifications are deleted in
-  one transaction on `core.account.deleted`.
+  #84's branch. Changed while applying: #81 and #84 merged on 2026-12-08, and `main` is merged here. ADR-007
+  decides that an account's subscriptions, preferences and notifications are deleted in one transaction on
+  `core.account.deleted`.
 - `platform_common` provides `db.connect` (2 s connect timeout, 150 ms statement timeout, `DependencyUnavailable`),
   `runtime.retry` (bounded retries of chosen errors with injectable sleep) and `runtime.configure_logging`
   (JSON lines with `component` and `correlation_id`).
@@ -277,7 +278,7 @@ Lifecycle and retention (NFR-DAT-01):
 ## Risks / Trade-offs
 
 - [#81 and #84 are not merged] → The PR states the merge order (#81, #84, then this). This branch starts from
-  #84's branch.
+  #84's branch. Changed while applying: both merged on 2026-12-08 (`d54a1ca`, `b161d80`).
 - [Core does not publish yet] → In a deployed system the worker idles until core relays its outbox, which
   already holds `core.account.deleted` since #83. Tests publish to the broker directly, and one test publishes
   through core's `EventPublisher`. The end-to-end check from a committed core change is deferred to core's
@@ -299,6 +300,7 @@ Lifecycle and retention (NFR-DAT-01):
 ## Migration Plan
 
 1. Merge `add-subscriptions-and-preferences` (#81) and `add-notification-history` (#84) first, then this change.
+   Changed while applying: #81 and #84 merged on 2026-12-08.
 2. Deploy as usual: `notification-migrate` applies `005_latest_changes`, then `notification` and
    `notification-worker` start. The worker declares its queue and waits for events.
 3. Rollback: redeploy the previous commit. Its compose file has no worker, so events wait in the durable queue

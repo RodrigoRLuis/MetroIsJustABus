@@ -452,8 +452,8 @@ Validation of this record: `openspec validate add-core-event-consumer --strict` 
 - Re-validation on the merged branch, against PostgreSQL 17 and RabbitMQ 4 with Management:
   - `python -m ruff check shared core ticketing notification tests testsupport conftest.py infra`: exit 0;
   - `CI=true python -m pytest --cov=shared --cov=core --cov=ticketing --cov=notification`, with
-    `EVENT_CONTRACT_BASE_REF` set to `origin/main`: 786 passed, 1 skipped (196 integration), exit 0. Line
-    coverage: `notification/events/` 100%, `notification/worker.py` 99%;
+    `EVENT_CONTRACT_BASE_REF=$(git rev-parse origin/main)`: 786 passed, 1 skipped (196 integration), exit 0.
+    Line coverage: `notification/events/` 100%, `notification/worker.py` 99%;
   - `openspec validate --all --strict`: 9 passed, exit 0;
   - `docker compose --env-file .env.example config`: exit 0;
   - #102's `python tests/smoke_event_contract_images.py`, after building the three images in an isolated
@@ -483,7 +483,7 @@ Validation of this record: `openspec validate add-core-event-consumer --strict` 
 - Re-validation, against PostgreSQL 17 and RabbitMQ 4 with Management:
   - `python -m ruff check shared core ticketing notification tests testsupport conftest.py infra`: exit 0;
   - `CI=true python -m pytest --cov=shared --cov=core --cov=ticketing --cov=notification`, with
-    `EVENT_CONTRACT_BASE_REF` set to `origin/main`: 788 passed, 1 skipped, exit 0. Line coverage:
+    `EVENT_CONTRACT_BASE_REF=$(git rev-parse origin/main)`: 788 passed, 1 skipped, exit 0. Line coverage:
     `notification/events/` 100%, `notification/worker.py` 99%;
   - `openspec validate --all --strict`: 9 passed, exit 0.
 
@@ -501,7 +501,7 @@ Validation of this record: `openspec validate add-core-event-consumer --strict` 
 - Re-validation, against PostgreSQL 17 and RabbitMQ 4 with Management:
   - `python -m ruff check shared core ticketing notification tests testsupport conftest.py infra`: exit 0;
   - `CI=true python -m pytest --cov=shared --cov=core --cov=ticketing --cov=notification`, with
-    `EVENT_CONTRACT_BASE_REF` set to `origin/main`: 792 passed, 1 skipped (200 integration), exit 0.
+    `EVENT_CONTRACT_BASE_REF=$(git rev-parse origin/main)`: 792 passed, 1 skipped (200 integration), exit 0.
     Line coverage: `notification/events/` 100%, `notification/worker.py` 99%;
   - `openspec validate --all --strict`: 9 passed, exit 0;
   - `docker compose --env-file .env.example config`: exit 0.
@@ -522,8 +522,8 @@ Validation of this record: `openspec validate add-core-event-consumer --strict` 
   yet, because core's outbox relay does not exist (FEAT-CORE-07).
 - Re-validation, against PostgreSQL 17 and RabbitMQ 4 with Management:
   - `python -m ruff check shared core ticketing notification tests testsupport conftest.py infra`: exit 0;
-  - `CI=true python -m pytest`, with `EVENT_CONTRACT_BASE_REF` set to `origin/main`: 944 passed, 1 skipped,
-    exit 0;
+  - `CI=true python -m pytest`, with `EVENT_CONTRACT_BASE_REF=$(git rev-parse origin/main)`: 944 passed, 1
+    skipped, exit 0;
   - `openspec validate --all --strict`: 10 passed, exit 0.
 
   Verdict: PASS.
@@ -541,13 +541,50 @@ Validation of this record: `openspec validate add-core-event-consumer --strict` 
 
 - Command: `python -m pytest -q notification/tests/test_worker.py notification/tests/test_event_contract.py`
   (85 passed), `python -m ruff check shared core ticketing notification tests testsupport conftest.py infra`,
-  and `CI=true python -m pytest -m "not integration"` with `EVENT_CONTRACT_BASE_REF` set (664 passed).
+  and `CI=true python -m pytest -m "not integration"` with `EVENT_CONTRACT_BASE_REF=$(git rev-parse
+  origin/main)` (664 passed).
 - Independent check (mutation): with `parse` not validating (`error = None` in
   `notification/events/contract.py`), the three new cases failed; restored.
 - The stub stays, and `tests/test_messaging.py` still imports it. #107 tracks removing it and rewriting the
   notification cases of that file against the worker, with the agreement of its authors.
 - Integration tests were not run again: since the run above, only a unit test and planning artifacts changed.
   This PR's CI runs them.
+- Exit code: 0 for every command above
+
+  Verdict: PASS.
+
+## Update after merging `main` with #81 and #84, before the archive (2026-12-08)
+
+- `main` was merged here twice more, without a rebase and without conflicts:
+  - after #81 merged (`efab59e`). This branch and `main` had two merge bases, which GitHub reported as a
+    conflict, and the merge leaves `main` as the only one;
+  - after #84 merged (`251cee4`), with #113. `add-subscriptions-and-preferences` and `add-notification-history`
+    are archived on `main`, and the main specs `subscriptions` and `notifications` exist, so this change's
+    delta has its target.
+- This closes the deferred claim "`add-subscriptions-and-preferences` and `add-notification-history` are on
+  `main`" of 6.2. `design.md` now records that #81 and #84 merged.
+- `docs/notification.md` (`c128a5d`) says what the review of `d2da934` asked for. Since #93, core writes every
+  stop and line event as version 2, which this worker rejects into `notification.core-events.v1.dlq`. Nothing
+  publishes them before core's outbox relay (FEAT-CORE-07, #54), and #106 must be deployed before it ships.
+- Corrected after the reviews of #84: five re-validation entries above said `EVENT_CONTRACT_BASE_REF` was "set
+  to `origin/main`" or only "set". The compatibility gate accepts only a full commit SHA, and those runs used
+  `$(git rev-parse origin/main)`. The entries now say so.
+- Re-validation at `251cee4`, against PostgreSQL 17 and RabbitMQ 4 with Management:
+  - `python -m ruff check shared core ticketing notification tests testsupport conftest.py infra`: exit 0;
+  - `CI=true python -m pytest --cov=shared --cov=core --cov=ticketing --cov=notification`, with
+    `EVENT_CONTRACT_BASE_REF=$(git rev-parse origin/main)`, the full SHA
+    `b161d805fe2bcfae5c48bc1e80049e6551e980b0`: 984 passed, 1 skipped (298 integration), exit 0. Line
+    coverage: `notification/events/` 100%, `notification/worker.py` 99%;
+  - `openspec validate --all --strict`: 11 passed, exit 0;
+  - `docker compose --env-file .env.example config`: exit 0.
+- Before the archive, these match what was delivered, and no drift was found:
+  - `requirements.md` (FR-NOT-05, FR-ACC-05 and the NFRs in the proposal);
+  - `contracts/`: unchanged, because the worker reads core's event contracts as they are;
+  - `docker-compose.yml`: the `notification-worker` service;
+  - `docs/notification.md`: the event worker section.
+- The other deferred claims keep their follow-ups: the end-to-end check and a real `core.account.deleted`
+  from core wait for core's outbox relay (FEAT-CORE-07, #54); writes after an account's deletion stay with the
+  core owner; and this PR's CI runs `make test-integration`'s suite on Linux.
 - Exit code: 0 for every command above
 
   Verdict: PASS.
