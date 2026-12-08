@@ -66,7 +66,7 @@ row against its event schema. Unit tests run with `make test`, endpoint tests wi
 
 ## 4. Planner applies effects
 
-- [ ] 4.1 In `core/schedules/`, add the `DisruptionReader` store method (TD-005), apply `effects.apply` after
+- [x] 4.1 In `core/schedules/`, add the `DisruptionReader` store method (TD-005), apply `effects.apply` after
   `stop_times()` in generation, reinstatement and recompute, write `not_served` and `alternative_stop_id` with stop
   times, link newly covered trips in `disruption_trips` (TD-006), and keep `core.trip.scheduled` with the effects in
   the snapshot (TD-007). Unit tests in `core/tests/test_schedule_service.py`:

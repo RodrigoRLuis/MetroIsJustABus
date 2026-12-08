@@ -13,10 +13,11 @@ from typing import Any, TypeVar
 import psycopg
 from psycopg.rows import dict_row
 
+from core.disruptions.model import Disruption
+from core.disruptions.repository import DisruptionRepository
 from core.network.model import LineStop
 from core.schedules.model import PlannedTrip, Schedule, ScheduleConflict, TemplateTrip
 from core.trips.repository import TripRepository
-from core.trips.timing import StopTime
 
 SCHEDULE_COLUMNS = (
     "id, line_id, name, status, days_of_week, valid_from, valid_to, priority, updated_at"
@@ -214,20 +215,26 @@ class ScheduleRepository:
             result.update(trips.stops_of(list(part)))
         return result
 
-    def _insert_stop_times(self, trips: list[tuple[uuid.UUID, list[StopTime]]]) -> None:
+    def _insert_stop_times(self, trips: list[tuple[uuid.UUID, list[dict[str, Any]]]]) -> None:
+        """Stop rows as the effects function gives them, with not_served and alternative_stop_id
+        (TD-005 of add-disruption-management)."""
         with self.connection.cursor() as cursor:
             cursor.executemany(
                 "INSERT INTO trip_stop_times (trip_id, sequence, stop_id, local_minutes,"
-                " scheduled_at, expected_at) VALUES (%s, %s, %s, %s, %s, %s)",
+                " scheduled_at, expected_at, not_served, alternative_stop_id)"
+                " VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
                 [
-                    (trip_id, stop.sequence, stop.stop_id, stop.local_minutes, stop.scheduled_at,
-                     stop.expected_at)
+                    (trip_id, stop["sequence"], stop["stop_id"], stop["local_minutes"],
+                     stop["scheduled_at"], stop["expected_at"], stop["not_served"],
+                     stop["alternative_stop_id"])
                     for trip_id, stops in trips
                     for stop in stops
                 ],
             )
 
-    def insert_trips(self, trips: list[tuple[PlannedTrip, list[StopTime]]], now: datetime) -> None:
+    def insert_trips(
+        self, trips: list[tuple[PlannedTrip, list[dict[str, Any]]]], now: datetime
+    ) -> None:
         with self.connection.cursor() as cursor:
             cursor.executemany(
                 "INSERT INTO trips (id, schedule_trip_id, schedule_id, line_id, service_day,"
@@ -248,7 +255,9 @@ class ScheduleRepository:
                 (status, now, list(part)),
             )
 
-    def replace_stop_times(self, trips: dict[uuid.UUID, list[StopTime]], now: datetime) -> None:
+    def replace_stop_times(
+        self, trips: dict[uuid.UUID, list[dict[str, Any]]], now: datetime
+    ) -> None:
         """Delete and insert, because the number of stops may change; the trip row stays."""
         ids = list(trips)
         for part in chunks(ids):
@@ -259,3 +268,11 @@ class ScheduleRepository:
                 "UPDATE trips SET updated_at = %s WHERE id = ANY(%s::uuid[])", (now, list(part))
             )
         self._insert_stop_times(list(trips.items()))
+
+    # Disruptions (TD-005, TD-006 of add-disruption-management) ---------------------------------
+
+    def covering_disruptions(self, line_id: uuid.UUID, since: datetime) -> list[Disruption]:
+        return DisruptionRepository(self.connection).covering(line_id, since)
+
+    def link_trips(self, disruption_id: uuid.UUID, trip_ids: Sequence[uuid.UUID]) -> None:
+        DisruptionRepository(self.connection).link_trips(disruption_id, trip_ids)

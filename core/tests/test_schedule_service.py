@@ -6,6 +6,7 @@ import uuid
 from dataclasses import replace
 from datetime import date, datetime, timezone
 
+from core.disruptions.model import Disruption
 from core.network.model import ACTIVE, DEACTIVATED, LineStop
 from core.schedules.model import (
     CANCELLED,
@@ -42,6 +43,8 @@ class MemoryPlannerStore:
         self.trips: dict[uuid.UUID, PlannedTrip] = {}
         self.times: dict[uuid.UUID, list[dict]] = {}
         self.updated: dict[uuid.UUID, datetime] = {}
+        self.disruptions: list = []
+        self.links: dict[uuid.UUID, set[uuid.UUID]] = {}
 
     def line_status(self, line_id):
         return self.status
@@ -75,8 +78,8 @@ class MemoryPlannerStore:
         self.updated[trip.trip_id] = now
 
     def insert_trips(self, trips, now):
-        for trip, times in trips:
-            self._store(trip, stop_rows(times), now)
+        for trip, rows in trips:
+            self._store(trip, rows, now)
 
     def set_trip_status(self, trip_ids, status, now):
         for trip_id in trip_ids:
@@ -84,8 +87,18 @@ class MemoryPlannerStore:
             self.updated[trip_id] = now
 
     def replace_stop_times(self, trips, now):
-        for trip_id, times in trips.items():
-            self._store(self.trips[trip_id], stop_rows(times), now)
+        for trip_id, rows in trips.items():
+            self._store(self.trips[trip_id], rows, now)
+
+    def covering_disruptions(self, line_id, since):
+        # Coarser than the SQL (no window filter): the effects function filters exactly.
+        return [
+            item for item in self.disruptions
+            if line_id in item.line_ids and item.withdrawn_at is None
+        ]
+
+    def link_trips(self, disruption_id, trip_ids):
+        self.links.setdefault(disruption_id, set()).update(trip_ids)
 
     # Test helpers ------------------------------------------------------------------------------
 
@@ -281,3 +294,118 @@ def test_fr_inf_04_timetable_and_reconciliation_share_winner():
     # Weekend days of the base window are covered by no schedule.
     assert winning_schedule(store.schedules, date(2026, 12, 26)) is None
     assert winning_schedule(store.schedules, date(2026, 12, 28)) == base
+
+
+# add-disruption-management: the planner applies disruption effects (TD-005 to TD-007) -------------
+
+
+def utc(text: str) -> datetime:
+    return datetime.fromisoformat(text.replace("Z", "+00:00"))
+
+
+def registered(type, starts_at, ends_at=None, **fields) -> Disruption:
+    values = {
+        "disruption_id": uuid.uuid4(), "type": type, "description": "Road works",
+        "starts_at": utc(starts_at), "ends_at": utc(ends_at) if ends_at else None,
+        "resolved_at": None, "withdrawn_at": None, "delay_minutes": None,
+        "delay_from_sequence": None, "line_ids": (LINE,), "stop_ids": (), "trip_ids": (),
+        "updated_at": NOW, "trips_named": type == "delay", "created_at": NOW,
+    }
+    values.update(fields)
+    return Disruption(**values)
+
+
+def test_fr_dis_04_generated_trip_inside_cancellation_is_cancelled():
+    store = MemoryPlannerStore()
+    cancellation = registered("cancellation", "2026-12-10T14:00:00Z", "2026-12-10T16:00:00Z")
+    store.disruptions.append(cancellation)
+    schedule = store.publish(0, date(2026, 12, 10), date(2026, 12, 10),
+                             departures=("13:40", "14:20"))
+    trip_planner, outbox = planner(store)
+
+    trip_planner.generate(schedule, date(2026, 12, 10), date(2026, 12, 10), NOW, CID)
+
+    by_departure = {trip.departure_minutes: trip for trip in store.trips.values()}
+    assert by_departure[minutes("14:20")].status == CANCELLED
+    assert by_departure[minutes("13:40")].status == SCHEDULED
+    assert store.links == {cancellation.disruption_id: {by_departure[minutes("14:20")].trip_id}}
+    statuses = {event["data"]["trip_id"]: event["data"]["status"] for event in outbox.events}
+    assert outbox.types() == ["core.trip.scheduled"] * 2
+    assert statuses[str(by_departure[minutes("14:20")].trip_id)] == CANCELLED
+    assert all("cause_disruption_id" not in event["data"] for event in outbox.events)
+
+
+def test_fr_dis_05_generated_trip_inside_diversion_not_served():
+    store = MemoryPlannerStore()
+    diversion = registered(
+        "diversion", "2026-12-10T06:00:00Z", "2026-12-10T20:00:00Z", stop_ids=(B,),
+        alternatives=((B, D),),
+    )
+    store.disruptions.append(diversion)
+    schedule = store.publish(0, date(2026, 12, 10), date(2026, 12, 11), departures=("07:15",))
+    trip_planner, outbox = planner(store)
+
+    trip_planner.generate(schedule, date(2026, 12, 10), date(2026, 12, 11), NOW, CID)
+
+    inside = next(t for t in store.trips.values() if t.service_day == date(2026, 12, 10))
+    after = next(t for t in store.trips.values() if t.service_day == date(2026, 12, 11))
+    rows = store.times[inside.trip_id]
+    diverted = [(row["not_served"], row["alternative_stop_id"]) for row in rows]
+    assert diverted == [(False, None), (True, D), (False, None)]
+    assert not any(row["not_served"] for row in store.times[after.trip_id])
+    assert inside.status == SCHEDULED
+    assert store.links == {diversion.disruption_id: {inside.trip_id}}
+    [snapshot] = [e["data"] for e in outbox.events if e["data"]["trip_id"] == str(inside.trip_id)]
+    assert [stop["not_served"] for stop in snapshot["stops"]] == [False, True, False]
+
+
+def test_fr_dis_05_reinstated_trip_gets_diversion():
+    store = MemoryPlannerStore()
+    day = date(2026, 12, 24)
+    base = store.publish(0, date(2026, 12, 21), date(2026, 12, 31), departures=("07:15",))
+    trip_id = store.seed(base, day)
+    holiday = store.publish(1, day, day, departures=("09:00",))
+    trip_planner, outbox = planner(store)
+    trip_planner.reconcile(LINE, day, day, NOW, CID)
+    assert store.trips[trip_id].status == WITHDRAWN
+
+    store.disruptions.append(registered(
+        "diversion", "2026-12-24T00:00:00Z", "2026-12-25T00:00:00Z", stop_ids=(B,),
+        alternatives=((B, None),),
+    ))
+    store.schedules.remove(holiday)
+    trip_planner.reconcile(LINE, day, day, NOW, CID)
+
+    assert store.trips[trip_id].status == SCHEDULED
+    assert [row["not_served"] for row in store.times[trip_id]] == [False, True, False]
+    reinstated = [e for e in outbox.events if e["event_type"] == "core.trip.reinstated"]
+    assert [stop["not_served"] for stop in reinstated[-1]["data"]["stops"]] == [False, True, False]
+
+
+def test_fr_dis_03_delay_survives_line_edit():
+    store = MemoryPlannerStore()
+    schedule = store.publish(0, date(2026, 12, 8), date(2026, 12, 8), departures=("07:15",))
+    trip_id = store.seed(schedule, date(2026, 12, 8))
+    store.disruptions.append(registered(
+        "delay", "2026-12-08T07:00:00Z", trip_ids=(trip_id,), delay_minutes=10,
+        delay_from_sequence=2,
+    ))
+    trip_planner, outbox = planner(store)
+
+    store.stops = [LineStop(A, 0), LineStop(B, 45), LineStop(C, 80)]
+    trip_planner.recompute_line(LINE, NOW, CID)
+
+    rows = store.times[trip_id]
+    assert [row["scheduled_at"] for row in rows] == [
+        utc("2026-12-08T07:15:00Z"), utc("2026-12-08T08:00:00Z"), utc("2026-12-08T08:35:00Z")
+    ]
+    assert [row["expected_at"] for row in rows] == [
+        utc("2026-12-08T07:15:00Z"), utc("2026-12-08T08:10:00Z"), utc("2026-12-08T08:45:00Z")
+    ]
+    assert outbox.types() == ["core.trip.scheduled"]
+    assert store.links == {}  # a delay names its trip; it is linked at registration
+
+    # Recomputing again changes nothing, so no event: the delay is not added twice.
+    trip_planner.recompute_line(LINE, NOW, CID)
+    assert outbox.types() == ["core.trip.scheduled"]
+    assert store.times[trip_id][1]["expected_at"] == utc("2026-12-08T08:10:00Z")

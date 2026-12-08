@@ -37,6 +37,8 @@ class TripState:
     status: str
     # Stop rows as stored: STOP_KEYS, in sequence order.
     stops: list[dict[str, Any]]
+    # The disruptions that cover the trip or one of its stops that has not passed (TD-006).
+    causes: frozenset[uuid.UUID] = frozenset()
 
 
 def _before_end(instant: datetime, end: datetime | None) -> bool:
@@ -150,5 +152,16 @@ def apply(
     stops = [
         passed.get(stop.sequence) or stop_effect(trip, stop, relevant) for stop in planned
     ]
-    cancelled = any(cancels(disruption, trip, planned[0].scheduled_at) for disruption in relevant)
-    return TripState(CANCELLED if cancelled else SCHEDULED, stops)
+    first = planned[0].scheduled_at
+    open_stops = [stop for stop in planned if stop.sequence not in passed]
+    causes = frozenset(
+        disruption.disruption_id
+        for disruption in relevant
+        if cancels(disruption, trip, first)
+        or any(
+            delay_at(disruption, trip, stop) or diverts(disruption, trip, stop)
+            for stop in open_stops
+        )
+    )
+    cancelled = any(cancels(disruption, trip, first) for disruption in relevant)
+    return TripState(CANCELLED if cancelled else SCHEDULED, stops, causes)

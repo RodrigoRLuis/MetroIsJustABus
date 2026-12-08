@@ -25,6 +25,7 @@ from testsupport.core_api import (
     new_stops,
     timed,
 )
+from testsupport.core_seed import insert_disruption
 
 pytestmark = pytest.mark.integration
 
@@ -1184,3 +1185,75 @@ def test_nfr_sec_01_passenger_or_anonymous_cannot_override_capacity(
     assert_error(override(client, passenger, target, {"capacity": 100}), 403, "FORBIDDEN")
     assert_error(override(client, {}, target, {"capacity": 100}), 401, "AUTHENTICATION_REQUIRED")
     assert trip_row(owner, target) == before
+
+
+# add-disruption-management: generation applies the disruptions that cover a trip ----------------
+
+
+def line_cancellation(connection, line_id, starts_at, ends_at) -> str:
+    return insert_disruption(
+        connection, "cancellation", "Road works", starts_at, ends_at, line_ids=[line_id]
+    )
+
+
+def linked_trips(owner, disruption_id) -> set[str]:
+    rows = owner.execute(
+        "SELECT trip_id::text FROM disruption_trips WHERE disruption_id = %s", (disruption_id,)
+    ).fetchall()
+    return {row[0] for row in rows}
+
+
+def test_fr_dis_06_trip_generated_cancelled_writes_scheduled_snapshot(
+    client, owner, staff, line
+):
+    line_id, _ = line
+    disruption_id = line_cancellation(
+        owner, line_id, "2026-12-10T14:00:00Z", "2026-12-10T16:00:00Z"
+    )
+    before = events(owner)
+
+    published(
+        client, staff, line_id, valid_from="2026-12-10", valid_to="2026-12-10",
+        trips=[{"departure": "13:40", "capacity": 80}, {"departure": "14:20", "capacity": 80}],
+    )
+
+    by_departure = {departure: (status, trip_id) for _, departure, status, trip_id in trips(owner)}
+    assert by_departure["14:20"][0] == "cancelled"
+    assert by_departure["13:40"][0] == "scheduled"
+    assert linked_trips(owner, disruption_id) == {by_departure["14:20"][1]}
+    written = [e for e in new_events(owner, before) if e["event_type"].startswith("core.trip.")]
+    assert event_types(written) == ["core.trip.scheduled"] * 2
+    [cancelled] = [e for e in written if e["data"]["trip_id"] == by_departure["14:20"][1]]
+    assert cancelled["data"]["status"] == "cancelled"
+    assert "cause_disruption_id" not in cancelled["data"]
+    assert contracts.errors(event_schema("core.trip.scheduled"), cancelled) == []
+    read = client.get(f"{TRIPS}/{by_departure['14:20'][1]}").json
+    assert read["status"] == "cancelled"
+
+
+def test_fr_dis_04_publication_waits_for_registration_on_same_line(
+    client, core_db, owner, staff, line, clock
+):
+    # TD-008: registration holds the line FOR NO KEY UPDATE until it commits, so a publication of
+    # the same line waits and then generates its trips with the cancellation applied. Here the
+    # registration's line lock and rows are written directly; FEAT-CORE-06's service does the same.
+    line_id, _ = line
+    schedule_id = uuid.UUID(new_schedule(
+        client, staff, line_id, valid_from="2026-12-10", valid_to="2026-12-10",
+        trips=[{"departure": "14:20", "capacity": 80}],
+    )["schedule_id"])
+
+    def register(pair):
+        connection, _ = pair
+        connection.execute("SELECT id FROM lines WHERE id = %s FOR NO KEY UPDATE", (line_id,))
+        line_cancellation(connection, line_id, "2026-12-10T14:00:00Z", "2026-12-10T16:00:00Z")
+
+    outcomes = core_api.race(
+        core_db, owner, lambda connection: (connection, schedule_service(connection, clock)),
+        register,
+        lambda pair: pair[1].publish(schedule_id, CORRELATION_ID),
+    )
+
+    assert outcomes == ("ok", "ok")
+    [(_, _, status, _)] = trips(owner)
+    assert status == "cancelled"

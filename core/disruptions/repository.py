@@ -1,10 +1,11 @@
-"""Persistence of disruptions: SQL only, no business rules. Read only until FEAT-CORE-06.
+"""Persistence of disruptions: SQL only, no business rules.
 
 The statements are module constants, so the query-plan test explains exactly the SQL the endpoints
 run (TD-009 of add-passenger-consultation).
 """
 
 import uuid
+from collections.abc import Sequence
 from datetime import date, datetime
 from typing import Any
 
@@ -73,6 +74,35 @@ TIMETABLE_NOTICES = DISRUPTION + f"""
 """
 
 
+LINK_CHUNK = 500
+
+# TD-005 of add-disruption-management: the disruptions that may cover trips of a line from an
+# instant on, for the effects function, which filters exactly. Every disruption has its lines in
+# disruption_lines, so one indexed lookup serves every form. Not withdrawn, and the window has not
+# ended before `since`. trip_ids are read only for the forms that name their trips (TD-011): a
+# line cancellation's linked trips can run into thousands and play no part in matching.
+COVERING = """
+    SELECT d.id, d.type, d.description, d.starts_at, d.ends_at, d.resolved_at, d.withdrawn_at,
+           d.delay_minutes, d.delay_from_sequence, d.updated_at, d.created_at, d.trips_named,
+           ARRAY(SELECT line_id FROM disruption_lines WHERE disruption_id = d.id
+                 ORDER BY line_id) AS line_ids,
+           ARRAY(SELECT stop_id FROM disruption_stops WHERE disruption_id = d.id
+                 ORDER BY stop_id) AS stop_ids,
+           CASE WHEN d.trips_named
+                THEN ARRAY(SELECT trip_id FROM disruption_trips WHERE disruption_id = d.id
+                           ORDER BY trip_id)
+                ELSE '{}'::uuid[] END AS trip_ids,
+           ARRAY(SELECT ARRAY[stop_id, alternative_stop_id] FROM disruption_stops
+                 WHERE disruption_id = d.id ORDER BY stop_id) AS alternatives
+    FROM disruptions d
+    WHERE d.withdrawn_at IS NULL
+      AND EXISTS (SELECT 1 FROM disruption_lines dl
+                  WHERE dl.disruption_id = d.id AND dl.line_id = %(line_id)s)
+      AND COALESCE(LEAST(d.ends_at, d.resolved_at), 'infinity'::timestamptz) > %(since)s
+    ORDER BY d.created_at, d.id
+"""
+
+
 def disruption(row: dict[str, Any]) -> Disruption:
     return Disruption(
         disruption_id=row["id"],
@@ -88,6 +118,11 @@ def disruption(row: dict[str, Any]) -> Disruption:
         stop_ids=tuple(row["stop_ids"]),
         trip_ids=tuple(row["trip_ids"]),
         updated_at=row["updated_at"],
+        trips_named=row.get("trips_named", False),
+        alternatives=tuple(
+            (stop_id, alternative) for stop_id, alternative in row.get("alternatives") or ()
+        ),
+        created_at=row.get("created_at"),
     )
 
 
@@ -103,6 +138,20 @@ class DisruptionRepository:
         self, now: datetime, line_id: uuid.UUID | None, stop_id: uuid.UUID | None
     ) -> list[Disruption]:
         return self._all(LIST_DISRUPTIONS, {"now": now, "line_id": line_id, "stop_id": stop_id})
+
+    def covering(self, line_id: uuid.UUID, since: datetime) -> list[Disruption]:
+        """Disruptions for the effects function (TD-005); trip_ids hold named trips only."""
+        return self._all(COVERING, {"line_id": line_id, "since": since})
+
+    def link_trips(self, disruption_id: uuid.UUID, trip_ids: Sequence[uuid.UUID]) -> None:
+        """Record trips a disruption covers (TD-006). Rows are never removed, so the list keeps
+        every trip the disruption ever affected. Chunked, as the planner's writes are."""
+        for start in range(0, len(trip_ids), LINK_CHUNK):
+            self.connection.execute(
+                "INSERT INTO disruption_trips (disruption_id, trip_id)"
+                " SELECT %s, unnest(%s::uuid[]) ON CONFLICT DO NOTHING",
+                (disruption_id, list(trip_ids[start:start + LINK_CHUNK])),
+            )
 
     def timetable_notices(
         self, line_id: uuid.UUID, day: date, day_start: datetime, day_end: datetime
