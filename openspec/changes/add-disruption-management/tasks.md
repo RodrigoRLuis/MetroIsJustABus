@@ -135,7 +135,7 @@ row against its event schema. Unit tests run with `make test`, endpoint tests wi
 
 ## 7. Documentation and review
 
-- [ ] 7.1 Add a "Disruption management" section to `README.md`: the five operations, the matching rules, how to
+- [x] 7.1 Add a "Disruption management" section to `README.md`: the five operations, the matching rules, how to
   change a delay (update, do not register a second), how to change a scope (withdraw and register), the
   `Idempotency-Key`, and the `delay_from_sequence` caveat after a line edit. Update the `core/disruptions/__init__.py`
   docstring. Verify the documented `curl` example for a preview runs against the local compose stack.

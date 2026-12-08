@@ -356,6 +356,116 @@ curl -s -X PUT localhost:8000/api/v1/admin/trips/$TRIP/capacity -H "$AUTH" \
   -H 'Content-Type: application/json' -d '{"capacity": 100}' | jq .capacity   # 100
 ```
 
+## Disruptions as staff
+
+Staff tell passengers about delays, cancellations and diversions, and core applies each one to the
+trips it covers, so departures, trip reads, the timetable and trip events all show the change. Every
+endpoint needs a staff token (`401 AUTHENTICATION_REQUIRED` without one, `403 FORBIDDEN` for a
+passenger); the public read `GET /api/v1/disruptions` is described under passenger consultation.
+
+| Method and path                                             | Does                                               |
+|-------------------------------------------------------------|----------------------------------------------------|
+| `POST /api/v1/admin/disruptions`                            | register a disruption and apply it to its trips    |
+| `POST /api/v1/admin/disruptions/preview`                    | the lines, stops and trips it would cover, unsaved |
+| `PATCH /api/v1/admin/disruptions/{disruption_id}`           | change `description`, `ends_at` or `delay_minutes` |
+| `POST /api/v1/admin/disruptions/{disruption_id}/resolution` | end it now and keep it as history                  |
+| `POST /api/v1/admin/disruptions/{disruption_id}/withdrawal` | take it back, as if it had never applied           |
+
+A disruption has a `type`, a passenger-facing `description`, a `starts_at`, an optional `ends_at` and
+a scope that depends on the type:
+
+- **Delay:** exactly one trip in `trip_ids`, `delay_minutes`, and `delay_from_sequence`, the first
+  stop of the trip that is late (`1` is the first stop).
+- **Cancellation:** either `line_ids` (the lines' trips in the window) or `trip_ids` (those trips),
+  never both.
+- **Diversion:** `line_ids` and `stops`, each `{"stop_id": ..., "alternative_stop_id": ...}`: a stop
+  of one of the lines that is not served, and optionally an active stop to use instead.
+
+How core applies it:
+
+- **The window** runs from `starts_at` to the earlier of `ends_at` and the resolution, open-ended
+  when neither is set. A withdrawn disruption has no window. The status is derived from the window and
+  the clock: `planned`, then `active` at `starts_at` without any write, `resolved` once the window has
+  ended, or `withdrawn`.
+- **Trips are matched by `scheduled_at`,** never by the delayed `expected_at`, so a late bus does not
+  drift into or out of a cancellation. A line cancellation covers the trips whose first stop is
+  scheduled inside the window, and a diversion the stops scheduled inside it. Named trips are covered
+  whatever the window's start (staff chose them): a cancellation by trips cancels a trip whose first
+  stop is scheduled before the window's end, and a delay shifts each stop from `delay_from_sequence`
+  scheduled before it.
+- **The past is not rewritten.** A stop whose `expected_at` has passed keeps its times, and a finished
+  trip never changes. A running trip can still be cancelled or delayed for its remaining stops.
+- **Disruptions combine.** Two delays of one trip add up. A cancellation keeps the delay underneath,
+  so withdrawing it brings the trip back still late. When two diversions name one stop, the one
+  registered last applies until it ends, then the earlier one applies again.
+- **Later trips are covered too.** Trips generated afterwards, by publishing a schedule or by a line
+  edit, get every open disruption that covers them. `trip_ids` lists every trip the disruption ever
+  affected and never shrinks.
+- **A cancelled trip that comes back** (the cancellation is shortened, resolved or withdrawn before the
+  trip departs) takes the stops and times its line has now, under the same `trip_id`. If its schedule
+  no longer wins that day, or its line was deactivated, it is withdrawn instead.
+
+To change a disruption:
+
+- **Change a delay by updating it.** `PATCH` with the new `delay_minutes` replaces the minutes; a second
+  delay for the same trip would add to the first.
+- **Change the scope by withdrawing and registering again.** Type, lines, stops and trips are fixed at
+  registration. Moving `ends_at` is fine: a line cancellation or diversion then covers the trips of the
+  new window.
+- **After a line edit, check a delay's `delay_from_sequence`.** It is a stop number, and a stop added
+  before it moves the delay one stop earlier. Withdraw the delay and register it again on the stop you
+  mean.
+- **Resolve** when the disruption is over earlier than planned: later stops go back to their times.
+  **Withdraw** when it was registered by mistake: its effects are removed from everything that has not
+  passed. Either way the disruption is kept and stays a timetable notice over the window it had.
+
+**Retries are safe with an `Idempotency-Key`.** Send a fresh random UUID with each registration you
+mean, and the same one when you retry it, for example after a timeout: the retry answers `201` with
+the first result and changes nothing. The same key with another body answers `409 IDEMPOTENCY_CONFLICT`.
+Without a key, every request registers a new disruption.
+
+The errors to expect:
+
+- `400 VALIDATION_ERROR`: a malformed body, or (at registration) an `ends_at` at or before `starts_at`.
+- `404 DISRUPTION_NOT_FOUND`: no disruption with this id.
+- `409 CONCURRENT_CHANGE`: another write held the same line, stop or trip, for example a publication
+  of the line. Retry (with the same `Idempotency-Key` for a registration).
+- `409 IDEMPOTENCY_CONFLICT`: the key was used for another body.
+- `422 INVALID_DISRUPTION_SCOPE`: the scope does not fit the type, a line is not active, a stop is not
+  on the lines, an alternative stop is not active, a named trip is withdrawn or finished, or
+  `delay_from_sequence` is past the trip's last stop; on update, `delay_minutes` for another type or
+  an `ends_at` at or before `starts_at`.
+- `422 DISRUPTION_CLOSED`: the disruption is already resolved or withdrawn.
+
+Each operation writes one `core.disruption.registered`, `.updated`, `.resolved` or `.withdrawn` event,
+and one event per trip it changes, carrying the disruption's id as `cause_disruption_id`:
+`core.trip.cancelled`, `core.trip.reinstated` when a cancellation is lifted, `core.trip.withdrawn`
+when a lifted trip's schedule lost its day, else `core.trip.delayed` when times changed, else
+`core.trip.diverted`. An update that changes nothing writes nothing. A long cancellation of a busy line
+writes many trips in one request, like publishing a schedule.
+
+In the same shell as the schedule example above (it uses `AUTH`, `LINE728`, `TOMORROW` and
+`tomorrow`), preview a cancellation of tomorrow morning, register it, retry it, then withdraw it:
+
+```text
+KEY=$(python3 -c 'import uuid; print(uuid.uuid4())')
+CANCEL="{\"type\": \"cancellation\", \"description\": \"Line 728 does not run tomorrow morning.\",
+  \"starts_at\": \"${TOMORROW}T05:00:00Z\", \"ends_at\": \"${TOMORROW}T11:00:00Z\",
+  \"line_ids\": [\"$LINE728\"]}"
+curl -s localhost:8000/api/v1/admin/disruptions/preview -H "$AUTH" \
+  -H 'Content-Type: application/json' -d "$CANCEL" | jq '.trip_ids | length'   # 1, the 07:15 run
+register() {
+  curl -s localhost:8000/api/v1/admin/disruptions -H "$AUTH" -H "Idempotency-Key: $KEY" \
+    -H 'Content-Type: application/json' -d "$CANCEL" | jq -r .disruption_id
+}
+DISRUPTION=$(register)
+register   # the same id: the retry changed nothing
+tomorrow   # [["07:15","cancelled"],["09:00","withdrawn"],["23:30","scheduled"]]
+curl -s -X POST localhost:8000/api/v1/admin/disruptions/$DISRUPTION/withdrawal -H "$AUTH" \
+  | jq -r .status   # withdrawn
+tomorrow   # [["07:15","scheduled"],["09:00","withdrawn"],["23:30","scheduled"]]
+```
+
 ## Passenger consultation
 
 Passengers read the network without an account. These seven reads need no token, and an
