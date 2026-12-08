@@ -186,6 +186,7 @@ def test_nfr_sec_01_token_not_logged_or_returned(client, caplog):
         assert token not in response.get_data(as_text=True)
         assert token not in caplog.text
 
+
 # The placeholder of .env.example: notification must refuse it at startup, as core refuses its own.
 PLACEHOLDER_KEY = "replace-with-rs256-public-key-pem"
 
@@ -200,6 +201,7 @@ def test_nfr_sec_01_missing_or_placeholder_public_key_stops_startup(monkeypatch,
         create_app(database_url=UNREACHABLE)
 
     assert PLACEHOLDER_KEY not in str(error.value)  # the variable is named, never its value
+
 
 def test_nfr_com_03_implemented_routes_match_contract():
     app = create_app(database_url=UNREACHABLE, public_key=signer().public_pem)
