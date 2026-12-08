@@ -468,6 +468,10 @@ The review asked for two changes before merge and listed four follow-ups. All si
   12. `docker compose -p metro-e2e81 run --rm --no-deps -e JWT_PUBLIC_KEY=replace-with-rs256-public-key-pem
      notification` must exit 1 with `ConfigurationError`. Its output must not contain the placeholder.
   13. `docker compose -p metro-e2e81 down -v --remove-orphans`, then delete the env file.
+- The review of #84 found one blank line, instead of two, around `PLACEHOLDER_KEY` in
+  `notification/tests/test_subscription_api.py`, left by the #83 merge resolution. It is fixed here, at its
+  source, after the re-validation below. The change is whitespace only: ruff exits 0 and the file's 52 tests
+  pass.
 - Re-validation after these changes, against PostgreSQL 17 and RabbitMQ 4 with Management:
   - `python -m ruff check shared core ticketing notification tests testsupport conftest.py infra`: exit 0;
   - `CI=true python -m pytest --cov=shared --cov=core --cov=ticketing --cov=notification`, with
