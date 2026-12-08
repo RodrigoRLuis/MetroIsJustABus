@@ -259,7 +259,7 @@ paths:
           description: The line
           content:
             application/json:
-              schema: {$ref: "../schemas/line-v1.schema.json"}
+              schema: {$ref: "../schemas/line-v2.schema.json"}
         "400": {$ref: "#/components/responses/ValidationError"}
         "404": {$ref: "#/components/responses/LineNotFound"}
         "503": {$ref: "#/components/responses/DependencyUnavailable"}
@@ -419,7 +419,7 @@ paths:
           description: Stop created
           content:
             application/json:
-              schema: {$ref: "../schemas/stop-v1.schema.json"}
+              schema: {$ref: "../schemas/stop-v2.schema.json"}
         "400": {$ref: "#/components/responses/ValidationError"}
         "401": {$ref: "#/components/responses/AuthenticationRequired"}
         "403": {$ref: "#/components/responses/Forbidden"}
@@ -445,11 +445,12 @@ paths:
             Stop updated, or the current state unchanged when the trimmed values equal the stored ones
           content:
             application/json:
-              schema: {$ref: "../schemas/stop-v1.schema.json"}
+              schema: {$ref: "../schemas/stop-v2.schema.json"}
         "400": {$ref: "#/components/responses/ValidationError"}
         "401": {$ref: "#/components/responses/AuthenticationRequired"}
         "403": {$ref: "#/components/responses/Forbidden"}
         "404": {$ref: "#/components/responses/StopNotFound"}
+        "409": {$ref: "#/components/responses/ConcurrentChange"}
         "422":
           description: The stop is deactivated; deactivation is permanent, so it is no longer changed
           content:
@@ -478,11 +479,12 @@ paths:
           description: Stop deactivated, or the current state when it already was
           content:
             application/json:
-              schema: {$ref: "../schemas/stop-v1.schema.json"}
+              schema: {$ref: "../schemas/stop-v2.schema.json"}
         "400": {$ref: "#/components/responses/ValidationError"}
         "401": {$ref: "#/components/responses/AuthenticationRequired"}
         "403": {$ref: "#/components/responses/Forbidden"}
         "404": {$ref: "#/components/responses/StopNotFound"}
+        "409": {$ref: "#/components/responses/ConcurrentChange"}
         "422": {$ref: "#/components/responses/StopInUse"}
         "503": {$ref: "#/components/responses/DependencyUnavailable"}
 
@@ -530,11 +532,23 @@ paths:
           description: Line created
           content:
             application/json:
-              schema: {$ref: "../schemas/line-v1.schema.json"}
+              schema: {$ref: "../schemas/line-v2.schema.json"}
         "400": {$ref: "#/components/responses/ValidationError"}
         "401": {$ref: "#/components/responses/AuthenticationRequired"}
         "403": {$ref: "#/components/responses/Forbidden"}
-        "409": {$ref: "#/components/responses/LineCodeTaken"}
+        "409":
+          description: >-
+            LINE_CODE_TAKEN when another line uses this code in any letter case; CONCURRENT_CHANGE when a
+            concurrent write held a row this request needed for longer than the lock timeout, so nothing was
+            changed (TD-012)
+          content:
+            application/json:
+              schema: {$ref: "../schemas/error-v1.schema.json"}
+              examples:
+                lineCodeTaken:
+                  value: {error: {code: LINE_CODE_TAKEN, message: Another line uses this code., correlation_id: 6f1d0c2a-6a4e-4a43-9d1e-3c8f6b0a9e21}}
+                concurrentChange:
+                  value: {error: {code: CONCURRENT_CHANGE, message: Another change of the same data is in progress; try again., correlation_id: 6f1d0c2a-6a4e-4a43-9d1e-3c8f6b0a9e21}}
         "422": {$ref: "#/components/responses/StopNotActive"}
         "503": {$ref: "#/components/responses/DependencyUnavailable"}
 
@@ -543,8 +557,9 @@ paths:
       tags: [admin]
       operationId: updateLine
       description: >-
-        Updates code, name or the stops with their travel times. A change of travel times only is an update
-        too.
+        Updates the name or the stops with their travel times. A change of travel times only is an update
+        too. A line's code is fixed at creation: a body naming code is rejected with 400 VALIDATION_ERROR
+        (TD-011).
       x-implemented: true
       x-feature: FEAT-CORE-03
       security: [{bearerAuth: [staff]}]
@@ -561,12 +576,12 @@ paths:
             Line updated, or the current state unchanged when the trimmed values equal the stored ones
           content:
             application/json:
-              schema: {$ref: "../schemas/line-v1.schema.json"}
+              schema: {$ref: "../schemas/line-v2.schema.json"}
         "400": {$ref: "#/components/responses/ValidationError"}
         "401": {$ref: "#/components/responses/AuthenticationRequired"}
         "403": {$ref: "#/components/responses/Forbidden"}
         "404": {$ref: "#/components/responses/LineNotFound"}
-        "409": {$ref: "#/components/responses/LineCodeTaken"}
+        "409": {$ref: "#/components/responses/ConcurrentChange"}
         "422":
           description: >-
             LINE_NOT_ACTIVE when the line is deactivated and so no longer changed; STOP_NOT_ACTIVE when the
@@ -600,11 +615,12 @@ paths:
           description: Line deactivated, or the current state when it already was
           content:
             application/json:
-              schema: {$ref: "../schemas/line-v1.schema.json"}
+              schema: {$ref: "../schemas/line-v2.schema.json"}
         "400": {$ref: "#/components/responses/ValidationError"}
         "401": {$ref: "#/components/responses/AuthenticationRequired"}
         "403": {$ref: "#/components/responses/Forbidden"}
         "404": {$ref: "#/components/responses/LineNotFound"}
+        "409": {$ref: "#/components/responses/ConcurrentChange"}
         "422": {$ref: "#/components/responses/LineInUse"}
         "503": {$ref: "#/components/responses/DependencyUnavailable"}
 
@@ -1056,12 +1072,14 @@ components:
         application/json:
           schema: {$ref: "../schemas/error-v1.schema.json"}
           example: {error: {code: EMAIL_ALREADY_REGISTERED, message: An account with this email exists., correlation_id: 6f1d0c2a-6a4e-4a43-9d1e-3c8f6b0a9e21}}
-    LineCodeTaken:
-      description: Another line uses this code
+    ConcurrentChange:
+      description: >-
+        A concurrent write held a row this request needed for longer than the lock timeout; nothing was
+        changed and the request can be retried (TD-012)
       content:
         application/json:
           schema: {$ref: "../schemas/error-v1.schema.json"}
-          example: {error: {code: LINE_CODE_TAKEN, message: Another line uses this code., correlation_id: 6f1d0c2a-6a4e-4a43-9d1e-3c8f6b0a9e21}}
+          example: {error: {code: CONCURRENT_CHANGE, message: Another change of the same data is in progress; try again., correlation_id: 6f1d0c2a-6a4e-4a43-9d1e-3c8f6b0a9e21}}
     ScheduleConflict:
       description: A published schedule of the same line with the same priority shares a day (TD-004)
       content:
@@ -1211,7 +1229,7 @@ components:
     StopDetail:
       description: A stop and the active lines that serve it (FR-INF-03).
       allOf:
-        - $ref: "../schemas/stop-v1.schema.json"
+        - $ref: "../schemas/stop-v2.schema.json"
       required: [line_ids]
       properties:
         line_ids:
@@ -1223,7 +1241,7 @@ components:
       properties:
         items:
           type: array
-          items: {$ref: "../schemas/stop-v1.schema.json"}
+          items: {$ref: "../schemas/stop-v2.schema.json"}
 
     LineStops:
       description: >-
@@ -1249,11 +1267,11 @@ components:
         name: {type: string, minLength: 1, maxLength: 200}
         stops: {$ref: "#/components/schemas/LineStops"}
     LineUpdate:
+      description: A line's code is fixed at creation, so it is not part of an update (TD-011).
       type: object
       minProperties: 1
       additionalProperties: false
       properties:
-        code: {type: string, minLength: 1, maxLength: 20}
         name: {type: string, minLength: 1, maxLength: 200}
         stops: {$ref: "#/components/schemas/LineStops"}
     LineList:
@@ -1262,7 +1280,7 @@ components:
       properties:
         items:
           type: array
-          items: {$ref: "../schemas/line-v1.schema.json"}
+          items: {$ref: "../schemas/line-v2.schema.json"}
 
     DepartureTime:
       description: >-

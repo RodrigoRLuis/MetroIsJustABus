@@ -53,6 +53,9 @@ generate their own RSA key pair; none sleeps or reads the real clock.
   `test_fr_acc_04_staff_token_reaches_handler_with_account_id_and_role`,
   `test_fr_acc_04_no_token_on_staff_route_unauthenticated` and
   `test_fr_acc_04_edited_role_claim_rejected` pass. (Refs: FR-ACC-04, NFR-SEC-01, TD-003, TD-008)
+- [x] 4.3 Reject a `sub` that is not in the lower-case hyphenated form of `common-v1.schema.json#/$defs/uuid`
+  (PR #83 review). Verify `test_nfr_sec_01_non_canonical_subject_rejected` passes for upper case, no hyphens,
+  braces and `urn:uuid:`, and the existing token tests still pass. (Refs: NFR-SEC-01, TD-003)
 
 ## 5. Accounts in core
 
@@ -93,6 +96,10 @@ generate their own RSA key pair; none sleeps or reads the real clock.
   `test_fr_acc_04_bootstrap_rerun_changes_nothing`, `test_fr_acc_04_bootstrap_refuses_passenger_email` and
   `test_fr_acc_04_bootstrap_missing_variable_fails` pass, and `tests/test_deployment_config.py` still passes.
   (Refs: FR-ACC-04, NFR-SEC-02, TD-007)
+- [x] 6.2 Make the bootstrap command refuse a `STAFF_BOOTSTRAP_PASSWORD` starting with `replace-with-` with
+  exit 2, naming the variable and never its value (PR #83 review). Verify
+  `test_fr_acc_04_bootstrap_placeholder_password_fails` passes (exit 2, no account created, value not in the
+  output). (Refs: FR-ACC-04, NFR-SEC-02, TD-007)
 
 ## 7. CI deployment with a generated key pair
 
@@ -102,7 +109,7 @@ generate their own RSA key pair; none sleeps or reads the real clock.
   that no key material is committed. Document where each environment gets its keys and key rotation in
   README. Verify `python -m pytest tests/test_deployment_config.py` passes. (Refs: NFR-SEC-02,
   NFR-DEP-05, TD-010)
-- [ ] 7.2 Add the smoke step after the health probes: register a passenger with a random email, log in, call
+- [x] 7.2 Add the smoke step after the health probes: register a passenger with a random email, log in, call
   `GET /api/v1/accounts/me`, fail the job on any non-2xx. Verify the pull request's CI run passes and its log
   shows the three calls succeeding (`gh run view <id> --log`). (Refs: FR-ACC-01, FR-ACC-02, FR-ACC-03,
   NFR-SEC-02, TD-010)
@@ -123,7 +130,8 @@ generate their own RSA key pair; none sleeps or reads the real clock.
 
 ## Workflow follow-up
 
-- The pull request needs approval from the ticketing and notification owners for
-  `shared/platform_common/auth.py` and from a reviewer who is not the author.
+- The pull request needs approval from the ticketing, notification and infra owners for
+  `shared/platform_common/auth.py` and ADR-008, and from a reviewer who is not the author.
+- Open the login rate limiting issue (NFR-SEC-08) and link its number in `review.md`: done, issue #92.
 - Update issue #49's acceptance criterion on contact data to match #73.
 - Archive the change as the last commit of the implementation pull request, after a human asks.

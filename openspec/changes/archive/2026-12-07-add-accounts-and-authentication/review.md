@@ -226,7 +226,7 @@ Re-implemented on 2026-12-07: the first version mapped the keys from secrets of 
 - Rationale: the task is verified by the pull request's CI run (`gh run view <id> --log`), which needs a pushed
   branch. No GitHub setup is needed any more.
 - Follow-up: after the push, check the CI run's log and record the run id here. Task 7.2 stays unchecked
-  until then.
+  until then. Done on 2026-12-07, see "Changes after the PR #83 review".
 
 ### 7.3 Missing secret fails the deployment
 
@@ -242,10 +242,16 @@ Re-implemented on 2026-12-07: the first version mapped the keys from secrets of 
 
 ### 8.1 Lint, tests and validation
 
+Rerun on 2026-12-07 after the PR #83 review changes (4.3, 6.2, 7.1 masking), on the branch head `5e298ef`
+plus those changes. The 2026-12-06 numbers (224 passed, 89 deselected; 89 passed) predated the merge of
+#80, #77 and #76 and are replaced.
+
 - Command: `make test`
-- Exit code: 0 (224 passed, 89 deselected)
+- Exit code: 0 (258 passed, 96 deselected)
 - Command: `make test-integration`
-- Exit code: 0 (89 passed)
+- Exit code: 0 (96 passed)
+- Command: `openspec validate --all --strict`
+- Exit code: 0 (6 passed)
 - Command: `openspec validate add-accounts-and-authentication --strict`
 - Exit code: 0
 - Command: `make lint`
@@ -260,7 +266,9 @@ Re-implemented on 2026-12-07: the first version mapped the keys from secrets of 
 
 - Claim: every task and every requirement in scope has a claim with a verdict, and each DEFERRED claim has a
   follow-up.
-- Verdict: PASS
+- Verdict: PASS. Rechecked on 2026-12-07 after the PR #83 review changes: 4.3, 6.2, 7.1, 7.2 and 8.1 have fresh
+  evidence (see "Changes after the PR #83 review"), and the remaining DEFERRED claims point to issue #92, the
+  ticketing and notification features, issue #74 and FEAT-CORE-07.
 
 ## Requirements
 
@@ -272,16 +280,16 @@ Re-implemented on 2026-12-07: the first version mapped the keys from secrets of 
 | FR-ACC-04 (Must) | 4.2 (test-only route, TD-008), 6.1 | PASS |
 | FR-ACC-05 (Could) | 2.2, 5.5 | PASS |
 | NFR-SEC-01 (Must) | 3.2, 4.1, 4.2, 5.4, 5.5 in core | PASS for core; other backends DEFERRED (see below) |
-| NFR-SEC-02 (Must) | 1.2, 3.2, 7.1, 7.3; CI run 7.2 | PASS locally, CI DEFERRED |
+| NFR-SEC-02 (Must) | 1.2, 3.2, 6.2, 7.1, 7.3; CI runs 47858615268 and 47914375126 | PASS |
 | NFR-SEC-06 (Must) | 5.1, 5.6, 5.2 (no hash in responses), 5.5 (anonymisation) | PASS |
-| NFR-SEC-08 | 5.2 validation; login rate limiting missing | DEFERRED in part (see below) |
+| NFR-SEC-08 | 5.2 validation; login rate limiting missing | DEFERRED in part (issue #92) |
 | NFR-REL-02 | 5.5 (event written in the deletion's transaction; rollback on failure) | PASS |
 
 ## Deferred claims expected by the design
 
 - **Login rate limiting (NFR-SEC-08).** Login has no rate limit or lockout. argon2id makes each guess expensive
-  (TD-001), but repeated guessing is not slowed down further. Follow-up: the team opens an issue for rate
-  limiting on `POST /api/v1/sessions`. The agent did not open it.
+  (TD-001), but repeated guessing is not slowed down further. Follow-up: issue #92 (rate limiting on
+  `POST /api/v1/sessions`), opened on 2026-12-07 at the human's request.
 - **Token checks in ticketing and notification (NFR-SEC-01).** `platform_common.auth` is ready for them
   (`load_public_key`, `TokenVerifier`, `install_auth`, `require_auth`), but they have no protected endpoints
   yet. Follow-up: their feature changes adopt the module with `JWT_PUBLIC_KEY`.
@@ -400,3 +408,84 @@ agreed:
   header ... already exists"). The core requirement is renamed "Own account deletion", so both stay: the web
   one describes the screen, this one what core does. The main spec's Purpose still mentions only the web
   application; it can be widened when this change is archived.
+
+## Changes after the PR #83 review
+
+On 2026-12-07 the reviews on PR #83 (the AI review, the repository owner and notification's owner) asked for:
+the staff bootstrap to refuse the `.env.example` placeholder password, `accounts` listed as a modified
+capability without a delta `## Purpose`, a canonical `sub` check taken over from PR #81, the TD-007 command with
+`-e`, `cryptography` in the proposal's dependencies, and fresh 7.2 and 8.1 evidence. The human agreed to the
+planning revisions (proposal, spec delta, design TD-003 and TD-007, tasks 4.3, 6.2 and reopened 8.1 and 8.2)
+before the code changed. `openspec validate add-accounts-and-authentication --strict` passed after the revision.
+
+### 4.3 Canonical `sub`
+
+- Claim: a correctly signed token whose `sub` is a UUID in upper case, without hyphens, in braces or as
+  `urn:uuid:` gets `401 AUTHENTICATION_REQUIRED` before the handler runs; all earlier token tests still pass.
+- Command: `python -m pytest tests/test_auth.py -k non_canonical` before the change, then `python -m pytest tests/test_auth.py`
+- Exit code: 1 (4 failed, the test written first); 0 (34 passed, including the four
+  `test_nfr_sec_01_non_canonical_subject_rejected` cases)
+- Verdict: PASS
+
+### 6.2 Placeholder staff password refused
+
+- Claim: the bootstrap command exits 2 with an error naming `STAFF_BOOTSTRAP_PASSWORD` and without its value, and
+  creates no account, when the password starts with `replace-with-`, including the value in `.env.example`.
+- Command: `python -m pytest core/tests/integration/test_bootstrap_staff.py tests/test_deployment_config.py -m "integration or not integration"`
+  (PostgreSQL 17 in a throwaway container), first with only the test, then with the change
+- Exit code: 1 (2 failed, 6 passed); 0 (13 passed, including both
+  `test_fr_acc_04_bootstrap_placeholder_password_fails` cases)
+- Command: the reviewer's reproduction, `python -m core.accounts.bootstrap_staff` with the `.env.example` values
+  `staff@example.org` and `replace-with-staff-password`
+- Exit code: 2 (`STAFF_BOOTSTRAP_PASSWORD is still the .env.example placeholder`), before any database connection
+- Verdict: PASS
+
+### 7.2 Smoke step in the pull request's CI run
+
+- Claim: the deploy job of the PR's CI run registered a passenger, logged in and read `GET /api/v1/accounts/me`.
+- Command: `gh run view 47858615268` (CI/CD Pipeline on `5e298ef`), then
+  `gh api repos/{owner}/{repo}/actions/jobs/146767888871/logs` for "Container Build & Development Deployment"
+- Exit code: 0 (all jobs `success`, production deploy `skipped` on a pull request); the log shows
+  "Generated an RSA 2048 key pair for this run.", "Registration succeeded.", "Login succeeded." and
+  "Account smoke check passed."
+- Verdict: PASS
+
+### Finding: the CI log prints the throwaway private key (7.1 reopened)
+
+- Claim checked: 7.1 says the key step exports the pair "without printing them".
+- Command: `grep -n "BEGIN PRIVATE KEY"` on the same job log
+- Result: 10 hits. GitHub prints every later step's `env:` block, and values written to `$GITHUB_ENV` are not
+  masked, so the full PEM appears in 9 step headers. `docker compose --env-file .env.example config` prints it
+  once more in the resolved configuration. `test_nfr_sec_02_key_step_exports_a_valid_pair_without_printing_it`
+  only checks the step's own `run` script, so it passed.
+- Verdict: FAIL for 7.1's "without printing" claim. Impact: the key signed tokens only for that run's stack,
+  which is torn down at the end of the job; production (`deploy-production`) does not route keys through
+  `$GITHUB_ENV` and does not run `compose config`. Still against NFR-SEC-02 and the rule that logs hold no
+  secrets, and every public run of the repository shows it.
+
+- Fix (7.1, agreed with the human on 2026-12-07): the key step registers every line of the private key with
+  `::add-mask::` before writing it to `$GITHUB_ENV`. A mask applies to all later output of the job, so it also
+  covers the step `env:` headers and `compose config`. The human chose this fix alone; `compose config --quiet`
+  and a test asserting the masks were left out as less important.
+  `test_nfr_sec_02_key_step_exports_a_valid_pair_without_printing_it` runs the step outside GitHub, where the
+  `::add-mask::` commands reach stdout; it now ignores those lines, which GitHub consumes and never shows.
+- Command: `python -m pytest tests/test_deployment_config.py`; `python -m ruff check shared core tests`
+- Exit code: 0 (5 passed); 0
+- Verdict: DEFERRED. Reason: masking happens only on GitHub's runner. Follow-up: after the push,
+  `grep -c "BEGIN PRIVATE KEY"` on the new run's deploy job log must return 0 (or only masked `***` lines);
+  then tick 7.1.
+- Command (after the push): `gh api repos/{owner}/{repo}/actions/jobs/146961589979/logs`, the "Container Build &
+  Development Deployment" job of CI run 47914375126 on `446b671`; `grep -c "BEGIN PRIVATE KEY"` and a search for
+  base64 key lines
+- Exit code: run `success` (all jobs; production deploy `skipped` on a pull request). `BEGIN PRIVATE KEY`: 0
+  hits. Every `JWT_PRIVATE_KEY` in step `env:` headers and in `compose config` shows `***`. The 11 remaining
+  base64 key lines all start `MIIBIjAN`, the public key, which is not secret and is not masked. The smoke step
+  printed "Registration succeeded.", "Login succeeded." and "Account smoke check passed." again.
+- Verdict: PASS. 7.1 ticked.
+
+### ADR-005 marked Accepted
+
+- Decision (human, 2026-12-07): ADR-005 (RS256 key pair) goes from Proposed to Accepted in this pull request,
+  which implements it. Notification's owner agreed on PR #83 to keep core's token check; if another owner
+  objects in the review, the status changes again before merge. Answers notification's owner's question on
+  PR #83. Proposal "Impact > Documents" updated to match.

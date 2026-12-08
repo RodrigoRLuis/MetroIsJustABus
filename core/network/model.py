@@ -22,7 +22,7 @@ class Stop:
     updated_at: datetime
 
     def snapshot(self) -> dict[str, Any]:
-        """Stop schema of contracts/schemas/stop-v1.schema.json: response body and event data."""
+        """Stop schema of contracts/schemas/stop-v2.schema.json: response body and event data."""
         return {
             "stop_id": str(self.stop_id),
             "name": self.name,
@@ -49,7 +49,7 @@ class Line:
     updated_at: datetime
 
     def snapshot(self) -> dict[str, Any]:
-        """Line schema of contracts/schemas/line-v1.schema.json: response body and event data."""
+        """Line schema of contracts/schemas/line-v2.schema.json: response body and event data."""
         return {
             "line_id": str(self.line_id),
             "code": self.code,
@@ -98,3 +98,8 @@ class LineInUse(Exception):
 
 class LineCodeTaken(Exception):
     """Another line uses this code in any letter case (409, TD-005)."""
+
+
+class ConcurrentChange(Exception):
+    """A row this write needs stayed locked by another write past the lock timeout; nothing was
+    changed (409, TD-012)."""

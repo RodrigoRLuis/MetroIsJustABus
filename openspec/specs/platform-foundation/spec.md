@@ -78,12 +78,18 @@ Implements: NFR-ARC-04, NFR-REL-04, NFR-DEP-03, NFR-DEP-08
 
 ### Requirement: Versioned contracts and allowed communication
 
-The system SHALL publish machine-readable, versioned HTTP, event and token contracts, covering every core
-endpoint, a data schema per core event type and the access-token claims, and SHALL restrict communication to
-web-to-backend REST, ticketing-to-core REST backfill, and core-to-RabbitMQ events consumed by ticketing and
-notification.
+Core SHALL publish versioned machine-readable HTTP, event and access-token contracts. Communication SHALL use
+only web-to-backend REST, Ticketing-to-Core REST for backfill, and Core events to Ticketing and Notification.
+RabbitMQ SHALL route events through a durable versioned topic exchange to independent durable queues with
+consumer-specific retry and dead-letter destinations.
 
-Implements: NFR-ARC-04, NFR-ARC-05, NFR-COM-01, NFR-COM-02, NFR-COM-03, NFR-COM-04
+Implements: NFR-ARC-04, NFR-ARC-05, NFR-COM-01, NFR-COM-02, NFR-COM-03, NFR-COM-04, NFR-REL-02, NFR-DEP-03
+
+#### Scenario: Approved communication paths
+
+- **WHEN** foundation components exchange requests or events
+- **THEN** web uses REST to backend services, Ticketing calls Core over REST only for backfill, and Core publishes events to RabbitMQ for Ticketing and Notification
+- **AND** no other component-to-component communication path is used.
 
 #### Scenario: Contract artifacts are available
 
@@ -119,6 +125,79 @@ Implements: NFR-ARC-04, NFR-ARC-05, NFR-COM-01, NFR-COM-02, NFR-COM-03, NFR-COM-
 - **WHEN** notification needs core-owned information during foundation operation
 - **THEN** notification does not call core
 - **AND** the design records the event-owned data boundary for later notification capabilities.
+
+### Requirement: Event contracts are validated at producer and consumer boundaries
+
+Core SHALL validate each event against the shared envelope and the schema for its event type and version before publication. Ticketing and Notification SHALL validate subscribed events before processing them, and SHALL reject invalid or unsupported events explicitly without invoking the event processor.
+
+Implements: NFR-COM-03, NFR-TST-04
+
+#### Scenario: Core rejects an invalid event
+
+- **WHEN** Core attempts to publish an event whose envelope or payload does not match its versioned schema
+- **THEN** publication fails with an explicit contract validation error
+- **AND** the broker receives no event.
+
+#### Scenario: Consumer rejects an invalid or unsupported event
+
+- **WHEN** Ticketing or Notification receives an event with an invalid envelope, invalid payload, or unsupported version
+- **THEN** it raises an explicit contract validation error
+- **AND** it does not invoke event processing.
+
+### Requirement: Shared event envelope supports versioned contracts
+
+The `core-event-v1` envelope schema SHALL accept positive integer `event_version` values. Each event-type/version schema SHALL constrain `event_version` to its exact supported version.
+
+Implements: NFR-COM-03, NFR-COM-08
+
+#### Scenario: A v2 event uses the shared envelope
+
+- **GIVEN** an event-type schema pins `event_version` to 2
+- **WHEN** the event is validated against the shared envelope and that event-type schema
+- **THEN** the shared envelope accepts the positive version
+- **AND** the event-type schema enforces version 2.
+
+### Requirement: Event schema versions preserve compatibility
+
+Optional event fields SHALL be added without changing `event_version`. An incompatible change SHALL use a new `event_version` and schema file while retaining the previous version; compatibility checks SHALL compare changed schemas with the pull request base revision and reject breaking changes under an unchanged version.
+
+Implements: NFR-COM-08, NFR-TST-04
+
+#### Scenario: Optional field is added
+
+- **GIVEN** an event schema in the pull request base revision
+- **WHEN** the current schema adds an optional field without changing `event_version`
+- **THEN** events valid under the base schema remain valid under the current schema.
+
+#### Scenario: Breaking change keeps the old version
+
+- **GIVEN** an event schema in the pull request base revision
+- **WHEN** a same-version schema change removes or renames a field, adds a required field, changes a type or enum, or tightens a constraint
+- **THEN** the compatibility check fails and requires a new event version.
+
+#### Scenario: Breaking change adds a new version
+
+- **WHEN** an incompatible event change is introduced under a new `event_version`
+- **THEN** a matching versioned schema is added
+- **AND** that schema composes with the shared envelope while constraining its exact version
+- **AND** the previous versioned schema remains available for existing consumers.
+
+### Requirement: Event contract tests cover producers and assigned consumers
+
+Automated contract tests SHALL verify schema-valid Core producer events and schema-valid handling by every consumer assigned to each catalogued event type.
+
+Implements: NFR-TST-04
+
+#### Scenario: Catalogued events match producer and consumer contracts
+
+- **WHEN** contract tests exercise every catalogued event type through the Core producer boundary and its assigned consumers
+- **THEN** each event conforms to the same versioned schema at each boundary
+- **AND** each consumer processes only event types assigned to it.
+
+#### Scenario: Event type is not assigned to a consumer
+
+- **WHEN** a consumer receives a catalogued event type not assigned to it
+- **THEN** the event is rejected before processing.
 
 ### Requirement: Resilient remote communication
 
@@ -329,9 +408,10 @@ Implements: NFR-ARC-04, NFR-DEP-08
 
 Core SHALL route each core event only to the consumer queues bound to its event type as listed in
 `contracts/events/`: trip events to ticketing; disruption events, trip events other than `core.trip.scheduled`,
-stop, line and schedule events and `core.account.deleted` to notification.
+stop, line and schedule events and `core.account.deleted` to notification. Core SHALL declare these bindings at
+runtime and remove any stale catch-all `#` binding idempotently.
 
-Implements: NFR-COM-02, NFR-COM-03
+Implements: NFR-COM-02, NFR-COM-03, NFR-COM-04
 
 #### Scenario: Scheduled trip goes to ticketing only
 
@@ -363,6 +443,62 @@ Implements: NFR-COM-02, NFR-COM-03
 - **WHEN** core declares its broker topology
 - **THEN** the catch-all binding is removed and the queue receives only its listed event types
 - **AND** declaring the topology again changes nothing.
+
+### Requirement: Durable broker queues and dead-letter routing
+
+RabbitMQ SHALL provide a durable topic exchange and separate durable primary, retry, and dead-letter queues for each consumer. Rejected messages SHALL reach only the rejecting consumer's dead-letter queue. The topology and queued events SHALL survive broker restarts when the named volume is retained.
+
+Implements: NFR-COM-02, NFR-COM-04, NFR-REL-02, NFR-DEP-03
+
+#### Scenario: Core event reaches independent consumer queues
+
+- **WHEN** Core publishes a persistent event using the versioned exchange and Core event routing-key convention
+- **THEN** RabbitMQ routes a copy to each consumer's separate durable queue
+- **AND** each queue is bound independently so one consumer's state does not consume or remove the other's copy.
+
+#### Scenario: One consumer is slow or unavailable
+
+- **WHEN** Ticketing or Notification is not consuming events
+- **THEN** its event remains in its own durable queue
+- **AND** the other consumer continues receiving its independently routed copy.
+
+#### Scenario: Consumer-specific dead-letter routing
+
+- **WHEN** a consumer's delivery policy sends a terminally failed event to its dead-letter destination
+- **THEN** RabbitMQ retains it in that consumer's durable dead-letter queue
+- **AND** the other consumer's queue and dead-letter destination are unaffected.
+
+#### Scenario: Rejected message reaches its consumer dead-letter queue
+
+- **WHEN** a consumer rejects its delivery with requeue disabled
+- **THEN** RabbitMQ routes the message to that consumer's durable dead-letter queue
+- **AND** the other consumer's queue and dead-letter queue remain unaffected.
+
+#### Scenario: Existing queue has incompatible declaration arguments
+
+- **GIVEN** a queue in the topology already exists with declaration arguments incompatible with Core's declaration
+- **WHEN** Core declares the broker topology
+- **THEN** Core fails topology initialization with an actionable migration error
+- **AND** it leaves the queue and its messages untouched and does not publish events.
+
+#### Scenario: Broker restarts with queued events
+
+- **WHEN** RabbitMQ restarts while persistent events are queued and its named data volume is retained
+- **THEN** the exchange, bindings, queued events, retry queues, and dead-letter queues remain available after readiness is restored.
+
+### Requirement: Failed topology initialization prevents event publishing
+
+Core SHALL fail topology initialization when the Management API cannot apply a required policy and SHALL NOT publish events until initialization succeeds.
+
+Implements: NFR-COM-04, NFR-REL-02
+
+#### Scenario: Management API unavailable during topology initialization
+
+- **GIVEN** RabbitMQ's Management API remains unavailable through the configured request attempts
+- **WHEN** Core initializes the topology and cannot apply a required dead-letter policy
+- **THEN** topology initialization fails with an explicit dependency error
+- **AND** Core does not publish the event
+- **AND** existing queued messages remain untouched.
 
 ### Requirement: Access token contract
 
