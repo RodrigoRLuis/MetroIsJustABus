@@ -22,7 +22,7 @@ See `proposal.md` (`## Why`) for motivation. Currently, `core/messaging.py` decl
 
 **Requirements:** NFR-COM-02, NFR-COM-03, NFR-COM-04, NFR-DEP-03.
 
-Store the broker topology in `infra/rabbitmq/definitions.json`. `infra/rabbitmq/load-definitions.sh` posts it to the Management API (`POST /api/definitions`) with bounded retries. In `docker-compose.yml` the one-off `rabbitmq-definitions` step runs the script once `rabbitmq` is healthy, and `core` and `notification` start only after it exits with code 0, like the migration steps (ADR-004). CI's `backend-quality-and-tests` job runs the same script against its RabbitMQ service. Keep `definitions.json` synchronized with `contracts/events/*.schema.json` (`x-consumers`) via contract tests in `tests/test_event_routing.py`.
+Store the broker topology in `infra/rabbitmq/definitions.json`. `infra/rabbitmq/load-definitions.sh` posts it to the Management API (`POST /api/definitions`) with bounded retries. In `docker-compose.yml` the one-off `rabbitmq-definitions` step runs the script once `rabbitmq` is healthy, and `core` and `notification-worker` start only after it exits with code 0, like the migration steps (ADR-004). CI's `backend-quality-and-tests` job runs the same script against its RabbitMQ service. Keep `definitions.json` synchronized with `contracts/events/*.schema.json` (`x-consumers`) via contract tests in `tests/test_event_routing.py`.
 
 Alternatives considered:
 - Keep runtime topology declaration in `core/messaging.py`: rejected because it couples Core application startup/publishing to Management API availability and mixes infrastructure provisioning with application code.

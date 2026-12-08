@@ -2,7 +2,7 @@
 
 ## Source of truth
 
-RabbitMQ owns the topology declaratively via `infra/rabbitmq/definitions.json`. The one-off `rabbitmq-definitions` Compose step runs `infra/rabbitmq/load-definitions.sh` once the broker is healthy: it posts the file to the Management API (`POST /api/definitions`) and exits. Core and Notification start only after that step exits with code 0. CI's `Load declarative RabbitMQ definitions` step runs the same script. The definitions declare the durable `core.events.v1` topic exchange, each consumer's durable primary, retry, and dead-letter queues and exchanges, the per-event routing keys assigned in `contracts/events/`, and consumer-specific dead-letter policies.
+RabbitMQ owns the topology declaratively via `infra/rabbitmq/definitions.json`. The one-off `rabbitmq-definitions` Compose step runs `infra/rabbitmq/load-definitions.sh` once the broker is healthy: it posts the file to the Management API (`POST /api/definitions`) and exits. Core and `notification-worker` (the broker users) start only after that step exits with code 0. CI's `Load declarative RabbitMQ definitions` step runs the same script. The definitions declare the durable `core.events.v1` topic exchange, each consumer's durable primary, retry, and dead-letter queues and exchanges, the per-event routing keys assigned in `contracts/events/`, and consumer-specific dead-letter policies.
 
 Core does not declare topology or call the RabbitMQ Management API at runtime. Instead, `core/messaging.py` (`EventPublisher.publish`) publishes persistent events with `mandatory=True` and publisher confirms (`confirm_delivery`), so any unroutable event or missing topology fails explicitly rather than being silently dropped.
 

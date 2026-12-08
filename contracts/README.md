@@ -9,7 +9,7 @@ consumer, and coordinate breaking changes with the owner of every consumer.
 | Path | Contents |
 |------|----------|
 | `openapi/core-v1.yaml` | HTTP API of core (OpenAPI 3.1). Every core endpoint; `x-implemented` and `x-feature` say which feature implements it. |
-| `openapi/notification-v1.yaml` | HTTP API of notification (OpenAPI 3.1): health, version, the passenger's subscriptions and notification preferences (FEAT-NOT-02). |
+| `openapi/notification-v1.yaml` | HTTP API of notification (OpenAPI 3.1): health, version, the passenger's subscriptions and notification preferences (FEAT-NOT-02), and the passenger's notification history (FEAT-NOT-06). |
 | `openapi/ticketing-v1.yaml`, `openapi/web-backend-v1.yaml` | HTTP APIs of the other components (health and version so far). |
 | `schemas/common-v1.schema.json` | Shared value types: UUID, UTC instant, date, local time (`00:00` to `47:59`), days of week. |
 | `schemas/error-v1.schema.json` | Error body of every component: `error.code`, `error.message`, `error.correlation_id`. |
@@ -40,6 +40,9 @@ Every schema carries `examples`, and `tests/test_contracts.py` validates every d
   default to the `git merge-base` with `origin/main` (or `main`) and fail if neither resolves.
 - Breaking HTTP changes use a new `/api/v2/` path and `core-v2.yaml`; breaking token changes use a
   new `access-token-v2.schema.json`. Keep each old version until its consumers have moved.
+- `contracts/openapi/notification-v1.yaml` returns stored v1 snapshots of `trip-event-data-v1`,
+  `disruption-v1`, `schedule-summary-v1`, `line-v1` and `stop-v1` in its notification history, and never
+  rewrites them. Before a breaking change to one of these, coordinate with the notification owner.
 - Delivery is at-least-once and possibly out of order. Consumers deduplicate on `event_id` and replace
   their copy only when the snapshot's `updated_at` is newer.
 

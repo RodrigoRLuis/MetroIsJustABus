@@ -61,3 +61,18 @@ The CI deployment job failed with `container metroisjustabus-rabbitmq-1 is unhea
 - Exit code: N/A (not run locally; see the host Docker problem above)
 - Verdict: DEFERRED
 - Follow up: Confirm `container-build-and-deploy-check` is green on the pull request before merging.
+
+## Merge of main after #84, #86 and #113
+
+`main` moved event consumption from `notification` to the new `notification-worker` and added `tests/integration/test_core_to_notification_events.py`, which deleted the consumer queues and core's exchange and relied on core declaring them again. Resolution: `notification-worker` (not the `notification` API) waits for `rabbitmq-definitions`; that test now takes the queue name from the declarative bindings and purges the queues instead of deleting the broker's topology. The worker's `queue_declare(durable=True)` matches the declarative queues, which carry no arguments (dead-lettering comes from policies).
+
+- Claim: Lint and the full test suite pass after the merge, except four tests that fail identically on a clean `origin/main` checkout on this Windows host (`openssl` through bash, and a `UnicodeDecodeError` from the non-ASCII repository path).
+- Command: `python -m ruff check shared core ticketing notification tests testsupport conftest.py infra`; `python -m pytest -q`; the same four tests in a worktree of `origin/main`
+- Exit code: 0; 1 (681 passed, 4 failed, 297 skipped); 1 (the same 4 failed)
+- Verdict: PASS (the four failures are not caused by this branch)
+
+- Claim: `test_nfr_com_02_core_publisher_reaches_notification_worker` passes against a broker loaded with the declarative definitions.
+- Command: CI job `backend-quality-and-tests`
+- Exit code: N/A (skipped locally: no `TEST_RABBITMQ_URL`)
+- Verdict: DEFERRED
+- Follow up: Confirm it passes in CI on the pull request before merging.

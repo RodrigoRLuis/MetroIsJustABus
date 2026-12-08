@@ -48,10 +48,12 @@ def test_nfr_dep_03_declarative_topology_configuration():
     assert (
         "./infra/rabbitmq/definitions.json:/etc/rabbitmq/definitions.json:ro" in loader["volumes"]
     )
-    for consumer in ("core", "notification"):
+    for consumer in ("core", "notification-worker"):
         assert compose["services"][consumer]["depends_on"]["rabbitmq-definitions"] == {
             "condition": "service_completed_successfully"
         }
+    # The notification API never uses the broker, so a broker outage must not keep it from starting.
+    assert "rabbitmq-definitions" not in compose["services"]["notification"]["depends_on"]
 
 
 def test_nfr_dep_03_ci_broker_loads_declarative_definitions():

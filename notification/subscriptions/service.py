@@ -1,8 +1,9 @@
 """Subscription and preference rules (TD-003, TD-004, TD-006, TD-007): no HTTP, no SQL."""
 
 import uuid
-from datetime import datetime, timezone
 from typing import Any, Protocol
+
+from notification.api_support import utc
 
 TARGET_TYPES = ("line", "stop", "trip")
 # Order of this tuple is the order in which event types are stored and returned.
@@ -46,10 +47,6 @@ class SubscriptionStore(Protocol):
     def find_preferences(self, account_id: uuid.UUID) -> list[str] | None: ...
 
     def save_preferences(self, account_id: uuid.UUID, event_types: list[str]) -> list[str]: ...
-
-
-def utc(value: datetime) -> str:
-    return value.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
 
 
 def subscription(row: dict[str, Any]) -> dict[str, Any]:

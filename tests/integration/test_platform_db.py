@@ -27,3 +27,15 @@ def test_nfr_com_05_successful_block_commits(database_factory):
 
     with db.connect(database.app_url, "notification") as connection:
         assert connection.execute("SELECT count(*) FROM processed_events").fetchone()[0] == 1
+
+
+def test_nfr_com_05_statement_timeout_can_be_raised_per_caller(database_factory):
+    database = database_factory("notification")
+
+    # 300 ms outlasts the default timeout, not a caller's own 2 s (add-core-event-consumer TD-005).
+    with pytest.raises(db.DependencyUnavailable):
+        with db.connect(database.app_url, "notification") as connection:
+            connection.execute("SELECT pg_sleep(0.3)")
+
+    with db.connect(database.app_url, "notification", statement_timeout_ms=2000) as connection:
+        assert connection.execute("SELECT pg_sleep(0.3), 1").fetchone()[1] == 1

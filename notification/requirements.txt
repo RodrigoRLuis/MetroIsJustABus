@@ -2,6 +2,8 @@ Flask==3.1.0
 psycopg[binary]==3.2.3
 yoyo-migrations==9.0.0
 pika==1.3.2
+# Event validation against contracts/: the worker (add-core-event-consumer TD-002) and
+# platform_common.events (#102); rfc3339-validator makes the date-time format check active
 jsonschema==4.26.0
 rfc3339-validator==0.1.4
 # RS256 access-token verification (ADR-005); cryptography provides RSA

@@ -40,17 +40,20 @@ def transaction(connection: object) -> Iterator[object]:
 
 
 @contextmanager
-def connect(url: str, component: str) -> Iterator[psycopg.Connection]:
+def connect(
+    url: str, component: str, statement_timeout_ms: int = STATEMENT_TIMEOUT_MS
+) -> Iterator[psycopg.Connection]:
     """One connection and one transaction: committed on success, rolled back on any error.
 
     Connection and timeout failures become DependencyUnavailable, which handlers map to 503. The URL
-    is never part of the message, because it carries the database password.
+    is never part of the message, because it carries the database password. Callers outside the
+    consultation budget, such as an event consumer, pass their own statement timeout.
     """
     try:
         connection = psycopg.connect(
             url,
             connect_timeout=CONNECT_TIMEOUT_SECONDS,
-            options=f"-c statement_timeout={STATEMENT_TIMEOUT_MS}",
+            options=f"-c statement_timeout={int(statement_timeout_ms)}",
         )
     except psycopg.OperationalError as error:
         raise DependencyUnavailable(f"The {component} database is unavailable.") from error

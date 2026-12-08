@@ -82,6 +82,22 @@ def test_nfr_com_03_backfill_failure_contract():
     assert "without consuming a journey" in operation["description"]
 
 
+def test_fr_occ_05_occupancy_contract():
+    current = DOC["paths"][BASE + "trips/{trip_id}/occupancy"]["get"]
+    history = DOC["paths"][BASE + "admin/trips/{trip_id}/occupancy"]["get"]
+    assert "security" not in current
+    assert set(current["responses"]) == {"200", "404", "503"}
+    assert set(history["responses"]) == {"200", "400", "401", "403", "404", "503"}
+    assert history["x-role"] == "staff"
+    assert history["description"].find("inclusive from and exclusive until") >= 0
+    for operation in (current, history):
+        _, response = contracts.response_object(DOC, operation["responses"]["503"])
+        example = response["content"]["application/json"]["example"]
+        assert example["error"]["code"] == "DEPENDENCY_UNAVAILABLE"
+    example = current["responses"]["200"]["content"]["application/json"]["example"]
+    assert example["available_capacity"] == example["capacity"] - example["occupancy"]
+
+
 def test_nfr_tst_04_ticketing_trip_contract():
     events = sorted((contracts.CONTRACTS / "events").glob("core.trip.*.schema.json"))
     assert events
