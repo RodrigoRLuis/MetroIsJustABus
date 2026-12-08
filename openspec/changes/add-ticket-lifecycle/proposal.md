@@ -10,7 +10,7 @@ Requirements: FR-TKT-06 (Must), FR-TKT-07 (Must), NFR-SEC-01 (Must), NFR-COM-05 
 
 - Implement the passenger ticket list and detail operations already declared in Ticketing v1.
 - Return the purchased revision, effective state, remaining journeys and UTC validity window. Keep expired and exhausted tickets visible in the account's history.
-- Define the lifecycle rules used by retrieval and future validation. Reads leave stored records intact.
+- Implement the lifecycle rules for retrieval and calculate valid journey transitions for future validation. Reads leave stored records intact.
 - Use the verified passenger account for all lookups. Cover unknown and foreign tickets with the same response.
 
 ## Capabilities

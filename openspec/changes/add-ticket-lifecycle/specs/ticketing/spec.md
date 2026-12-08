@@ -21,7 +21,7 @@ Implements: FR-TKT-06, NFR-SEC-01, NFR-COM-05
 
 ### Requirement: Ticket validity and lifecycle
 
-Ticketing SHALL consider a ticket usable only when it has remaining journeys and the current instant is at or after the validity start and before its end. Retrieval SHALL derive the effective state without altering the ticket.
+Ticketing SHALL consider an issued ticket usable only when it has remaining journeys and the current instant is at or after the validity start and before its end. The lifecycle policy SHALL reject journey consumption for an unusable ticket. Retrieval SHALL derive the effective state without altering the ticket.
 Implements: FR-TKT-07, NFR-DAT-03
 
 #### Scenario: Issuance and expiry
@@ -33,6 +33,12 @@ Implements: FR-TKT-07, NFR-DAT-03
 #### Scenario: Exhaustion
 - **WHEN** the remaining journey count is zero
 - **THEN** retrieval reports exhausted, including after the validity end. An exhausted ticket cannot return to issued.
+
+#### Scenario: Consume a journey
+- **WHEN** the lifecycle policy applies a journey to a usable ticket
+- **THEN** the result has one fewer remaining journey and becomes exhausted if the journey was the last.
+- **WHEN** the ticket is expired, exhausted or before its validity start
+- **THEN** the lifecycle policy rejects the transition and leaves the original ticket intact.
 
 #### Scenario: UTC boundaries across local time changes
 - **WHEN** a purchased validity window crosses midnight or a daylight-saving transition in Europe/Lisbon

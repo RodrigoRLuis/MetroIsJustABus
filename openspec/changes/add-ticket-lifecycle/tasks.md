@@ -6,8 +6,8 @@
 
 ## 2. Lifecycle and retrieval
 
-- [x] 2.1 Implement the lifecycle policy with an injected clock. Verify exclusive expiry, exhaustion, terminal states and UTC windows across local midnight and daylight-saving transitions in `test_fr_tkt_07_ticket_lifecycle` and `test_nfr_dat_03_ticket_validity_boundaries`. (Refs: FR-TKT-07, NFR-DAT-03, TD-002)
-- [x] 2.2 Implement account-scoped repository queries and register the read-only ticket blueprint. Verify list, detail, history, purchased revision and empty accounts on PostgreSQL in `test_fr_tkt_06_ticket_retrieval`. Verify auth, foreign and unknown tickets in `test_nfr_sec_01_ticket_access`, and database failure and retry in `test_nfr_com_05_ticket_storage_unavailable`. (Refs: FR-TKT-06, NFR-SEC-01, NFR-COM-05, TD-001)
+- [x] 2.1 Implement the lifecycle policy and guarded domain transition. Verify validity bounds, successful consumption, rejection of invalid transitions and UTC windows in `test_fr_tkt_07_ticket_lifecycle`, `test_fr_tkt_07_consume_journey`, `test_fr_tkt_07_rejects_invalid_transitions` and `test_nfr_dat_03_ticket_validity_boundaries`. (Refs: FR-TKT-07, NFR-DAT-03, TD-002)
+- [x] 2.2 Implement account-scoped repository queries behind a ticket service with an injected clock and register the read-only ticket blueprint. Verify list, detail, history, purchased revision and empty accounts on PostgreSQL in `test_fr_tkt_06_ticket_retrieval`. Verify auth, foreign and unknown tickets in `test_nfr_sec_01_ticket_access`, and database failure and retry in `test_nfr_com_05_ticket_storage_unavailable`. (Refs: FR-TKT-06, NFR-SEC-01, NFR-COM-05, TD-001)
 
 ## 3. Verification
 

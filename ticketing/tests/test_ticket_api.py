@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta, timezone
+from unittest.mock import Mock
 from uuid import uuid4
 
 import pytest
@@ -78,8 +79,10 @@ def test_fr_tkt_06_ticket_retrieval(app, database, headers, token, type_id):
 
     with database.connect_app() as conn:
         conn.execute("UPDATE tickets SET remaining_journeys = 0 WHERE ticket_id = %s", (second,))
-    app.config["TICKET_CLOCK"] = lambda: START + timedelta(hours=2)
+    clock = Mock(return_value=START + timedelta(hours=2))
+    app.config["TICKET_CLOCK"] = clock
     history = client.get(TICKETS, headers=owner)
+    clock.assert_called_once_with()
     assert history.status_code == 200
     assert [(row["state"], row["remaining_journeys"]) for row in history.json] == [
         ("exhausted", 0), ("expired", 2),

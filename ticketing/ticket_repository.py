@@ -12,17 +12,20 @@ OWNED_TICKETS = """
 """
 
 
-def list_owned_tickets(url: str, account_id: UUID):
-    with ticketing_connection(url) as conn:
-        return conn.execute(
-            OWNED_TICKETS + " ORDER BY t.valid_from DESC, t.ticket_id",
-            (account_id,),
-        ).fetchall()
+class TicketRepository:
+    def __init__(self, url: str | None):
+        self.url = url
 
+    def list_owned(self, account_id: UUID):
+        with ticketing_connection(self.url) as conn:
+            return conn.execute(
+                OWNED_TICKETS + " ORDER BY t.valid_from DESC, t.ticket_id",
+                (account_id,),
+            ).fetchall()
 
-def find_owned_ticket(url: str, account_id: UUID, ticket_id: UUID):
-    with ticketing_connection(url) as conn:
-        return conn.execute(
-            OWNED_TICKETS + " AND t.ticket_id = %s",
-            (account_id, ticket_id),
-        ).fetchone()
+    def find_owned(self, account_id: UUID, ticket_id: UUID):
+        with ticketing_connection(self.url) as conn:
+            return conn.execute(
+                OWNED_TICKETS + " AND t.ticket_id = %s",
+                (account_id, ticket_id),
+            ).fetchone()
