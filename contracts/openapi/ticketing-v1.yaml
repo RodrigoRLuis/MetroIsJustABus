@@ -206,8 +206,8 @@ paths:
       description: |
         Returns matching tickets ordered by purchased_at descending and ticket_id descending.
         Filters combine using AND. Status is the effective ticket state at the time of the
-        request, not the purchase outcome. When following a cursor, retain the original
-        filters and limit. The final page has a null next_cursor.
+        request, not the purchase outcome. A cursor used with different filters or a
+        different limit returns 400 INVALID_INPUT. The final page has a null next_cursor.
       parameters:
         - {name: ticket_type_id, in: query, schema: {type: string, format: uuid}}
         - name: account_id
@@ -222,14 +222,20 @@ paths:
           in: query
           description: Inclusive purchase time. Offsets are compared as UTC instants.
           schema: {type: string, format: date-time}
+          examples:
+            lisbon_clock_change: {value: '2026-10-25T01:30:00+01:00'}
+            lisbon_midnight: {value: '2026-12-08T23:45:00+00:00'}
         - name: until
           in: query
           description: Exclusive purchase time. Must be later than from when both are supplied.
           schema: {type: string, format: date-time}
+          examples:
+            lisbon_clock_change: {value: '2026-10-25T01:30:00+00:00'}
+            lisbon_midnight: {value: '2026-12-09T00:15:00+00:00'}
         - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 100, default: 50}}
         - name: cursor
           in: query
-          description: Opaque next_cursor from the previous page. Omit for the first page.
+          description: Opaque next_cursor from the previous page. Omit for the first page or when changing filters or limit. A cursor that does not match the query returns 400 INVALID_INPUT.
           schema: {type: string, minLength: 1}
       responses:
         '200':

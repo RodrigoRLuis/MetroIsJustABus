@@ -3,7 +3,7 @@
 ### Requirement: Versioned contract for staff ticket consultation
 
 The repository SHALL define staff-only ticket list and detail operations in Ticketing v1. The list SHALL define filters for account UUID, ticket type UUID, effective state and purchase time, ordered by purchase time descending and ticket UUID descending, with an opaque cursor.
-Implements: FR-TKT-10, FR-ACC-04, NFR-SEC-01, NFR-COM-03, NFR-COM-05
+Implements: FR-TKT-10, FR-ACC-04, NFR-SEC-01, NFR-COM-03, NFR-COM-05, NFR-DAT-03
 
 #### Scenario: Staff browse or look up tickets
 - **WHEN** Web builds against the documented staff operations
@@ -12,6 +12,14 @@ Implements: FR-TKT-10, FR-ACC-04, NFR-SEC-01, NFR-COM-03, NFR-COM-05
 #### Scenario: Unauthorized staff consultation
 - **WHEN** a request lacks a valid token or has the passenger role
 - **THEN** the contract specifies 401 AUTHENTICATION_REQUIRED or 403 FORBIDDEN, respectively.
+
+#### Scenario: Purchase bounds across time changes
+- **WHEN** a purchase period spans the Lisbon clock change, such as from `2026-10-25T01:30:00+01:00` until `2026-10-25T01:30:00+00:00`, or crosses local midnight
+- **THEN** the contract compares purchase timestamps by UTC instant, includes the start and excludes the end.
+
+#### Scenario: Cursor reused with a different query
+- **WHEN** the caller changes any filter or the limit and submits the previous cursor
+- **THEN** the contract specifies 400 INVALID_INPUT. Omitting the cursor starts a new listing.
 
 #### Scenario: Invalid filters, unknown tickets or unavailable reads
 - **WHEN** the request has malformed filters or provides an inverted or empty well-formed purchase interval

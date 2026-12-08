@@ -13,9 +13,9 @@ The public catalogue lists available types. Staff can already update a type if t
 
 ### TD-001 Staff ticket consultation
 
-FR-TKT-10, FR-ACC-04, NFR-SEC-01, NFR-COM-03, NFR-COM-05. Add GET collection and detail paths under `/api/v1/admin/tickets`. Use a Core staff bearer token verified locally by Ticketing. Do not query Core for passenger contact data. The response exposes the owner UUID and purchased revision alongside the existing ticket fields. Reusing the passenger paths would change their account-scoped behaviour.
+FR-TKT-10, FR-ACC-04, NFR-SEC-01, NFR-COM-03, NFR-COM-05, NFR-DAT-03. Specify GET collection and detail paths under `/api/v1/admin/tickets`, with a locally verified Core staff bearer token. The proposed staff permission allows reads across passenger accounts for FR-TKT-10. The existing passenger routes continue to enforce ownership. The team must confirm how this staff permission relates to invariant 1 before runtime implementation. The response exposes the owner UUID and purchased revision alongside the existing ticket fields, with no passenger contact information.
 
-Use the same opaque cursor pattern as Core trip reads. Sort by `purchased_at DESC, ticket_id DESC`. Pass the same filters and limit on subsequent pages and start an unfiltered cursorless request separately. Return null on the last page. Apply the `from` and `until` filters to purchase time as inclusive and exclusive UTC instants. Match the effective lifecycle state, not the purchase outcome. Malformed input is 400. A valid but empty or inverted period is 422. An unknown detail is 404.
+Use the same opaque cursor pattern as Core trip reads. Sort by `purchased_at DESC, ticket_id DESC`. A cursor only applies to its original filters and limit. A mismatch returns 400 INVALID_INPUT, and Web omits the cursor when changing the query. Return null on the last page. Apply `from` and `until` to purchase time as inclusive and exclusive UTC instants. Lisbon's repeated 01:30 at the October clock change can represent two distinct valid bounds. The `status` filter matches the effective lifecycle state. Malformed input is 400. A well-formed period with an end at or before its start returns 422 as requested by #125, pending agreement on whether to align it with the 400 used by occupancy history. An unknown detail is 404.
 
 ### TD-002 Staff catalogue discovery
 

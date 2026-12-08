@@ -4,7 +4,7 @@
 
 The Web owner needs stable Ticketing interfaces for the staff screens in #61. The passenger ticket routes are scoped to the caller, and the public catalogue omits inactive types. Issues #125 and #90 define the staff reads.
 
-Requirements: FR-TKT-01 (Must), FR-TKT-10 (Should), FR-ACC-04 (Must), NFR-SEC-01 (Must), NFR-COM-03 (Must), NFR-COM-05 (Must)
+Requirements: FR-TKT-01 (Must), FR-TKT-10 (Should), FR-ACC-04 (Must), NFR-SEC-01 (Must), NFR-COM-03 (Must), NFR-COM-05 (Must), NFR-DAT-03 (Must)
 
 ## What Changes
 

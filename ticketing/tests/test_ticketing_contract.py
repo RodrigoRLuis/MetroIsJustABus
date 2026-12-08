@@ -1,3 +1,5 @@
+from datetime import datetime, timedelta, timezone
+
 from testsupport import contracts
 from ticketing.trip_read_model import read_model_row
 
@@ -85,6 +87,8 @@ def test_fr_tkt_10_staff_ticket_consultation_contract():
                             "cursor"}
     assert filters["limit"] == {"type": "integer", "minimum": 1, "maximum": 100, "default": 50}
     assert "purchased_at descending and ticket_id descending" in listing["description"]
+    cursor = next(item for item in listing["parameters"] if item["name"] == "cursor")
+    assert "400 INVALID_INPUT" in cursor["description"]
     _, invalid_period = contracts.response_object(DOC, listing["responses"]["422"])
     assert invalid_period["content"]["application/json"]["example"]["error"]["code"] == (
         "INVALID_PURCHASE_PERIOD"
@@ -97,6 +101,22 @@ def test_fr_tkt_10_staff_ticket_consultation_contract():
     schema = contracts.uri(API) + "#/components/schemas/StaffTicket"
     assert contracts.errors(schema, {**ticket, "state": "unknown"})
     assert contracts.errors(schema, {**ticket, "email": "not-in-the-contract@example.org"})
+
+
+def test_nfr_dat_03_staff_ticket_purchase_period_examples():
+    listing = DOC["paths"][BASE + "admin/tickets"]["get"]
+    params = {item["name"]: item for item in listing["parameters"]}
+    examples = (params["from"]["examples"], params["until"]["examples"])
+    expected = {
+        "lisbon_clock_change": (datetime(2026, 10, 25, 0, 30, tzinfo=timezone.utc), 60),
+        "lisbon_midnight": (datetime(2026, 12, 8, 23, 45, tzinfo=timezone.utc), 30),
+    }
+    for name, (expected_start, minutes) in expected.items():
+        start, end = (datetime.fromisoformat(bound[name]["value"]) for bound in examples)
+        assert start == expected_start
+        assert end - start == timedelta(minutes=minutes)
+    assert "Inclusive" in params["from"]["description"]
+    assert "Exclusive" in params["until"]["description"]
 
 
 def test_fr_tkt_10_staff_catalogue_includes_inactive_types():
