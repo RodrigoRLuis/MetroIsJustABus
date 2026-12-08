@@ -48,7 +48,7 @@ Assumptions recorded while planning (confirm in review):
 
 ## 3. Delivery
 
-- [ ] 3.1 Add `EventRepository.deliver(...)` with the statement of TD-004, call it from `EventService.handle` for
+- [x] 3.1 Add `EventRepository.deliver(...)` with the statement of TD-004, call it from `EventService.handle` for
   an accepted change with an event type and at least one target, and carry the count in `Result`. Verify:
   `notification/tests/test_event_service.py` passes with
   `test_fr_not_02_accepted_change_is_delivered_with_its_targets`,

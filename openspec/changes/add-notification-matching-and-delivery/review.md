@@ -68,3 +68,26 @@ The branch starts from #86's branch and merges `main` after #81, #84, #86 and #1
   - Targets not deduplicated: the alternative-stop test and the diverted example failed (2 failed).
 - Exit code: 0
 - Verdict: PASS
+
+### 3.1 Delivery
+
+- Claim: `EventService.handle` calls `deliver` after a change is accepted, in the same transaction, only when
+  the change has an event type of interest and at least one target. `Result` carries the count, and
+  `describe()` gives `accepted, <n> notifications` (`1 notification` for one). `EventRepository.deliver` runs
+  the statement of TD-004 and returns its row count. Duplicate and stale changes never reach it. The text
+  parameters are cast to `text` because psycopg sends Python strings untyped; the design's statement now shows
+  the casts. Its sentence that the worker accepts only version 1 was out of date since #106 and now says the
+  contract has a branch for every handled version.
+- Command: `python -m pytest -q notification/tests/test_event_service.py` (13 passed), with
+  `test_fr_not_02_accepted_change_is_delivered_with_its_targets`,
+  `test_fr_not_03_duplicate_or_stale_change_delivers_nothing` and
+  `test_fr_not_01_change_without_interest_or_targets_delivers_nothing`. `test_fr_not_05_fresh_change_is_accepted`
+  now checks the outcome only, and the two worker integration tests that read the log expect
+  `accepted, 0 notifications`. With PostgreSQL 17 and RabbitMQ 4 started by hand,
+  `CI=true python -m pytest -q notification/tests` gave 350 passed. `python -m ruff check notification` passed.
+- Independent check (mutation): without the guard on event type and targets,
+  `test_fr_not_01_change_without_interest_or_targets_delivers_nothing` failed; with `deliver` never called,
+  `test_fr_not_02_accepted_change_is_delivered_with_its_targets` failed (1 failed each); restored, 13 passed.
+  The statement itself is checked against a real database in 3.2.
+- Exit code: 0
+- Verdict: PASS

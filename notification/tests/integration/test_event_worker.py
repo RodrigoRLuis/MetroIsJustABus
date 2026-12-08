@@ -158,7 +158,7 @@ def test_nfr_com_06_duplicate_event_applied_once(broker, notification_db, tmp_pa
     with caplog.at_level(logging.INFO, logger="notification.worker"):
         assert worker(broker, notification_db.app_url, tmp_path).run() == 0
 
-    assert outcomes(caplog) == ["accepted", "duplicate"]
+    assert outcomes(caplog) == ["accepted, 0 notifications", "duplicate"]
     assert processed(notification_db) == {sent["event_id"]}
     assert broker.depth() == 0
 
@@ -227,7 +227,7 @@ def test_nfr_rel_06_older_event_after_newer_is_stale(broker, notification_db, tm
     with caplog.at_level(logging.INFO, logger="notification.worker"):
         assert worker(broker, notification_db.app_url, tmp_path).run() == 0
 
-    assert outcomes(caplog) == ["accepted", "stale"]
+    assert outcomes(caplog) == ["accepted, 0 notifications", "stale"]
     with notification_db.connect_owner() as connection:
         newest = connection.execute(
             "SELECT occurred_at, event_id FROM latest_changes WHERE resource_id = %s", (trip,)

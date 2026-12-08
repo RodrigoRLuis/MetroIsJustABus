@@ -141,13 +141,13 @@ statement in the transaction that `handle_event` already opens:
 ```sql
 INSERT INTO notifications
     (account_id, event_id, event_type, change_type, event_version, occurred_at, snapshot)
-SELECT DISTINCT s.account_id, %(event_id)s, %(event_type)s, %(change_type)s, %(event_version)s,
-    %(occurred_at)s, %(snapshot)s
+SELECT DISTINCT s.account_id, %(event_id)s, %(event_type)s::text, %(change_type)s::text,
+    %(event_version)s, %(occurred_at)s, %(snapshot)s
 FROM subscriptions s
 LEFT JOIN notification_preferences p ON p.account_id = s.account_id
 WHERE s.active
   AND (s.target_type, s.target_id) IN (SELECT * FROM unnest(%(types)s::text[], %(ids)s::uuid[]))
-  AND (p.account_id IS NULL OR %(event_type)s = ANY (p.event_types))
+  AND (p.account_id IS NULL OR %(event_type)s::text = ANY (p.event_types))
 ON CONFLICT (account_id, event_id) DO NOTHING
 ```
 
@@ -155,8 +155,10 @@ It returns the number of rows it inserted. `DISTINCT` gives one row to a passeng
 subscriptions. The unique key makes a redelivered event a no-op, although `processed_events` already stops it
 before this point. The processed record, the stale check and the notifications commit together, or nothing
 does, so a change is delivered once or retried whole. The snapshot is the event's `data` as received, which
-satisfies the contract's `oneOf` by `change_type` and `event_version` (the worker accepts only version 1,
-`add-core-event-consumer` TD-002). `delivered_at` is the transaction's `now()` in UTC.
+satisfies the contract's `oneOf` by `change_type` and `event_version`: the contract has a branch for every
+version the worker handles (#84, #106). `delivered_at` is the transaction's `now()` in UTC. The text
+parameters are cast, because psycopg sends Python strings untyped. Changed while applying: the text said the
+worker accepts only version 1, which #106 changed.
 
 - **Read the subscribers, then insert row by row from Python.** Rejected: more round trips under the 2 s limit,
   and the same result.
