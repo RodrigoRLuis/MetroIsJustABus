@@ -1,6 +1,6 @@
 """Messages from the core event queue are checked against contracts/events/ (NFR-COM-03, NFR-SEC-08,
 NFR-COM-08, NFR-SEC-06, FR-NET-06; TD-002 of add-core-event-consumer, TD-001 and TD-002 of
-accept-network-events-v2)."""
+accept-network-events-v2, TD-001 of accept-schedule-events-v2)."""
 
 import json
 import uuid
@@ -11,6 +11,7 @@ from jsonschema import Draft202012Validator
 
 from notification.events.contract import (
     NETWORK_EVENT_TYPES,
+    SCHEDULE_EVENT_TYPES,
     Contracts,
     MalformedEvent,
     load_contracts,
@@ -48,9 +49,10 @@ def test_nfr_com_03_consumed_event_types_and_queue_come_from_contracts():
     assert len(contracts.event_types) == 19
     assert "core.account.deleted" in contracts.event_types
     assert "core.trip.scheduled" not in contracts.event_types
-    # Core writes stop and line events as v2 since #93; every other type is handled at v1 only.
+    # Core writes stop and line events as v2 since #93, and schedule events since #98; every other
+    # type is handled at v1 only.
     for event_type in contracts.event_types:
-        expected = [1, 2] if event_type in NETWORK_EVENT_TYPES else [1]
+        expected = [1, 2] if event_type in NETWORK_EVENT_TYPES + SCHEDULE_EVENT_TYPES else [1]
         assert contracts.versions(event_type) == expected, event_type
 
 
@@ -357,20 +359,73 @@ def test_nfr_sec_08_network_event_without_an_integer_version_is_rejected(version
     assert raised.value.reason == reason
 
 
+def contracts_without_v1(folder, prefixes: tuple[str, ...]) -> Contracts:
+    """The contracts as they will be once core removes the v1 events of these types."""
+    for kind in ("events", "schemas"):
+        (folder / kind).mkdir()
+        for path in (CONTRACTS / kind).glob("*.schema.json"):
+            if path.name.startswith(prefixes) and "-v1." in path.name:
+                continue
+            (folder / kind / path.name).write_text(path.read_text(encoding="utf-8"))
+    return load_contracts(folder)
+
+
 def test_nfr_com_08_network_events_keep_v2_without_their_v1_contracts(tmp_path):
     # Core may remove the v1 network contracts later; the worker then handles v2 without a change.
-    for folder in ("events", "schemas"):
-        (tmp_path / folder).mkdir()
-        for path in (CONTRACTS / folder).glob("*.schema.json"):
-            if path.name.startswith(("core.stop.", "core.line.")) and "-v1." in path.name:
-                continue
-            (tmp_path / folder / path.name).write_text(path.read_text(encoding="utf-8"))
-
-    contracts = load_contracts(tmp_path)
+    contracts = contracts_without_v1(tmp_path, ("core.stop.", "core.line."))
 
     assert contracts.event_types == routed_to_notification()
     assert contracts.versions("core.line.updated") == [2]
     assert parse(body(core_event("core.line.updated", version=2)), contracts).event_version == 2
     with pytest.raises(MalformedEvent) as raised:
         parse(body(core_event("core.line.updated")), contracts)
+    assert raised.value.reason == "event_version: const 2"
+
+
+@pytest.mark.parametrize("event_type", SCHEDULE_EVENT_TYPES)
+def test_fr_net_06_v2_schedule_event_examples_are_valid(event_type):
+    sent = core_event(event_type, version=2, correlation_id="corr-2")
+
+    event = parse(body(sent))
+
+    assert event.event_type == event_type
+    assert event.event_version == 2
+    assert event.event_id == uuid.UUID(sent["event_id"])
+    assert event.data == sent["data"]
+    assert "outdated" not in event.data
+
+
+def test_nfr_sec_08_v2_schedule_event_that_breaks_its_contract_is_rejected():
+    published = core_event("core.schedule.published", version=2)
+    data = {key: value for key, value in published["data"].items() if key != "line_id"}
+    sent = core_event("core.schedule.published", version=2, data=data)
+
+    with pytest.raises(MalformedEvent) as raised:
+        parse(body(sent))
+
+    assert raised.value.reason == "data: required line_id"
+    assert raised.value.event_id == sent["event_id"]
+
+
+@pytest.mark.parametrize("version", [0, 3, 99])
+def test_nfr_com_08_schedule_version_notification_does_not_handle_is_rejected(version):
+    sent = core_event("core.schedule.withdrawn", version=2)
+    sent["event_version"] = version
+
+    with pytest.raises(MalformedEvent) as raised:
+        parse(body(sent))
+
+    assert raised.value.reason == "event_version: enum [1, 2]"
+
+
+def test_nfr_com_08_schedule_events_keep_v2_without_their_v1_contracts(tmp_path):
+    # Core may remove the v1 schedule contracts later; the worker then handles v2 without a change.
+    contracts = contracts_without_v1(tmp_path, ("core.schedule.",))
+
+    assert contracts.event_types == routed_to_notification()
+    assert contracts.versions("core.schedule.published") == [2]
+    sent = core_event("core.schedule.published", version=2)
+    assert parse(body(sent), contracts).event_version == 2
+    with pytest.raises(MalformedEvent) as raised:
+        parse(body(core_event("core.schedule.published")), contracts)
     assert raised.value.reason == "event_version: const 2"
