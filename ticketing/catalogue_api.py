@@ -16,16 +16,18 @@ from ticketing.catalogue import (
     validate_terms,
 )
 from ticketing.catalogue_repository import catalogue_transaction
+from ticketing.purchase_repository import purchase_transaction
+from ticketing.purchases import PurchaseIncomplete, PurchaseService, TypeUnavailable
 
 catalogue = Blueprint("catalogue", __name__, url_prefix="/api/v1")
 CLAIMS = {"sub", "role", "iss", "aud", "iat", "exp"}
 
 
-class StaffRequired(Exception):
+class WrongRole(Exception):
     pass
 
 
-def staff_subject():
+def verified_subject(required_role):
     auth = request.authorization
     if not auth or auth.type.lower() != "bearer" or not auth.token:
         raise jwt.InvalidTokenError()
@@ -59,10 +61,10 @@ def staff_subject():
         raise jwt.InvalidTokenError() from error
     if str(subject) != claims["sub"]:
         raise jwt.InvalidTokenError()
-    if claims["role"] == "passenger":
-        raise StaffRequired
-    if claims["role"] != "staff":
+    if claims["role"] not in ("passenger", "staff"):
         raise jwt.InvalidTokenError()
+    if claims["role"] != required_role:
+        raise WrongRole(required_role)
     return subject
 
 
@@ -104,7 +106,7 @@ def get_type(type_id):
 
 @catalogue.post("/admin/ticket-types")
 def create_type():
-    staff_id = staff_subject()
+    staff_id = verified_subject("staff")
     key = request.headers.get("Idempotency-Key")
     if not key:
         raise InvalidInput("A creation request key is required.")
@@ -114,7 +116,7 @@ def create_type():
 
 @catalogue.put("/admin/ticket-types/<type_id>")
 def replace_type(type_id):
-    staff_subject()
+    verified_subject("staff")
     return service().replace(identifier(type_id), request_terms())
 
 
@@ -129,9 +131,44 @@ def unauthorized(error):
     return error_response("AUTHENTICATION_REQUIRED", "A valid access token is required.", 401)
 
 
-@catalogue.errorhandler(StaffRequired)
+@catalogue.post("/purchases")
+def purchase():
+    account = verified_subject("passenger")
+    key = request.headers.get("Idempotency-Key")
+    if not key or any(c in key for c in "\x00\r\n"):
+        raise InvalidInput("A purchase request key is required.")
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict) or set(body) != {"ticket_type_id"}:
+        raise InvalidInput("Specify a ticket type identifier.")
+    value = body["ticket_type_id"]
+    try:
+        if not isinstance(value, str):
+            raise ValueError
+        type_id = UUID(value)
+        if str(type_id) != value.lower():
+            raise ValueError
+    except ValueError as error:
+        raise InvalidInput("Invalid ticket type identifier.") from error
+    config = current_app.config
+    purchases = PurchaseService(
+        partial(purchase_transaction, config["TICKETING_DATABASE_URL"]),
+        config["PAYMENT_SIMULATOR"],
+        config["PURCHASE_CLOCK"],
+    )
+    result = purchases.buy(account, key, type_id)
+    if result is None:
+        return error_response("PAYMENT_DECLINED", "Simulated payment declined", 422)
+    return result, 201
+
+
+@catalogue.errorhandler(TypeUnavailable)
+def type_unavailable(error):
+    return error_response("TICKET_TYPE_UNAVAILABLE", "Ticket type unavailable for purchase.", 422)
+
+
+@catalogue.errorhandler(WrongRole)
 def forbidden(error):
-    return error_response("FORBIDDEN", "Staff access is required.", 403)
+    return error_response("FORBIDDEN", f"{str(error).capitalize()} access is required.", 403)
 
 
 @catalogue.errorhandler(KeyConflict)
@@ -145,5 +182,6 @@ def missing(error):
 
 
 @catalogue.errorhandler(psycopg.OperationalError)
+@catalogue.errorhandler(PurchaseIncomplete)
 def unavailable(error):
     return error_response("DEPENDENCY_UNAVAILABLE", "Ticketing database unavailable.", 503)
