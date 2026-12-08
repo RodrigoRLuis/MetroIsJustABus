@@ -73,10 +73,21 @@ def test_fr_his_01_application_role_can_insert_read_and_delete_notifications(not
         assert connection.execute("SELECT count(*) FROM notifications").fetchone()[0] == 0
 
 
-def insert_raw(connection, event_type: str, change_type: str, snapshot) -> None:
+def insert_raw(
+    connection, event_type: str, change_type: str, snapshot, event_version: int | None = 1
+) -> None:
     connection.execute(
         INSERT_NOTIFICATION,
-        (uuid.uuid4(), uuid.uuid4(), event_type, change_type, OCCURRED, DELIVERED, Jsonb(snapshot)),
+        (
+            uuid.uuid4(),
+            uuid.uuid4(),
+            event_type,
+            change_type,
+            event_version,
+            OCCURRED,
+            DELIVERED,
+            Jsonb(snapshot),
+        ),
     )
 
 
@@ -99,6 +110,32 @@ def test_fr_not_06_database_rejects_unknown_event_or_change_type(
     with notification_db.connect_app(autocommit=True) as connection:
         with pytest.raises(psycopg.errors.CheckViolation):
             insert_raw(connection, event_type, change_type, snapshot)
+
+
+@pytest.mark.parametrize(
+    ("event_version", "error"),
+    [
+        (None, psycopg.errors.NotNullViolation),
+        (0, psycopg.errors.CheckViolation),
+        (-1, psycopg.errors.CheckViolation),
+    ],
+)
+def test_nfr_com_08_database_requires_core_event_version(notification_db, event_version, error):
+    with notification_db.connect_app(autocommit=True) as connection:
+        with pytest.raises(error):
+            insert_raw(connection, "delay", "core.trip.delayed", {"trip_id": "x"}, event_version)
+
+
+def test_nfr_com_08_notifications_of_two_event_versions_stay_apart(notification_db):
+    # After core moves an event to v2, history holds both versions of the same change type (TD-010).
+    with notification_db.connect_app(autocommit=True) as connection:
+        insert_raw(connection, "delay", "core.trip.delayed", {"trip_id": "x"}, 1)
+        insert_raw(connection, "delay", "core.trip.delayed", {"trip": {"id": "x"}}, 2)
+        stored = connection.execute(
+            "SELECT event_version, snapshot FROM notifications"
+            " WHERE change_type = 'core.trip.delayed' ORDER BY event_version"
+        ).fetchall()
+    assert stored == [(1, {"trip_id": "x"}), (2, {"trip": {"id": "x"}})]
 
 
 CHANGE_TYPES = [
@@ -134,8 +171,9 @@ def test_fr_not_06_database_accepts_every_notifying_change_type(notification_db)
 def test_fr_not_06_new_notification_has_random_id_and_utc_instants(notification_db):
     with notification_db.connect_app(autocommit=True) as connection:
         connection.execute(
-            "INSERT INTO notifications (account_id, event_id, event_type, change_type, occurred_at,"
-            " snapshot) VALUES (%s, %s, 'delay', 'core.trip.delayed', %s, '{}'::jsonb)",
+            "INSERT INTO notifications (account_id, event_id, event_type, change_type,"
+            " event_version, occurred_at, snapshot)"
+            " VALUES (%s, %s, 'delay', 'core.trip.delayed', 1, %s, '{}'::jsonb)",
             (uuid.uuid4(), uuid.uuid4(), OCCURRED),
         )
         row = connection.execute(

@@ -4,6 +4,8 @@ Assumptions recorded while planning (confirm in review):
 
 - `adopt-in-app-notifications` (#80, ADR-007) and `add-subscriptions-and-preferences` (#81) merge before this
   change. This branch starts from #81's branch and is rebased onto `main` once #81 is squash-merged.
+  Changed while applying: #80 merged, and `main` and #81's later commits reach this branch through merges,
+  never a rebase, so the published history stays.
 - No application code writes notifications until #44. Tests insert rows with SQL through the application role,
   which is the role #44 will use.
 - Integration tests use the existing harness: a real PostgreSQL 17 through `TEST_POSTGRES_URL` and
@@ -111,6 +113,23 @@ Assumptions recorded while planning (confirm in review):
   core ticketing notification tests testsupport conftest.py infra`, `CI=true python -m pytest --cov=shared
   --cov=core --cov=ticketing --cov=notification`, `openspec validate --all --strict` and
   `docker compose --env-file .env.example config` exit 0. (Refs: NFR-MNT-01, NFR-TST-09)
+
+## 7. The core owner's review
+
+- [x] 7.1 Store the core event's `event_version` with each notification per TD-010: the column
+  `event_version SMALLINT NOT NULL` with `CHECK (event_version >= 1)` in `004_notifications`, a required
+  `event_version` in `Notification` with each snapshot branch tied to version 1, and the field in the
+  repository and the service. Verify: `notification/tests/integration/test_notifications_schema.py` passes with
+  `test_nfr_com_08_database_requires_core_event_version` and
+  `test_nfr_com_08_notifications_of_two_event_versions_stay_apart`;
+  `test_fr_not_06_read_one_notification_with_delivered_at` returns the event's version; and
+  `test_nfr_com_03_notification_snapshot_schema_follows_event_contracts` checks each branch's version. The
+  service, the database check and the contract check each fail when their part is removed.
+  (Refs: NFR-COM-08, NFR-COM-03, FR-HIS-01, TD-010)
+- [x] 7.2 Update the documents the review found behind: the merge status of #80 and the merges instead of a
+  rebase, the risk of unbounded snapshot size, the answer on a `CHECK` for fixed pairs (TD-003), the
+  notification line under Versioning in `contracts/README.md`, and `docs/notification.md`. Verify:
+  `openspec validate add-notification-history --strict` exits 0. (Refs: NFR-MNT-01, NFR-COM-03)
 
 ## Workflow follow-up
 

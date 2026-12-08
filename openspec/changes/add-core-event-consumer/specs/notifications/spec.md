@@ -113,6 +113,13 @@ Implements: NFR-COM-03, NFR-SEC-08, NFR-COM-08
   has data without a required field
 - **THEN** the worker rejects it without requeue and processes the next event.
 
+#### Scenario: A later version of an event contract exists
+
+- **GIVEN** `contracts/events/` holds `core.line.updated-v2.schema.json` next to its v1
+- **WHEN** a `core.line.updated` event with `event_version` 1 arrives, and then one with `event_version` 2
+- **THEN** the worker processes the v1 event
+- **AND** it rejects the v2 event without requeue, with the reason `event_version: const 1`.
+
 #### Scenario: Fields the contract does not define
 
 - **WHEN** a valid event carries an envelope field or a data field that its contract does not define

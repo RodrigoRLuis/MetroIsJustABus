@@ -13,6 +13,8 @@ import jwt
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 
+from platform_common.auth import AUDIENCE, ISSUER, TOKEN_LIFETIME_SECONDS
+
 # A fixed "now" for the injected clock: 2026-12-01T00:00:00Z, in epoch seconds for the claims and as
 # the instant the token verifier's clock returns.
 NOW = 1_796_083_200
@@ -28,10 +30,10 @@ class Signer:
         claims = {
             "sub": str(account_id),
             "role": role,
-            "iss": "core",
-            "aud": "metroisjustabus",
+            "iss": ISSUER,
+            "aud": AUDIENCE,
             "iat": NOW - 60,
-            "exp": NOW - 60 + 1800,
+            "exp": NOW - 60 + TOKEN_LIFETIME_SECONDS,
         }
         claims.update(changes)
         return jwt.encode(claims, self.private_key, algorithm="RS256")

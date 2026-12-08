@@ -74,8 +74,8 @@ def test_nfr_dep_08_previous_release_tables_unchanged_by_005(database_factory, t
         connection.execute("INSERT INTO processed_events (event_id) VALUES (gen_random_uuid())")
         connection.execute(
             "INSERT INTO notifications (account_id, event_id, event_type, change_type,"
-            " occurred_at, snapshot) VALUES (gen_random_uuid(), gen_random_uuid(), 'delay',"
-            " 'core.trip.delayed', now(), '{}')"
+            " event_version, occurred_at, snapshot) VALUES (gen_random_uuid(), gen_random_uuid(),"
+            " 'delay', 'core.trip.delayed', 1, now(), '{}')"
         )
         assert connection.execute(
             "SELECT (SELECT count(*) FROM processed_events), (SELECT count(*) FROM notifications)"

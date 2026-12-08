@@ -231,12 +231,11 @@ Deferred claims:
 |---|---|---|
 | End to end: a core change reaches the passenger's history through the broker | Nothing writes notifications yet. Matching (#43) needs the ADR on line, stop and trip relations, and delivery (#44) builds on it and on the consumer (#42). | #44 inserts into `notifications` and adds the end-to-end test from a core event to `GET /api/v1/notifications`. |
 | An account's notifications are deleted on `core.account.deleted` (ADR-007) | Needs the event consumer. The table already allows the application role to delete. | #42, together with subscriptions and preferences. |
-| A token issued by core's login is accepted | Core does not issue tokens yet; tests and the smoke sign their own RS256 tokens with the same claims (ADR-005). | #49, as for `add-subscriptions-and-preferences`. |
-| `ADR-007` and `add-subscriptions-and-preferences` are on `main` | PR #80 is approved but not merged; PR #81 is open. This branch starts from #81's branch. | Merge #80, then #81, then rebase this branch onto `main` and re-run CI before merging. |
+| `add-subscriptions-and-preferences` is on `main` | PR #81 is open; #80 merged on 2026-12-07. This branch starts from #81's branch. | Merge #81, then merge `main` into this branch, without a rebase, and re-run CI before merging. |
 | `make test-integration` itself | Under OrbStack RabbitMQ needs its Erlang cookie passed as an argument, which the Makefile does not do; the same pytest command ran against equivalent containers. | This PR's CI job on Linux runs the integration suite. |
 
-Verdicts: 1.1 PASS, 2.1 PASS, 3.1 PASS, 4.1 PASS, 4.2 PASS, 4.3 PASS, 4.4 PASS, 5.1 PASS. The deferred claims
-above have follow-ups.
+Verdicts: 1.1 PASS, 2.1 PASS, 3.1 PASS, 4.1 PASS, 4.2 PASS, 4.3 PASS, 4.4 PASS, 5.1 PASS, and in the updates
+below 6.1 PASS, 6.2 PASS, 6.3 PASS, 7.1 PASS, 7.2 PASS. The deferred claims above have follow-ups.
 
 Defects and rework during apply:
 
@@ -374,5 +373,56 @@ Validation of this record: `openspec validate add-notification-history --strict`
   - `openspec validate --all --strict`: 8 passed, exit 0;
   - `docker compose --env-file .env.example config`: exit 0.
 - The end-to-end check with compose (`e2e84.zsh`) ran again and every step passed, as before. Exit 0.
+
+  Verdict: PASS.
+
+## Update after the core owner's review of `2b45a0a` (2026-12-08)
+
+The review asked for one change before merge: record the core `event_version` with each notification, or a
+decision on how later versions are stored and served. The notification owner chose the column (TD-010). The
+review's follow-ups are handled too.
+
+- 7.1, the core event version:
+  - `004_notifications` gains `event_version SMALLINT NOT NULL` with `CHECK (event_version >= 1)`.
+  - The repository reads the column, and the service returns it.
+  - `Notification` in `notification-v1.yaml` requires `event_version`. Each of its five snapshot branches is
+    tied to version 1, and the three examples carry `event_version: 1`.
+  - `testsupport/notifications.py` stores the version of the event example it uses.
+- New and changed tests:
+  - `test_nfr_com_08_database_requires_core_event_version`: null, 0 and -1 are rejected.
+  - `test_nfr_com_08_notifications_of_two_event_versions_stay_apart`.
+  - `test_fr_not_06_read_one_notification_with_delivered_at` expects the event's version.
+  - `test_nfr_com_03_notification_snapshot_schema_follows_event_contracts` checks each branch's version, and
+    the example test looks up the data schema of each example's version.
+- Independent check (NFR-TST-09), each mutation restored from a copy afterwards. Restored, the four test
+  files had 240 passed.
+  - Without `event_version` in the service's response: 3 failed (shape, endpoint and contract validation).
+  - Without the `CHECK`: 2 failed (versions 0 and -1).
+  - With the line branch of the contract tied to version 2: 1 failed.
+- 7.2, the documents:
+  - The context and the migration plan in `design.md` now say that #80 merged. The first risk and the
+    `tasks.md` assumption say that this branch is updated by merges, not a rebase.
+  - TD-003 records the answer to the core owner's question: a `CHECK` on fixed `event_type`/`change_type`
+    pairs stays with #43, which owns the mapping.
+  - The snapshot-size risk no longer claims "a few kilobytes at most". It gives the contract examples
+    (0.2 to 1.2 kB) and an estimate of about 20 kB for a disruption with 500 trips, about 40 bytes per trip
+    id. #44 measures real sizes.
+  - `contracts/README.md` names, under Versioning, the core data schemas that `notification-v1.yaml` serves,
+    and asks for coordination with the notification owner before a breaking change to them.
+  - `docs/notification.md` describes `event_version`.
+  - The deferred table no longer lists the core-token claim, which 6.2 closed. The merge-order row now has #81
+    only.
+- #81's branch was merged twice more, without a rebase:
+  - Its review fixes: one conflict in `docs/notification.md`, resolved by keeping #81's paragraph about the
+    core events that never notify and this change's notification section.
+  - The blank-line fix in `notification/tests/test_subscription_api.py` that this review asked for. It is
+    fixed in #81, where it started.
+- Re-validation, against PostgreSQL 17 and RabbitMQ 4 with Management:
+  - `python -m ruff check shared core ticketing notification tests testsupport conftest.py infra`: exit 0;
+  - `CI=true python -m pytest --cov=shared --cov=core --cov=ticketing --cov=notification`, with
+    `EVENT_CONTRACT_BASE_REF` set to `origin/main`: 677 passed, 1 skipped (180 integration),
+    exit 0. Line coverage stays at 100% in `notification/notifications/`;
+  - `openspec validate --all --strict`: 8 passed, exit 0;
+  - `docker compose --env-file .env.example config`: exit 0.
 
   Verdict: PASS.

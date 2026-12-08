@@ -81,6 +81,7 @@ def notification(row: dict[str, Any]) -> dict[str, Any]:
         "notification_id": str(row["id"]),
         "event_type": row["event_type"],
         "change_type": row["change_type"],
+        "event_version": row["event_version"],
         "occurred_at": utc(row["occurred_at"]),
         "delivered_at": utc(row["delivered_at"]),
         "snapshot": row["snapshot"],
