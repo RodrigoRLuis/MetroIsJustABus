@@ -20,7 +20,7 @@ Implements: FR-INF-04, FR-INF-05
 - **WHEN** a circular or out-and-back line has the same `stop_id` at two sequences
 - **THEN** the schedule shows two rows named after that stop, each with its own times
 
-#### Scenario: Stop names unavailable
+#### Scenario: Stop names are unavailable in the schedule
 
-- **WHEN** `GET /api/v1/stops` fails while the timetable loads
-- **THEN** each row reads that the stop name is not available, and the times are still shown
+- **WHEN** the timetable loads but `GET /api/v1/stops` fails with `503` twice
+- **THEN** each row reads "Stop name unavailable" rather than "Stop no longer in service", and the times are still shown

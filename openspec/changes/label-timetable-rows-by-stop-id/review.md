@@ -13,12 +13,17 @@ Evidence from 2026-12-08 on `feat/label-timetable-rows-by-stop-id` with `main` a
 | NFR-TST-05: type check and production build | `npm run lint`, `npm run build` | 0 | PASS |
 | NFR-TST-09: the new tests detect broken logic. 3 mutations, all killed: rows named from the line read (`main`'s `LinePage.tsx`), rows not sorted by `sequence`, row highlight removed | one replacement per mutation, then `npx vitest run src/consultation/consultation.test.tsx` | 0 | PASS |
 | Spec delta is valid | `openspec validate label-timetable-rows-by-stop-id --strict` | 0 | PASS |
-| The web types match `TemplateTrip` and `TemplateStopTime` in `core-v1.yaml` on `main` (from #98) | review of the contract against `web/src/api/coreNetwork.ts` | — | PASS |
+| The web types match `TemplateTrip` and `TemplateStopTime` in `core-v1.yaml` on `main` (from #98): the types were compared with the contract by hand, and the type check confirms the fixtures and the screen use them | manual comparison of `contracts/openapi/core-v1.yaml` with `web/src/api/coreNetwork.ts`, then `npm run lint` | 0 | PASS |
 | The schedule rows work against the deployed core | — | — | DEFERRED: core serves the timetable only after #105 is merged and deployed. Follow-up: verify on the deployed system in #62. |
 
 ## AI-assisted rework
 
 - The issue said `stop_id` was already in the contract. On `main` it is not: #98 adds it. Rodrigo chose to build this branch on #98's branch. After #98 was squash-merged, `main` was merged in: the core conflicts took `main`'s side, and the leftover unarchived `add-schedules-and-trips` folder was removed. The checks above were rerun after that merge.
 - #98's contract also makes `departure` required on `TemplateTrip`. The web type and fixtures gained it too, so the fixtures stay contract-shaped. The screen still orders trips by the first stop time.
-- The first run of the three new tests timed out. The test helper awaited a query inside `waitFor`, and the schedule section and its table share the accessible name "Schedule". The helper now reads the rows synchronously from the table's region. No production code changed.
+- The first run of the three new tests timed out. The test helper awaited a query inside `waitFor`, and the schedule section and its table share the accessible name "Schedule". The helper now reads the rows synchronously from the table. No production code changed.
 - Claude Code (Opus 5.5) drafted the artifacts, code and tests.
+- The automated review of PR #121 asked to archive the change as the last commit, and Rodrigo asked for it. Its follow-ups were also applied:
+  - the test helper finds the schedule by the `table` role, not by the CSS class `table-scroll`;
+  - the "Stop names are unavailable in the schedule" scenario uses the existing spec's trigger, "fails with `503` twice";
+  - the contract-match row cites the manual comparison and `npm run lint`.
+  The tests, lint, build and the three mutations were rerun after these changes, with the same results. The branch keeps its `feat/` prefix while the commits use `fix(web)`, which the review accepted.

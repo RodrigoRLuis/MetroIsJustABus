@@ -459,11 +459,8 @@ describe("Network and disruption consultation", () => {
       )
     );
     return () => {
-      // The schedule section and its scrollable table share the name; the table's region holds rows.
-      const [table] = screen
-        .getAllByRole("region", { name: "Schedule" })
-        .filter((region) => region.classList.contains("table-scroll"));
-      return within(table)
+      // The schedule is the line page's only table.
+      return within(screen.getByRole("table"))
         .getAllByRole("row")
         .slice(1)
         .map((row) => [
