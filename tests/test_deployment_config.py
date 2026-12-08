@@ -128,7 +128,12 @@ def test_nfr_sec_02_key_step_exports_a_valid_pair_without_printing_it(tmp_path):
         capture_output=True, text=True, check=True,
     )
 
-    assert "BEGIN" not in result.stdout + result.stderr
+    # GitHub consumes `::add-mask::` workflow commands instead of showing them in the log.
+    shown = [
+        line for line in (result.stdout + result.stderr).splitlines()
+        if not line.startswith("::add-mask::")
+    ]
+    assert not any("BEGIN" in line for line in shown)
     values = github_env_values(github_env.read_text(encoding="utf-8"))
     assert set(values) == {"JWT_PRIVATE_KEY", "JWT_PUBLIC_KEY"}
     private_key = load_signing_key(values["JWT_PRIVATE_KEY"])

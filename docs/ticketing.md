@@ -1,6 +1,24 @@
 # Ticketing data and interfaces
 
-Web uses the planned operations in [Ticketing v1](../contracts/openapi/ticketing-v1.yaml). The operational health and version endpoints already exist. Issues #34–#38 implement the domain operations. Passenger identity comes from the locally verified Core JWT subject. Staff history exposes operational records through the staff interface.
+The [Ticketing v1 contract](../contracts/openapi/ticketing-v1.yaml) describes the live catalogue and purchase operations, plus the planned ticket lookup, validation and occupancy operations.
+
+## Ticket type catalogue
+
+Anyone can list active types at `GET /api/v1/ticket-types` or read one by appending its UUID. An empty catalogue returns 200 with an empty list. Inactive and unknown types return 404 on detail.
+
+Staff use a Core bearer token to create types with `POST /api/v1/admin/ticket-types`. Web must send a fresh `Idempotency-Key` per creation intent and reuse it for retries. An identical retry by the same staff account returns the original 201 representation, including after a subsequent revision. Reusing the key for different input returns 409. Migration 004 stores the request and original response in Ticketing for the lifetime of the type. The earlier application can run against the additive schema.
+
+Use `PUT /api/v1/admin/ticket-types/{ticket_type_id}` to replace the full configuration. Set `active` to false to deactivate. Changes to commercial terms append a revision and preserve earlier purchases. For an existing type with no revision, the first replacement publishes revision 1.
+
+Names and conditions must contain non-whitespace text and exclude NUL characters. Price is whole cents from 0 to 2147483647 with a three-letter uppercase currency. Validity in minutes and permitted journeys range from 1 to 2147483647. Invalid input returns 400. A database outage or a database statement exceeding 200 ms, including time waiting for a lock, returns 503. An interrupted write rolls back.
+
+## Ticket purchases
+
+A passenger sends `POST /api/v1/purchases` with a Core bearer token, an `Idempotency-Key` for this intent and a JSON object containing only `ticket_type_id`. Ticketing takes the account from the token and the price, currency, validity and journey count from the current available revision. Approval returns HTTP 201 with `purchase_id` and `ticket_id`. The ticket is issued with validity starting at the purchase instant in UTC.
+
+Ticketing simulates payment locally as specified in ADR-009. Set `TICKETING_PAYMENT_MODE=approve` (default) or `decline` in the Compose environment and recreate the Ticketing service to change the demo mode. A decline returns 422 `PAYMENT_DECLINED` and records a failed purchase. Web can offer a new attempt with a fresh key after the passenger explicitly chooses to buy again.
+
+Web must use a 4 s per-attempt timeout for purchases and must not retry automatically. After a timeout, lost response or 503, the passenger can retry manually with the same type, account and key. This replays a committed approval or decline even after a restart or price change. Another type under that key returns 409. Unknown types return 404 and unavailable types return 422 `TICKET_TYPE_UNAVAILABLE`. Purchase statements have a 200 ms timeout, including lock waits, and the connection timeout is two seconds. A failed transaction leaves no partial issuance. On application rollback, retain the purchases and tickets in the existing migration 003 tables.
 
 ## Core boundary
 

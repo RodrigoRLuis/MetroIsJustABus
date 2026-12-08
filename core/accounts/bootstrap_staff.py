@@ -20,6 +20,7 @@ from platform_common.auth import Clock, utc_clock
 EMAIL_VARIABLE = "STAFF_BOOTSTRAP_EMAIL"
 PASSWORD_VARIABLE = "STAFF_BOOTSTRAP_PASSWORD"
 DATABASE_VARIABLE = "CORE_DATABASE_URL"
+PLACEHOLDER_PREFIX = "replace-with-"
 
 OK, FAILED, MISCONFIGURED = 0, 1, 2
 
@@ -42,6 +43,10 @@ def main(environ: Mapping[str, str] = os.environ, clock: Clock = utc_clock) -> i
             f"{PASSWORD_VARIABLE} must have {PASSWORD_MIN} to {PASSWORD_MAX} characters",
             MISCONFIGURED,
         )
+    # A .env copied from .env.example would otherwise create a staff account whose password is
+    # public in git (NFR-SEC-02); TD-009 rejects the placeholder signing key for the same reason.
+    if password.startswith(PLACEHOLDER_PREFIX):
+        return fail(f"{PASSWORD_VARIABLE} is still the .env.example placeholder", MISCONFIGURED)
 
     try:
         with connect(environ[DATABASE_VARIABLE]) as connection:

@@ -5,12 +5,20 @@ Requirements: NFR-COM-03, NFR-SEC-01.
 
 import copy
 import re
+import subprocess
 
 import pytest
 from jsonschema import Draft202012Validator
 from openapi_spec_validator import validate as validate_openapi
 
 from testsupport import contracts
+from testsupport.event_compatibility import (
+    check_event_contract_compatibility,
+    event_contract_compatibility_issues,
+    event_contract_validator,
+    required_event_contract_base_revision,
+    schema_compatibility_issues,
+)
 
 DOCUMENTS = contracts.documents()
 EXAMPLES = [
@@ -48,13 +56,15 @@ ERROR_SCHEMA = contracts.uri(contracts.CONTRACTS / "schemas" / "error-v1.schema.
 TOKEN_SCHEMA = contracts.uri(contracts.CONTRACTS / "tokens" / "access-token-v1.schema.json")
 
 
-def event_schemas() -> dict[str, tuple]:
+def event_schemas() -> dict[tuple[str, int], tuple]:
     found = {}
     for path in sorted((contracts.CONTRACTS / "events").glob("*.schema.json")):
         if path == ENVELOPE:
             continue
         document = contracts.load(path)
-        found[document["properties"]["event_type"]["const"]] = (path, document)
+        event_type = document["properties"]["event_type"]["const"]
+        version = document["properties"]["event_version"]["const"]
+        found[(event_type, version)] = (path, document)
     return found
 
 
@@ -95,21 +105,27 @@ def test_nfr_com_03_contract_examples_validate(document, example_id, schema_uri,
 
 def test_nfr_com_03_every_event_type_has_schema():
     schemas = event_schemas()
-    assert set(schemas) == EVENT_TYPES
-    for event_type, (path, document) in schemas.items():
-        assert path.name == f"{event_type}-v1.schema.json"
+    assert {event_type for event_type, _ in schemas} == EVENT_TYPES
+    versions_by_event = {event_type: [] for event_type in EVENT_TYPES}
+    for (event_type, version), (path, document) in schemas.items():
+        versions_by_event[event_type].append(version)
+        assert path.name == f"{event_type}-v{version}.schema.json"
         assert {"$ref": "core-event-v1.schema.json"} in document["allOf"], event_type
-        assert document["properties"]["event_version"] == {"const": 1}, event_type
+        assert document["properties"]["event_version"] == {"const": version}, event_type
         assert document["properties"]["data"]["$ref"].startswith("../schemas/"), event_type
         assert document["x-consumers"] == expected_consumers(event_type), event_type
         # core.trip.scheduled has a second example: the same trip, recomputed.
-        assert len(document["examples"]) == (2 if event_type == "core.trip.scheduled" else 1)
+        assert len(document["examples"]) == (2 if event_type == "core.trip.scheduled" else 1), event_type
         assert {example["event_type"] for example in document["examples"]} == {event_type}
+    for event_type, versions in versions_by_event.items():
+        assert sorted(versions) == list(range(1, max(versions) + 1)), event_type
 
 
 def test_nfr_com_03_trip_events_share_trip_schema():
-    for event_type, (path, document) in event_schemas().items():
+    for (event_type, version), (path, document) in event_schemas().items():
         if not event_type.startswith("core.trip."):
+            continue
+        if version != 1:
             continue
         data_uri, data_schema = contracts.resolve(
             document["properties"]["data"]["$ref"], contracts.uri(path)
@@ -128,6 +144,217 @@ def test_nfr_com_03_trip_events_share_trip_schema():
     )
     page = openapi["components"]["schemas"]["TripPage"]["properties"]["items"]["items"]
     assert contracts.resolve(page["$ref"], base)[0] == TRIP_SCHEMA
+
+
+def test_nfr_com_08_event_schema_compatibility_allows_optional_additions():
+    previous = {
+        "type": "object",
+        "properties": {"trip_id": {"type": "string"}},
+        "required": ["trip_id"],
+    }
+    candidate = copy.deepcopy(previous)
+    candidate["properties"]["cause_disruption_id"] = {"type": "string"}
+    assert schema_compatibility_issues(previous, candidate) == []
+
+
+@pytest.mark.parametrize(
+    "candidate, expected",
+    [
+        (
+            {"type": "object", "properties": {}},
+            "properties.trip_id was removed",
+        ),
+        (
+            {
+                "type": "object",
+                "properties": {"trip_identifier": {"type": "string"}},
+            },
+            "properties.trip_id was removed",
+        ),
+        (
+            {
+                "type": "object",
+                "properties": {"trip_id": {"type": "string"}},
+                "required": ["trip_id"],
+            },
+            "required adds a required property",
+        ),
+        (
+            {"type": "object", "properties": {"trip_id": {"type": "integer"}}},
+            "type excludes a previously accepted type",
+        ),
+        (
+            {
+                "type": "object",
+                "properties": {"trip_id": {"type": "string", "enum": ["scheduled"]}},
+            },
+            "enum excludes a previously accepted value",
+        ),
+        (
+            {
+                "type": "object",
+                "properties": {"trip_id": {"type": "string", "minLength": 2}},
+            },
+            "minLength tightens a constraint",
+        ),
+        (
+            {
+                "type": "object",
+                "properties": {"trip_id": {"type": "string", "maxLength": 10}},
+            },
+            "maxLength tightens a constraint",
+        ),
+        (
+            {
+                "type": "object",
+                "properties": {"trip_id": {"type": "string"}},
+                "patternProperties": {"^trip_": {"type": "string"}},
+            },
+            "patternProperties changed to an unclassified keyword",
+        ),
+    ],
+)
+def test_nfr_com_08_event_schema_compatibility_rejects_breaking_changes(
+    candidate, expected
+):
+    previous = {
+        "type": "object",
+        "properties": {
+            "trip_id": {
+                "type": "string",
+                "enum": ["scheduled", "delayed"],
+                "minLength": 1,
+                "maxLength": 20,
+            }
+        },
+    }
+    assert any(expected in issue for issue in schema_compatibility_issues(previous, candidate))
+
+
+def _compatibility_fixture():
+    envelope_path = "contracts/events/core-event-v1.schema.json"
+    event_v1_path = "contracts/events/core.trip.updated-v1.schema.json"
+    envelope = {
+        "type": "object",
+        "required": [
+            "event_id",
+            "event_type",
+            "event_version",
+            "occurred_at",
+            "producer",
+            "correlation_id",
+            "data",
+        ],
+        "properties": {
+            "event_id": {"type": "string"},
+            "event_type": {"type": "string"},
+            "event_version": {"const": 1},
+            "occurred_at": {"type": "string"},
+            "producer": {"type": "string"},
+            "correlation_id": {"type": "string"},
+            "data": {"type": "object"},
+        },
+        "additionalProperties": False,
+    }
+    event_v1 = {
+        "allOf": [{"$ref": "core-event-v1.schema.json"}],
+        "properties": {
+            "event_type": {"const": "core.trip.updated"},
+            "event_version": {"const": 1},
+            "producer": {"const": "core"},
+            "data": {"$ref": "../schemas/trip-v1.schema.json"},
+        },
+        "examples": [
+            {
+                "event_id": "event-1",
+                "event_type": "core.trip.updated",
+                "event_version": 1,
+                "occurred_at": "2026-01-01T00:00:00Z",
+                "producer": "core",
+                "correlation_id": "correlation-1",
+                "data": {"trip_id": "trip-1"},
+            }
+        ],
+    }
+    documents = {
+        envelope_path: envelope,
+        event_v1_path: event_v1,
+        "contracts/schemas/trip-v1.schema.json": {
+            "type": "object",
+            "required": ["trip_id"],
+            "properties": {"trip_id": {"type": "string"}},
+        },
+    }
+    return documents
+
+
+def test_nfr_com_08_event_schema_compatibility_allows_a_new_version():
+    previous = _compatibility_fixture()
+    candidate = copy.deepcopy(previous)
+    candidate["contracts/events/core-event-v1.schema.json"]["properties"][
+        "event_version"
+    ] = {"type": "integer", "minimum": 1}
+    event_v2_path = "contracts/events/core.trip.updated-v2.schema.json"
+    candidate[event_v2_path] = {
+        "allOf": [{"$ref": "core-event-v1.schema.json"}],
+        "properties": {
+            "event_type": {"const": "core.trip.updated"},
+            "event_version": {"const": 2},
+            "producer": {"const": "core"},
+            "data": {"$ref": "../schemas/trip-v2.schema.json"},
+        },
+        "examples": [
+            {
+                "event_id": "event-2",
+                "event_type": "core.trip.updated",
+                "event_version": 2,
+                "occurred_at": "2026-01-01T00:00:00Z",
+                "producer": "core",
+                "correlation_id": "correlation-1",
+                "data": {"trip_id": "trip-1", "revision": 2},
+            }
+        ],
+    }
+    candidate["contracts/schemas/trip-v2.schema.json"] = {
+        "type": "object",
+        "required": ["trip_id", "revision"],
+        "properties": {
+            "trip_id": {"type": "string"},
+            "revision": {"type": "integer"},
+        },
+    }
+    assert event_contract_compatibility_issues(previous, candidate) == []
+    validator = event_contract_validator(candidate, event_v2_path)
+    assert list(validator.iter_errors(candidate[event_v2_path]["examples"][0])) == []
+
+
+def test_nfr_com_08_event_schema_compatibility_checks_referenced_payloads():
+    previous = _compatibility_fixture()
+    candidate = copy.deepcopy(previous)
+    candidate["contracts/schemas/trip-v1.schema.json"]["required"].append("revision")
+    candidate["contracts/schemas/trip-v1.schema.json"]["properties"]["revision"] = {
+        "type": "integer"
+    }
+    issues = event_contract_compatibility_issues(previous, candidate)
+    assert any("required adds a required property" in issue for issue in issues)
+
+
+def test_nfr_com_08_event_compatibility_gate():
+    base_revision = required_event_contract_base_revision()
+    issues = check_event_contract_compatibility(base_revision)
+    assert not issues, "\n".join(issues)
+
+
+def test_nfr_com_08_event_compatibility_gate_fails_without_base(monkeypatch):
+    monkeypatch.setenv("CI", "true")
+    monkeypatch.delenv("EVENT_CONTRACT_BASE_REF", raising=False)
+    with pytest.raises(RuntimeError, match="EVENT_CONTRACT_BASE_REF is required"):
+        required_event_contract_base_revision()
+
+
+def test_nfr_com_08_event_compatibility_gate_fails_without_base_history():
+    with pytest.raises(subprocess.CalledProcessError):
+        check_event_contract_compatibility("0" * 40)
 
 
 def test_nfr_com_03_errors_use_shared_shape():
@@ -480,13 +707,13 @@ def test_fr_net_06_schedule_summary_has_no_outdated_flag():
         assert contracts.errors(SUMMARY_SCHEMA, example) == []
     schemas = event_schemas()
     for event_type in ("core.schedule.published", "core.schedule.withdrawn"):
-        path, document = schemas[event_type]
+        path, document = schemas[(event_type, 1)]
         assert document["properties"]["event_version"] == {"const": 1}, event_type
         for example in document["examples"]:
             assert "outdated" not in example["data"], event_type
             assert contracts.errors(contracts.uri(path), example) == [], event_type
 
-    path, document = schemas["core.trip.scheduled"]
+    path, document = schemas[("core.trip.scheduled", 1)]
     generated, recomputed = document["examples"]
     assert recomputed["data"]["trip_id"] == generated["data"]["trip_id"]
     assert recomputed["data"]["updated_at"] > generated["data"]["updated_at"]

@@ -1,8 +1,11 @@
 import os
+from datetime import datetime, timezone
 
 from flask import Flask
 
 from platform_common.runtime import install_runtime
+from ticketing.catalogue_api import catalogue
+from ticketing.purchases import SimulatedPayment
 
 
 def create_app() -> Flask:
@@ -13,6 +16,13 @@ def create_app() -> Flask:
         os.getenv("APP_VERSION", "0.1.0"),
         os.getenv("GIT_COMMIT", "local"),
     )
+    app.config.update(
+        TICKETING_DATABASE_URL=os.getenv("TICKETING_DATABASE_URL"),
+        JWT_PUBLIC_KEY=os.getenv("JWT_PUBLIC_KEY"),
+        PAYMENT_SIMULATOR=SimulatedPayment(os.getenv("TICKETING_PAYMENT_MODE", "approve")),
+        PURCHASE_CLOCK=lambda: datetime.now(timezone.utc),
+    )
+    app.register_blueprint(catalogue)
     return app
 
 

@@ -2,7 +2,7 @@ openapi: 3.1.0
 info:
   title: MetroIsJustABus Ticketing API
   version: 1.0.0
-  description: Domain operations are planned contracts for issues 34 through 38.
+  description: Ticket type and purchase operations are available. Ticket lookup, validation and occupancy operations are planned.
 servers: [{url: 'http://ticketing:8001'}]
 paths:
   /health:
@@ -21,6 +21,7 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/TicketTypes'}
               example: [{"ticket_type_id":"95b07318-6370-46eb-a53b-e8bd957c5295","revision":1,"name":"Single journey","price":{"amount":160,"currency":"EUR"},"validity_minutes":60,"permitted_journeys":1,"conditions":"Valid on all lines","active":true}]
+        '503': {$ref: '#/components/responses/DEPENDENCY_UNAVAILABLE'}
   /api/v1/ticket-types/{ticket_type_id}:
     get:
       summary: Read an available ticket type
@@ -34,11 +35,15 @@ paths:
               schema: {$ref: '#/components/schemas/TicketType'}
               example: {"ticket_type_id":"95b07318-6370-46eb-a53b-e8bd957c5295","revision":1,"name":"Single journey","price":{"amount":160,"currency":"EUR"},"validity_minutes":60,"permitted_journeys":1,"conditions":"Valid on all lines","active":true}
         '404': {$ref: '#/components/responses/NOT_FOUND'}
+        '503': {$ref: '#/components/responses/DEPENDENCY_UNAVAILABLE'}
   /api/v1/admin/ticket-types:
     post:
       summary: Create a ticket type
       security: [{bearerAuth: []}]
       x-role: staff
+      description: Reuse the same key and payload to replay the original 201 response for this staff account.
+      parameters:
+        - {$ref: '#/components/parameters/IdempotencyKey'}
       requestBody:
         required: true
         content:
@@ -55,6 +60,8 @@ paths:
         '401': {$ref: '#/components/responses/AUTHENTICATION_REQUIRED'}
         '403': {$ref: '#/components/responses/FORBIDDEN'}
         '400': {$ref: '#/components/responses/INVALID_INPUT'}
+        '409': {$ref: '#/components/responses/IDEMPOTENCY_CONFLICT'}
+        '503': {$ref: '#/components/responses/DEPENDENCY_UNAVAILABLE'}
   /api/v1/admin/ticket-types/{ticket_type_id}:
     put:
       summary: Publish a new revision or deactivate a type
@@ -79,12 +86,13 @@ paths:
         '403': {$ref: '#/components/responses/FORBIDDEN'}
         '400': {$ref: '#/components/responses/INVALID_INPUT'}
         '404': {$ref: '#/components/responses/NOT_FOUND'}
+        '503': {$ref: '#/components/responses/DEPENDENCY_UNAVAILABLE'}
   /api/v1/purchases:
     post:
       summary: Purchase a ticket for the verified subject
       security: [{bearerAuth: []}]
       x-role: passenger
-      description: An identical retry with the same account and key returns the original result. Reusing the key for different input returns 409.
+      description: Simulated approval issues a ticket at the current revision's price. An identical retry with the same account and key returns the original result, including a payment decline. Reusing the key for another type returns 409. Web must use a 4 s per-attempt timeout and must not retry automatically. After a timeout, lost response or 503, the passenger can retry manually with the same key.
       parameters:
         - {$ref: '#/components/parameters/IdempotencyKey'}
       requestBody:
@@ -265,11 +273,15 @@ components:
           schema: {$ref: '../schemas/error-v1.schema.json'}
           example: {"error":{"code":"STOP_OUTSIDE_TRIP","message":"The stop is outside the trip","correlation_id":"95b07318-6370-46eb-a53b-e8bd957c5295"}}
     BUSINESS_RULE:
-      description: Operation rejected by a business rule
+      description: The selected type is unavailable or simulated payment was declined.
       content:
         application/json:
           schema: {$ref: '../schemas/error-v1.schema.json'}
-          example: {"error":{"code":"TICKET_TYPE_UNAVAILABLE","message":"The ticket type is unavailable for purchase","correlation_id":"95b07318-6370-46eb-a53b-e8bd957c5295"}}
+          examples:
+            unavailable:
+              value: {"error":{"code":"TICKET_TYPE_UNAVAILABLE","message":"The ticket type is unavailable for purchase","correlation_id":"95b07318-6370-46eb-a53b-e8bd957c5295"}}
+            declined:
+              value: {"error":{"code":"PAYMENT_DECLINED","message":"Simulated payment declined","correlation_id":"95b07318-6370-46eb-a53b-e8bd957c5295"}}
     DEPENDENCY_UNAVAILABLE:
       description: Required dependency unavailable
       content:
@@ -289,11 +301,14 @@ components:
       additionalProperties: false
       required: [name, price, validity_minutes, permitted_journeys, conditions, active]
       properties:
-        name: {type: string, minLength: 1}
-        price: {$ref: '#/components/schemas/Money'}
-        validity_minutes: {type: integer, minimum: 1}
-        permitted_journeys: {type: integer, minimum: 1}
-        conditions: {type: string, minLength: 1}
+        name: {type: string, pattern: '\S', not: {pattern: '\u0000'}}
+        price:
+          allOf:
+            - {$ref: '#/components/schemas/Money'}
+            - properties: {amount: {maximum: 2147483647}}
+        validity_minutes: {type: integer, minimum: 1, maximum: 2147483647}
+        permitted_journeys: {type: integer, minimum: 1, maximum: 2147483647}
+        conditions: {type: string, pattern: '\S', not: {pattern: '\u0000'}}
         active: {type: boolean}
     TicketType:
       type: object

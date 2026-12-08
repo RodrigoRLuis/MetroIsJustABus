@@ -1,6 +1,7 @@
 """The first staff account command against a real core database (FR-ACC-04, NFR-SEC-02; TD-007)."""
 
 from datetime import datetime, timezone
+from pathlib import Path
 
 import jwt
 import pytest
@@ -104,4 +105,29 @@ def test_fr_acc_04_bootstrap_missing_variable_fails(environ, core_db, capsys, mi
 
     assert code != 0
     assert missing in output
+    assert accounts(core_db) == []
+
+
+def env_example_value(name: str) -> str:
+    env_example = Path(__file__).resolve().parents[3] / ".env.example"
+    for line in env_example.read_text(encoding="utf-8").splitlines():
+        if line.startswith(f"{name}="):
+            return line.split("=", 1)[1]
+    raise AssertionError(f"{name} is not in .env.example")
+
+
+@pytest.mark.parametrize(
+    "placeholder",
+    [env_example_value("STAFF_BOOTSTRAP_PASSWORD"), "replace-with-another-long-value"],
+    ids=["env-example", "any-replace-with"],
+)
+def test_fr_acc_04_bootstrap_placeholder_password_fails(environ, core_db, capsys, placeholder):
+    # A .env copied from .env.example must not create a staff account whose password is in git.
+    environ["STAFF_BOOTSTRAP_PASSWORD"] = placeholder
+
+    code, output = run(environ, capsys)
+
+    assert code == 2
+    assert "STAFF_BOOTSTRAP_PASSWORD" in output
+    assert placeholder not in output
     assert accounts(core_db) == []
