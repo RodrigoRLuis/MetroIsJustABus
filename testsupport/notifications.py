@@ -20,9 +20,9 @@ INSERT_NOTIFICATION = (
 )
 
 
-def event_example(change_type: str) -> dict[str, Any]:
+def event_example(change_type: str, version: int = 1) -> dict[str, Any]:
     """The example event of a core event contract, so test snapshots always match core's schemas."""
-    return load(CONTRACTS / "events" / f"{change_type}-v1.schema.json")["examples"][0]
+    return load(CONTRACTS / "events" / f"{change_type}-v{version}.schema.json")["examples"][0]
 
 
 def trip_past_midnight() -> dict[str, Any]:
@@ -38,8 +38,9 @@ def insert_notification(
     event_type: str = "delay",
     event_id: uuid.UUID | None = None,
     snapshot: dict[str, Any] | None = None,
+    version: int = 1,
 ) -> uuid.UUID:
-    event = event_example(change_type)
+    event = event_example(change_type, version)
     row = connection.execute(
         INSERT_NOTIFICATION,
         (
