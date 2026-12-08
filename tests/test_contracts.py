@@ -331,6 +331,35 @@ def test_fr_net_01_update_stop_declares_stop_not_active():
         assert rule in deactivate["description"], rule
 
 
+def test_fr_net_07_line_update_contract_has_no_code():
+    update = f"{CORE_SCHEMAS}/LineUpdate"
+    assert contracts.errors(update, {"name": "Praça do Comércio - Belém"}) == []
+    assert contracts.errors(update, {"code": "15F"})
+    document = contracts.load(contracts.CORE_OPENAPI)
+    operation = admin_operation(document, "lines/{line_id}", "patch")
+    assert response_codes(document, operation, "409") == ["CONCURRENT_CHANGE"]
+    assert "code is fixed at creation" in operation["description"]
+
+
+LOCKING_NETWORK_OPERATIONS = {
+    "updateStop": ["CONCURRENT_CHANGE"],
+    "deactivateStop": ["CONCURRENT_CHANGE"],
+    "createLine": ["CONCURRENT_CHANGE", "LINE_CODE_TAKEN"],
+    "updateLine": ["CONCURRENT_CHANGE"],
+    "deactivateLine": ["CONCURRENT_CHANGE"],
+}
+
+
+def test_nfr_rel_03_locking_operations_declare_concurrent_change():
+    document = contracts.load(contracts.CORE_OPENAPI)
+    for operation_id, codes in LOCKING_NETWORK_OPERATIONS.items():
+        operation = admin_operation(document, *ADMIN_NETWORK_OPERATIONS[operation_id])
+        assert sorted(response_codes(document, operation, "409")) == codes, operation_id
+    # createStop locks nothing, so it has no lock wait to run out (TD-012).
+    create_stop = admin_operation(document, *ADMIN_NETWORK_OPERATIONS["createStop"])
+    assert response_codes(document, create_stop, "409") == []
+
+
 ADMIN_NETWORK_OPERATIONS = {
     "listAdminStops": ("stops", "get"),
     "createStop": ("stops", "post"),

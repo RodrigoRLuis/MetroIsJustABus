@@ -155,7 +155,7 @@ to each stop. Every endpoint needs a staff token (`401 AUTHENTICATION_REQUIRED` 
 | `POST /api/v1/admin/stops/{stop_id}/deactivation` | retire a stop                                          |
 | `GET /api/v1/admin/lines?status=`                | every line by code, with its stop sequence              |
 | `POST /api/v1/admin/lines`                       | create a line from `code`, `name`, `stops` (2 or more)  |
-| `PATCH /api/v1/admin/lines/{line_id}`            | change code, name or stops with their travel times      |
+| `PATCH /api/v1/admin/lines/{line_id}`            | change name or stops with their travel times            |
 | `POST /api/v1/admin/lines/{line_id}/deactivation` | retire a line                                          |
 
 `status` is optional: `active` or `deactivated`. The rules (`contracts/openapi/core-v1.yaml`):
@@ -163,7 +163,11 @@ to each stop. Every endpoint needs a staff token (`401 AUTHENTICATION_REQUIRED` 
 - Names and codes are trimmed; blank ones are `400 VALIDATION_ERROR`. Every stop needs a latitude and a
   longitude.
 - Line codes are stored as entered but unique regardless of case: `15e` next to `15E` is
-  `409 LINE_CODE_TAKEN`.
+  `409 LINE_CODE_TAKEN`, deactivated lines included.
+- A line's code is fixed at creation, so past trips, tickets and validations keep showing the code
+  they ran under; a `PATCH` naming `code` is `400 VALIDATION_ERROR`. To give a line another code,
+  create a new line with it, move the schedules to it (FEAT-CORE-04), then deactivate the old line.
+  Names and stop coordinates stay editable and show their current values everywhere.
 - A line's `stops` are `{"stop_id": ..., "travel_minutes": ...}` in order. A sequence may not name the
   same stop twice in a row (`400`), but circular (`A, B, C, A`) and out-and-back (`A, B, C, B, D`)
   lines are fine. Every stop in it must exist and be active (`422 STOP_NOT_ACTIVE`).
@@ -181,6 +185,9 @@ to each stop. Every endpoint needs a staff token (`401 AUTHENTICATION_REQUIRED` 
   lines first, and wait until those trips have run or the diversion is over.
 - `422 LINE_IN_USE`: a scheduled trip of the line has not finished running. Withdraw the line's
   schedules first, which withdraws their trips.
+- `409 CONCURRENT_CHANGE`: another staff member's change held the same stop or line for longer than
+  the lock timeout (100 ms). Nothing was changed; send the request again. `503
+  DEPENDENCY_UNAVAILABLE` instead means core's database is down or too slow.
 
 Every change writes one `core.stop.*` or `core.line.*` event to core's outbox; requests that change
 nothing write none.

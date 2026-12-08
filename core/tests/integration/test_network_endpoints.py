@@ -1,5 +1,5 @@
 """Staff network management against a real, migrated core database (FR-NET-01, FR-NET-02,
-FR-NET-05..07, NFR-SEC-01, NFR-REL-02, NFR-REL-03, NFR-DAT-03; TD-001 to TD-010 of
+FR-NET-05..07, NFR-SEC-01, NFR-REL-02, NFR-REL-03, NFR-DAT-03; TD-001 to TD-012 of
 add-network-management)."""
 
 import threading
@@ -662,20 +662,31 @@ def test_fr_net_05_invalid_line_input_rejected(client, owner, staff, changes):
 def test_fr_net_05_line_code_taken_in_other_case(client, owner, staff):
     stop_ids = new_stops(client, staff, 2)
     new_line(client, staff, stop_ids, code="15E")
-    other = new_line(client, staff, stop_ids, code="3")
-    before = line_row(owner, other)
 
     created = client.post(
         LINES, json={"code": "15e", "name": "Other", "stops": timed(stop_ids)}, headers=staff
     )
-    renamed = client.patch(f"{LINES}/{other}", json={"code": "15e"}, headers=staff)
 
     assert_error(created, 409, "LINE_CODE_TAKEN")
     assert contracts.validate_response(LINES, "post", 409, created.json) == []
-    assert_error(renamed, 409, "LINE_CODE_TAKEN")
-    assert count(owner, "lines") == 2
-    assert line_row(owner, other) == before
-    assert len(events(owner, "core.line.created")) == 2
+    assert count(owner, "lines") == 1
+    assert len(events(owner, "core.line.created")) == 1
+
+
+@pytest.mark.parametrize(
+    "changes", [{"code": "15F"}, {"code": "15F", "name": "Praça do Comércio - Belém"}],
+    ids=["code-only", "code-and-name"],
+)
+def test_fr_net_07_line_code_cannot_change(client, owner, staff, changes):
+    stop_ids = new_stops(client, staff, 2)
+    line_id = new_line(client, staff, stop_ids, code="15E")
+    before = line_row(owner, line_id)
+
+    response = client.patch(f"{LINES}/{line_id}", json=changes, headers=staff)
+
+    assert_error(response, 400, "VALIDATION_ERROR")
+    assert contracts.validate_response(f"{LINES}/{{line_id}}", "patch", 400, response.json) == []
+    assert line_row(owner, line_id) == before
     assert events(owner, "core.line.updated") == []
 
 
@@ -692,7 +703,8 @@ def test_fr_net_05_concurrent_line_creation_one_code_one_event(app, owner, staff
 
     assert sorted(response.status_code for response in responses) == [201, 409]
     loser = next(response for response in responses if response.status_code == 409)
-    assert loser.json["error"]["code"] == "LINE_CODE_TAKEN"
+    # CONCURRENT_CHANGE only if the first insert is held longer than the lock timeout (TD-012).
+    assert loser.json["error"]["code"] in ("LINE_CODE_TAKEN", "CONCURRENT_CHANGE")
     assert count(owner, "lines") == 1
     assert len(events(owner, "core.line.created")) == 1
 
@@ -969,17 +981,25 @@ def wait_until_blocked(owner, pid: int) -> None:
     pytest.fail("the second transaction never waited for the first one's lock")
 
 
+RACE_LOCK_TIMEOUT_MS = 30_000
+
+
 def race(core_db, owner, clock, first, second) -> tuple[str, str]:
     """Run `first` in an open transaction, start `second` on another connection, and commit
     `first` only once `second` waits for its lock. Returns each outcome: "ok" or the error name.
 
-    Plain connections without core's statement timeout, so the wait cannot turn into a 503.
+    Plain connections without core's statement timeout and with a long lock timeout, so the wait
+    for the lock cannot turn into a 503 or a CONCURRENT_CHANGE while the test polls for it.
     """
     outcomes = {}
 
+    def network(connection):
+        repository = NetworkRepository(connection, lock_timeout_ms=RACE_LOCK_TIMEOUT_MS)
+        return NetworkService(repository, clock, Outbox(connection))
+
     def run(name, call, connection):
         try:
-            call(NetworkService(NetworkRepository(connection), clock, Outbox(connection)))
+            call(network(connection))
             connection.commit()
             outcomes[name] = "ok"
         except Exception as error:  # noqa: BLE001 - the outcome is what the test compares
@@ -996,7 +1016,7 @@ def race(core_db, owner, clock, first, second) -> tuple[str, str]:
         thread = threading.Thread(target=second_side)
         thread.start()
         try:
-            first(NetworkService(NetworkRepository(holder), clock, Outbox(holder)))
+            first(network(holder))
         finally:
             barrier.wait()
         wait_until_blocked(owner, racer.info.backend_pid)
@@ -1058,3 +1078,44 @@ def test_fr_net_02_concurrent_edits_of_one_line_last_write_wins_two_events(
     assert line_row(owner, line_id)[1] == "Second"
     names = sorted(event["data"]["name"] for event in events(owner, "core.line.updated"))
     assert names == ["First", "Second"]
+
+
+# NFR-REL-03, TD-012: lock waits that run out ---------------------------------------------------
+
+
+def test_nfr_rel_03_lock_wait_past_timeout_is_concurrent_change(client, core_db, owner, staff):
+    stop_id = new_stop(client, staff)
+    events_before = events(owner)
+
+    # The lock is taken and held before the request starts, so the request waits for it on every
+    # run; the order comes from the sequence of calls, not from sleeping.
+    with core_db.connect_owner() as holder:
+        holder.execute("SELECT 1 FROM stops WHERE id = %s FOR UPDATE", (stop_id,))
+        response = client.post(f"{STOPS}/{stop_id}/deactivation", headers=staff)
+        holder.rollback()
+
+    assert_error(response, 409, "CONCURRENT_CHANGE")
+    assert contracts.validate_response(
+        f"{STOPS}/{{stop_id}}/deactivation", "post", 409, response.json
+    ) == []
+    assert stop_status(owner, stop_id) == "active"
+    assert events(owner) == events_before
+
+
+def test_nfr_rel_03_slow_statement_without_lock_wait_is_unavailable(
+    client, owner, staff, monkeypatch
+):
+    stop_id = new_stop(client, staff)
+
+    def slow_check(self, stop_id, now):
+        # Runs past core's statement timeout without waiting for any lock.
+        self._execute("SELECT pg_sleep(1)")
+        return False
+
+    monkeypatch.setattr(NetworkRepository, "stop_in_use", slow_check)
+
+    response = client.post(f"{STOPS}/{stop_id}/deactivation", headers=staff)
+
+    assert_error(response, 503, "DEPENDENCY_UNAVAILABLE")
+    assert stop_status(owner, stop_id) == "active"
+    assert events(owner, "core.stop.deactivated") == []

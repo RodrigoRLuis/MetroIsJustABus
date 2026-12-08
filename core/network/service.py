@@ -34,6 +34,8 @@ MAX_TRAVEL_MINUTES = 1440
 
 
 class NetworkStore(Protocol):
+    def limit_lock_wait(self) -> None: ...
+
     def insert_stop(
         self, name: str, latitude: Decimal, longitude: Decimal, now: datetime
     ) -> Stop: ...
@@ -58,7 +60,7 @@ class NetworkStore(Protocol):
 
     def find_line(self, line_id: uuid.UUID) -> Line: ...
 
-    def update_line(self, line_id: uuid.UUID, code: str, name: str, now: datetime) -> None: ...
+    def update_line(self, line_id: uuid.UUID, name: str, now: datetime) -> None: ...
 
     def replace_line_stops(self, line_id: uuid.UUID, stops: tuple[LineStop, ...]) -> None: ...
 
@@ -138,6 +140,7 @@ class NetworkService:
         self, stop_id: uuid.UUID, changes: dict[str, Any], correlation_id: str
     ) -> Stop:
         name = trimmed("name", changes["name"], NAME_MAX) if "name" in changes else None
+        self.store.limit_lock_wait()
         current = self._locked_stop(stop_id)
         if current.status != ACTIVE:
             raise StopNotActive()
@@ -154,6 +157,7 @@ class NetworkService:
         return stop
 
     def deactivate_stop(self, stop_id: uuid.UUID, correlation_id: str) -> Stop:
+        self.store.limit_lock_wait()
         current = self._locked_stop(stop_id)
         if current.status != ACTIVE:
             return current
@@ -181,6 +185,8 @@ class NetworkService:
     ) -> Line:
         code, name = trimmed("code", code, CODE_MAX), trimmed("name", name, NAME_MAX)
         line_stops = sequence(stops)
+        # Also bounds the wait on the code's unique index behind a concurrent create (TD-012).
+        self.store.limit_lock_wait()
         self._require_active_stops(line_stops)
         now = self.clock()
         line_id = self.store.insert_line(code, name, now)
@@ -192,25 +198,25 @@ class NetworkService:
     def update_line(
         self, line_id: uuid.UUID, changes: dict[str, Any], correlation_id: str
     ) -> Line:
-        code = trimmed("code", changes["code"], CODE_MAX) if "code" in changes else None
+        # No code: it is fixed at creation (TD-011).
         name = trimmed("name", changes["name"], NAME_MAX) if "name" in changes else None
         stops = sequence(changes["stops"]) if "stops" in changes else None
+        self.store.limit_lock_wait()
         current = self.store.lock_line(line_id)
         if current is None:
             raise LineNotFound()
         if current.status != ACTIVE:
             raise LineNotActive()
-        code = code if code is not None else current.code
         name = name if name is not None else current.name
         stops = stops if stops is not None else current.stops
         # Travel times count: a change of travel times only is an update (TD-008).
         stops_changed = stops != current.stops
-        if not stops_changed and (code, name) == (current.code, current.name):
+        if not stops_changed and name == current.name:
             return current
         if stops_changed:
             self._require_active_stops(stops)
         now = self.clock()
-        self.store.update_line(line_id, code, name, now)
+        self.store.update_line(line_id, name, now)
         if stops_changed:
             # No schedule or trip is written: FEAT-CORE-04 recomputes future trips (TD-008).
             self.store.replace_line_stops(line_id, stops)
@@ -219,6 +225,7 @@ class NetworkService:
         return line
 
     def deactivate_line(self, line_id: uuid.UUID, correlation_id: str) -> Line:
+        self.store.limit_lock_wait()
         current = self.store.lock_line(line_id)
         if current is None:
             raise LineNotFound()

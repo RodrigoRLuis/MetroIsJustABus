@@ -46,7 +46,7 @@ none sleeps or reads the real clock. Concurrency tests reuse the `in_parallel` h
   descriptions. Extend `test_fr_net_02_line_contract_takes_travel_times` so that `1441` is rejected and `1440`
   accepted by `LineInput` and the Line schema, and verify `python -m pytest tests/test_contracts.py` passes.
   (Refs: FR-NET-02, FR-NET-05, NFR-COM-08, TD-008)
-- [ ] 1.6 Fix line codes and add the lock-wait conflict in `core-v1.yaml`: remove `code` from `LineUpdate`, from
+- [x] 1.6 Fix line codes and add the lock-wait conflict in `core-v1.yaml`: remove `code` from `LineUpdate`, from
   `updateLine`'s description and its `409 LineCodeTaken`; add a response `ConcurrentChange` (`409`,
   `CONCURRENT_CHANGE`) to `updateStop`, `deactivateStop`, `updateLine` and `deactivateLine`, and give `createLine`'s
   `409` named examples of `LINE_CODE_TAKEN` and `CONCURRENT_CHANGE`. Add
@@ -178,7 +178,7 @@ none sleeps or reads the real clock. Concurrency tests reuse the `in_parallel` h
   `400 VALIDATION_ERROR`. Add `0, 30, 1441` to unit `test_fr_net_05_invalid_travel_times_rejected`, add unit
   `test_fr_net_05_travel_time_of_24_hours_accepted` (`0, 30, 1440`), and add the bound to the README section of
   4.6. Verify `python -m pytest core/tests/test_network_service.py` passes. (Refs: FR-NET-02, FR-NET-05, TD-008)
-- [ ] 4.8 Fix a line's code at creation: the `updateLine` handler rejects `code` as an unknown field with
+- [x] 4.8 Fix a line's code at creation: the `updateLine` handler rejects `code` as an unknown field with
   `400 VALIDATION_ERROR`; drop `code` from `update_line` in service and repository and from the no-op comparison.
   Change the rename part of `test_fr_net_05_line_code_taken_in_other_case` to creation only, and replace any test
   that renames a line's code. Add integration `test_fr_net_07_line_code_cannot_change` (`PATCH` with `code` answers
@@ -186,7 +186,7 @@ none sleeps or reads the real clock. Concurrency tests reuse the `in_parallel` h
   and how to replace a line (create the new one, move its schedules, deactivate the old one). Verify
   `python -m pytest core/tests/test_network_service.py core/tests/integration/test_network_endpoints.py` passes.
   (Refs: FR-NET-02, FR-NET-07, TD-009, TD-011)
-- [ ] 4.9 Answer a lock wait that runs out with `409 CONCURRENT_CHANGE`: start the transactions of `updateStop`,
+- [x] 4.9 Answer a lock wait that runs out with `409 CONCURRENT_CHANGE`: start the transactions of `updateStop`,
   `deactivateStop`, `createLine`, `updateLine` and `deactivateLine` with `SET LOCAL lock_timeout = '100ms'`; in the
   repository, turn `psycopg.errors.LockNotAvailable` into a `ConcurrentChange` domain error inside the connection
   block, so `core/database.py` does not wrap it as `DependencyUnavailable`; map it to `409 CONCURRENT_CHANGE` in the
@@ -199,10 +199,10 @@ none sleeps or reads the real clock. Concurrency tests reuse the `in_parallel` h
 
 ## 5. Integration and review
 
-- [ ] 5.1 Run `make lint`, `make test`, `make test-integration` and
+- [x] 5.1 Run `make lint`, `make test`, `make test-integration` and
   `openspec validate add-network-management --strict`; verify all exit 0. (Refs: NFR-TST-01, NFR-TST-02,
   NFR-TST-05)
-- [ ] 5.2 Write `review.md` in this change folder with Claim, Command, Exit code and Verdict (PASS or DEFERRED) for
+- [x] 5.2 Write `review.md` in this change folder with Claim, Command, Exit code and Verdict (PASS or DEFERRED) for
   each requirement and task, replacing the evidence of reopened tasks and the FR-NET-07 claim on outdated marking.
   The FR-NET-07 row claims stable ids and fixed line codes (TD-011), with names and coordinates shown as current by
   decision; add evidence for 1.6, 4.8 and 4.9; replace the reviewer note on lock waits with TD-012; use the test

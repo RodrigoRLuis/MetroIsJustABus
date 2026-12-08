@@ -98,3 +98,8 @@ class LineInUse(Exception):
 
 class LineCodeTaken(Exception):
     """Another line uses this code in any letter case (409, TD-005)."""
+
+
+class ConcurrentChange(Exception):
+    """A row this write needs stayed locked by another write past the lock timeout; nothing was
+    changed (409, TD-012)."""

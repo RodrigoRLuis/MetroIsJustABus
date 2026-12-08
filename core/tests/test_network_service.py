@@ -31,6 +31,9 @@ class MemoryStore:
         self.lines: dict[uuid.UUID, Line] = {}
         self.in_use: set[uuid.UUID] = set()
 
+    def limit_lock_wait(self):
+        pass  # Lock waits exist only in the database (TD-012); integration tests cover them.
+
     def insert_stop(self, name, latitude, longitude, now):
         stop = Stop(uuid.uuid4(), name, latitude, longitude, ACTIVE, now)
         self.stops[stop.stop_id] = stop
@@ -70,8 +73,8 @@ class MemoryStore:
     def find_line(self, line_id):
         return self.lines[line_id]
 
-    def update_line(self, line_id, code, name, now):
-        self.lines[line_id] = replace(self.lines[line_id], code=code, name=name, updated_at=now)
+    def update_line(self, line_id, name, now):
+        self.lines[line_id] = replace(self.lines[line_id], name=name, updated_at=now)
 
     def replace_line_stops(self, line_id, stops):
         self.lines[line_id] = replace(self.lines[line_id], stops=tuple(stops))
@@ -273,7 +276,7 @@ def test_fr_net_06_line_update_without_change_writes_no_event(service, outbox, c
 
     # Equal after trimming, travel times included.
     same = service.update_line(
-        line.line_id, {"code": " 15E", "name": "Algés ", "stops": timed([a, b], [0, 4])}, CID
+        line.line_id, {"name": "Algés ", "stops": timed([a, b], [0, 4])}, CID
     )
 
     assert same == line
@@ -284,7 +287,7 @@ def test_fr_net_06_line_update_without_change_writes_no_event(service, outbox, c
     assert len(outbox.events) == events_before + 1
     assert outbox.events[-1]["event_type"] == "core.line.updated"
 
-    recased = service.update_line(line.line_id, {"code": "15e"}, CID)
-    assert (recased.code, recased.updated_at) == ("15e", clock())
+    renamed = service.update_line(line.line_id, {"name": "Belém"}, CID)
+    assert (renamed.code, renamed.name, renamed.updated_at) == ("15E", "Belém", clock())
     assert outbox.events[-1]["event_type"] == "core.line.updated"
-    assert outbox.events[-1]["data"] == recased.snapshot()
+    assert outbox.events[-1]["data"] == renamed.snapshot()
