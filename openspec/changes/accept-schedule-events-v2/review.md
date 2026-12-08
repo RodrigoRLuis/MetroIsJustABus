@@ -116,7 +116,29 @@ branch at `5e9c416` (`bc2f444`).
 
 - `docs/notification.md` (Event worker) says the worker "leaves the bindings to core". Since #114 the bindings
   come from `infra/rabbitmq/definitions.json`, and core no longer declares them. This is not part of this
-  change, so it is reported to the notification owner, not fixed here.
+  change, so it is reported to the notification owner, not fixed here. Changed after review: both reviews asked
+  for an issue, and the notification owner chose to fix it in this pull request instead (6.1).
+
+### 6.1 Review of `5856daf`
+
+- Claim: the follow-ups of the two reviews of `5856daf` are done. `docs/notification.md` says that the broker's
+  definitions bind the queue and set the `notification-dead-letter` policy (checked against
+  `infra/rabbitmq/definitions.json`: the queue has no arguments, 19 bindings, and the policy), and the
+  validation step is rewrapped (`5981992`). The integration helper is `written_by_core`, with the correlation id
+  `core-written-event` (`afe2d3c`). The proposal says that task 4.1 carries NFR-MNT-03, and that the contract
+  check is #106's existing test.
+- Commands:
+  - `python -m ruff check shared core ticketing notification tests testsupport conftest.py infra`: all checks
+    passed;
+  - `EVENT_CONTRACT_BASE_REF=$(git rev-parse origin/main) python -m pytest -q -m "not integration"
+    notification/tests tests/test_contracts.py` (`e42ba939fe16b3d0a9358b08aee5dc7f3dec2189`): 464 passed, 82
+    deselected;
+  - `CI=true python -m pytest -q tests/integration/test_core_to_notification_events.py` against RabbitMQ and
+    PostgreSQL, with the definitions loaded: 3 passed;
+  - `openspec validate --all --strict`: 12 passed.
+- The full validation of 5.1 runs again after #98 merges and `main` is merged here (5.2).
+- Exit code: 0 for every command above
+- Verdict: PASS
 
 ## Summary
 
@@ -128,5 +150,6 @@ branch at `5e9c416` (`bc2f444`).
 | 3.1 History endpoints | PASS |
 | 4.1 Documentation | PASS |
 | 5.1 Full validation | PASS |
+| 6.1 Review of `5856daf` | PASS |
 | Event from core's outbox relay | DEFERRED (#54) |
 | Merge of `main` after #98 | DEFERRED (after #98 merges) |

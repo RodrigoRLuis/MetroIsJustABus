@@ -76,6 +76,15 @@ Assumptions recorded while planning (confirm in review):
 
   Verify: `openspec validate accept-schedule-events-v2 --strict` exits 0. (Refs: NFR-MNT-01, NFR-TST-09)
 
+## 6. Review of `5856daf`
+
+- [x] 6.1 Address the two reviews of `5856daf`: rewrap the 175-character line in `docs/notification.md`; fix
+  its outdated "leaves the bindings to core", which #114 changed, instead of opening an issue; rename the
+  integration helper `network_event` to `written_by_core`; say in the proposal that NFR-MNT-03 is carried by
+  task 4.1, and that the contract check is #106's existing test in `tests/test_contracts.py`. Verify: ruff,
+  `openspec validate --all --strict`, the notification and contract tests, and
+  `tests/integration/test_core_to_notification_events.py` pass. (Refs: NFR-MNT-03, NFR-TST-04, NFR-MNT-01)
+
 ## Workflow follow-up
 
 - Branch `feat/accept-schedule-events-v2`. Commits `<type>(notification): ...`, each with the footer

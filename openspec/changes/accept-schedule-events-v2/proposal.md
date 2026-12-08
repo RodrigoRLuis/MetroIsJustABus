@@ -14,7 +14,8 @@ schedule changes (FR-NET-06). The core owner asked on 2026-12-08 for this change
 #106 did for the network events.
 
 This change makes notification accept both versions of the two schedule event types, and lets the history
-contract serve v2 schedule snapshots.
+contract serve v2 schedule snapshots. NFR-MNT-03 is documentation upkeep: the documentation task (4.1) carries
+it, and no spec requirement does.
 
 Requirements: FR-NET-06 (Must), FR-NOT-06 (Should), NFR-COM-03 (Must), NFR-COM-06 (Must), NFR-COM-08 (Should),
 NFR-SEC-01 (Must), NFR-SEC-08 (Must), NFR-TST-04 (Must), NFR-MNT-03 (Must)
@@ -43,7 +44,8 @@ None.
 ## Impact
 
 - **notification** (owner of `notifications`): `notification/events/contract.py` (the handled versions); tests in
-  `notification/tests/`, `tests/test_contracts.py` and `tests/integration/test_core_to_notification_events.py`.
+  `notification/tests/` and `tests/integration/test_core_to_notification_events.py`. The contract check is the
+  existing snapshot schema test of #106 in `tests/test_contracts.py`, which this change does not edit.
   No migration: `notifications.event_version` exists since `add-notification-history` (TD-010).
 - **contracts/**: `contracts/openapi/notification-v1.yaml` (one new `Notification` branch) and the notification
   line under Versioning in `contracts/README.md`. Core's event and data schemas do not change. This is additive
