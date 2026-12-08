@@ -12,5 +12,5 @@
 
 ## Workflow follow-up
 
-- Open the pull request for issue #104 on `feat/label-timetable-rows-by-stop-id` after #98 is merged, with green CI and a teammate's approval.
+- Open the pull request for issue #104 on `feat/label-timetable-rows-by-stop-id` with green CI and a teammate's approval.
 - Archive `label-timetable-rows-by-stop-id` as the last commit of the implementation PR, once a human asks.

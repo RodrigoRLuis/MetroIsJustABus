@@ -25,8 +25,8 @@ None.
 ## Impact
 
 - **Owning component**: `web` (`web/src/consultation/LinePage.tsx`, `web/src/api/coreNetwork.ts`, `web/src/test/networkFixtures.ts`, `web/src/consultation/consultation.test.tsx`).
-- **Contracts**: consumes `TemplateStopTime.stop_id` in `contracts/openapi/core-v1.yaml` as changed by #98. This branch is built on #98's branch, so it merges after #98. No contract change here.
+- **Contracts**: consumes `TemplateStopTime.stop_id` in `contracts/openapi/core-v1.yaml` as changed by #98, which is merged into `main`. No contract change here.
 - **Other components**: none. Core already computes the template stop times from the line's stops.
-- **Tests**: Vitest component tests against contract-shaped fetch doubles. Checking on the deployed system needs #98 and #105, and belongs to #62.
+- **Tests**: Vitest component tests against contract-shaped fetch doubles. Checking on the deployed system needs #105, and belongs to #62.
 - **Deployment / configuration**: none.
 - **Documentation**: none beyond this change.

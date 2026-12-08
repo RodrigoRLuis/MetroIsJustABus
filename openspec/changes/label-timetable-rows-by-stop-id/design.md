@@ -30,7 +30,7 @@ Alternatives considered:
 
 ## Risks / Trade-offs
 
-- [This branch depends on #98] → It is built on `feat/add-schedules-and-trips` with `main` merged in, and can only merge after #98. If #98 changes `TemplateStopTime` again, this change is updated before merging.
+- [This change depends on #98] → #98 is merged (`5b1cae7`), and this branch merges `main`, so `TemplateStopTime.stop_id` is in the contract it builds against.
 
 ## Migration Plan
 
