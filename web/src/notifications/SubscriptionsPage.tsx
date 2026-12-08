@@ -121,6 +121,8 @@ function TripName({
   }
   const data = trip.data;
   // Core keeps trips that have run and answers 200 for them, so the screen decides from the trip.
+  // The clock is read at render: with no polling (Invariant 8), a trip that ends while the screen is
+  // open keeps its link until the screen is shown again.
   const last = data.stops[data.stops.length - 1];
   const hasRun = last !== undefined && instant(last.expected_at) <= nowSeconds() * 1000;
   if (data.status === "withdrawn" || hasRun) {
