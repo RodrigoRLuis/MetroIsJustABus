@@ -96,7 +96,8 @@ Assumptions recorded while planning (confirm in review):
   exit code and a PASS or DEFERRED verdict. Mark DEFERRED, with follow-ups: the end-to-end check from a core
   change to the passenger's list (#44, after #42 and #43), deletion on `core.account.deleted` (#42), a token
   from core's login (#49), and the merge of #80 and #81. Verify: `openspec validate add-notification-history
-  --strict` exits 0. (Refs: NFR-MNT-01, NFR-TST-09)
+  --strict` exits 0. Closed later: the token claim by 6.2, and the merges of #80 and #81 by the updates in
+  `review.md`. (Refs: NFR-MNT-01, NFR-TST-09)
 
 ## 6. Core's token verification (#83)
 

@@ -61,7 +61,8 @@ None. `notifications` is created by `add-notification-history`, which merges fir
   service and repository), the worker entry point `notification/worker.py`, migration
   `notification/migrations/005_latest_changes.sql` with its rollback, `jsonschema` and `rfc3339-validator` in
   `notification/requirements.txt`, and the event contracts copied into the image by `notification/Dockerfile`.
-  The foundation stub `notification/consumer.py` stays, because a foundation test still imports it.
+  The foundation stub `notification/consumer.py` stays, because a foundation test still imports it. #107
+  tracks its removal with that test's authors.
 - **shared**: `platform_common.db.connect` takes an optional statement timeout. The default stays 150 ms, so
   the existing callers do not change.
 - **core**: no code change. Core's routing (`core/messaging.py`) already declares the queue and its bindings,

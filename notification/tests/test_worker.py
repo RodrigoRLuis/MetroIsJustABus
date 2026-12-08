@@ -1,6 +1,7 @@
 """The event worker against a fake broker: acknowledgement after commit, rejection, bounded retries,
 reconnection, health, signals and logs (FR-NOT-05, NFR-COM-05, NFR-COM-06, NFR-SEC-08, NFR-AVL-04,
-NFR-OBS-01, NFR-OBS-03, NFR-OBS-04; TD-002, TD-003, TD-005, TD-007 of add-core-event-consumer)."""
+NFR-OBS-01, NFR-OBS-03, NFR-OBS-04, NFR-COM-03; TD-002, TD-003, TD-005, TD-007 of
+add-core-event-consumer)."""
 
 import json
 import logging
@@ -197,6 +198,47 @@ def test_nfr_sec_08_malformed_message_rejected_without_requeue(tmp_path, caplog)
     ]
     errors = [record.getMessage() for record in caplog.records if record.levelno == logging.ERROR]
     assert errors == ["Rejected a malformed message (event unknown): the body is not JSON"]
+
+
+def without(fields: dict, name: str) -> dict:
+    return {key: value for key, value in fields.items() if key != name}
+
+
+CONTRACT_BREAKS = {
+    "invalid envelope": (
+        lambda event: without(event, "correlation_id"),
+        "(envelope): required correlation_id",
+    ),
+    "invalid data": (
+        lambda event: {**event, "data": without(event["data"], "trip_id")},
+        "data: required trip_id",
+    ),
+    "unsupported version": (lambda event: {**event, "event_version": 2}, "event_version: const 1"),
+}
+
+
+@pytest.mark.parametrize("case", sorted(CONTRACT_BREAKS))
+def test_nfr_com_03_event_that_breaks_its_contract_is_rejected_before_handling(
+    case, tmp_path, caplog
+):
+    """The foundation requirement "Event contracts are validated at producer and consumer
+    boundaries", checked on the worker: the contract error is explicit, and the event never reaches
+    handle_event."""
+    change, reason = CONTRACT_BREAKS[case]
+    broken, last = change(core_event("core.trip.delayed")), core_event("core.trip.cancelled")
+    broker = FakeBroker(body(broken), body(last))
+    handler = Handler(broker)
+
+    with caplog.at_level(logging.INFO, logger="notification.worker"):
+        assert make_worker(broker, handler, tmp_path).run() == 0
+
+    assert names(broker.calls, "handle", "ack", "reject") == [
+        ("reject", 1, False),
+        ("handle", last["event_id"]),
+        ("ack", 2),
+    ]
+    errors = [record.getMessage() for record in caplog.records if record.levelno == logging.ERROR]
+    assert errors == [f"Rejected a malformed message (event {broken['event_id']}): {reason}"]
 
 
 def test_nfr_com_05_database_retried_with_backoff_then_requeued_and_exit(tmp_path, caplog):

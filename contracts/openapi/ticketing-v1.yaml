@@ -204,6 +204,7 @@ paths:
   /api/v1/trips/{trip_id}/occupancy:
     get:
       summary: Read current trip occupancy
+      description: Returns an estimate based on committed boardings processed by Ticketing. Available capacity is capacity minus occupancy. A known trip without projected boardings starts at zero and observed_at is the trip snapshot timestamp. A missing local snapshot may require a Core backfill that takes longer than a cached read.
       parameters:
         - {name: trip_id, in: path, required: true, schema: {type: string, format: uuid}}
       responses:
@@ -214,9 +215,11 @@ paths:
               schema: {$ref: '#/components/schemas/Occupancy'}
               example: {"trip_id":"95b07318-6370-46eb-a53b-e8bd957c5295","observed_at":"2026-12-05T13:00:00Z","capacity":40,"occupancy":1,"available_capacity":39}
         '404': {$ref: '#/components/responses/NOT_FOUND'}
+        '503': {$ref: '#/components/responses/DEPENDENCY_UNAVAILABLE'}
   /api/v1/admin/trips/{trip_id}/occupancy:
     get:
       summary: Read trip occupancy observations in time order
+      description: Staff can filter recorded observations by an inclusive from and exclusive until. Each observation retains its original capacity. A known trip with no matching observations returns an empty list.
       security: [{bearerAuth: []}]
       x-role: staff
       parameters:
@@ -234,6 +237,7 @@ paths:
         '403': {$ref: '#/components/responses/FORBIDDEN'}
         '400': {$ref: '#/components/responses/INVALID_INPUT'}
         '404': {$ref: '#/components/responses/NOT_FOUND'}
+        '503': {$ref: '#/components/responses/DEPENDENCY_UNAVAILABLE'}
 components:
   securitySchemes:
     bearerAuth: {type: http, scheme: bearer, bearerFormat: JWT}

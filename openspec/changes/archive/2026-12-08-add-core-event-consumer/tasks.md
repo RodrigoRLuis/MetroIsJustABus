@@ -144,6 +144,17 @@ Assumptions recorded while planning (confirm in review):
   `test_nfr_com_08_an_event_version_notification_does_not_handle_is_rejected`, and both fail without the
   version check. (Refs: NFR-COM-08, NFR-COM-03, TD-002)
 
+## 8. Foundation consumer evidence (core owner's review of `028d71e`)
+
+- [x] 8.1 Check the foundation requirement "Event contracts are validated at producer and consumer boundaries"
+  on the worker instead of the stub `notification/consumer.py`. Add
+  `test_nfr_com_03_event_that_breaks_its_contract_is_rejected_before_handling` to
+  `notification/tests/test_worker.py`: an event with an invalid envelope, invalid data or an unsupported
+  version is rejected without requeue, with its reason, and never reaches `handle_event`. Map the requirement
+  to the worker's tests in `review.md`. Open an issue for removing the stub with the authors of
+  `tests/test_messaging.py`, and link it from `design.md` and `proposal.md`. Verify: the test passes, and fails
+  when `parse` does not validate. (Refs: NFR-COM-03, NFR-TST-04, NFR-TST-09, TD-002)
+
 ## Workflow follow-up
 
 - Branch `feat/add-core-event-consumer`. Commits `<type>(notification): ...`, each with the footer
