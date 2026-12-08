@@ -357,8 +357,16 @@ def test_nfr_com_08_event_compatibility_gate_fails_without_base_history():
 
 
 def test_nfr_com_03_errors_use_shared_shape():
-    document = contracts.load(contracts.CORE_OPENAPI)
-    base = contracts.uri(contracts.CORE_OPENAPI)
+    assert_errors_use_shared_shape(contracts.CORE_OPENAPI)
+
+
+def test_nfr_com_03_notification_errors_use_shared_shape():
+    assert_errors_use_shared_shape(contracts.NOTIFICATION_OPENAPI)
+
+
+def assert_errors_use_shared_shape(openapi) -> None:
+    document = contracts.load(openapi)
+    base = contracts.uri(openapi)
     for path, method, operation in contracts.operations(document):
         for status, response in operation["responses"].items():
             if int(status) < 400:
@@ -391,6 +399,23 @@ def test_nfr_sec_01_protected_endpoints_declare_unauthorized_cases():
         if admin:
             assert error_code(document, operation, "403") == "FORBIDDEN", where
     assert checked > 0
+
+
+def test_nfr_sec_01_notification_endpoints_require_passenger_token():
+    document = contracts.load(contracts.NOTIFICATION_OPENAPI)
+    checked = 0
+    for path, method, operation in contracts.operations(document):
+        where = f"{method.upper()} {path}"
+        security = operation.get("security", document.get("security", []))
+        if not path.startswith("/api/v1/"):
+            assert security == [], f"{where} is a runtime endpoint and must not require a token"
+            continue
+
+        checked += 1
+        assert security == [{"bearerAuth": ["passenger"]}], where
+        assert error_code(document, operation, "401") == "AUTHENTICATION_REQUIRED", where
+        assert error_code(document, operation, "403") == "FORBIDDEN", where
+    assert checked == 6
 
 
 def error_codes(media: dict) -> list[str]:
