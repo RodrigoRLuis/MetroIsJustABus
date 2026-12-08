@@ -121,6 +121,15 @@ const NOT_FOUND_CODES = new Set(["LINE_NOT_FOUND", "STOP_NOT_FOUND", "TRIP_NOT_F
 // nginx answers 502 or 504 with an HTML page when core's container is down or does not answer.
 const GATEWAY_STATUSES = new Set([502, 504]);
 
+/** A failure that may pass: the backend is down, did not answer, or nginx could not reach it. */
+export function isUnavailable(error: ApiError): boolean {
+  return (
+    error.code === "DEPENDENCY_UNAVAILABLE" ||
+    error.code === "REQUEST_TIMEOUT" ||
+    GATEWAY_STATUSES.has(error.status)
+  );
+}
+
 /**
  * Clients branch on error.code, never on the message (config.yaml, Errors). `detail` marks the read
  * of the screen's own line, stop or trip, where a malformed id (VALIDATION_ERROR) means it does not
@@ -139,10 +148,7 @@ export function ErrorNotice({
   const notFound =
     NOT_FOUND_CODES.has(error.code) || (detail && error.code === "VALIDATION_ERROR");
   const invalid = !notFound && error.code === "VALIDATION_ERROR";
-  const unavailable =
-    error.code === "DEPENDENCY_UNAVAILABLE" ||
-    error.code === "REQUEST_TIMEOUT" ||
-    GATEWAY_STATUSES.has(error.status);
+  const unavailable = isUnavailable(error);
   const message = notFound
     ? t("consult.error.notFound")
     : invalid

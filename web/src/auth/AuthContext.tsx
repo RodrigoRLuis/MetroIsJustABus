@@ -83,6 +83,8 @@ interface AuthContextValue {
   updateProfile: (input: UpdateAccountInput) => Promise<Account>;
   deleteAccount: () => Promise<void>;
   signOut: () => void;
+  /** Ends a session another service rejected with 401, showing the "session expired" notice. */
+  expireSession: () => void;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -218,6 +220,10 @@ export function AuthProvider({
     clearSession(false);
   }, [clearSession]);
 
+  const expireSession = useCallback(() => {
+    clearSession(true);
+  }, [clearSession]);
+
   return (
     <AuthContext.Provider
       value={{
@@ -233,6 +239,7 @@ export function AuthProvider({
         updateProfile,
         deleteAccount,
         signOut,
+        expireSession,
       }}
     >
       {children}
