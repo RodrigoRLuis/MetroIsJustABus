@@ -71,7 +71,7 @@ Unit: `core/tests/test_schedule_service.py`, `core/tests/test_trip_timing.py`, `
 | Staff manage schedules and capacities in the web app | FEAT-WEB-06, #61 | DEFERRED |
 | The timetable is built on the new `TemplateTrip` and `stop_times` | FEAT-CORE-05, #52 | DEFERRED |
 | `schedule_stops`, `schedule_trip_stop_times` and `schedules.outdated` are dropped: they are unused and kept for one release so that `009` stays reversible | A migration in a later release | DEFERRED |
-| The change's precondition holds: `add-network-management` is archived before this change | #93 merged unarchived; archive it in this pull request as its own commit, then archive this change as the last commit, both when a human asks (tasks.md, workflow follow-up) | DEFERRED |
+| The change's precondition holds: `add-network-management` is archived before this change | Closed in this pull request: archived as its own commit (`fd2df23`, `openspec/specs/network-management/spec.md` created), then this change as the last commit, as the human asked on 2026-12-08 | PASS |
 
 ## Notes for the reviewer
 
