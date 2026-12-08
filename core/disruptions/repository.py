@@ -12,7 +12,7 @@ from typing import Any
 import psycopg
 from psycopg.rows import dict_row
 
-from core.disruptions.model import Disruption
+from core.disruptions.model import Disruption, DisruptionInput, Scope
 from core.network.repository import LOCK_TIMEOUT_MS, NetworkRepository, lock_wait_is_conflict
 
 # The declared scope is aggregated per disruption, sorted, through the join tables' primary keys.
@@ -202,3 +202,56 @@ class DisruptionRepository:
             TIMETABLE_NOTICES,
             {"line_id": line_id, "day": day, "day_start": day_start, "day_end": day_end},
         )
+
+    # Writes (add-disruption-management) --------------------------------------------------------
+
+    def insert_disruption(
+        self,
+        draft: DisruptionInput,
+        now: datetime,
+        idempotency_key: str | None,
+        request_hash: str | None,
+    ) -> uuid.UUID | None:
+        """Insert the row, or nothing when the key is taken (TD-009): a concurrent request with
+        the same key waits here for the first one to commit. created_at comes from the injected
+        clock, because it orders two diversions of one stop (TD-004)."""
+        rows = self._rows(
+            "INSERT INTO disruptions (type, description, starts_at, ends_at, delay_minutes,"
+            " delay_from_sequence, trips_named, idempotency_key, request_hash, created_at,"
+            " updated_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
+            " ON CONFLICT (idempotency_key) DO NOTHING RETURNING id",
+            (draft.type, draft.description, draft.starts_at, draft.ends_at, draft.delay_minutes,
+             draft.delay_from_sequence, draft.trips_named, idempotency_key, request_hash, now,
+             now),
+        )
+        return rows[0]["id"] if rows else None
+
+    def find_by_key(self, idempotency_key: str) -> tuple[uuid.UUID, str]:
+        rows = self._rows(
+            "SELECT id, request_hash FROM disruptions WHERE idempotency_key = %s",
+            (idempotency_key,),
+        )
+        return rows[0]["id"], rows[0]["request_hash"]
+
+    def insert_scope(self, disruption_id: uuid.UUID, scope: Scope) -> None:
+        with self.connection.cursor() as cursor:
+            cursor.executemany(
+                "INSERT INTO disruption_lines (disruption_id, line_id) VALUES (%s, %s)",
+                [(disruption_id, line_id) for line_id in scope.line_ids],
+            )
+            cursor.executemany(
+                "INSERT INTO disruption_stops (disruption_id, stop_id, alternative_stop_id)"
+                " VALUES (%s, %s, %s)",
+                [(disruption_id, stop_id, alternative) for stop_id, alternative in scope.stops],
+            )
+        self.link_trips(disruption_id, scope.trip_ids)
+
+    def find(self, disruption_id: uuid.UUID) -> Disruption | None:
+        """The disruption with every trip it ever affected, as responses and events show it."""
+        found = self._all(DISRUPTION + " WHERE d.id = %(id)s", {"id": disruption_id})
+        return found[0] if found else None
+
+    def lock(self, disruption_id: uuid.UUID) -> Disruption | None:
+        """FOR UPDATE, first in the lock order of update, resolution and withdrawal (TD-008)."""
+        rows = self._rows("SELECT id FROM disruptions WHERE id = %s FOR UPDATE", (disruption_id,))
+        return self.find(disruption_id) if rows else None

@@ -95,7 +95,7 @@ row against its event schema. Unit tests run with `make test`, endpoint tests wi
   `test_fr_dis_01_inactive_line_rejected`, `test_fr_dis_01_finished_or_withdrawn_trip_rejected`,
   `test_fr_dis_01_window_ends_after_start`. Verify with `make test`. (Refs: FR-DIS-01, FR-DIS-03, FR-DIS-04,
   FR-DIS-05, TD-006)
-- [ ] 5.2 Implement `registerDisruption` and `previewDisruption`: staff handlers in `core/disruptions/api.py`, the
+- [x] 5.2 Implement `registerDisruption` and `previewDisruption`: staff handlers in `core/disruptions/api.py`, the
   repository writes (disruption row, join tables), the locks of TD-008 with `limit_lock_wait()`, the
   `Idempotency-Key` flow of TD-009, `planner.rebuild`, and the `core.disruption.registered` event. Handler unit
   tests in `core/tests/test_disruption_api.py` for `400`, `401` and `403`. Endpoint tests:

@@ -17,6 +17,7 @@ from core.disruptions.model import (
     WITHDRAWN,
     Disruption,
     DisruptionInput,
+    IdempotencyConflict,
     InvalidScope,
     Scope,
     WindowInvalid,
@@ -26,6 +27,9 @@ from core.schedules.model import WITHDRAWN as TRIP_WITHDRAWN
 from core.schedules.model import PlannedTrip
 from core.trips.timing import lisbon_day_bounds
 from platform_common.auth import Clock
+from platform_common.events import event_envelope
+
+DISRUPTION_EVENT_VERSION = 1
 
 
 class DisruptionStore(Protocol):
@@ -104,6 +108,40 @@ class TripReader(Protocol):
     ) -> dict[uuid.UUID, list[dict[str, Any]]]: ...
 
 
+class WriteStore(ScopeStore, Protocol):
+    """The disruption repository's writes (core/disruptions/repository.py)."""
+
+    def limit_lock_wait(self) -> None: ...
+
+    def insert_disruption(
+        self,
+        draft: DisruptionInput,
+        now: datetime,
+        idempotency_key: str | None,
+        request_hash: str | None,
+    ) -> uuid.UUID | None: ...
+
+    def find_by_key(self, idempotency_key: str) -> tuple[uuid.UUID, str]: ...
+
+    def insert_scope(self, disruption_id: uuid.UUID, scope: Scope) -> None: ...
+
+    def find(self, disruption_id: uuid.UUID) -> Disruption | None: ...
+
+
+class TripRebuild(Protocol):
+    def rebuild(
+        self,
+        trip_ids: Sequence[uuid.UUID],
+        cause_disruption_id: uuid.UUID,
+        now: datetime,
+        correlation_id: str,
+    ) -> None: ...
+
+
+class EventOutbox(Protocol):
+    def append(self, event: dict[str, Any]) -> None: ...
+
+
 def check_window(starts_at: datetime, ends_at: datetime | None) -> None:
     if ends_at is not None and ends_at <= starts_at:
         raise WindowInvalid("ends_at must be after starts_at.")
@@ -136,10 +174,69 @@ def check_shape(draft: DisruptionInput) -> None:
 class DisruptionWriter:
     """Registration, preview, update, resolution and withdrawal of disruptions."""
 
-    def __init__(self, store: ScopeStore, trips: TripReader, clock: Clock):
+    def __init__(
+        self,
+        store: WriteStore,
+        trips: TripReader,
+        clock: Clock,
+        planner: TripRebuild | None = None,
+        outbox: EventOutbox | None = None,
+    ):
         self.store = store
         self.trips = trips
         self.clock = clock
+        self.planner = planner
+        self.outbox = outbox
+
+    def preview(self, draft: DisruptionInput) -> dict[str, Any]:
+        """The scope a registration would have now, without a lock or a write (TD-006)."""
+        return self.scope(draft, self.clock()).preview()
+
+    def register(
+        self,
+        draft: DisruptionInput,
+        idempotency_key: str | None,
+        request_hash: str | None,
+        correlation_id: str,
+    ) -> dict[str, Any]:
+        """Store the disruption, link and rebuild its trips, write core.disruption.registered.
+
+        TD-009: the row goes in first, so a request repeating a key waits for the first one and
+        then answers with its result, or 409 when the body differs. The shape is checked before,
+        because it depends on the body alone: a repeat with the same body is never rejected by it.
+        """
+        assert self.planner is not None and self.outbox is not None
+        self.store.limit_lock_wait()
+        now = self.clock()
+        check_window(draft.starts_at, draft.ends_at)
+        check_shape(draft)
+        disruption_id = self.store.insert_disruption(draft, now, idempotency_key, request_hash)
+        if disruption_id is None:
+            assert idempotency_key is not None
+            stored_id, stored_hash = self.store.find_by_key(idempotency_key)
+            if stored_hash != request_hash:
+                raise IdempotencyConflict()
+            return self._snapshot(stored_id, now)
+        scope = self.scope(draft, now, lock=True)
+        self.store.insert_scope(disruption_id, scope)
+        self.planner.rebuild(scope.trip_ids, disruption_id, now, correlation_id)
+        snapshot = self._snapshot(disruption_id, now)
+        self._event("core.disruption.registered", snapshot, now, correlation_id)
+        return snapshot
+
+    def _snapshot(self, disruption_id: uuid.UUID, now: datetime) -> dict[str, Any]:
+        found = self.store.find(disruption_id)
+        assert found is not None
+        return found.snapshot(derived_status(found, now))
+
+    def _event(self, event_type: str, snapshot: dict[str, Any], now: datetime, cid: str) -> None:
+        assert self.outbox is not None
+        self.outbox.append(
+            event_envelope(
+                event_type, snapshot, cid, "core", occurred_at=now,
+                event_version=DISRUPTION_EVENT_VERSION,
+            )
+        )
 
     def scope(self, draft: DisruptionInput, now: datetime, lock: bool = False) -> Scope:
         """Validate the scope and match the trips it covers now. One function for registration

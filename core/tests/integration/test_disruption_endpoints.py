@@ -1,0 +1,466 @@
+"""Staff disruption endpoints against a real, migrated core database (FR-DIS-01 to FR-DIS-07,
+FR-INF-07, NFR-COM-06, NFR-REL-02, NFR-SEC-01; TD-005 to TD-009 of add-disruption-management).
+
+The network is built through the API: line 3 serves Santos, Rato and Saldanha (0, 10 and 20
+minutes); Cais do Sodré is an active stop off the line. One published schedule runs line 3 on
+Monday 2026-12-07 at 07:15, 10:00, 15:00 and 21:00. Lisbon is on UTC in December, so local times
+and UTC instants read the same."""
+
+import uuid
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+from core.app import create_app
+from core.disruptions.model import DisruptionInput
+from core.disruptions.repository import DisruptionRepository
+from core.disruptions.service import DisruptionWriter
+from core.network.repository import NetworkRepository
+from core.network.service import NetworkService
+from core.outbox import Outbox
+from core.schedules.planner import TripPlanner
+from core.schedules.repository import ScheduleRepository
+from testsupport import contracts, core_api
+from testsupport.clock import FixedClock
+from testsupport.core_api import (
+    CORRELATION_ID,
+    STOPS,
+    assert_error,
+    count,
+    event_schema,
+    events,
+    new_line,
+    new_stop,
+)
+
+pytestmark = pytest.mark.integration
+
+NOW = datetime(2026, 12, 1, 9, 30, tzinfo=timezone.utc)
+DISRUPTIONS = "/api/v1/admin/disruptions"
+PREVIEW = f"{DISRUPTIONS}/preview"
+SCHEDULES = "/api/v1/admin/schedules"
+DEPARTURES = ["07:15", "10:00", "15:00", "21:00"]
+# Long enough that a race's wait for a lock never turns into a CONCURRENT_CHANGE while the test
+# polls for it.
+RACE_LOCK_TIMEOUT_MS = 30_000
+
+
+@pytest.fixture
+def core_db(database_factory):
+    return database_factory("core")
+
+
+@pytest.fixture
+def clock():
+    return FixedClock(NOW)
+
+
+@pytest.fixture
+def app(core_db, clock):
+    return create_app(database_url=core_db.app_url, clock=clock)
+
+
+@pytest.fixture
+def client(app):
+    return app.test_client()
+
+
+@pytest.fixture
+def owner(core_db):
+    with core_db.connect_owner(autocommit=True) as connection:
+        yield connection
+
+
+@pytest.fixture
+def token(app, clock):
+    def issue(role: str = "staff") -> dict:
+        value = app.extensions["core.token_issuer"].issue(uuid.uuid4(), role, clock())
+        return {"Authorization": f"Bearer {value}", "X-Correlation-Id": CORRELATION_ID}
+
+    return issue
+
+
+@pytest.fixture
+def staff(token):
+    return token("staff")
+
+
+@dataclass(frozen=True)
+class Network:
+    line_id: str
+    santos: str
+    rato: str
+    saldanha: str
+    cais: str
+    trips: dict[str, str]  # departure -> trip id
+
+
+@pytest.fixture
+def network(client, owner, staff) -> Network:
+    santos, rato, saldanha, cais = (
+        new_stop(client, staff, name) for name in ("Santos", "Rato", "Saldanha", "Cais do Sodré")
+    )
+    line_id = new_line(
+        client, staff, [santos, rato, saldanha], code="3", name="Santos - Saldanha",
+        minutes=[0, 10, 20],
+    )
+    schedule = client.post(SCHEDULES, headers=staff, json={
+        "line_id": line_id,
+        "name": "Line 3 Monday",
+        "days_of_week": [1],
+        "valid_from": "2026-12-07",
+        "valid_to": "2026-12-07",
+        "priority": 0,
+        "trips": [{"departure": departure, "capacity": 80} for departure in DEPARTURES],
+    })
+    assert schedule.status_code == 201, schedule.json
+    published = client.post(
+        f"{SCHEDULES}/{schedule.json['schedule_id']}/publication", headers=staff
+    )
+    assert published.status_code == 200, published.json
+    return Network(line_id, santos, rato, saldanha, cais, trips_by_departure(owner))
+
+
+def trips_by_departure(owner) -> dict[str, str]:
+    rows = owner.execute(
+        "SELECT t.id::text, st.scheduled_at FROM trips t"
+        " JOIN trip_stop_times st ON st.trip_id = t.id AND st.sequence = 1"
+        " ORDER BY st.scheduled_at"
+    ).fetchall()
+    return {at.strftime("%H:%M"): trip_id for trip_id, at in rows}
+
+
+def statuses(owner) -> dict[str, str]:
+    return dict(owner.execute("SELECT id::text, status FROM trips").fetchall())
+
+
+def stop_row(owner, trip_id: str, sequence: int) -> tuple:
+    return owner.execute(
+        "SELECT scheduled_at, expected_at, not_served, alternative_stop_id::text"
+        " FROM trip_stop_times WHERE trip_id = %s AND sequence = %s",
+        (trip_id, sequence),
+    ).fetchone()
+
+
+def state(owner) -> tuple:
+    """Everything a disruption write can change."""
+    return (
+        count(owner, "disruptions"),
+        count(owner, "disruption_lines"),
+        count(owner, "disruption_stops"),
+        count(owner, "disruption_trips"),
+        sorted(owner.execute(
+            "SELECT trip_id::text, sequence, expected_at, not_served FROM trip_stop_times"
+        ).fetchall()),
+        statuses(owner),
+        events(owner),
+    )
+
+
+def diversion(network: Network, **changes) -> dict:
+    return {
+        "type": "diversion",
+        "description": "Santos is not served because of road works; use Cais do Sodré.",
+        "starts_at": "2026-12-07T06:00:00Z",
+        "ends_at": "2026-12-07T20:00:00Z",
+        "line_ids": [network.line_id],
+        "stops": [{"stop_id": network.santos, "alternative_stop_id": network.cais}],
+        **changes,
+    }
+
+
+def line_cancellation(network: Network, **changes) -> dict:
+    return {
+        "type": "cancellation",
+        "description": "Line 3 does not run on Monday.",
+        "starts_at": "2026-12-07T00:00:00Z",
+        "ends_at": "2026-12-08T00:00:00Z",
+        "line_ids": [network.line_id],
+        **changes,
+    }
+
+
+def delay(trip_id: str, minutes: int = 10, **changes) -> dict:
+    return {
+        "type": "delay",
+        "description": "Signal failure.",
+        "starts_at": "2026-12-07T09:00:00Z",
+        "trip_ids": [trip_id],
+        "delay_minutes": minutes,
+        "delay_from_sequence": 1,
+        **changes,
+    }
+
+
+def register(client, headers, body, key: str | None = None):
+    headers = {**headers, "Idempotency-Key": key} if key else headers
+    return client.post(DISRUPTIONS, json=body, headers=headers)
+
+
+def writer(connection, clock) -> DisruptionWriter:
+    trips, outbox = ScheduleRepository(connection), Outbox(connection)
+    repository = DisruptionRepository(connection, lock_timeout_ms=RACE_LOCK_TIMEOUT_MS)
+    return DisruptionWriter(repository, trips, clock, TripPlanner(trips, outbox), outbox)
+
+
+def network_service(connection, clock) -> NetworkService:
+    outbox = Outbox(connection)
+    planner = TripPlanner(ScheduleRepository(connection), outbox)
+    repository = NetworkRepository(connection, lock_timeout_ms=RACE_LOCK_TIMEOUT_MS)
+    return NetworkService(repository, clock, outbox, planner)
+
+
+def at(value: str) -> datetime:
+    return datetime.fromisoformat(value.replace("Z", "+00:00"))
+
+
+# FR-DIS-01: register and preview ------------------------------------------------------------------
+
+
+def test_fr_dis_01_register_planned_diversion(client, owner, staff, network):
+    response = register(client, staff, diversion(network))
+
+    assert response.status_code == 201, response.json
+    body = response.json
+    assert contracts.validate_response(DISRUPTIONS, "post", 201, body) == []
+    covered = sorted(network.trips[departure] for departure in ("07:15", "10:00", "15:00"))
+    assert (body["status"], body["line_ids"], body["stop_ids"]) == (
+        "planned", [network.line_id], [network.santos]
+    )
+    assert sorted(body["trip_ids"]) == covered
+    assert body["updated_at"] == "2026-12-01T09:30:00Z"
+    for departure in ("07:15", "10:00", "15:00"):
+        assert stop_row(owner, network.trips[departure], 1)[2:] == (True, network.cais)
+    assert stop_row(owner, network.trips["21:00"], 1)[2:] == (False, None)
+
+
+def test_fr_dis_01_preview_writes_nothing(client, owner, staff, network):
+    before = state(owner)
+
+    response = client.post(PREVIEW, json=diversion(network), headers=staff)
+
+    assert response.status_code == 200, response.json
+    assert contracts.validate_response(PREVIEW, "post", 200, response.json) == []
+    assert state(owner) == before
+    registered = register(client, staff, diversion(network)).json
+    assert response.json == {
+        "line_ids": registered["line_ids"],
+        "stop_ids": registered["stop_ids"],
+        "trip_ids": sorted(registered["trip_ids"]),
+    }
+
+
+def test_fr_dis_01_invalid_scope_writes_nothing(client, owner, staff, network):
+    before = state(owner)
+
+    response = register(client, staff, diversion(network, stops=[{"stop_id": network.cais}]))
+
+    assert_error(response, 422, "INVALID_DISRUPTION_SCOPE")
+    assert contracts.validate_response(DISRUPTIONS, "post", 422, response.json) == []
+    assert state(owner) == before
+
+
+# FR-DIS-06, FR-INF-07: effects on trips and their events ----------------------------------------
+
+
+def test_fr_dis_06_registration_writes_disruption_and_trip_events(client, owner, staff, network):
+    response = register(client, staff, line_cancellation(network))
+
+    assert response.status_code == 201, response.json
+    disruption_id = response.json["disruption_id"]
+    assert set(statuses(owner).values()) == {"cancelled"}
+    cancelled = events(owner, "core.trip.cancelled")
+    assert sorted(event["data"]["trip_id"] for event in cancelled) == sorted(
+        network.trips.values()
+    )
+    for event in cancelled:
+        assert event["data"]["cause_disruption_id"] == disruption_id
+        assert event["correlation_id"] == CORRELATION_ID
+        assert contracts.errors(event_schema("core.trip.cancelled"), event) == []
+    [registered] = events(owner, "core.disruption.registered")
+    assert contracts.errors(event_schema("core.disruption.registered"), registered) == []
+    assert registered["data"] == response.json
+
+
+def test_fr_inf_07_cancelled_trip_in_departures_and_trip_read(client, staff, network):
+    trip_id = network.trips["10:00"]
+    body = line_cancellation(network, line_ids=[], trip_ids=[trip_id])
+    assert register(client, staff, body).status_code == 201
+
+    trip = client.get(f"/api/v1/trips/{trip_id}")
+    departures = client.get(
+        f"/api/v1/stops/{network.santos}/departures", query_string={"from": "2026-12-07T00:00:00Z"}
+    )
+
+    assert trip.json["status"] == "cancelled"
+    by_trip = {item["trip_id"]: item["status"] for item in departures.json["items"]}
+    assert by_trip == {
+        network.trips["07:15"]: "scheduled",
+        trip_id: "cancelled",
+        network.trips["15:00"]: "scheduled",
+        network.trips["21:00"]: "scheduled",
+    }
+
+
+# NFR-COM-06, TD-009: idempotent registration ------------------------------------------------------
+
+
+def test_nfr_com_06_retried_registration_returns_first_result(client, owner, staff, network):
+    trip_id = network.trips["10:00"]
+    key = str(uuid.uuid4())
+
+    first = register(client, staff, delay(trip_id), key)
+    second = register(client, staff, delay(trip_id), key)
+
+    assert (first.status_code, second.status_code) == (201, 201)
+    assert second.json == first.json
+    assert count(owner, "disruptions") == 1
+    scheduled, expected, *_ = stop_row(owner, trip_id, 1)
+    assert expected - scheduled == timedelta(minutes=10)  # applied once
+    assert len(events(owner, "core.disruption.registered")) == 1
+    assert len(events(owner, "core.trip.delayed")) == 1
+
+
+def test_nfr_com_06_key_reused_for_other_body_409(client, owner, staff, network):
+    key = str(uuid.uuid4())
+    assert register(client, staff, delay(network.trips["10:00"]), key).status_code == 201
+    before = state(owner)
+
+    response = register(client, staff, delay(network.trips["10:00"], minutes=20), key)
+
+    assert_error(response, 409, "IDEMPOTENCY_CONFLICT")
+    assert contracts.validate_response(DISRUPTIONS, "post", 409, response.json) == []
+    assert state(owner) == before
+
+
+def test_nfr_com_06_concurrent_same_key_one_disruption(core_db, owner, clock, network):
+    draft = DisruptionInput(
+        type="delay", description="Signal failure.", starts_at=at("2026-12-07T09:00:00Z"),
+        trip_ids=(uuid.UUID(network.trips["10:00"]),), delay_minutes=10, delay_from_sequence=1,
+    )
+    results = []
+
+    def send(service):
+        results.append(service.register(draft, "same-key", "same-hash", CORRELATION_ID))
+
+    outcomes = core_api.race(
+        core_db, owner, lambda connection: writer(connection, clock), send, send
+    )
+
+    assert outcomes == ("ok", "ok")
+    assert results[0]["disruption_id"] == results[1]["disruption_id"]
+    assert count(owner, "disruptions") == 1
+    assert len(events(owner, "core.disruption.registered")) == 1
+    assert len(events(owner, "core.trip.delayed")) == 1
+
+
+# FR-DIS-05, TD-008: alternative stops and lock order ---------------------------------------------
+
+
+def test_fr_dis_05_deactivated_alternative_stop_rejected(client, owner, staff, network):
+    assert client.post(f"{STOPS}/{network.cais}/deactivation", headers=staff).status_code == 200
+    before = state(owner)
+
+    response = register(client, staff, diversion(network))
+
+    assert_error(response, 422, "INVALID_DISRUPTION_SCOPE")
+    assert state(owner) == before
+
+
+@pytest.mark.parametrize("winner", ["diversion-first", "deactivation-first"])
+def test_fr_dis_05_diversion_races_stop_deactivation(core_db, owner, clock, network, winner):
+    draft = DisruptionInput(
+        type="diversion", description="Santos is not served.",
+        starts_at=at("2026-12-07T06:00:00Z"), ends_at=at("2026-12-07T20:00:00Z"),
+        line_ids=(uuid.UUID(network.line_id),),
+        stops=((uuid.UUID(network.santos), uuid.UUID(network.cais)),),
+    )
+    cais = uuid.UUID(network.cais)
+
+    def services(connection):
+        return writer(connection, clock), network_service(connection, clock)
+
+    def divert(both):
+        both[0].register(draft, None, None, CORRELATION_ID)
+
+    def deactivate(both):
+        both[1].deactivate_stop(cais, CORRELATION_ID)
+
+    if winner == "diversion-first":
+        assert core_api.race(core_db, owner, services, divert, deactivate) == ("ok", "StopInUse")
+        assert count(owner, "disruptions") == 1
+        assert owner.execute("SELECT status FROM stops WHERE id = %s", (cais,)).fetchone()[0] == (
+            "active"
+        )
+    else:
+        assert core_api.race(core_db, owner, services, deactivate, divert) == (
+            "ok", "InvalidScope"
+        )
+        assert count(owner, "disruptions") == 0
+
+
+def test_nfr_com_06_concurrent_delays_add_or_conflict(core_db, owner, clock, network):
+    trip_id = network.trips["10:00"]
+
+    def delayed(minutes):
+        draft = DisruptionInput(
+            type="delay", description="Signal failure.", starts_at=at("2026-12-07T09:00:00Z"),
+            trip_ids=(uuid.UUID(trip_id),), delay_minutes=minutes, delay_from_sequence=1,
+        )
+        return lambda service: service.register(draft, None, None, CORRELATION_ID)
+
+    # With the race's long lock wait both commit, one after the other; in production a wait past
+    # the lock timeout answers 409 instead (test_nfr_com_06_lock_wait_answers_409).
+    outcomes = core_api.race(
+        core_db, owner, lambda connection: writer(connection, clock), delayed(5), delayed(7)
+    )
+
+    assert outcomes == ("ok", "ok")
+    scheduled, expected, *_ = stop_row(owner, trip_id, 1)
+    assert expected - scheduled == timedelta(minutes=12)
+    assert len(events(owner, "core.trip.delayed")) == 2
+
+
+def test_nfr_com_06_lock_wait_answers_409(client, core_db, owner, staff, network):
+    before = state(owner)
+
+    # The line lock is held before the request starts, so the request waits for it on every run.
+    with core_db.connect_owner() as holder:
+        holder.execute("SELECT 1 FROM lines WHERE id = %s FOR UPDATE", (network.line_id,))
+        response = register(client, staff, line_cancellation(network))
+        holder.rollback()
+
+    assert_error(response, 409, "CONCURRENT_CHANGE")
+    assert contracts.validate_response(DISRUPTIONS, "post", 409, response.json) == []
+    assert state(owner) == before
+
+
+# NFR-REL-02: outbox and broker ------------------------------------------------------------------
+
+
+def test_nfr_rel_02_outbox_failure_stores_nothing(client, owner, staff, network):
+    before = state(owner)
+    owner.execute("REVOKE INSERT ON outbox_events FROM core_app")
+
+    response = register(client, staff, line_cancellation(network))
+
+    assert_error(response, 503, "DEPENDENCY_UNAVAILABLE")
+    assert state(owner) == before
+
+
+def test_nfr_rel_02_broker_down_registration_succeeds(
+    client, owner, staff, network, monkeypatch
+):
+    # Core's request path never touches the broker: the relay (FEAT-CORE-07) publishes later.
+    monkeypatch.setenv("RABBITMQ_URL", "amqp://metro:unused@127.0.0.1:1/")
+
+    response = register(client, staff, line_cancellation(network))
+
+    assert response.status_code == 201, response.json
+    waiting = owner.execute(
+        "SELECT event_type, count(*) FROM outbox_events WHERE published_at IS NULL"
+        " AND event_type IN ('core.disruption.registered', 'core.trip.cancelled')"
+        " GROUP BY event_type ORDER BY event_type"
+    ).fetchall()
+    assert waiting == [("core.disruption.registered", 1), ("core.trip.cancelled", 4)]
