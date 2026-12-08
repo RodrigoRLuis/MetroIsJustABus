@@ -34,6 +34,8 @@ Ticketing returns 503 when its database is unavailable or the read times out. We
 
 Staff can call `GET /api/v1/admin/trips/{trip_id}/occupancy` with optional UTC `from` (inclusive) and `until` (exclusive) bounds. The endpoint returns observations in chronological order with the capacity recorded at the time, or an empty list for a known trip without matching observations.
 
+The first release fills the local trip cache on an HTTP miss. Broker-driven updates to cached capacity are tracked in #38.
+
 The Ticketing process polls for committed accepted validations and records one observation per validation. Rejected validations do not contribute. The published estimate is bounded by the current capacity. If projection of a validation fails, the worker logs the failure, continues with other validations and retries the failed work after reaching the end of the pending list. Roll back by redeploying the previous Ticketing image and retaining validations and observations. Live boardings depend on the accepted validation path in #37. The terminal alighting estimate is pending agreement.
 
 ## Core boundary

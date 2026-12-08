@@ -1,8 +1,10 @@
+# occupancy Specification
+
 ## Purpose
 
 Provide a bounded estimate of trip occupancy and retain its observations for operational history.
 
-## ADDED Requirements
+## Requirements
 
 ### Requirement: Current trip occupancy and available capacity
 
@@ -70,18 +72,5 @@ Implements: FR-OCC-02, FR-OCC-03, FR-OCC-06, NFR-COM-02
 - **THEN** its failed attempt leaves no observation, remains eligible for retry and does not prevent other trips from progressing.
 
 #### Scenario: Capacity changes
-- **WHEN** a newer Core snapshot changes planned capacity
+- **WHEN** the local read model contains a newer Core snapshot with a different planned capacity
 - **THEN** the current estimate uses the new bounds and existing observations retain the capacity at which they were recorded.
-
-### Requirement: End-of-trip alighting estimate
-
-Ticketing SHALL clear the current occupancy estimate at the end of the trip under the agreed alighting rule and preserve prior observations.
-Implements: FR-OCC-07, NFR-DAT-03
-
-#### Scenario: Terminal cutoff
-- **WHEN** the trip reaches its agreed terminal cutoff
-- **THEN** the current estimate falls to zero and historical boardings remain queryable. Delayed processing does not make the completed trip appear occupied.
-
-#### Scenario: Overnight trip or clock change
-- **WHEN** the trip crosses local midnight or a daylight-saving transition
-- **THEN** Ticketing applies the cutoff at its UTC instant.
