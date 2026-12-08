@@ -34,8 +34,8 @@ Every schema carries `examples`, and `tests/test_contracts.py` validates every d
   `<event_type>-v<N>.schema.json`. Keep the prior versioned schema until every consumer has moved.
 - CI compares changed event schemas, including referenced data schemas, with the pull request base
   revision. A breaking change under an unchanged event version fails the compatibility check. CI sets
-  `EVENT_CONTRACT_BASE_REF` to that revision; local runs must provide the same full commit SHA, and a
-  missing or unavailable revision fails the check.
+  `EVENT_CONTRACT_BASE_REF` to that revision (and fails if it is unset when `CI=true`); local runs
+  default to the `git merge-base` with `origin/main` (or `main`) and fail if neither resolves.
 - Breaking HTTP changes use a new `/api/v2/` path and `core-v2.yaml`; breaking token changes use a
   new `access-token-v2.schema.json`. Keep each old version until its consumers have moved.
 - Delivery is at-least-once and possibly out of order. Consumers deduplicate on `event_id` and replace

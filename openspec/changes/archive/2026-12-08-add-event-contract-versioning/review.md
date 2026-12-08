@@ -182,3 +182,7 @@
 - Command: `git diff --check`
 - Exit code: 0
 - Verdict: PASS
+- Claim: Local event compatibility runs default to `git merge-base` with `origin/main` (or `main`) when `EVENT_CONTRACT_BASE_REF` is unset and `CI` is not `true`, while `CI=true` without `EVENT_CONTRACT_BASE_REF` still fails.
+- Command: `python -m pytest --noconftest tests/test_contracts.py` (with `EVENT_CONTRACT_BASE_REF` and `CI` unset) and `$env:CI='true'; python -c "from testsupport.event_compatibility import required_event_contract_base_revision; required_event_contract_base_revision()"`
+- Exit code: 0 (local pytest: 153 passed) / 1 (`CI=true`: `RuntimeError: EVENT_CONTRACT_BASE_REF is required to run the event contract compatibility gate`)
+- Verdict: PASS

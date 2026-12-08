@@ -47,7 +47,7 @@ The compatibility check will compare each event's resolved schema, including its
 
 The envelope's positive-integer version constraint is intentionally broader than an event-type schema's exact version constraint. Compatibility fixtures must compose v1 and v2 event schemas with the shared envelope, retain v1, and validate v2 against its own schema. Use structural checks for the breaking changes specified in the contract, plus validation of base examples against the candidate schema. Fail closed when a changed schema keyword cannot be classified as compatible. Add focused compatibility fixtures for optional additions, each listed breaking category, and a correctly versioned breaking change. This avoids treating a small example set as proof of compatibility.
 
-The CI job will fetch enough history to read the pull request base and pass its revision to the compatibility check. Local runs can provide the same base revision explicitly. A missing or unreadable base revision is a test error, not a reason to skip the check.
+The CI job will fetch enough history to read the pull request base and pass its revision to the compatibility check. Local runs can provide the same base revision explicitly, or omit `EVENT_CONTRACT_BASE_REF` when `CI` is not `true` to default to `git merge-base` with `origin/main` (or `main`). A missing or unreadable base revision (or unset `EVENT_CONTRACT_BASE_REF` when `CI=true`) is a test error, not a reason to skip the check.
 
 Alternatives considered:
 
