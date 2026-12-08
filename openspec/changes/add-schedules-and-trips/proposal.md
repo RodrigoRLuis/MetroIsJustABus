@@ -13,7 +13,8 @@ travel times. A line edit then flows into every trip that has not started. The o
 into each schedule with a time at every stop, so it could only mark schedules `outdated` for staff to rebuild.
 
 Requirements: FR-NET-03 (Must), FR-NET-04 (Must), FR-NET-05 (Should), FR-NET-06 (Must), FR-NET-07 (Should),
-FR-OCC-01 (Must), NFR-DAT-03 (Must), NFR-SEC-01 (Must), NFR-REL-02 (Must), NFR-COM-06 (Must)
+FR-OCC-01 (Must), FR-HIS-01 (Must), NFR-DAT-03 (Must), NFR-SEC-01 (Must), NFR-ARC-04 (Must), NFR-REL-02 (Must),
+NFR-REL-03 (Must), NFR-COM-06 (Must)
 
 ## What Changes
 

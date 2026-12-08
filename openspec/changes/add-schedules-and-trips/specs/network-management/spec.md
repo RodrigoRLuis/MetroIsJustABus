@@ -185,6 +185,12 @@ Implements: FR-NET-04, FR-NET-05, NFR-COM-06
 - **WHEN** staff publish a withdrawn schedule
 - **THEN** core answers `422` with error code `SCHEDULE_STATE_INVALID` and nothing changes.
 
+#### Scenario: Repeated publication after the line was deactivated
+
+- **WHEN** staff publish again a published schedule whose line has since been deactivated
+- **THEN** core answers `200` with the same summary, including the same `updated_at`
+- **AND** no trip and no event is written.
+
 #### Scenario: Line deactivated after the draft was created
 
 - **WHEN** staff publish a draft whose line has been deactivated
@@ -348,7 +354,7 @@ Core SHALL let staff set the capacity of one `scheduled` trip that has not start
 least 1. A withdrawn, cancelled or started trip SHALL be rejected with `422 TRIP_STATE_INVALID`, an unknown trip
 with `404 TRIP_NOT_FOUND`. Setting the current capacity again SHALL change nothing.
 
-Implements: FR-OCC-01, NFR-SEC-01, NFR-COM-06
+Implements: FR-OCC-01, NFR-SEC-01, NFR-COM-06, NFR-REL-03
 
 #### Scenario: Staff raise a trip's capacity
 
@@ -377,6 +383,21 @@ Implements: FR-OCC-01, NFR-SEC-01, NFR-COM-06
 
 - **WHEN** a passenger token or no token is sent to the capacity endpoint
 - **THEN** core answers `403 FORBIDDEN` or `401 AUTHENTICATION_REQUIRED` and the trip is unchanged.
+
+#### Scenario: Capacity override races a line edit
+
+- **GIVEN** a trip of capacity `80` that has not started
+- **WHEN** staff override its capacity to `100` while other staff change its line's travel times, in either order
+- **THEN** both answer `200`
+- **AND** afterwards the trip has capacity `100` and the stop times the new travel times give
+- **AND** of the trip events the two requests write, the one with the later `occurred_at` carries both.
+
+#### Scenario: Capacity override races an override schedule
+
+- **GIVEN** a trip of capacity `80` that has not started
+- **WHEN** staff override its capacity to `100` while other staff publish an override schedule that withdraws it
+- **THEN** either the publication commits first and the capacity override answers `422 TRIP_STATE_INVALID`
+- **OR** both answer `200` and the trip's `core.trip.withdrawn` event carries capacity `100`.
 
 ### Requirement: Each schedule and trip change writes its events
 

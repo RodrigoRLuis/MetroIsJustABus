@@ -10,9 +10,10 @@ Test names below are the names the acceptance and failure tests carry. They live
 - contract tests: `tests/test_contracts.py`.
 
 Tests inject the clock, and none sleeps or reads the real clock. Concurrency tests reuse the barrier pattern of the
-TD-007 race tests in `core/tests/integration/test_network_endpoints.py`. Before 1.1, check that
-`add-network-management` is archived, so that `openspec/specs/network-management/spec.md` exists, and that the
-branch `feat/add-schedules-and-trips` is based on it.
+TD-007 race tests in `core/tests/integration/test_network_endpoints.py`. The precondition before 1.1, that
+`add-network-management` is archived so that `openspec/specs/network-management/spec.md` exists, did not hold:
+#93 merged without archiving it, and this branch merges `main`. It is archived in this pull request, as its own
+commit before this change's archive (see the workflow follow-up).
 
 ## 1. Contracts
 
@@ -50,6 +51,10 @@ branch `feat/add-schedules-and-trips` is based on it.
   later `updated_at` to `core.trip.scheduled-v1`, for the recomputed trip. Add
   `test_fr_net_06_schedule_summary_has_no_outdated_flag`, and verify `tests/test_contracts.py` passes, including
   every event example. (Refs: FR-NET-06, NFR-COM-03, TD-008, TD-012)
+
+  Superseded by 1.4: #102's gate refuses a removed field under `event_version` 1, so the v1 files are back to
+  their `main` content, and the summary without `outdated` and the schedule events at `event_version` 2 are the v2
+  files. `test_fr_net_06_schedule_summary_has_no_outdated_flag` checks v2.
 - [x] 1.4 Move the summary change to `event_version` 2, after merging #93 with #102's gate: restore
   `contracts/schemas/schedule-summary-v1.schema.json` and the v1 `core.schedule.published` and
   `core.schedule.withdrawn` event schemas to their `main` content; add `schemas/schedule-summary-v2.schema.json`
@@ -155,8 +160,8 @@ branch `feat/add-schedules-and-trips` is based on it.
 
   Verify the integration tests pass:
   - `test_fr_net_03_publish_generates_trips_of_window` (19 trips at `2026-12-07T10:00:00Z`; one
-    `core.schedule.published` and 19 `core.trip.scheduled` events, valid against their v1 schemas, with the
-    request's correlation id);
+    `core.schedule.published` event valid against its v2 schema and 19 `core.trip.scheduled` events valid
+    against their v1 schema, with the request's correlation id);
   - `test_fr_net_04_publish_skips_days_before_today`;
   - `test_fr_net_04_publish_window_in_past_rejected`;
   - `test_nfr_dat_03_publish_generates_across_spring_forward`;
@@ -170,6 +175,8 @@ branch `feat/add-schedules-and-trips` is based on it.
 
   (Refs: FR-NET-03, FR-NET-04, FR-NET-05, FR-NET-06, FR-OCC-01, NFR-DAT-03, NFR-REL-02, NFR-COM-06, TD-004,
   TD-005, TD-006, TD-007, TD-008)
+
+  8.2 moves the active-line check after the lifecycle table, and 8.1 adds the trip locks.
 - [x] 4.4 Implement `withdrawSchedule` with the same locks:
   - a draft becomes `withdrawn` with no event;
   - a published schedule becomes `withdrawn`, writes `core.schedule.withdrawn` and calls `reconcile` over its
@@ -277,6 +284,34 @@ branch `feat/add-schedules-and-trips` is based on it.
 
   (Refs: NFR-MNT-01, NFR-TST-09)
 
+## 8. Review follow-ups (PR #98)
+
+- [x] 8.1 Lock the trips that reconcile and recompute read (TD-007):
+  - `trips_on_days` and `unstarted_trips` select `FOR UPDATE OF trips`, after the line lock;
+  - a recompute locks the line's `scheduled` trips from today, then reads `now`, then picks those not yet
+    started; the schedule and network services read `now` after the trip locks;
+  - each trip event is built from the locked row.
+
+  Add the race tests, with two connections ordered by a barrier, in both orders:
+  - `test_nfr_rel_03_capacity_override_races_line_edit`: both answer `200`; the trip has the new capacity and
+    the new stop times; the trip event with the later `occurred_at` carries both;
+  - `test_nfr_rel_03_capacity_override_races_override_publication`: either the override answers
+    `422 TRIP_STATE_INVALID`, or both answer `200` and `core.trip.withdrawn` carries the new capacity.
+
+  Mutation check: without the trip lock, `test_nfr_rel_03_capacity_override_races_line_edit` fails. Verify with
+  `make test` and `make test-integration`. (Refs: FR-OCC-01, FR-NET-07, NFR-REL-03, TD-007)
+- [x] 8.2 Apply the lifecycle table of TD-006 before the publish checks: a published schedule answers `200` and a
+  withdrawn one `422 SCHEDULE_STATE_INVALID` before the line is checked. Add
+  `test_fr_net_04_repeated_publication_on_deactivated_line_answers_200` (same `updated_at`, no trip, no event), and
+  verify it and `test_fr_net_04_publish_on_deactivated_line_rejected` pass. (Refs: FR-NET-04, NFR-COM-06, TD-006)
+- [x] 8.3 Update `review.md`:
+  - mark row 1.3 superseded by 1.4, and correct row 4.3 to the v2 schema of `core.schedule.published`;
+  - re-run the commands of 7.1 at the final head and record their counts in row 7.1;
+  - add rows for 8.1 and 8.2, and the new race tests to the NFR-REL-03 requirement row;
+  - update the precondition's deferred claim after the archive of `add-network-management`.
+
+  (Refs: NFR-MNT-01, NFR-TST-09)
+
 ## Workflow follow-up
 
 - Inform the owners in the pull request; interface changes need their approval:
@@ -294,4 +329,8 @@ branch `feat/add-schedules-and-trips` is based on it.
   to the new `scheduled_at`, which would erase a delay once delays can be registered.
 - Note on #52 that `Timetable.trips` uses the new `TemplateTrip`, and that its stop times come from the shared
   `stop_times` function.
-- Archive the change as the last commit of the implementation pull request, after a human asks.
+- Update the pull request description: it targets `main` and is no longer stacked on #93; the Schedule summary
+  and the schedule events are at v2 (Changes 6, and Impact for notification); the test counts of the final 7.1 run
+  (Validation); the 1.4 and 8.x rework under "Validation failures and rework".
+- Archive `add-network-management` in this pull request as its own commit, then archive this change as the last
+  commit, both after a human asks.
