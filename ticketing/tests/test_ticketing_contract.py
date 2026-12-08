@@ -42,6 +42,24 @@ def test_fr_tkt_03_purchase_contract():
     }
 
 
+def test_fr_tkt_06_ticket_contract():
+    paths = DOC["paths"]
+    listing = paths[BASE + "tickets"]["get"]["responses"]
+    detail = paths[BASE + "tickets/{ticket_id}"]["get"]["responses"]
+    assert set(listing) == {"200", "401", "403", "503"}
+    assert set(detail) == {*listing, "404"}
+    for responses in (listing, detail):
+        _, unavailable = contracts.response_object(DOC, responses["503"])
+        assert unavailable["content"]["application/json"]["example"]["error"]["code"] == (
+            "DEPENDENCY_UNAVAILABLE"
+        )
+    schema = contracts.uri(API) + "#/components/schemas/Ticket"
+    ticket = detail["200"]["content"]["application/json"]["example"]
+    for state in ("issued", "expired", "exhausted"):
+        assert not contracts.errors(schema, {**ticket, "state": state})
+    assert contracts.errors(schema, {**ticket, "state": "unknown"})
+
+
 def test_nfr_com_03_ticketing_retry():
     for resource in ("purchases", "validations"):
         operation = DOC["paths"][BASE + resource]["post"]
