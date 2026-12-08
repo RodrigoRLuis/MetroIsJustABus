@@ -5,6 +5,7 @@ from flask import Flask
 
 from platform_common.runtime import install_runtime
 from ticketing.catalogue_api import catalogue
+from ticketing.purchase_api import purchases
 from ticketing.purchases import SimulatedPayment
 
 
@@ -23,6 +24,7 @@ def create_app() -> Flask:
         PURCHASE_CLOCK=lambda: datetime.now(timezone.utc),
     )
     app.register_blueprint(catalogue)
+    app.register_blueprint(purchases)
     return app
 
 
