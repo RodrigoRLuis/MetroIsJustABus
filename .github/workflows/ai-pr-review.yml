@@ -2,8 +2,13 @@ name: AI PR review
 
 # Runs the team review prompt (.github/review-prompt.md) with the requested reviewer's own AI agent and posts the
 # result as one PR comment. Starts automatically when a team member listed in .github/ai-reviewers.json is requested
-# as a reviewer, or by hand from the Actions tab (AI PR review > Run workflow). The comment is a draft opinion, not an
-# approval: the human gate in openspec/config.yaml (one approval from a non-author reviewer) still applies.
+# as a reviewer, or by hand from the Actions tab (AI PR review > Run workflow). It runs again after every push to the
+# PR for each listed team member who is still a requested reviewer or whose latest review is not an approval, so
+# fixes pushed after a review are reviewed again; that run checks the earlier review's points first. Draft PRs, the
+# PR author, a push that only archives the OpenSpec change (the last commit before merge) and a push that leaves the
+# PR's own changes as they were (such as merging the base branch in to update it) are skipped. The comment is a draft
+# opinion, not an approval: the human gate in openspec/config.yaml (one approval from a non-author reviewer) still
+# applies.
 #
 # .github/ai-reviewers.json lists each reviewer's agents in order of preference. The first one runs; the second runs
 # only if the first has no key, fails (for example a usage limit) or writes no comment.
@@ -19,7 +24,7 @@ name: AI PR review
 
 on:
   pull_request:
-    types: [review_requested]
+    types: [review_requested, synchronize]
   workflow_dispatch:
     inputs:
       pr_number:
@@ -38,25 +43,20 @@ on:
 jobs:
   route:
     # Team review requests have no requested_reviewer and are skipped. Fork PRs are skipped: GitHub gives them no
-    # repository secrets on pull_request events, and a manual run refuses them too (see "Resolve PR").
+    # repository secrets on pull_request events, and a manual run refuses them too (see "Resolve PR"). A push to a
+    # draft PR is skipped until it is marked ready and a reviewer is requested.
     if: >-
       github.event_name == 'workflow_dispatch' ||
-      (github.event.requested_reviewer.login != '' &&
-       github.event.pull_request.head.repo.full_name == github.repository)
+      (github.event.pull_request.head.repo.full_name == github.repository &&
+       ((github.event.action == 'review_requested' && github.event.requested_reviewer.login != '') ||
+        (github.event.action == 'synchronize' && !github.event.pull_request.draft)))
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      pull-requests: read # list submitted reviews after a push
     outputs:
       enabled: ${{ steps.route.outputs.enabled }}
-      login: ${{ steps.route.outputs.login }}
-      name: ${{ steps.route.outputs.name }}
-      key: ${{ steps.route.outputs.key }}
-      primary: ${{ steps.route.outputs.primary }}
-      primary_label: ${{ steps.route.outputs.primary_label }}
-      primary_model: ${{ steps.route.outputs.primary_model }}
-      fallback: ${{ steps.route.outputs.fallback }}
-      fallback_label: ${{ steps.route.outputs.fallback_label }}
-      fallback_model: ${{ steps.route.outputs.fallback_model }}
+      reviewers: ${{ steps.route.outputs.reviewers }}
     steps:
       - name: Read reviewer map
         uses: actions/checkout@v4
@@ -64,49 +64,110 @@ jobs:
           sparse-checkout: .github/ai-reviewers.json
           sparse-checkout-cone-mode: false
 
-      - name: Pick agents for the requested reviewer
+      - name: Pick the reviewers and their agents
         id: route
         env:
-          LOGIN: ${{ github.event.requested_reviewer.login || inputs.reviewer || github.actor }}
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          ACTION: ${{ github.event.action }}
+          REQUESTED: ${{ github.event.requested_reviewer.login }}
+          MANUAL: ${{ inputs.reviewer || github.actor }}
+          PR: ${{ github.event.pull_request.number }}
+          AUTHOR: ${{ github.event.pull_request.user.login }}
+          PENDING: ${{ toJSON(github.event.pull_request.requested_reviewers.*.login) }}
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.event.after }}
+          BASE: ${{ github.event.pull_request.base.ref }}
         run: |
           cfg=.github/ai-reviewers.json
-          if ! jq -e --arg l "$LOGIN" '.reviewers[$l]' "$cfg" > /dev/null; then
-            echo "enabled=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::$LOGIN is not in $cfg; no AI review."
-            exit 0
+          if [ "$EVENT" = workflow_dispatch ]; then
+            logins=$(jq -cn --arg l "$MANUAL" '[$l]')
+          elif [ "$ACTION" = review_requested ]; then
+            logins=$(jq -cn --arg l "$REQUESTED" '[$l]')
+          else
+            # Archiving the OpenSpec change is the last commit before merge (openspec/config.yaml, archive), so a push
+            # that only archives is not reviewed again: every file it touches is under openspec/changes/ or
+            # openspec/specs/, and at least one is under openspec/changes/archive/. Renames count both paths. If the
+            # comparison fails (a force push can drop the old head), the push is reviewed as usual.
+            changed=$(gh api "repos/$GITHUB_REPOSITORY/compare/$BEFORE...$AFTER"               --jq '.files[] | .filename, (.previous_filename // empty)' 2> /dev/null || true)
+            if grep -q '^openspec/changes/archive/' <<< "$changed" &&
+              ! grep -qvE '^openspec/(changes|specs)/' <<< "$changed"; then
+              echo "enabled=false" >> "$GITHUB_OUTPUT"
+              echo "::notice::The new commits only archive the OpenSpec change; no AI review."
+              exit 0
+            fi
+            # Merging the base branch in to update the PR adds the base's files to the push but leaves the PR's own
+            # changes as they were. compare/BASE...HEAD is the PR diff from the merge base, so if it reads the same
+            # before and after the push, there is nothing new to review. A merge that changed the PR's files (a
+            # resolved conflict, or a base change in the same file) gives a different patch and is reviewed. Over 300
+            # files the API truncates the list, so the push is reviewed; patches the API leaves out compare by blob.
+            pr_diff() {
+              gh api "repos/$GITHUB_REPOSITORY/compare/$BASE...$1" --jq '
+                if (.files | length) >= 300 then empty else
+                  [.files[] | {filename, previous_filename, status, patch: (.patch // .sha)}] | sort_by(.filename)
+                end' 2> /dev/null
+            }
+            if old=$(pr_diff "$BEFORE") && new=$(pr_diff "$AFTER") && [ -n "$old" ] && [ "$old" = "$new" ]; then
+              echo "enabled=false" >> "$GITHUB_OUTPUT"
+              echo "::notice::The push leaves the PR's own changes as they were (for example a merge of $BASE); no AI review."
+              exit 0
+            fi
+            # A new push: everyone still asked to review, plus everyone whose latest submitted review is not an
+            # approval (submitting a review removes the request). Reviews come oldest first; group_by keeps that order.
+            reviewed=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/reviews" \
+              --jq '.[] | select(.state != "PENDING") | {login: .user.login, state}' |
+              jq -sc 'group_by(.login) | map(last | select(.state != "APPROVED") | .login)')
+            logins=$(jq -cn --argjson a "${PENDING:-[]}" --argjson b "$reviewed" --arg author "$AUTHOR" \
+              '($a + $b) | unique | map(select(. != $author))')
           fi
-          primary=$(jq -r --arg l "$LOGIN" '.reviewers[$l].agents[0]' "$cfg")
-          fallback=$(jq -r --arg l "$LOGIN" '.reviewers[$l].agents[1] // ""' "$cfg")
-          for agent in $primary $fallback; do
-            if ! jq -e --arg a "$agent" '.agents[$a]' "$cfg" > /dev/null; then
-              echo "::error::Unknown agent '$agent' for $LOGIN in $cfg"
-              exit 1
+          for login in $(jq -r '.[]' <<< "$logins"); do
+            if ! jq -e --arg l "$login" '.reviewers[$l]' "$cfg" > /dev/null; then
+              echo "::notice::$login is not in $cfg; no AI review."
             fi
           done
-          {
-            echo "enabled=true"
-            echo "login=$LOGIN"
-            echo "name=$(jq -r --arg l "$LOGIN" '.reviewers[$l].name' "$cfg")"
-            echo "key=$(tr '[:lower:]' '[:upper:]' <<< "$LOGIN" | tr -c 'A-Z0-9_\n' '_')"
-            echo "primary=$primary"
-            echo "primary_label=$(jq -r --arg a "$primary" '.agents[$a].label' "$cfg")"
-            echo "primary_model=$(jq -r --arg a "$primary" '.agents[$a].model // ""' "$cfg")"
-            echo "fallback=$fallback"
-            echo "fallback_label=$(jq -r --arg a "$fallback" '.agents[$a].label // ""' "$cfg")"
-            echo "fallback_model=$(jq -r --arg a "$fallback" '.agents[$a].model // ""' "$cfg")"
-          } >> "$GITHUB_OUTPUT"
-          echo "Agents for $LOGIN: $primary${fallback:+, falling back to $fallback}"
+          reviewers=$(jq -c --argjson logins "$logins" '
+            . as $cfg
+            | [ $logins[] | select($cfg.reviewers[.]) | . as $l | $cfg.reviewers[$l] as $r | {
+                login: $l,
+                name: $r.name,
+                key: ($l | ascii_upcase | gsub("[^A-Z0-9_]"; "_")),
+                primary: $r.agents[0],
+                primary_label: ($cfg.agents[$r.agents[0]].label // ""),
+                primary_model: ($cfg.agents[$r.agents[0]].model // ""),
+                fallback: ($r.agents[1] // ""),
+                fallback_label: (if $r.agents[1] then $cfg.agents[$r.agents[1]].label // "" else "" end),
+                fallback_model: (if $r.agents[1] then $cfg.agents[$r.agents[1]].model // "" else "" end)
+              } ]' "$cfg")
+          unknown=$(jq -r '.[] | select(.primary_label == "" or (.fallback != "" and .fallback_label == ""))
+            | "\(.login): \(.primary) \(.fallback)"' <<< "$reviewers")
+          if [ -n "$unknown" ]; then
+            echo "::error::Unknown agent in $cfg for $unknown"
+            exit 1
+          fi
+          if [ "$(jq 'length' <<< "$reviewers")" -eq 0 ]; then
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::No listed reviewer to review for."
+            exit 0
+          fi
+          echo "enabled=true" >> "$GITHUB_OUTPUT"
+          echo "reviewers=$reviewers" >> "$GITHUB_OUTPUT"
+          jq -r '.[] | "Agents for \(.login): \(.primary)\(if .fallback != "" then ", falling back to " + .fallback else "" end)"' \
+            <<< "$reviewers"
 
   review:
     needs: route
     if: needs.route.outputs.enabled == 'true'
-    name: review (${{ needs.route.outputs.login }})
+    name: review (${{ matrix.reviewer.login }})
     runs-on: ubuntu-latest
     timeout-minutes: 60
-    # One run per PR and reviewer: a new request for the same reviewer replaces the old run, while requests for
-    # different reviewers run side by side.
+    strategy:
+      fail-fast: false
+      matrix:
+        reviewer: ${{ fromJSON(needs.route.outputs.reviewers) }}
+    # One run per PR and reviewer: a new request or push for the same reviewer replaces the old run, so several
+    # quick pushes end in one review of the last commit, while different reviewers run side by side.
     concurrency:
-      group: ai-pr-review-${{ github.event.pull_request.number || inputs.pr_number }}-${{ needs.route.outputs.login }}
+      group: ai-pr-review-${{ github.event.pull_request.number || inputs.pr_number }}-${{ matrix.reviewer.login }}
       cancel-in-progress: true
     permissions:
       contents: read
@@ -117,17 +178,17 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       PR_NUMBER: ${{ github.event.pull_request.number || inputs.pr_number }}
-      KEY: ${{ needs.route.outputs.key }}
-      PRIMARY: ${{ needs.route.outputs.primary }}
-      FALLBACK: ${{ needs.route.outputs.fallback }}
+      KEY: ${{ matrix.reviewer.key }}
+      PRIMARY: ${{ matrix.reviewer.primary }}
+      FALLBACK: ${{ matrix.reviewer.fallback }}
     steps:
       - name: Check the reviewer's keys
         id: key
         env:
-          CLAUDE_OAUTH: ${{ secrets[format('CLAUDE_CODE_OAUTH_TOKEN_{0}', needs.route.outputs.key)] }}
-          ANTHROPIC_KEY: ${{ secrets[format('ANTHROPIC_API_KEY_{0}', needs.route.outputs.key)] }}
-          OPENAI_KEY: ${{ secrets[format('OPENAI_API_KEY_{0}', needs.route.outputs.key)] }}
-          GEMINI_KEY: ${{ secrets[format('GEMINI_API_KEY_{0}', needs.route.outputs.key)] }}
+          CLAUDE_OAUTH: ${{ secrets[format('CLAUDE_CODE_OAUTH_TOKEN_{0}', matrix.reviewer.key)] }}
+          ANTHROPIC_KEY: ${{ secrets[format('ANTHROPIC_API_KEY_{0}', matrix.reviewer.key)] }}
+          OPENAI_KEY: ${{ secrets[format('OPENAI_API_KEY_{0}', matrix.reviewer.key)] }}
+          GEMINI_KEY: ${{ secrets[format('GEMINI_API_KEY_{0}', matrix.reviewer.key)] }}
         run: |
           has_key() {
             case "$1" in
@@ -218,9 +279,9 @@ jobs:
           REPO: ${{ github.repository }}
           HEAD_SHA: ${{ steps.pr.outputs.head_sha }}
           BASE_REF: ${{ steps.pr.outputs.base_ref }}
-          PRIMARY_LABEL: ${{ needs.route.outputs.primary_label }}
-          FALLBACK_LABEL: ${{ needs.route.outputs.fallback_label }}
-          REVIEWER_NAME: ${{ needs.route.outputs.name }}
+          PRIMARY_LABEL: ${{ matrix.reviewer.primary_label }}
+          FALLBACK_LABEL: ${{ matrix.reviewer.fallback_label }}
+          REVIEWER_NAME: ${{ matrix.reviewer.name }}
           NOTES: ${{ inputs.notes || vars.AI_REVIEW_NOTES || 'none' }}
         run: |
           # One prompt per stage; they differ only in the tool name for the comment heading.
@@ -249,6 +310,11 @@ jobs:
             \`.review-context/checks.txt\` for the CI result.
           - \`.review-context/\` and \`review-comment.md\` are not part of the PR; ignore them in \`git status\`.
           - In the heading, <tool> is "$2" and <my name> is "$REVIEWER_NAME".
+          - If \`.review-context/pr.json\` has an earlier comment whose body starts with \`## Review by\` and names
+            "$REVIEWER_NAME", this is a re-review after new commits. Put a "### Since the last review" section right
+            after the heading: list each "Please change before merge" and follow-up item of the latest such comment
+            as addressed, partly addressed or still open, naming the commit or file:line that shows it. Then review
+            the whole PR as usual, without repeating points that are now addressed.
           - Write the comment to \`review-comment.md\` in the working directory root. Do not post it, a later step does.
           EOF
           }
@@ -288,11 +354,11 @@ jobs:
         continue-on-error: true
         uses: anthropics/claude-code-action@v1
         with:
-          claude_code_oauth_token: ${{ secrets[format('CLAUDE_CODE_OAUTH_TOKEN_{0}', needs.route.outputs.key)] }}
-          anthropic_api_key: ${{ secrets[format('ANTHROPIC_API_KEY_{0}', needs.route.outputs.key)] }}
+          claude_code_oauth_token: ${{ secrets[format('CLAUDE_CODE_OAUTH_TOKEN_{0}', matrix.reviewer.key)] }}
+          anthropic_api_key: ${{ secrets[format('ANTHROPIC_API_KEY_{0}', matrix.reviewer.key)] }}
           github_token: ${{ github.token }}
           claude_args: |
-            --model ${{ needs.route.outputs.primary_model || 'claude-opus-5-5' }}
+            --model ${{ matrix.reviewer.primary_model || 'claude-opus-5-5' }}
             --max-turns 80
             --allowedTools "Read,Glob,Grep,Write(review-comment.md),Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh pr checks:*),Bash(gh issue view:*),Bash(git log:*),Bash(git diff:*),Bash(git show:*),Bash(git status:*),Bash(python -m pytest:*),Bash(python -m ruff:*),Bash(openspec:*),Bash(ls:*),Bash(cat:*)"
           prompt: Read `.review-context/prompt-primary.md` and follow it exactly.
@@ -303,9 +369,9 @@ jobs:
         continue-on-error: true
         uses: openai/codex-action@v1
         with:
-          openai-api-key: ${{ secrets[format('OPENAI_API_KEY_{0}', needs.route.outputs.key)] }}
+          openai-api-key: ${{ secrets[format('OPENAI_API_KEY_{0}', matrix.reviewer.key)] }}
           prompt-file: .review-context/prompt-primary.md
-          model: ${{ needs.route.outputs.primary_model }}
+          model: ${{ matrix.reviewer.primary_model }}
           # Reads the checkout and writes inside it only, no network. drop-sudo (the default safety strategy)
           # removes sudo for the rest of this job; the steps after it do not need it.
           permission-profile: ":workspace"
@@ -319,8 +385,8 @@ jobs:
         env:
           GEMINI_CLI_TRUST_WORKSPACE: "true"
         with:
-          gemini_api_key: ${{ secrets[format('GEMINI_API_KEY_{0}', needs.route.outputs.key)] }}
-          gemini_model: ${{ needs.route.outputs.primary_model }}
+          gemini_api_key: ${{ secrets[format('GEMINI_API_KEY_{0}', matrix.reviewer.key)] }}
+          gemini_model: ${{ matrix.reviewer.primary_model }}
           # The action runs the CLI with --yolo (no confirmations), so tools.core is the only limit on what it runs.
           settings: |-
             {
@@ -355,11 +421,11 @@ jobs:
           steps.c1.outputs.done != 'true'
         uses: anthropics/claude-code-action@v1
         with:
-          claude_code_oauth_token: ${{ secrets[format('CLAUDE_CODE_OAUTH_TOKEN_{0}', needs.route.outputs.key)] }}
-          anthropic_api_key: ${{ secrets[format('ANTHROPIC_API_KEY_{0}', needs.route.outputs.key)] }}
+          claude_code_oauth_token: ${{ secrets[format('CLAUDE_CODE_OAUTH_TOKEN_{0}', matrix.reviewer.key)] }}
+          anthropic_api_key: ${{ secrets[format('ANTHROPIC_API_KEY_{0}', matrix.reviewer.key)] }}
           github_token: ${{ github.token }}
           claude_args: |
-            --model ${{ needs.route.outputs.fallback_model || 'claude-opus-5-5' }}
+            --model ${{ matrix.reviewer.fallback_model || 'claude-opus-5-5' }}
             --max-turns 80
             --allowedTools "Read,Glob,Grep,Write(review-comment.md),Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh pr checks:*),Bash(gh issue view:*),Bash(git log:*),Bash(git diff:*),Bash(git show:*),Bash(git status:*),Bash(python -m pytest:*),Bash(python -m ruff:*),Bash(openspec:*),Bash(ls:*),Bash(cat:*)"
           prompt: Read `.review-context/prompt-fallback.md` and follow it exactly.
@@ -371,9 +437,9 @@ jobs:
           steps.c1.outputs.done != 'true'
         uses: openai/codex-action@v1
         with:
-          openai-api-key: ${{ secrets[format('OPENAI_API_KEY_{0}', needs.route.outputs.key)] }}
+          openai-api-key: ${{ secrets[format('OPENAI_API_KEY_{0}', matrix.reviewer.key)] }}
           prompt-file: .review-context/prompt-fallback.md
-          model: ${{ needs.route.outputs.fallback_model }}
+          model: ${{ matrix.reviewer.fallback_model }}
           permission-profile: ":workspace"
           output-file: .review-context/final-message.md
 
@@ -386,8 +452,8 @@ jobs:
         env:
           GEMINI_CLI_TRUST_WORKSPACE: "true"
         with:
-          gemini_api_key: ${{ secrets[format('GEMINI_API_KEY_{0}', needs.route.outputs.key)] }}
-          gemini_model: ${{ needs.route.outputs.fallback_model }}
+          gemini_api_key: ${{ secrets[format('GEMINI_API_KEY_{0}', matrix.reviewer.key)] }}
+          gemini_model: ${{ matrix.reviewer.fallback_model }}
           settings: |-
             {
               "model": { "maxSessionTurns": 80 },
