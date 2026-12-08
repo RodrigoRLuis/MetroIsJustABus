@@ -2,7 +2,7 @@
 
 ## 1. Contract
 
-- [ ] 1.1 Document lifecycle state values, UTC bounds, equivalent 404 responses and 503 in the existing GET contract. Update and run `test_fr_tkt_06_ticket_contract` before implementing the handlers. Request Web review for #59. (Refs: FR-TKT-06, FR-TKT-07, NFR-SEC-01, NFR-COM-05, NFR-DAT-03, TD-001, TD-002)
+- [x] 1.1 Document lifecycle state values, UTC bounds, equivalent 404 responses and 503 in the existing GET contract. Update and run `test_fr_tkt_06_ticket_contract` before implementing the handlers. Request Web review for #59. (Refs: FR-TKT-06, FR-TKT-07, NFR-SEC-01, NFR-COM-05, NFR-DAT-03, TD-001, TD-002)
 
 ## 2. Lifecycle and retrieval
 
