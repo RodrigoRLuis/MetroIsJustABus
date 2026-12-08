@@ -24,19 +24,46 @@ services:
       GIT_COMMIT: ${GIT_COMMIT}
       PORT: 8000
       CORE_DATABASE_URL: ${CORE_DATABASE_URL}
-      RABBITMQ_URL: ${RABBITMQ_URL}
       JWT_PRIVATE_KEY: ${JWT_PRIVATE_KEY}
     ports: ["8000:8000"]
     networks: [app]
     restart: unless-stopped
+    # The API only writes events to its outbox; core-dispatcher publishes them. A broker outage must
+    # not keep the API from starting (add-event-delivery-retries TD-001, NFR-AVL-02).
     depends_on:
       core-migrate: {condition: service_completed_successfully}
-      rabbitmq-definitions: {condition: service_completed_successfully}
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
       interval: 5s
       timeout: 3s
       retries: 10
+  # Publishes core's committed outbox events to the broker (add-event-delivery-retries). Same image
+  # as the API. It exits when its retries run out, and the restart policy starts it again; the
+  # events wait in the outbox meanwhile.
+  core-dispatcher:
+    image: metroisjustabus/core:${GIT_COMMIT:-local}
+    build:
+      context: .
+      dockerfile: core/Dockerfile
+    command: ["python", "-m", "core.dispatcher"]
+    environment:
+      APP_VERSION: ${APP_VERSION}
+      GIT_COMMIT: ${GIT_COMMIT}
+      CORE_DATABASE_URL: ${CORE_DATABASE_URL}
+      RABBITMQ_URL: ${RABBITMQ_URL}
+    networks: [app]
+    restart: unless-stopped
+    depends_on:
+      core-migrate: {condition: service_completed_successfully}
+      rabbitmq-definitions: {condition: service_completed_successfully}
+    # Healthy only while it makes progress: its heartbeat file changed in the last 15 s, touched on
+    # every poll. Same timing as notification-worker, so a run that cannot reach the broker or the
+    # database is marked unhealthy within that run.
+    healthcheck:
+      test: ["CMD", "python", "-m", "core.dispatcher", "--healthcheck"]
+      interval: 5s
+      timeout: 3s
+      retries: 2
   ticketing:
     image: metroisjustabus/ticketing:${GIT_COMMIT:-local}
     build:
