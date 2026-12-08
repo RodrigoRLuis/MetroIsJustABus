@@ -205,7 +205,7 @@ def test_nfr_sec_06_rejection_reason_holds_no_values():
 
 
 def test_nfr_com_03_contracts_load_from_another_directory(tmp_path):
-    # The image copies contracts/events and contracts/schemas only; nothing else is needed.
+    # Only contracts/events and contracts/schemas are needed, wherever they sit.
     for folder in ("events", "schemas"):
         (tmp_path / folder).mkdir()
         for path in (CONTRACTS / folder).glob("*.schema.json"):
@@ -216,6 +216,40 @@ def test_nfr_com_03_contracts_load_from_another_directory(tmp_path):
     assert set(contracts.validators) == routed_to_notification()
     message = json.loads(body(core_event("core.stop.updated")))
     assert parse(json.dumps(message).encode(), contracts).event_type == "core.stop.updated"
+
+
+def contracts_with_a_v2(directory, event_type: str):
+    """contracts/ with a v2 of one event type next to its v1, as contracts/README.md asks for a
+    breaking change."""
+    for folder in ("events", "schemas"):
+        (directory / folder).mkdir()
+        for path in (CONTRACTS / folder).glob("*.schema.json"):
+            (directory / folder / path.name).write_text(path.read_text(encoding="utf-8"))
+    v2 = load(CONTRACTS / "events" / f"{event_type}-v1.schema.json")
+    v2["properties"]["event_version"]["const"] = 2
+    v2.pop("$id", None)
+    v2["examples"] = []
+    (directory / "events" / f"{event_type}-v2.schema.json").write_text(json.dumps(v2))
+    return directory
+
+
+def test_nfr_com_08_a_new_event_version_does_not_replace_v1(tmp_path):
+    contracts = load_contracts(contracts_with_a_v2(tmp_path, "core.line.updated"))
+
+    assert set(contracts.validators) == routed_to_notification()
+    assert parse(body(core_event("core.line.updated")), contracts).event_type == "core.line.updated"
+
+
+def test_nfr_com_08_an_event_version_notification_does_not_handle_is_rejected(tmp_path):
+    contracts = load_contracts(contracts_with_a_v2(tmp_path, "core.line.updated"))
+    sent = core_event("core.line.updated")
+    sent["event_version"] = 2
+
+    with pytest.raises(MalformedEvent) as raised:
+        parse(body(sent), contracts)
+
+    assert raised.value.reason == "event_version: const 1"
+    assert raised.value.event_id == sent["event_id"]
 
 
 def test_nfr_com_03_contracts_without_a_notification_queue_fail_at_start(tmp_path):

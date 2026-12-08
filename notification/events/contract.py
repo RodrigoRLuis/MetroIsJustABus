@@ -33,6 +33,10 @@ ENVELOPE_FIELDS = (
 )
 # A correlation id is any string a client sent; only a bounded prefix goes into the logs.
 MAX_LOGGED_CORRELATION_ID = 100
+# The event version whose data the service handles (TD-002). After a breaking change, core adds a
+# <event_type>-v2.schema.json next to v1 (contracts/README.md). That file must neither replace the
+# v1 contract nor make v2 events acceptable before notification handles them.
+HANDLED_EVENT_VERSION = 1
 
 
 class MalformedEvent(ValueError):
@@ -84,6 +88,8 @@ def load_contracts(directory: Path = CONTRACTS) -> Contracts:
     for uri, document in event_documents.items():
         consumers = document.get("x-consumers", [])
         if CONSUMER not in consumers:
+            continue
+        if document["properties"]["event_version"].get("const") != HANDLED_EVENT_VERSION:
             continue
         queues.add(document["x-queues"][consumers.index(CONSUMER)])
         event_type = document["properties"]["event_type"]["const"]
