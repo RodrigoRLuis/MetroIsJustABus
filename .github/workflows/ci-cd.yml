@@ -302,6 +302,17 @@ jobs:
             for port in 8000 8001 8002; do curl -fsS --max-time 3 "http://localhost:$port/version"; echo; done
           }
 
+          # Runs only after a healthy deploy, so the images kept are the next rollback target
+          # (.last-healthy-commit). Plain builder prune keeps the cache the current images use, so builds stay
+          # fast. A cleanup failure never fails a deploy that already passed its probes.
+          prune_old_images() {
+            docker images 'metroisjustabus/*' --format '{{.Repository}}:{{.Tag}}' | grep -v ":$1\$" \
+              | xargs -r docker rmi || true
+            docker image prune -f > /dev/null || true
+            docker builder prune -f > /dev/null || true
+            df -h / | tail -1
+          }
+
           previous=$(cat .last-healthy-commit 2>/dev/null || true)
 
           # Deploy the commit that triggered this run, so the run, the image tags and GET /version agree.
@@ -315,6 +326,7 @@ jobs:
             git rev-parse HEAD > .last-healthy-commit
             echo "Production stack healthy at commit $commit"
             show_versions
+            prune_old_images "$commit"
             exit 0
           fi
 
