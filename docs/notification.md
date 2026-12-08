@@ -90,6 +90,7 @@ at its `event_version`:
 | `core.trip.delayed`, `.cancelled`, `.reinstated`, `.diverted`, `.updated`, `.withdrawn` | 1 | `schemas/trip-event-data-v1.schema.json` |
 | `core.disruption.registered`, `.updated`, `.resolved`, `.withdrawn` | 1 | `schemas/disruption-v1.schema.json` |
 | `core.schedule.published`, `.withdrawn` | 1 | `schemas/schedule-summary-v1.schema.json` |
+| `core.schedule.published`, `.withdrawn` | 2 | `schemas/schedule-summary-v2.schema.json`: the schedule has no `outdated` |
 | `core.line.updated`, `.deactivated` | 1 | `schemas/line-v1.schema.json` |
 | `core.line.updated`, `.deactivated` | 2 | `schemas/line-v2.schema.json`: each stop of the line also has `travel_minutes` |
 | `core.stop.updated`, `.deactivated` | 1 | `schemas/stop-v1.schema.json` |
@@ -98,9 +99,10 @@ at its `event_version`:
 Creations (`core.line.created`, `core.stop.created`) and `core.account.deleted` never notify anyone. Because
 the notification contract refers to these core schemas, a breaking change to one of them needs a coordinated
 change to `notification-v1.yaml` as well. Since #93, core writes its line and stop events with `event_version`
-2, so line and stop notifications have version 1 or 2, and every other notification has version 1. History is
-never rewritten: notifications from before the move keep version 1 and their v1 snapshot, next to the new v2
-ones (TD-003 of `accept-network-events-v2`).
+2, and since #98 its schedule events. So line, stop and schedule notifications have version 1 or 2, and every
+other notification has version 1. History is never rewritten: notifications from before the move keep version
+1 and their v1 snapshot, next to the new v2 ones (TD-003 of `accept-network-events-v2`, TD-002 of
+`accept-schedule-events-v2`).
 
 ## Event worker
 
@@ -115,8 +117,8 @@ For each message, one at a time:
 1. **Validate.** The body must be a JSON object that follows its event contract: the envelope, an
    `event_version` that notification handles for that event type, and the data schema of that version.
    Notification handles versions 1 and 2 of the six network events (`core.stop.*` and `core.line.*`: `created`,
-   `updated`, `deactivated`) and version 1 of every other event type (`HANDLED_EVENT_VERSIONS` in
-   `notification/events/contract.py`). Fields that the contract does not define are ignored. Any other version
+   `updated`, `deactivated`) and of the two schedule events (`core.schedule.published`, `.withdrawn`), and
+   version 1 of every other event type (`HANDLED_EVENT_VERSIONS` in `notification/events/contract.py`). Fields that the contract does not define are ignored. Any other version
    is rejected with the reason `event_version: const 1` or `event_version: enum [1, 2]`, also when core adds a
    later contract (`-v3.schema.json`), until notification handles it. A message that fails is rejected without
    requeue, and one `ERROR` line gives the reason (field and rule, never the value) and the `event_id` if it has
