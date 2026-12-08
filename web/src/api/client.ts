@@ -129,6 +129,20 @@ export class BackendClient {
     );
   }
 
+  async put<T>(path: string, body: unknown, options?: RequestOptions): Promise<T> {
+    const cid = options?.correlationId ?? generateCorrelationId();
+    const timeoutMs = options?.timeoutMs ?? this.timeoutMs;
+    return this.request<T>(
+      "PUT",
+      path,
+      cid,
+      timeoutMs,
+      JSON.stringify(body),
+      { "Content-Type": "application/json" },
+      options?.token
+    );
+  }
+
   async delete<T = void>(path: string, options?: RequestOptions): Promise<T> {
     const cid = options?.correlationId ?? generateCorrelationId();
     const timeoutMs = options?.timeoutMs ?? this.timeoutMs;
@@ -136,7 +150,7 @@ export class BackendClient {
   }
 
   private async request<T>(
-    method: "GET" | "POST" | "PATCH" | "DELETE",
+    method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE",
     path: string,
     correlationId: string,
     timeoutMs: number,

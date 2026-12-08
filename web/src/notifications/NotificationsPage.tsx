@@ -1,0 +1,259 @@
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import type { ApiError } from "../api/client";
+import type { Line } from "../api/coreNetwork";
+import type { Notification } from "../api/notification";
+import { useResource } from "../api/useResource";
+import { ClockTimeText, disruptionTypeLabel, Link, Loading, useConsultation } from "../consultation/shared";
+import { formatLisbonDateTime, scheduleClockTime } from "../format/time";
+import { useI18n } from "../i18n";
+import type { TranslationKey } from "../i18n/en";
+import { EVENT_TYPE_KEY, PassengerOnly } from "./SubscriptionsPage";
+import { NotificationError, toApiError, useSubscriptions } from "./SubscriptionsContext";
+
+/** One sentence per core event type in the contract's ChangeType (TD-003). */
+const SENTENCE_KEY: Record<string, TranslationKey | undefined> = {
+  "core.trip.delayed": "notify.change.trip.delayed",
+  "core.trip.cancelled": "notify.change.trip.cancelled",
+  "core.trip.reinstated": "notify.change.trip.reinstated",
+  "core.trip.diverted": "notify.change.trip.diverted",
+  "core.trip.updated": "notify.change.trip.updated",
+  "core.trip.withdrawn": "notify.change.trip.withdrawn",
+  "core.disruption.registered": "notify.change.disruption.registered",
+  "core.disruption.updated": "notify.change.disruption.updated",
+  "core.disruption.resolved": "notify.change.disruption.resolved",
+  "core.disruption.withdrawn": "notify.change.disruption.withdrawn",
+  "core.schedule.published": "notify.change.schedule.published",
+  "core.schedule.withdrawn": "notify.change.schedule.withdrawn",
+  "core.line.updated": "notify.change.line.updated",
+  "core.line.deactivated": "notify.change.line.deactivated",
+  "core.stop.updated": "notify.change.stop.updated",
+  "core.stop.deactivated": "notify.change.stop.deactivated",
+};
+
+const text = (value: unknown): string | null => (typeof value === "string" && value !== "" ? value : null);
+
+/**
+ * Details from the snapshot, read field by field: the snapshot follows the core event's schema and
+ * version, so a field that is missing or of another type means no details, never a broken screen.
+ */
+function Details({ notification, lines }: { notification: Notification; lines: Line[] | null }) {
+  const { t, locale } = useI18n();
+  const snapshot = notification.snapshot ?? {};
+  const kind = notification.change_type.split(".")[1];
+  const lineCode = (lineId: unknown) => lines?.find((l) => l.line_id === lineId)?.code;
+  const parts: ReactNode[] = [];
+
+  if (kind === "trip") {
+    const tripId = text(snapshot.trip_id);
+    const serviceDay = text(snapshot.service_day);
+    const stops = Array.isArray(snapshot.stops) ? snapshot.stops : [];
+    const firstTime = text((stops[0] as Record<string, unknown> | undefined)?.local_time);
+    if (tripId && serviceDay && firstTime) {
+      const code = lineCode(snapshot.line_id);
+      parts.push(
+        <Link key="trip" to={`/trips/${tripId}`}>
+          {code ? `${t("consult.line")} ${code} · ` : ""}
+          {t("consult.trip")} <ClockTimeText value={scheduleClockTime(firstTime)} /> · {serviceDay}
+        </Link>
+      );
+    }
+  } else if (kind === "disruption") {
+    const type = text(snapshot.type);
+    const description = text(snapshot.description);
+    const startsAt = text(snapshot.starts_at);
+    if ((type === "delay" || type === "cancellation" || type === "diversion") && description && startsAt) {
+      const endsAt = text(snapshot.ends_at);
+      parts.push(
+        <span key="type" className="notification__tag">
+          {disruptionTypeLabel(type, t)}
+        </span>,
+        <span key="description">{description}</span>,
+        <span key="window">
+          {t("disruption.from")} {formatLisbonDateTime(startsAt, locale)}
+          {endsAt ? ` ${t("disruption.until")} ${formatLisbonDateTime(endsAt, locale)}` : ""}
+        </span>
+      );
+    }
+  } else if (kind === "schedule") {
+    const name = text(snapshot.name);
+    const from = text(snapshot.valid_from);
+    const to = text(snapshot.valid_to);
+    if (name && from && to) {
+      const code = lineCode(snapshot.line_id);
+      parts.push(
+        <span key="schedule">
+          {code ? `${t("consult.line")} ${code} · ` : ""}
+          {name} ({from} – {to})
+        </span>
+      );
+    }
+  } else if (kind === "line") {
+    const code = text(snapshot.code);
+    const name = text(snapshot.name);
+    const lineId = text(snapshot.line_id);
+    if (code && name && lineId) {
+      parts.push(
+        <Link key="line" to={`/lines/${lineId}`}>
+          <span className="line-code">{code}</span> {name}
+        </Link>
+      );
+    }
+  } else if (kind === "stop") {
+    const name = text(snapshot.name);
+    const stopId = text(snapshot.stop_id);
+    if (name && stopId) {
+      parts.push(
+        <Link key="stop" to={`/stops/${stopId}`}>
+          {name}
+        </Link>
+      );
+    }
+  }
+
+  return parts.length > 0 ? <p className="notification__details">{parts}</p> : null;
+}
+
+function NotificationItem({ notification, lines }: { notification: Notification; lines: Line[] | null }) {
+  const { t, locale } = useI18n();
+  const sentence = SENTENCE_KEY[notification.change_type];
+  const eventKey = EVENT_TYPE_KEY[notification.event_type];
+  return (
+    <li data-testid="notification">
+      <p>
+        {eventKey && <span className="notification__tag">{t(eventKey)}</span>}{" "}
+        <strong>{t(sentence ?? "notify.change.generic")}</strong>
+      </p>
+      {sentence && <Details notification={notification} lines={lines} />}
+      <dl className="profile-list">
+        <dt>{t("notify.occurredAt")}</dt>
+        <dd>
+          <time dateTime={notification.occurred_at}>
+            {formatLisbonDateTime(notification.occurred_at, locale)}
+          </time>
+        </dd>
+        <dt>{t("notify.deliveredAt")}</dt>
+        <dd>
+          <time dateTime={notification.delivered_at}>
+            {formatLisbonDateTime(notification.delivered_at, locale)}
+          </time>
+        </dd>
+      </dl>
+    </li>
+  );
+}
+
+interface HistoryState {
+  items: Notification[];
+  next: string | null;
+  loading: boolean;
+  error: ApiError | null;
+  /** The cursor of the read that failed, so Retry repeats it; undefined is the first page. */
+  failedCursor?: string;
+}
+
+/** The passenger's notification history, newest first, by page (FR-NOT-06, TD-003, TD-004). */
+export function NotificationsPage() {
+  const { t } = useI18n();
+  const { network } = useConsultation();
+  const { client, token, expire } = useSubscriptions();
+  const [state, setState] = useState<HistoryState>({
+    items: [],
+    next: null,
+    loading: token !== null,
+    error: null,
+  });
+  const lines = useResource(
+    useMemo(() => (token ? () => network.listLines() : null), [network, token])
+  );
+  // Answers that arrive after the screen is left, or after a newer read, are dropped.
+  const generation = useRef(0);
+
+  const load = useCallback(
+    async (cursor?: string) => {
+      if (!token) {
+        return;
+      }
+      const current = ++generation.current;
+      setState((s) => ({ ...s, loading: true, error: null }));
+      try {
+        const page = await client.listNotifications(token, cursor);
+        if (current === generation.current) {
+          setState((s) => ({
+            items: cursor ? [...s.items, ...page.items] : page.items,
+            next: page.next_cursor,
+            loading: false,
+            error: null,
+          }));
+        }
+      } catch (reason) {
+        const error = toApiError(reason);
+        if (error.status === 401) {
+          expire();
+        }
+        if (current === generation.current) {
+          setState((s) => ({ ...s, loading: false, error, failedCursor: cursor }));
+        }
+      }
+    },
+    [client, token, expire]
+  );
+
+  useEffect(() => {
+    void load();
+    return () => {
+      generation.current += 1;
+    };
+  }, [load]);
+
+  if (!token) {
+    return (
+      <section className="card" aria-labelledby="page-heading">
+        <h2 id="page-heading">{t("notify.title")}</h2>
+        <PassengerOnly note="notify.passengerOnly" />
+      </section>
+    );
+  }
+
+  return (
+    <section className="card" aria-labelledby="page-heading">
+      <h2 id="page-heading">{t("notify.title")}</h2>
+      <p>{t("notify.description")}</p>
+      <button
+        type="button"
+        className="btn-secondary"
+        disabled={state.loading}
+        onClick={() => void load()}
+      >
+        {t("notify.refresh")}
+      </button>
+      {state.items.length > 0 && (
+        <ul className="item-list notification-list">
+          {state.items.map((notification) => (
+            <NotificationItem
+              key={notification.notification_id}
+              notification={notification}
+              lines={lines.data}
+            />
+          ))}
+        </ul>
+      )}
+      {state.error && state.error.status !== 401 ? (
+        <NotificationError error={state.error} onRetry={() => void load(state.failedCursor)} />
+      ) : state.loading ? (
+        <Loading />
+      ) : state.items.length === 0 ? (
+        <p>{t("notify.empty")}</p>
+      ) : (
+        state.next && (
+          <button
+            type="button"
+            className="btn-secondary"
+            onClick={() => void load(state.next ?? undefined)}
+          >
+            {t("notify.older")}
+          </button>
+        )
+      )}
+    </section>
+  );
+}

@@ -516,3 +516,41 @@ a:focus-visible {
 .occupancy {
   font-size: 0.875rem;
 }
+
+/* Subscriptions and notifications (add-web-subscription-screens) */
+.follow {
+  margin: 0.5rem 0;
+}
+
+.follow p {
+  margin: 0 0 0.5rem;
+}
+
+.preference-list {
+  border: 1px solid var(--border);
+  border-radius: 0.375rem;
+  padding: 0.5rem 0.75rem;
+  margin: 0 0 0.75rem;
+}
+
+/* Large touch targets on phones: one choice per line. */
+.preference {
+  display: block;
+  padding: 0.375rem 0;
+}
+
+.notification__tag {
+  display: inline-block;
+  padding: 0.125rem 0.5rem;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  font-size: 0.8125rem;
+  font-weight: 700;
+}
+
+.notification__details {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.75rem;
+  margin: 0.25rem 0;
+}
