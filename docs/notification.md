@@ -48,6 +48,10 @@ notifications.
 | `diversion` | `core.trip.diverted`; `core.disruption.*` with type `diversion` |
 | `schedule_change` | `core.trip.updated`, `core.trip.withdrawn`, `core.schedule.published`, `core.schedule.withdrawn`, `core.line.updated`, `core.line.deactivated`, `core.stop.updated`, `core.stop.deactivated` |
 
+`core.line.created` and `core.stop.created` concern nothing anyone can be subscribed to yet. `core.trip.scheduled`
+does not reach notification (`contracts/README.md`): `core.schedule.published` already covers a schedule publish.
+`core.account.deleted` is cleanup, not a notification (ADR-007).
+
 ## Data, lifecycle and retention
 
 Notification's own PostgreSQL database (`notification_db`). Migrations live in `notification/migrations/` and
