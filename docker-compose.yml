@@ -31,7 +31,7 @@ services:
     restart: unless-stopped
     depends_on:
       core-migrate: {condition: service_completed_successfully}
-      rabbitmq: {condition: service_healthy}
+      rabbitmq-definitions: {condition: service_completed_successfully}
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
       interval: 5s
@@ -78,7 +78,7 @@ services:
     restart: unless-stopped
     depends_on:
       notification-migrate: {condition: service_completed_successfully}
-      rabbitmq: {condition: service_healthy}
+      rabbitmq-definitions: {condition: service_completed_successfully}
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8002/health')"]
       interval: 5s
@@ -168,8 +168,6 @@ services:
       RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?set RABBITMQ_PASSWORD in the env file}
     volumes:
       - rabbitmq-data:/var/lib/rabbitmq
-      - ./infra/rabbitmq/rabbitmq.conf:/etc/rabbitmq/conf.d/20-definitions.conf:ro
-      - ./infra/rabbitmq/definitions.json:/etc/rabbitmq/definitions.json:ro
     networks: [app]
     restart: unless-stopped
     healthcheck:
@@ -177,6 +175,21 @@ services:
       interval: 5s
       timeout: 10s
       retries: 10
+  # One-off step (TD-001): loads the declarative topology once the broker is healthy and exits. The broker is not
+  # given the definitions at boot, because RabbitMQ then skips creating the user from the environment.
+  rabbitmq-definitions:
+    image: rabbitmq:4-management-alpine
+    entrypoint: ["sh", "/usr/local/bin/load-definitions.sh"]
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_DEFAULT_USER:?set RABBITMQ_DEFAULT_USER in the env file}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?set RABBITMQ_PASSWORD in the env file}
+      RABBITMQ_MANAGEMENT_URL: ${RABBITMQ_MANAGEMENT_URL:-http://rabbitmq:15672/api}
+    volumes:
+      - ./infra/rabbitmq/load-definitions.sh:/usr/local/bin/load-definitions.sh:ro
+      - ./infra/rabbitmq/definitions.json:/etc/rabbitmq/definitions.json:ro
+    networks: [app]
+    depends_on:
+      rabbitmq: {condition: service_healthy}
 
 networks:
   app:

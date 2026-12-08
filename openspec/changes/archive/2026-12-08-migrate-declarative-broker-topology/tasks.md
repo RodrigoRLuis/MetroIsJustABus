@@ -4,6 +4,7 @@
 
 - [x] 1.1 Create `infra/rabbitmq/definitions.json` and `infra/rabbitmq/rabbitmq.conf` defining `core.events.v1`, consumer retry/dead-letter exchanges, durable primary/retry/dead-letter queues, per-event bindings matching `contracts/events/`, and dead-letter policies; verify `tests/test_event_routing.py` confirms `definitions.json` bindings match `contracts/events/` `x-consumers` (Refs: NFR-COM-02, NFR-COM-03, NFR-DEP-03, TD-001)
 - [x] 1.2 Mount `infra/rabbitmq/rabbitmq.conf` and `infra/rabbitmq/definitions.json` in `docker-compose.yml` (and update `docker-compose.integration.yml`, `.github/workflows/ci-cd.yml`, and `.env.example` as needed); verify `docker compose --env-file .env.example config` and `tests/test_broker_topology.py` pass (Refs: NFR-DEP-03, TD-001)
+- [x] 1.3 Rework after the CI deployment job failed (`rabbitmq` unhealthy: boot import skips creating the user from the environment): remove `infra/rabbitmq/rabbitmq.conf`, add `infra/rabbitmq/load-definitions.sh` and the one-off `rabbitmq-definitions` Compose step that `core` and `notification` wait for, and run the same script in CI; verify `tests/test_broker_topology.py`, `docker compose --env-file .env.example config -q` and a live broker plus loader run (Refs: NFR-DEP-03, TD-001)
 
 ## 2. Core publisher simplification (`mandatory=True`)
 

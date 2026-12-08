@@ -58,23 +58,13 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r core/requirements.txt -r ticketing/requirements.txt -r notification/requirements.txt pytest-cov typeguard
 
-      - name: Wait for RabbitMQ Management API
-        run: |
-          for attempt in $(seq 1 30); do
-            if curl --fail --silent --user test:test http://localhost:15672/api/overview > /dev/null; then
-              exit 0
-            fi
-            sleep 1
-          done
-          echo "RabbitMQ Management API did not become ready"
-          exit 1
-
+      # Same script as the rabbitmq-definitions step in docker-compose.yml; it retries until the API is up.
       - name: Load declarative RabbitMQ definitions
-        run: |
-          curl --fail --silent --show-error --user test:test \
-            -X POST -H "Content-Type: application/json" \
-            --data-binary @infra/rabbitmq/definitions.json \
-            http://localhost:15672/api/definitions
+        env:
+          RABBITMQ_DEFAULT_USER: test
+          RABBITMQ_DEFAULT_PASS: test
+          RABBITMQ_DEFINITIONS_FILE: infra/rabbitmq/definitions.json
+        run: sh infra/rabbitmq/load-definitions.sh
 
       - name: Run linter (ruff)
         run: python -m ruff check shared core ticketing notification tests testsupport conftest.py infra
@@ -193,9 +183,9 @@ jobs:
             sleep 3
           done
 
-      - name: Verify migrate steps exited successfully
+      - name: Verify one-off steps exited successfully
         run: |
-          for service in core-migrate ticketing-migrate notification-migrate; do
+          for service in core-migrate ticketing-migrate notification-migrate rabbitmq-definitions; do
             state=$(docker compose --env-file .env.example ps -a --format '{{.State}} {{.ExitCode}}' "$service")
             echo "$service: $state"
             if [ "$state" != "exited 0" ]; then

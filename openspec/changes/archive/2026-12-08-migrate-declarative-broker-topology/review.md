@@ -31,3 +31,33 @@
 - Exit code: N/A (not run locally; no live Docker/RabbitMQ container in sandbox)
 - Verdict: DEFERRED
 - Follow up: Run in CI (`backend-quality-and-tests`) after `Load declarative RabbitMQ definitions`.
+
+## Rework: definitions loaded by a one-off step (task 1.3)
+
+The CI deployment job failed with `container metroisjustabus-rabbitmq-1 is unhealthy`. Root cause, reproduced locally: with `definitions.local.path` configured, RabbitMQ logs `Will not seed default virtual host and user: have definitions to load` and `rabbitmqctl list_users` is empty, so the healthcheck never finds `RABBITMQ_DEFAULT_USER`. Human decision: load the definitions through the Management API in a one-off Compose step (TD-001 updated).
+
+- Claim: Compose and CI configuration tests pass for the `rabbitmq-definitions` step, together with the routing contract and publisher tests.
+- Command: `python -m pytest --noconftest -q tests/test_broker_topology.py tests/test_event_routing.py core/tests/test_messaging.py`
+- Exit code: 0 (6 passed)
+- Verdict: PASS
+
+- Claim: Compose configuration validates with `.env.example` and lists `rabbitmq-definitions`.
+- Command: `docker compose --env-file .env.example config -q`
+- Exit code: 0
+- Verdict: PASS
+
+- Claim: A broker started without boot import passes the healthcheck with the environment user, the loader exits 0 and creates the six durable queues and 37 bindings, a second run leaves 37 bindings, and a wrong password exits 1 after the configured attempts.
+- Command: `docker run rabbitmq:4-management-alpine` (broker) then `docker run --entrypoint sh ... /usr/local/bin/load-definitions.sh` on the same network, three times
+- Exit code: 0, 0, 1 (as expected)
+- Verdict: PASS (the local broker needed `--user 100:101 --tmpfs /var/lib/rabbitmq` because this Docker host cannot read the image's Erlang cookie, even for the plain image; that host problem is unrelated to the change)
+
+- Claim: Lint, whitespace and spec validation pass.
+- Command: `python -m ruff check shared core ticketing notification tests testsupport conftest.py infra`; `git diff --check`; `openspec validate platform-foundation --strict`
+- Exit code: 0, 0, 0
+- Verdict: PASS
+
+- Claim: The full `docker compose up` deployment job passes in CI.
+- Command: CI job `container-build-and-deploy-check` (Container Build & Development Deployment) on the pull request
+- Exit code: N/A (not run locally; see the host Docker problem above)
+- Verdict: DEFERRED
+- Follow up: Confirm `container-build-and-deploy-check` is green on the pull request before merging.

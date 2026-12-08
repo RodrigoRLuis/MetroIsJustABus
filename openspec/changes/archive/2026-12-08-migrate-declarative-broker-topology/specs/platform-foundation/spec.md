@@ -78,7 +78,7 @@ Implements: NFR-COM-02, NFR-COM-04, NFR-REL-02, NFR-DEP-03
 #### Scenario: Existing queue has incompatible declaration arguments
 
 - **GIVEN** a queue in the topology already exists with declaration arguments incompatible with RabbitMQ's declarative definitions
-- **WHEN** RabbitMQ loads the declarative definitions on startup
+- **WHEN** the declarative definitions are loaded on deployment
 - **THEN** RabbitMQ leaves the existing queue and its messages untouched without silently altering or deleting them.
 
 #### Scenario: Broker restarts with queued events
@@ -91,4 +91,4 @@ Implements: NFR-COM-02, NFR-COM-04, NFR-REL-02, NFR-DEP-03
 ### Requirement: Failed topology initialization prevents event publishing
 
 **Reason**: Core no longer declares RabbitMQ exchanges, queues, bindings, or dead-letter policies at runtime or calls the RabbitMQ Management API; topology is owned declaratively by RabbitMQ definitions.
-**Migration**: Remove `EventPublisher.declare_topology`, `RabbitMQManagementApi`, and `RABBITMQ_MANAGEMENT_URL` from Core; load `infra/rabbitmq/definitions.json` via `infra/rabbitmq/rabbitmq.conf` in RabbitMQ and publish from Core with `mandatory=True`.
+**Migration**: Remove `EventPublisher.declare_topology`, `RabbitMQManagementApi`, and `RABBITMQ_MANAGEMENT_URL` from Core; load `infra/rabbitmq/definitions.json` into RabbitMQ through the one-off `rabbitmq-definitions` step and publish from Core with `mandatory=True`.

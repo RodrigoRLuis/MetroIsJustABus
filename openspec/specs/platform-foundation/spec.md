@@ -480,7 +480,7 @@ Implements: NFR-COM-02, NFR-COM-04, NFR-REL-02, NFR-DEP-03
 #### Scenario: Existing queue has incompatible declaration arguments
 
 - **GIVEN** a queue in the topology already exists with declaration arguments incompatible with RabbitMQ's declarative definitions
-- **WHEN** RabbitMQ loads the declarative definitions on startup
+- **WHEN** the declarative definitions are loaded on deployment
 - **THEN** RabbitMQ leaves the existing queue and its messages untouched without silently altering or deleting them.
 
 #### Scenario: Broker restarts with queued events
