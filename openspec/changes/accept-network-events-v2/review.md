@@ -179,6 +179,11 @@ merges #93's branch at `de17f8f` (`3ae2d80`).
   - `contracts/openapi/notification-v1.yaml` (the v2 line and stop branches) and `contracts/README.md`;
   - `docs/notification.md` (the versions the worker handles and the v2 rows of the snapshot table).
 - The planning assumption that #81, #84 and #86 merge first is confirmed in `tasks.md`, and TD-004 records it.
+- Found while archiving: in `openspec/specs/notifications/spec.md`, the modified requirement "Reject malformed
+  events without blocking the queue" had 558 characters with its `Implements:` line, and
+  `openspec validate --all --strict` refuses requirement text over 500. Validating the change alone does not
+  check this. The delta now says the same in 490 with that line: the envelope, an event type routed to notification, an
+  `event_version` it handles for that type, and that version's data schema, ignoring undefined fields.
 - Exit code: 0 for every command above
 - Verdict: PASS
 

@@ -63,11 +63,11 @@ Implements: FR-NOT-06, NFR-COM-03, NFR-COM-08, NFR-SEC-01
 
 ### Requirement: Reject malformed events without blocking the queue
 
-Notification SHALL validate every message against its event contract in `contracts/events/`: the envelope, an
-`event_version` that notification handles for that event type, and the data schema of an event type routed to
-notification at that version. Notification SHALL ignore fields that the contract does not define. A message
-that fails validation SHALL be rejected without requeue and logged at error level with the reason and its
-`event_id` when it has one, and the events after it SHALL still be processed.
+Notification SHALL validate every message against its contract in `contracts/events/`: the envelope, an event
+type routed to notification, an `event_version` it handles for that type, and that version's data schema,
+ignoring fields the contract does not define. A message that fails SHALL be rejected without requeue and
+logged at error level with the reason and its `event_id` if it has one, and the events after it SHALL still be
+processed.
 
 Implements: NFR-COM-03, NFR-SEC-08, NFR-COM-08
 
