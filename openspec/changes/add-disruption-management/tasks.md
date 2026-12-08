@@ -140,9 +140,9 @@ row against its event schema. Unit tests run with `make test`, endpoint tests wi
   `Idempotency-Key`, and the `delay_from_sequence` caveat after a line edit. Update the `core/disruptions/__init__.py`
   docstring. Verify the documented `curl` example for a preview runs against the local compose stack.
   (Refs: FR-DIS-01, FR-DIS-02)
-- [ ] 7.2 Run the full suites and `openspec validate add-disruption-management --strict`. Verify `make test`,
+- [x] 7.2 Run the full suites and `openspec validate add-disruption-management --strict`. Verify `make test`,
   `make test-integration` and the validation all exit 0. (Refs: FR-DIS-01, FR-DIS-06)
-- [ ] 7.3 Write `review.md` in the change folder: one claim per spec requirement and per failure scenario, each with
+- [x] 7.3 Write `review.md` in the change folder: one claim per spec requirement and per failure scenario, each with
   the command run, its exit code and a PASS or DEFERRED verdict, with reason and follow-up for any DEFERRED one.
   Record the follow-ups: diversion timing and departures at the alternative stop (#53), the staff disruption
   history read (FEAT-CORE-08), and staff screens (FEAT-WEB-06). (Refs: FR-DIS-01 to FR-DIS-07)
