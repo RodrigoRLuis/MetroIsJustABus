@@ -2,7 +2,7 @@ openapi: 3.1.0
 info:
   title: MetroIsJustABus Ticketing API
   version: 1.0.0
-  description: Ticket type and purchase operations are available. Ticket lookup, validation and occupancy operations are planned.
+  description: Ticket types, purchases, ticket lookup and occupancy reads are available. Validation and operations marked x-implemented false are planned.
 servers: [{url: 'http://ticketing:8001'}]
 paths:
   /health:
@@ -37,6 +37,52 @@ paths:
         '404': {$ref: '#/components/responses/NOT_FOUND'}
         '503': {$ref: '#/components/responses/DEPENDENCY_UNAVAILABLE'}
   /api/v1/admin/ticket-types:
+    get:
+      operationId: listStaffTicketTypes
+      summary: List ticket types for staff, including inactive types
+      x-implemented: false
+      x-role: staff
+      security: [{bearerAuth: []}]
+      description: |
+        Without an active filter, returns active and inactive types ordered by ticket_type_id
+        ascending. Each type includes its latest published revision. A type without a
+        published revision includes only its UUID and active flag, with revision null.
+        The public catalogue continues to list only available types.
+      parameters:
+        - name: active
+          in: query
+          description: Filter by active or inactive status. Omit to include both.
+          schema: {type: boolean}
+      responses:
+        '200':
+          description: Ticket types matching the filter, or an empty array
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/StaffTicketTypes'}
+              example:
+                - ticket_type_id: 67d093b1-618f-4434-b2d0-06fa9b12113d
+                  revision: 1
+                  name: Day pass
+                  price: {amount: 450, currency: EUR}
+                  validity_minutes: 1440
+                  permitted_journeys: 4
+                  conditions: Valid on all lines
+                  active: true
+                - ticket_type_id: 95b07318-6370-46eb-a53b-e8bd957c5295
+                  revision: 2
+                  name: Single journey
+                  price: {amount: 160, currency: EUR}
+                  validity_minutes: 60
+                  permitted_journeys: 1
+                  conditions: Valid on all lines
+                  active: false
+                - ticket_type_id: a746827a-bb84-4b6c-9582-76272ac7bbaf
+                  revision: null
+                  active: false
+        '400': {$ref: '#/components/responses/INVALID_INPUT'}
+        '401': {$ref: '#/components/responses/AUTHENTICATION_REQUIRED'}
+        '403': {$ref: '#/components/responses/FORBIDDEN'}
+        '503': {$ref: '#/components/responses/DEPENDENCY_UNAVAILABLE'}
     post:
       summary: Create a ticket type
       security: [{bearerAuth: []}]
@@ -150,6 +196,95 @@ paths:
         '403': {$ref: '#/components/responses/FORBIDDEN'}
         '404': {$ref: '#/components/responses/NOT_FOUND'}
         '503': {$ref: '#/components/responses/DEPENDENCY_UNAVAILABLE'}
+  /api/v1/admin/tickets:
+    get:
+      operationId: listStaffTickets
+      summary: Search issued tickets as staff
+      x-implemented: false
+      x-role: staff
+      security: [{bearerAuth: []}]
+      description: |
+        Returns matching tickets ordered by purchased_at descending and ticket_id descending.
+        Filters combine using AND. Status is the effective ticket state at the time of the
+        request, not the purchase outcome. When following a cursor, retain the original
+        filters and limit. The final page has a null next_cursor.
+      parameters:
+        - {name: ticket_type_id, in: query, schema: {type: string, format: uuid}}
+        - name: account_id
+          in: query
+          description: UUID of the account that owns the ticket.
+          schema: {type: string, format: uuid}
+        - name: status
+          in: query
+          description: Same effective state returned in the ticket's state field.
+          schema: {$ref: '#/components/schemas/Ticket/properties/state'}
+        - name: from
+          in: query
+          description: Inclusive purchase time. Offsets are compared as UTC instants.
+          schema: {type: string, format: date-time}
+        - name: until
+          in: query
+          description: Exclusive purchase time. Must be later than from when both are supplied.
+          schema: {type: string, format: date-time}
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 100, default: 50}}
+        - name: cursor
+          in: query
+          description: Opaque next_cursor from the previous page. Omit for the first page.
+          schema: {type: string, minLength: 1}
+      responses:
+        '200':
+          description: A page of matching tickets, with an empty items array when none match
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/StaffTicketPage'}
+              example:
+                items:
+                  - ticket_id: 4d97de21-d5eb-421a-a9a7-6efdb7fb1b01
+                    ticket_type_id: 95b07318-6370-46eb-a53b-e8bd957c5295
+                    account_id: 47389a63-a16f-4267-8461-e8e1279df6c7
+                    revision: 2
+                    state: issued
+                    remaining_journeys: 1
+                    purchased_at: '2026-12-05T13:00:00Z'
+                    valid_from: '2026-12-05T13:00:00Z'
+                    valid_until: '2026-12-05T14:00:00Z'
+                next_cursor: null
+        '400': {$ref: '#/components/responses/INVALID_INPUT'}
+        '401': {$ref: '#/components/responses/AUTHENTICATION_REQUIRED'}
+        '403': {$ref: '#/components/responses/FORBIDDEN'}
+        '422': {$ref: '#/components/responses/INVALID_PURCHASE_PERIOD'}
+        '503': {$ref: '#/components/responses/DEPENDENCY_UNAVAILABLE'}
+  /api/v1/admin/tickets/{ticket_id}:
+    get:
+      operationId: getStaffTicket
+      summary: Look up a ticket by UUID as staff
+      x-implemented: false
+      x-role: staff
+      security: [{bearerAuth: []}]
+      description: Read-only access to the purchased type and revision, owner UUID and current ticket state. Ticket cancellation and refund are outside this contract.
+      parameters:
+        - {name: ticket_id, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200':
+          description: The requested ticket
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/StaffTicket'}
+              example:
+                ticket_id: 4d97de21-d5eb-421a-a9a7-6efdb7fb1b01
+                ticket_type_id: 95b07318-6370-46eb-a53b-e8bd957c5295
+                account_id: 47389a63-a16f-4267-8461-e8e1279df6c7
+                revision: 2
+                state: issued
+                remaining_journeys: 1
+                purchased_at: '2026-12-05T13:00:00Z'
+                valid_from: '2026-12-05T13:00:00Z'
+                valid_until: '2026-12-05T14:00:00Z'
+        '400': {$ref: '#/components/responses/INVALID_INPUT'}
+        '401': {$ref: '#/components/responses/AUTHENTICATION_REQUIRED'}
+        '403': {$ref: '#/components/responses/FORBIDDEN'}
+        '404': {$ref: '#/components/responses/NOT_FOUND'}
+        '503': {$ref: '#/components/responses/DEPENDENCY_UNAVAILABLE'}
   /api/v1/validations:
     post:
       summary: Validate a ticket owned by the verified subject
@@ -250,6 +385,12 @@ components:
         application/json:
           schema: {$ref: '../schemas/error-v1.schema.json'}
           example: {"error":{"code":"INVALID_INPUT","message":"Invalid request","correlation_id":"95b07318-6370-46eb-a53b-e8bd957c5295"}}
+    INVALID_PURCHASE_PERIOD:
+      description: The purchase period must have an end later than its start.
+      content:
+        application/json:
+          schema: {$ref: '../schemas/error-v1.schema.json'}
+          example: {"error":{"code":"INVALID_PURCHASE_PERIOD","message":"The purchase period end must be later than its start","correlation_id":"95b07318-6370-46eb-a53b-e8bd957c5295"}}
     AUTHENTICATION_REQUIRED:
       description: Authentication required
       content:
@@ -359,6 +500,44 @@ components:
         remaining_journeys: {type: integer, minimum: 0}
         valid_from: {type: string, format: date-time, description: Inclusive start in UTC.}
         valid_until: {type: string, format: date-time, description: Exclusive end in UTC.}
+    StaffTicket:
+      type: object
+      additionalProperties: false
+      required: [ticket_id, ticket_type_id, account_id, revision, state, remaining_journeys, purchased_at, valid_from, valid_until]
+      properties:
+        ticket_id: {$ref: '#/components/schemas/Ticket/properties/ticket_id'}
+        ticket_type_id: {$ref: '#/components/schemas/Ticket/properties/ticket_type_id'}
+        account_id: {type: string, format: uuid}
+        revision: {$ref: '#/components/schemas/Ticket/properties/revision'}
+        state: {$ref: '#/components/schemas/Ticket/properties/state'}
+        remaining_journeys: {$ref: '#/components/schemas/Ticket/properties/remaining_journeys'}
+        purchased_at: {type: string, format: date-time, description: Purchase instant in UTC.}
+        valid_from: {$ref: '#/components/schemas/Ticket/properties/valid_from'}
+        valid_until: {$ref: '#/components/schemas/Ticket/properties/valid_until'}
+    StaffTicketPage:
+      type: object
+      additionalProperties: false
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items: {$ref: '#/components/schemas/StaffTicket'}
+        next_cursor:
+          description: Pass as cursor for the next page. Null means the page is final.
+          type: [string, "null"]
+          minLength: 1
+    StaffTicketTypes:
+      type: array
+      items:
+        oneOf:
+          - {$ref: '#/components/schemas/TicketType'}
+          - type: object
+            additionalProperties: false
+            required: [ticket_type_id, active, revision]
+            properties:
+              ticket_type_id: {$ref: '#/components/schemas/TicketType/properties/ticket_type_id'}
+              active: {$ref: '#/components/schemas/TicketType/properties/active'}
+              revision: {type: "null"}
     ValidationInput:
       type: object
       additionalProperties: false

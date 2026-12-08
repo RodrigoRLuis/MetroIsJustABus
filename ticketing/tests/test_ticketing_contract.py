@@ -74,6 +74,59 @@ def test_nfr_com_03_ticketing_retry():
         assert "409" in operation["responses"]
 
 
+def test_fr_tkt_10_staff_ticket_consultation_contract():
+    paths = DOC["paths"]
+    listing = paths[BASE + "admin/tickets"]["get"]
+    detail = paths[BASE + "admin/tickets/{ticket_id}"]["get"]
+    assert set(listing["responses"]) == {"200", "400", "401", "403", "422", "503"}
+    assert set(detail["responses"]) == {"200", "400", "401", "403", "404", "503"}
+    filters = {item["name"]: item["schema"] for item in listing["parameters"]}
+    assert set(filters) == {"ticket_type_id", "account_id", "status", "from", "until", "limit",
+                            "cursor"}
+    assert filters["limit"] == {"type": "integer", "minimum": 1, "maximum": 100, "default": 50}
+    assert "purchased_at descending and ticket_id descending" in listing["description"]
+    _, invalid_period = contracts.response_object(DOC, listing["responses"]["422"])
+    assert invalid_period["content"]["application/json"]["example"]["error"]["code"] == (
+        "INVALID_PURCHASE_PERIOD"
+    )
+    media = "application/json"
+    page = listing["responses"]["200"]["content"][media]["example"]
+    ticket = detail["responses"]["200"]["content"][media]["example"]
+    assert page == {"items": [ticket], "next_cursor": None}
+    assert {"account_id", "purchased_at", "revision", "state"} <= ticket.keys()
+    schema = contracts.uri(API) + "#/components/schemas/StaffTicket"
+    assert contracts.errors(schema, {**ticket, "state": "unknown"})
+    assert contracts.errors(schema, {**ticket, "email": "not-in-the-contract@example.org"})
+
+
+def test_fr_tkt_10_staff_catalogue_includes_inactive_types():
+    paths = DOC["paths"]
+    staff = paths[BASE + "admin/ticket-types"]["get"]
+    public = paths[BASE + "ticket-types"]["get"]
+    assert staff["parameters"][0]["name"] == "active"
+    assert staff["parameters"][0]["schema"] == {"type": "boolean"}
+    assert set(staff["responses"]) == {"200", "400", "401", "403", "503"}
+    assert "active and inactive" in staff["description"]
+    media = "application/json"
+    examples = staff["responses"]["200"]["content"][media]["example"]
+    assert {row["active"] for row in examples} == {True, False}
+    assert any(row["revision"] is None for row in examples)
+    assert public["summary"] == "List available ticket types"
+    assert all(row["active"] for row in public["responses"]["200"]["content"][media]["example"])
+
+
+def test_fr_acc_04_staff_ticket_contract_rejects_passengers():
+    paths = DOC["paths"]
+    for path in ("admin/ticket-types", "admin/tickets", "admin/tickets/{ticket_id}"):
+        operation = paths[BASE + path]["get"]
+        assert operation["x-implemented"] is False
+        assert operation["x-role"] == "staff"
+        assert operation["security"] == [{"bearerAuth": []}]
+        for status, code in (("401", "AUTHENTICATION_REQUIRED"), ("403", "FORBIDDEN")):
+            _, response = contracts.response_object(DOC, operation["responses"][status])
+            assert response["content"]["application/json"]["example"]["error"]["code"] == code
+
+
 def test_nfr_com_03_backfill_failure_contract():
     operation = DOC["paths"][BASE + "validations"]["post"]
     _, response = contracts.response_object(DOC, operation["responses"]["503"])
