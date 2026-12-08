@@ -12,7 +12,8 @@ def test_nfr_com_03_ticketing_examples():
             continue
         for response in operation["responses"].values():
             _, resolved = contracts.response_object(DOC, response)
-            assert "example" in resolved["content"]["application/json"]
+            media = resolved["content"]["application/json"]
+            assert "example" in media or media.get("examples")
     for location, schema, value in contracts.examples(API):
         assert not contracts.errors(schema, value), location
 
@@ -28,6 +29,17 @@ def test_nfr_com_03_ticketing_access():
         assert operation["x-role"] == role
         assert operation["security"] == [{"bearerAuth": []}]
         assert {"401", "403"} <= operation["responses"].keys()
+
+
+def test_fr_tkt_03_purchase_contract():
+    operation = DOC["paths"][BASE + "purchases"]["post"]
+    assert set(operation["responses"]) == {"201", "400", "401", "403", "404", "409", "422", "503"}
+    _, rejection = contracts.response_object(DOC, operation["responses"]["422"])
+    examples = rejection["content"]["application/json"]["examples"]
+    assert {item["value"]["error"]["code"] for item in examples.values()} == {
+        "PAYMENT_DECLINED",
+        "TICKET_TYPE_UNAVAILABLE",
+    }
 
 
 def test_nfr_com_03_ticketing_retry():
