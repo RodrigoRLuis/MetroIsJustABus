@@ -243,6 +243,23 @@ paths:
               schema: {$ref: "#/components/schemas/NotificationPage"}
               example:
                 items:
+                  - notification_id: 8f0e6d2a-5b1c-4c7e-9a3d-2e4f6a8b0c1d
+                    event_type: schedule_change
+                    change_type: core.line.updated
+                    event_version: 2
+                    occurred_at: "2026-12-07T07:45:00Z"
+                    delivered_at: "2026-12-07T07:45:02.118420Z"
+                    snapshot:
+                      line_id: a5b13220-b950-4065-9009-2f59b6881e59
+                      code: "3"
+                      name: Praça do Comércio - Alcântara Mar
+                      status: active
+                      stops:
+                        - {sequence: 1, stop_id: 738985b6-f41c-4484-8e96-2bc80d79c5bf, travel_minutes: 0}
+                        - {sequence: 2, stop_id: ac755c98-3dba-4d79-ac7a-3a286d0e8c24, travel_minutes: 7}
+                        - {sequence: 3, stop_id: 329cf1b7-fff7-4297-bc23-5323304680bb, travel_minutes: 13}
+                        - {sequence: 4, stop_id: 5960491c-bd51-4170-a4c9-ecfb884e5a97, travel_minutes: 20}
+                      updated_at: "2026-12-07T07:45:00Z"
                   - notification_id: 23ff8093-e467-4e7d-96be-0693c1ceac14
                     event_type: delay
                     change_type: core.trip.delayed
@@ -523,7 +540,9 @@ components:
           description: >-
             The event_version of the core event. With change_type it selects the data schema the snapshot
             follows. History is never rewritten, so after core moves an event to a new version, older
-            notifications keep their version and their snapshot (TD-010). Only version 1 exists today.
+            notifications keep their version and their snapshot (add-notification-history TD-010). Line and
+            stop notifications can be version 1 or 2 (accept-network-events-v2 TD-003); all others are
+            version 1.
           type: integer
           minimum: 1
         occurred_at:
@@ -561,6 +580,14 @@ components:
             change_type: {enum: [core.stop.updated, core.stop.deactivated]}
             event_version: {const: 1}
             snapshot: {$ref: "../schemas/stop-v1.schema.json"}
+        - properties:
+            change_type: {enum: [core.line.updated, core.line.deactivated]}
+            event_version: {const: 2}
+            snapshot: {$ref: "../schemas/line-v2.schema.json"}
+        - properties:
+            change_type: {enum: [core.stop.updated, core.stop.deactivated]}
+            event_version: {const: 2}
+            snapshot: {$ref: "../schemas/stop-v2.schema.json"}
       examples:
         - notification_id: 6556c1fd-7612-4226-bd33-c51ba8931671
           event_type: delay

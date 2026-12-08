@@ -82,21 +82,25 @@ A notification carries no text. Web builds the sentence from `event_type` and `c
 files, and renders the snapshot with the components it uses for core's resources. A disruption snapshot
 includes the staff's passenger-facing `description`.
 
-`change_type` is one of 16 core event types. The snapshot follows that event's data schema in `contracts/`:
+`change_type` is one of 16 core event types. The snapshot follows the data schema in `contracts/` of that event
+at its `event_version`:
 
-| `change_type` | `snapshot` schema |
-|---|---|
-| `core.trip.delayed`, `.cancelled`, `.reinstated`, `.diverted`, `.updated`, `.withdrawn` | `schemas/trip-event-data-v1.schema.json` |
-| `core.disruption.registered`, `.updated`, `.resolved`, `.withdrawn` | `schemas/disruption-v1.schema.json` |
-| `core.schedule.published`, `.withdrawn` | `schemas/schedule-summary-v1.schema.json` |
-| `core.line.updated`, `.deactivated` | `schemas/line-v1.schema.json` |
-| `core.stop.updated`, `.deactivated` | `schemas/stop-v1.schema.json` |
+| `change_type` | `event_version` | `snapshot` schema |
+|---|---|---|
+| `core.trip.delayed`, `.cancelled`, `.reinstated`, `.diverted`, `.updated`, `.withdrawn` | 1 | `schemas/trip-event-data-v1.schema.json` |
+| `core.disruption.registered`, `.updated`, `.resolved`, `.withdrawn` | 1 | `schemas/disruption-v1.schema.json` |
+| `core.schedule.published`, `.withdrawn` | 1 | `schemas/schedule-summary-v1.schema.json` |
+| `core.line.updated`, `.deactivated` | 1 | `schemas/line-v1.schema.json` |
+| `core.line.updated`, `.deactivated` | 2 | `schemas/line-v2.schema.json`: each stop of the line also has `travel_minutes` |
+| `core.stop.updated`, `.deactivated` | 1 | `schemas/stop-v1.schema.json` |
+| `core.stop.updated`, `.deactivated` | 2 | `schemas/stop-v2.schema.json`: `latitude` and `longitude` are numbers, never `null` |
 
 Creations (`core.line.created`, `core.stop.created`) and `core.account.deleted` never notify anyone. Because
 the notification contract refers to these core schemas, a breaking change to one of them needs a coordinated
-change to `notification-v1.yaml` as well. Today every notification has `event_version` 1. History is never
-rewritten, so after core moves an event to version 2, the older notifications keep version 1 and their v1
-snapshot, next to the new ones.
+change to `notification-v1.yaml` as well. Since #93, core writes its line and stop events with `event_version`
+2, so line and stop notifications have version 1 or 2, and every other notification has version 1. History is
+never rewritten: notifications from before the move keep version 1 and their v1 snapshot, next to the new v2
+ones (TD-003 of `accept-network-events-v2`).
 
 ## Event worker
 
@@ -108,20 +112,17 @@ published, and leaves the bindings to core. The passenger API does not use the b
 
 For each message, one at a time:
 
-1. **Validate.** The body must be a JSON object that follows its event contract: the envelope,
-   `event_version` 1, and the data schema of an event type routed to notification. Fields that the contract does
-   not define are ignored. A later version of a contract (`-v2.schema.json`) does not change this: its events
-   are rejected until notification handles that version. A message that fails is rejected without requeue, and
-   one `ERROR` line gives the reason (field and rule, never the value) and the `event_id` if it has one. Core's
-   dead-letter policy moves the message to `notification.core-events.v1.dlq`, where it waits for inspection;
-   nothing replays it. See [broker-topology.md](broker-topology.md) before purging that queue. The next message
-   is then processed.
-
-   Since #93, core writes every `core.stop.*` and `core.line.*` event with `event_version` 2, so this worker
-   rejects all of them, and they would wait in `notification.core-events.v1.dlq`. Nothing publishes them yet,
-   because core's outbox relay does not exist (FEAT-CORE-07, #54). `accept-network-events-v2` (#106) makes the
-   worker accept version 2, and it must be deployed before the relay ships. Otherwise every line and stop
-   change is dead-lettered, and nothing replays it.
+1. **Validate.** The body must be a JSON object that follows its event contract: the envelope, an
+   `event_version` that notification handles for that event type, and the data schema of that version.
+   Notification handles versions 1 and 2 of the six network events (`core.stop.*` and `core.line.*`: `created`,
+   `updated`, `deactivated`) and version 1 of every other event type (`HANDLED_EVENT_VERSIONS` in
+   `notification/events/contract.py`). Fields that the contract does not define are ignored. Any other version
+   is rejected with the reason `event_version: const 1` or `event_version: enum [1, 2]`, also when core adds a
+   later contract (`-v3.schema.json`), until notification handles it. A message that fails is rejected without
+   requeue, and one `ERROR` line gives the reason (field and rule, never the value) and the `event_id` if it has
+   one. Core's dead-letter policy moves the message to `notification.core-events.v1.dlq`, where it waits for
+   inspection; nothing replays it. See [broker-topology.md](broker-topology.md) before purging that queue. The
+   next message is then processed.
 2. **Apply, in one transaction.** The `event_id` goes into `processed_events`. If it is already there, the event
    is a `duplicate` and nothing else happens. Otherwise:
 
