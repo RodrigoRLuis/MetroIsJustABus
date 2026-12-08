@@ -105,7 +105,8 @@ merges #93's branch at `de17f8f` (`3ae2d80`).
 - Command:
   - `python -m ruff check shared core ticketing notification tests testsupport conftest.py infra`: exit 0;
   - `CI=true python -m pytest --cov=shared --cov=core --cov=ticketing --cov=notification`, with
-    `EVENT_CONTRACT_BASE_REF` set to `origin/main`, against PostgreSQL 17 and RabbitMQ 4 with Management: 961
+    `EVENT_CONTRACT_BASE_REF=$(git rev-parse origin/main)`, the full SHA
+    `e1c2837fe9043c7ca03592e2c62c3a81fe6315e3`, against PostgreSQL 17 and RabbitMQ 4 with Management: 961
     passed, 1 skipped (287 integration), exit 0. Line coverage: `notification/events/contract.py` 100%;
   - `openspec validate --all --strict`: 11 passed, exit 0;
   - `docker compose --env-file .env.example config`: exit 0.
@@ -124,6 +125,34 @@ merges #93's branch at `de17f8f` (`3ae2d80`).
 - Exit code: 0
 - Verdict: PASS. Planned as DEFERRED; #93 merged during apply.
 
+### 6.1 Review of `00ceb31`
+
+- Claim: the points of the two reviews of `00ceb31` are addressed:
+  - NFR-SEC-01 is traced: it is in the proposal's `Requirements:` line and in the `Implements:` of "Serve
+    version 2 line and stop snapshots in the history", which has the other-passenger scenario. NFR-MNT-03, which
+    task 4.1 cites, is in the proposal too;
+  - 5.1 records `EVENT_CONTRACT_BASE_REF` as the full SHA it was run with. The compatibility gate accepts only a
+    full SHA;
+  - TD-004 says #93 was squash-merged as `e1c2837`, whose tree is identical to `de17f8f`
+    (`git diff --stat de17f8f e1c2837` is empty);
+  - the integration test of 2.2 asserts each event's outcome from the worker's log, so the second delivery of
+    the v2 stop change is checked as `duplicate`, as the spec scenario says;
+  - `NOTIFIED_EVENT_VERSION` in `tests/test_contracts.py` is now `BASE_EVENT_VERSION`, the version every event
+    type routed to notification has;
+  - step 1 of the Migration Plan records how the pull request was opened.
+- Command: `python -m pytest -q tests/integration/test_core_to_notification_events.py` against PostgreSQL 17
+  and RabbitMQ 4 with Management (2 passed), `python -m pytest -q tests/test_contracts.py -k notification`
+  (34 passed, 184 deselected), `openspec validate accept-network-events-v2 --strict`, then the full validation
+  of 5.1 again: ruff exit 0; `CI=true python -m pytest --cov=shared --cov=core --cov=ticketing
+  --cov=notification` with `EVENT_CONTRACT_BASE_REF=$(git rev-parse origin/main)` (`e1c2837…`): 961 passed,
+  1 skipped, exit 0; `openspec validate --all --strict`: 11 passed; `docker compose --env-file .env.example
+  config`: exit 0.
+- Independent check (mutation): with `EventService` returning `accepted` for an event already in
+  `processed_events`, only the new outcome assertion failed (`... : accepted` instead of `... : duplicate`);
+  `processed_events` and `latest_changes` were still right. Restored.
+- Exit code: 0 for every command above
+- Verdict: PASS
+
 ### Deferred claims
 
 | Claim | Why deferred | Follow-up |
@@ -141,4 +170,5 @@ merges #93's branch at `de17f8f` (`3ae2d80`).
 | 4.1 Documentation | PASS |
 | 5.1 Full validation | PASS |
 | 5.2 Review, merge of `main` after #93 | PASS |
+| 6.1 Review of `00ceb31` | PASS |
 | Event from core's outbox relay | DEFERRED (#54) |

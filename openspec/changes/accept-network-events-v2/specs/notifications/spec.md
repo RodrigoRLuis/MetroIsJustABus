@@ -43,7 +43,7 @@ The notification history SHALL return a line or stop notification with the `even
 that caused it, and with a snapshot that follows that version's data schema: `line-v1` or `stop-v1` for
 version 1, `line-v2` or `stop-v2` for version 2.
 
-Implements: FR-NOT-06, NFR-COM-03, NFR-COM-08
+Implements: FR-NOT-06, NFR-COM-03, NFR-COM-08, NFR-SEC-01
 
 #### Scenario: Version 2 line notification
 

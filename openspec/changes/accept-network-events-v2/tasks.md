@@ -95,6 +95,16 @@ Assumptions recorded while planning (confirm in review):
   Verify: `openspec validate accept-network-events-v2 --strict` exits 0. Changed while applying: #93 merged
   during apply, so the merge of `main` is PASS, not DEFERRED. (Refs: NFR-MNT-01, NFR-TST-09)
 
+## 6. Review of `00ceb31`
+
+- [x] 6.1 Address the two reviews of `00ceb31`: trace NFR-SEC-01 in the proposal and the history requirement's
+  `Implements:`, and NFR-MNT-03 in the proposal; record the full SHA used for `EVENT_CONTRACT_BASE_REF` in 5.1;
+  name #93's squash commit `e1c2837` in TD-004; assert the `duplicate` outcome in the integration test of 2.2;
+  rename `NOTIFIED_EVENT_VERSION` to `BASE_EVENT_VERSION`; and record in the Migration Plan how the pull
+  request was opened. Verify: the tests of 1.1 and 2.2 pass, the outcome assertion fails when a duplicate is
+  reported as `accepted`, and the full validation of 5.1 passes. (Refs: NFR-SEC-01, NFR-MNT-03, NFR-COM-06,
+  NFR-MNT-01)
+
 ## Workflow follow-up
 
 - Branch `feat/accept-network-events-v2`. Commits `<type>(notification): ...`, each with the footer

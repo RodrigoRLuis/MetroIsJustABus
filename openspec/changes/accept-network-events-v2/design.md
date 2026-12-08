@@ -104,9 +104,10 @@ and merges #93's branch. In that merge, `tests/test_contracts.py` keeps #81's no
 `openspec/changes/add-network-management/` folder this branch got from #93's branch, because `main` holds the
 archived copy.
 
-Changed while applying: #93 merged on 2026-12-08 at `de17f8f`, the commit this branch had merged, and without
-archiving `add-network-management`. `main` holds that change unarchived too, so the folder stays, and the merge
-of `main` (through #86's branch) changed no file.
+Changed while applying: #93 was squash-merged on 2026-12-08 as `e1c2837`, whose tree is identical to
+`de17f8f`, the commit this branch had merged, and without archiving `add-network-management`. `main` holds
+that change unarchived too, so the folder stays, and the merge of `main` (through #86's branch) changed no
+file.
 
 The MODIFIED requirement needs the `notifications` spec in `openspec/specs/`. It is created when #84 and #86
 archive, and both merge before this change.
@@ -145,6 +146,8 @@ No new data and no migration. `notifications.event_version` (`add-notification-h
 ## Migration Plan
 
 1. Merge #81, #84, #86 and #93 into `main`, then merge `main` into this branch and open the pull request.
+   Changed while applying: the pull request opened once #93 had merged, stacked on #86's branch and targeting
+   `main` so that CI runs. It merges after #81, #84 and #86, with `main` merged into this branch after each.
 2. Deploy notification before core's outbox relay (FEAT-CORE-07) publishes network events.
 3. Rollback: redeploy the previous notification image. Network v2 events are then dead-lettered again, and
    none are lost. No data changes, so the database needs no rollback.

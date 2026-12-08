@@ -18,7 +18,7 @@ event to the code that will store notifications (#44), and lets the history cont
 snapshots.
 
 Requirements: FR-NET-06 (Must), FR-NOT-06 (Should), NFR-COM-03 (Must), NFR-COM-06 (Must), NFR-COM-08 (Should),
-NFR-SEC-08 (Must), NFR-TST-04 (Must)
+NFR-SEC-01 (Must), NFR-SEC-08 (Must), NFR-TST-04 (Must), NFR-MNT-03 (Must)
 
 ## What Changes
 
