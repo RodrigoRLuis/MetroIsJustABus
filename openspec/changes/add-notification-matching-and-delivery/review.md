@@ -91,3 +91,32 @@ The branch starts from #86's branch and merges `main` after #81, #84, #86 and #1
   The statement itself is checked against a real database in 3.2.
 - Exit code: 0
 - Verdict: PASS
+
+### 3.2 Acceptance against a real database
+
+- Claim: against a migrated PostgreSQL 17 and through the application role `notification_app`, a change reaches
+  the subscribers of its trip, its line, its stops and an alternative stop; a disruption reaches its whole
+  expanded scope; a schedule reaches its line, a line its stops, and a stop only itself. Paused and unrelated
+  subscriptions get nothing. Preferences filter by event type: no row means every type, and an empty list means
+  none. A disruption's `type` decides its event type, and a reinstated trip follows its `status`. A capacity
+  change notifies nobody. A passenger who follows the trip, its line and all its stops gets one notification,
+  and a redelivery adds none. A change at `2026-10-25T01:30:00Z`, the night Lisbon leaves summer time, keeps
+  that instant as `occurred_at`, read back as `2026-10-25 01:30:00` in UTC with the session in Lisbon, and
+  `delivered_at` is the database's `now()` inside the delivery, between two reads of the database clock around
+  it. The snapshot is the event's data.
+- Command: `CI=true TEST_POSTGRES_URL=... python -m pytest -q notification/tests/integration/test_delivery.py`
+  (13 passed), with the 13 tests the task names. `python -m ruff check` passed.
+- Found while applying: read in `Europe/Lisbon`, the stored instant is the second 01:30 of that night
+  (`fold=1`), and Python never finds such an ambiguous time equal to one in another zone (PEP 495). The stored
+  value was right. The test compares it in UTC and checks the `fold`.
+- Independent check (mutation, NFR-TST-09): each change below was made to the statement in `repository.py`,
+  the file was run and restored (`diff` clean afterwards).
+  - `s.active` removed: `test_fr_not_01_paused_or_unrelated_subscription_not_notified` failed (1 failed).
+  - `p.account_id IS NULL OR` removed: 9 failed, every test where a passenger has no preferences row.
+  - The preferences condition replaced by `true`: the four preference tests failed.
+  - `occurred_at` replaced by the current time: the FR-NOT-04 test failed (1 failed).
+  - `DISTINCT` removed: 13 passed. This mutant is equivalent. A row repeated within one `INSERT ... ON
+    CONFLICT DO NOTHING` is skipped by the unique key `(account_id, event_id)`, so a passenger still gets one
+    notification and the count is still 1. `DISTINCT` stays, as TD-004 describes, and the unique key backs it.
+- Exit code: 0
+- Verdict: PASS

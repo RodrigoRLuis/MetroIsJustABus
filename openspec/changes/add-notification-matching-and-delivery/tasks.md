@@ -55,7 +55,7 @@ Assumptions recorded while planning (confirm in review):
   `test_fr_not_03_duplicate_or_stale_change_delivers_nothing` and
   `test_fr_not_01_change_without_interest_or_targets_delivers_nothing`. (Refs: FR-NOT-01, FR-NOT-02,
   FR-NOT-03, TD-004, TD-006, TD-008)
-- [ ] 3.2 Add acceptance tests against a real migrated database in
+- [x] 3.2 Add acceptance tests against a real migrated database in
   `notification/tests/integration/test_delivery.py`. Verify: `test_fr_not_01_direct_match_on_trip`,
   `test_fr_not_01_indirect_match_through_line_and_stops`, `test_fr_not_01_diversion_reaches_alternative_stop`,
   `test_fr_not_01_disruption_reaches_expanded_scope`, `test_fr_not_01_schedule_line_and_stop_changes`,
