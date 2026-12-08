@@ -1,6 +1,7 @@
 """Core's publisher reaches notification's worker through core's real routing (NFR-COM-02,
 NFR-TST-04; TD-009 of add-core-event-consumer, TD-001 of accept-network-events-v2)."""
 
+import logging
 from datetime import datetime, timezone
 from functools import partial
 
@@ -115,7 +116,7 @@ def network_event(event_type: str, version: int, minute: int, **data_changes) ->
 
 
 def test_fr_net_06_core_v2_network_events_reach_notification_worker(
-    broker_url, database_factory, tmp_path
+    broker_url, database_factory, tmp_path, caplog
 ):
     database = database_factory("notification")
     assert worker_for(broker_url, database, tmp_path / "alive").run() == 0
@@ -139,8 +140,18 @@ def test_fr_net_06_core_v2_network_events_reach_notification_worker(
     publisher.publish(line_v2)
     connection.close()
 
-    assert worker_for(broker_url, database, tmp_path / "alive").run() == 0
+    with caplog.at_level(logging.INFO, logger="notification.worker"):
+        assert worker_for(broker_url, database, tmp_path / "alive").run() == 0
 
+    outcomes = [
+        record.getMessage() for record in caplog.records if record.getMessage().startswith("core.")
+    ]
+    assert outcomes == [
+        f"core.stop.updated {stop_v1['event_id']}: accepted",
+        f"core.stop.updated {stop_v2['event_id']}: accepted",
+        f"core.stop.updated {stop_v2['event_id']}: duplicate",
+        f"core.line.updated {line_v2['event_id']}: accepted",
+    ]
     with database.connect_owner() as owner:
         processed = [str(row[0]) for row in owner.execute("SELECT event_id FROM processed_events")]
         latest = {
