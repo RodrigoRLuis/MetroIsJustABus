@@ -4,6 +4,7 @@ import psycopg
 from psycopg.types.json import Jsonb
 
 from core.database import DependencyUnavailable
+from platform_common.events import validate_event
 
 
 class Outbox:
@@ -16,6 +17,7 @@ class Outbox:
         Any database error becomes DependencyUnavailable (503): the caller's transaction is then
         rolled back, so the state change and its event are stored together or not at all.
         """
+        validate_event(event)
         try:
             self.connection.execute(
                 """

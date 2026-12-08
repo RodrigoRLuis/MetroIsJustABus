@@ -4,6 +4,7 @@ from urllib.error import HTTPError, URLError
 import pytest
 
 from core.messaging import EventPublisher, RabbitMQManagementApi
+from testsupport import contracts
 
 
 class ManagementResponse:
@@ -39,9 +40,12 @@ def test_nfr_rel_02_management_api_unavailable_prevents_publish():
     )
     connection = MagicMock()
     publisher = EventPublisher(connection, management_api)
+    event = contracts.load(
+        contracts.CONTRACTS / "events" / "core.trip.scheduled-v1.schema.json"
+    )["examples"][0]
 
     with pytest.raises(RuntimeError, match="failed after 3 attempts"):
-        publisher.publish({"event_type": "core.trip.scheduled"})
+        publisher.publish(event)
 
     assert [method for method, _ in calls].count("PUT") == 3
     assert all(timeout == 5 for _, timeout in calls)

@@ -251,12 +251,13 @@ class EventPublisher:
         return self._channel
 
     def publish(self, event: dict[str, Any]) -> None:
+        body = serialize_event(event)
         if not self._declared:
             self.declare_topology()
         self.channel().basic_publish(
             exchange=self.exchange,
             routing_key=event["event_type"],
-            body=serialize_event(event),
+            body=body,
             properties=self._properties(),
         )
 
