@@ -86,8 +86,9 @@ special case.
 | delay | stops from `delay_from_sequence` of the named trip | each stop's `scheduled_at` before the end of W |
 
 **Named forms ignore the window's start.** Staff name the trip, so the start does not decide whether it is
-covered. Otherwise a delay registered at `07:20` for a stop scheduled at `07:18` (bus late, stop not reached)
-would not apply, and a running trip could not be cancelled by name. The start still drives the status (`planned`
+covered. Otherwise a second delay registered at `07:20` for a stop scheduled at `07:18` but still expected at
+`07:28` after an earlier delay would not apply, and a running trip could not be cancelled by name. (A stop
+expected at or before now has passed and is frozen anyway, TD-003.) The start still drives the status (`planned`
 before it), and the end still ends the effect, which is how resolving a delay removes it from later stops.
 
 - Rejected: matching on `expected_at`. A delay could move a trip into or out of a cancellation, so the result

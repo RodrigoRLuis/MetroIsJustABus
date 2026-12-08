@@ -36,6 +36,25 @@ class Disruption:
     stop_ids: tuple[uuid.UUID, ...]
     trip_ids: tuple[uuid.UUID, ...]
     updated_at: datetime
+    # The write side's view (add-disruption-management): whether trip_ids are the trips staff named
+    # or the trips matched (TD-011), each diverted stop with its alternative, and the registration
+    # instant that orders two diversions of one stop (TD-004).
+    trips_named: bool = False
+    alternatives: tuple[tuple[uuid.UUID, uuid.UUID | None], ...] = ()
+    created_at: datetime | None = None
+
+    def window(self) -> tuple[datetime, datetime | None] | None:
+        """The effective window: from starts_at to the earlier of ends_at and resolved_at, None
+        as end when both are unset, and no window at all once withdrawn or when it closes before
+        it starts. The timetable notices use the same window (TD-004 of
+        add-passenger-consultation, TD-002 of add-disruption-management)."""
+        if self.withdrawn_at is not None:
+            return None
+        ends = [value for value in (self.ends_at, self.resolved_at) if value is not None]
+        end = min(ends) if ends else None
+        if end is not None and end <= self.starts_at:
+            return None
+        return self.starts_at, end
 
     def snapshot(self, status: str) -> dict[str, Any]:
         """contracts/schemas/disruption-v1.schema.json: response body and notice."""

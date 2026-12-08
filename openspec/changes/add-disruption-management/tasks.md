@@ -42,7 +42,7 @@ row against its event schema. Unit tests run with `make test`, endpoint tests wi
 
 ## 3. Effects function
 
-- [ ] 3.1 Add `core/disruptions/effects.py` with `apply(trip, planned, stored, disruptions, now)` and the effective
+- [x] 3.1 Add `core/disruptions/effects.py` with `apply(trip, planned, stored, disruptions, now)` and the effective
   window of TD-002, reusing the window definition of the read side. Unit tests in
   `core/tests/test_disruption_effects.py`:
   - `test_fr_dis_04_line_cancellation_cancels_departures_inside_window` (the 13:40, 14:20, 15:50, 16:05 example);
@@ -58,7 +58,7 @@ row against its event schema. Unit tests run with `make test`, endpoint tests wi
 
   Verify with `make test`. (Refs: FR-DIS-02, FR-DIS-03, FR-DIS-04, FR-DIS-05, FR-DIS-07, FR-HIS-01, NFR-DAT-03,
   TD-001, TD-002, TD-003)
-- [ ] 3.2 Add the combination rules of TD-004 to `apply`. Unit tests: `test_fr_dis_03_delays_add_by_sequence`,
+- [x] 3.2 Add the combination rules of TD-004 to `apply`. Unit tests: `test_fr_dis_03_delays_add_by_sequence`,
   `test_fr_dis_05_latest_diversion_wins_then_earlier_returns`,
   `test_fr_dis_04_withdrawn_cancellation_keeps_delay`, and `test_fr_dis_03_result_independent_of_order` (the same
   disruptions in every order give the same result). Verify with `make test`.
