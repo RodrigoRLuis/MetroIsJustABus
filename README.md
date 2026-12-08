@@ -142,3 +142,93 @@ because it never promotes an account, and when a variable is missing.
 
 A missing or invalid key makes core exit at startup with an error naming `JWT_PRIVATE_KEY`, without
 printing the value, so the deployment fails its health checks.
+
+## Managing the network as staff
+
+Staff build the network in core: stops, and lines with their ordered stop sequence and the travel time
+to each stop. Every endpoint needs a staff token (`401 AUTHENTICATION_REQUIRED` without one,
+`403 FORBIDDEN` for a passenger).
+
+| Method and path                                  | Does                                                    |
+|--------------------------------------------------|---------------------------------------------------------|
+| `GET /api/v1/admin/stops?status=`                | every stop by name, deactivated ones included           |
+| `POST /api/v1/admin/stops`                       | create a stop from `name`, `latitude`, `longitude`      |
+| `PATCH /api/v1/admin/stops/{stop_id}`            | change name or coordinates                              |
+| `POST /api/v1/admin/stops/{stop_id}/deactivation` | retire a stop                                          |
+| `GET /api/v1/admin/lines?status=`                | every line by code, with its stop sequence              |
+| `POST /api/v1/admin/lines`                       | create a line from `code`, `name`, `stops` (2 or more)  |
+| `PATCH /api/v1/admin/lines/{line_id}`            | change name or stops with their travel times            |
+| `POST /api/v1/admin/lines/{line_id}/deactivation` | retire a line                                          |
+
+`status` is optional: `active` or `deactivated`. The rules (`contracts/openapi/core-v1.yaml`):
+
+- Names and codes are trimmed; blank ones are `400 VALIDATION_ERROR`. Every stop needs a latitude and a
+  longitude.
+- Line codes are stored as entered but unique regardless of case: `15e` next to `15E` is
+  `409 LINE_CODE_TAKEN`, deactivated lines included.
+- A line's code is fixed at creation, so past trips, tickets and validations keep showing the code
+  they ran under; a `PATCH` naming `code` is `400 VALIDATION_ERROR`. To give a line another code,
+  create a new line with it, move the schedules to it (FEAT-CORE-04), then deactivate the old line.
+  Names and stop coordinates stay editable and show their current values everywhere.
+- A line's `stops` are `{"stop_id": ..., "travel_minutes": ...}` in order. A sequence may not name the
+  same stop twice in a row (`400`), but circular (`A, B, C, A`) and out-and-back (`A, B, C, B, D`)
+  lines are fine. Every stop in it must exist and be active (`422 STOP_NOT_ACTIVE`).
+- `travel_minutes` is the whole number of minutes from the line's first stop: `0` for the first stop,
+  and for each later stop at least the previous stop's value (two stops in the same minute are fine),
+  and at most `1440` (24 hours), so that a departure plus travel time never passes `47:59`.
+  Anything else is `400 VALIDATION_ERROR`. Changing only travel times is an update like any other.
+  Travel times reach trips only once schedules exist (FEAT-CORE-04): a trip's stop times will be its
+  departure plus these travel times.
+- Deactivation is permanent: there is no reactivation, and a deactivated stop or line can no longer be
+  changed (`422 STOP_NOT_ACTIVE`, `422 LINE_NOT_ACTIVE`). Repeating a deactivation answers `200` with
+  the current state. For a temporary closure, register a diversion instead and keep the stop active.
+- `422 STOP_IN_USE`: an active line's sequence holds the stop, a scheduled trip still has to serve it
+  or use it as alternative stop, or an open diversion names it as alternative stop. Remove it from the
+  lines first, and wait until those trips have run or the diversion is over.
+- `422 LINE_IN_USE`: a scheduled trip of the line has not finished running. Withdraw the line's
+  schedules first, which withdraws their trips.
+- `409 CONCURRENT_CHANGE`: another staff member's change held the same stop or line for longer than
+  the lock timeout (100 ms). Nothing was changed; send the request again. `503
+  DEPENDENCY_UNAVAILABLE` instead means core's database is down or too slow.
+
+Every change writes one `core.stop.*` or `core.line.*` event to core's outbox; requests that change
+nothing write none.
+
+With the topology running and the first staff account created, log in and build a small line (the
+password is read from `.env`, so it stays out of shell history):
+
+```text
+set -a; . ./.env; set +a
+TOKEN=$(curl -s localhost:8000/api/v1/sessions -H 'Content-Type: application/json' \
+  -d "{\"email\": \"$STAFF_BOOTSTRAP_EMAIL\", \"password\": \"$STAFF_BOOTSTRAP_PASSWORD\"}" \
+  | jq -r .access_token)
+AUTH="Authorization: Bearer $TOKEN"
+stop() {
+  curl -s localhost:8000/api/v1/admin/stops -H "$AUTH" -H 'Content-Type: application/json' \
+    -d "{\"name\": \"$1\", \"latitude\": $2, \"longitude\": $3}" | jq -r .stop_id
+}
+A=$(stop "Praça do Comércio" 38.707751 -9.136592)
+B=$(stop "Cais do Sodré" 38.706072 -9.144537)
+C=$(stop "Algés" 38.702167 -9.228703)
+LINE=$(curl -s localhost:8000/api/v1/admin/lines -H "$AUTH" -H 'Content-Type: application/json' \
+  -d "{\"code\": \"15E\", \"name\": \"Praça do Comércio - Algés\", \"stops\": [
+        {\"stop_id\": \"$A\", \"travel_minutes\": 0},
+        {\"stop_id\": \"$B\", \"travel_minutes\": 4},
+        {\"stop_id\": \"$C\", \"travel_minutes\": 15}]}" \
+  | jq -r .line_id)
+```
+
+Rename a stop, shorten the line with a slower travel time, and retire what is no longer used:
+
+```text
+curl -s -X PATCH localhost:8000/api/v1/admin/stops/$B -H "$AUTH" \
+  -H 'Content-Type: application/json' -d '{"name": "Cais do Sodré (Terminal)"}'
+curl -s -X PATCH localhost:8000/api/v1/admin/lines/$LINE -H "$AUTH" \
+  -H 'Content-Type: application/json' \
+  -d "{\"stops\": [{\"stop_id\": \"$A\", \"travel_minutes\": 0}, {\"stop_id\": \"$B\", \"travel_minutes\": 6}]}"
+curl -s -X POST localhost:8000/api/v1/admin/stops/$C/deactivation -H "$AUTH"
+curl -s -X POST localhost:8000/api/v1/admin/stops/$A/deactivation -H "$AUTH"   # STOP_IN_USE
+curl -s -X POST localhost:8000/api/v1/admin/lines/$LINE/deactivation -H "$AUTH"
+curl -s "localhost:8000/api/v1/admin/stops?status=deactivated" -H "$AUTH"
+curl -s localhost:8000/api/v1/admin/lines -H "$AUTH"
+```

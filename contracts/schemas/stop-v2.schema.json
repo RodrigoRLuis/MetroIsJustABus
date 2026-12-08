@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Stop snapshot v2",
+  "description": "Full current state of one stop. Data of the core.stop.* events and body of the stop endpoints. Stops are deactivated, never deleted (TD-016). Version 2 makes latitude and longitude required numbers (TD-006 and TD-013 of add-network-management).",
+  "x-consumers": ["notification", "web"],
+  "type": "object",
+  "required": ["stop_id", "name", "latitude", "longitude", "status", "updated_at"],
+  "properties": {
+    "stop_id": {"$ref": "common-v1.schema.json#/$defs/uuid"},
+    "name": {"type": "string", "minLength": 1, "maxLength": 200},
+    "latitude": {"type": "number", "minimum": -90, "maximum": 90},
+    "longitude": {"type": "number", "minimum": -180, "maximum": 180},
+    "status": {"enum": ["active", "deactivated"]},
+    "updated_at": {"$ref": "common-v1.schema.json#/$defs/utc_instant"}
+  },
+  "examples": [
+    {
+      "stop_id": "738985b6-f41c-4484-8e96-2bc80d79c5bf",
+      "name": "Praça do Comércio",
+      "latitude": 38.707751,
+      "longitude": -9.136592,
+      "status": "active",
+      "updated_at": "2026-09-15T10:00:00Z"
+    }
+  ]
+}
