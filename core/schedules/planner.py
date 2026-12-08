@@ -23,6 +23,7 @@ from core.schedules.model import (
     Schedule,
     TemplateTrip,
     days,
+    winning_schedule,
 )
 from core.trips.service import snapshot
 from core.trips.timing import StopTime, lisbon_date, stop_times
@@ -94,10 +95,8 @@ class LineDays:
     trips: dict[date, list[PlannedTrip]]
 
     def winner(self, day: date) -> Schedule | None:
-        """TD-005: the published schedule with the highest priority covering the day; the
-        exclusion constraint leaves at most one per priority."""
-        covering = [schedule for schedule in self.schedules if schedule.covers(day)]
-        return max(covering, key=lambda schedule: schedule.priority, default=None)
+        """TD-005: the published schedule with the highest priority covering the day."""
+        return winning_schedule(self.schedules, day)
 
 
 class TripPlanner:

@@ -166,12 +166,15 @@ paths:
       tags: [network]
       operationId: listStops
       summary: List or search active stops
-      x-implemented: false
+      description: >-
+        Lists active stops only, ordered by name; deactivated stops stay readable through getStop. name
+        matches literally and ignoring case: `%`, `_` and `\` are ordinary characters, not wildcards.
+      x-implemented: true
       x-feature: FEAT-CORE-05
       parameters:
         - name: name
           in: query
-          description: Case-insensitive part of the stop name.
+          description: Case-insensitive part of the stop name, matched literally.
           schema: {type: string, minLength: 1, maxLength: 200}
       responses:
         "200":
@@ -187,7 +190,11 @@ paths:
       tags: [network]
       operationId: getStop
       summary: Read a stop and the lines that serve it
-      x-implemented: false
+      description: >-
+        A deactivated stop is still readable by id, with status deactivated and no line_ids, because past
+        trips, tickets and notifications link to it. line_ids lists the active lines whose stop sequence
+        contains the stop, ordered by line code. An unknown id answers 404.
+      x-implemented: true
       x-feature: FEAT-CORE-05
       parameters:
         - $ref: "#/components/parameters/StopId"
@@ -207,9 +214,12 @@ paths:
       operationId: listStopDepartures
       summary: Next departures at a stop across all lines
       description: >-
-        Answers "what is actually running" (TD-007): expected times, cancelled trips and stops not served,
-        ordered by expected_at.
-      x-implemented: false
+        Answers "what is actually running" (TD-007): the stop times at this stop expected at or after from,
+        of scheduled and cancelled trips across all lines, ordered by expected_at and then trip_id.
+        Withdrawn trips are left out, and a trip's last stop is never a departure. not_served and
+        alternative_stop_id are returned as stored; a diverted trip is not listed at its alternative stop.
+        A deactivated stop has no departures; an unknown stop answers 404.
+      x-implemented: true
       x-feature: FEAT-CORE-05
       parameters:
         - $ref: "#/components/parameters/StopId"
@@ -235,7 +245,9 @@ paths:
       tags: [network]
       operationId: listLines
       summary: List the active lines of the network
-      x-implemented: false
+      description: >-
+        Lists active lines only, ordered by code; deactivated lines stay readable through getLine.
+      x-implemented: true
       x-feature: FEAT-CORE-05
       responses:
         "200":
@@ -250,7 +262,10 @@ paths:
       tags: [network]
       operationId: getLine
       summary: Read a line with its ordered stop sequence
-      x-implemented: false
+      description: >-
+        A deactivated line is still readable by id, with status deactivated and its stops, because past
+        trips, tickets and notifications link to it. An unknown id answers 404.
+      x-implemented: true
       x-feature: FEAT-CORE-05
       parameters:
         - $ref: "#/components/parameters/LineId"
@@ -273,7 +288,12 @@ paths:
         Answers "what is planned" (TD-007): the template trips of the schedule that applies on that date
         (highest priority, TD-004) in local times, and the disruptions whose scope covers the line and date
         as notices (FR-INF-07). schedule_id is null and trips is empty when no published schedule applies.
-      x-implemented: false
+        A notice is a disruption of the line that is not withdrawn and whose effective window, from
+        starts_at to the earlier of ends_at and resolved_at, overlaps the Lisbon calendar day of the date, or
+        that names a trip of the line on that service day (so trips past midnight count). Resolved
+        disruptions stay notices over their effective window. A deactivated line has an empty timetable:
+        schedule_id null, no trips and no notices.
+      x-implemented: true
       x-feature: FEAT-CORE-05
       parameters:
         - $ref: "#/components/parameters/LineId"
@@ -296,7 +316,15 @@ paths:
       tags: [disruptions]
       operationId: listDisruptions
       summary: Active and planned disruptions, optionally filtered by line or stop
-      x-implemented: false
+      description: >-
+        Lists disruptions that are neither resolved nor withdrawn and whose ends_at is unset or in the
+        future, ordered by starts_at and then disruption_id. status is derived in this order: withdrawn
+        when withdrawn_at is set; resolved when resolved_at is set or ends_at has passed; planned before
+        starts_at; active otherwise. line_id keeps disruptions whose line_ids contain the line. stop_id keeps
+        disruptions whose stop_ids contain the stop, and those that name no stops and cover an active line
+        serving the stop; so a line-wide cancellation reaches every stop of its line and a diversion only
+        the stops it names. With both, both must match. A well-formed id that names nothing gives no items.
+      x-implemented: true
       x-feature: FEAT-CORE-05
       parameters:
         - name: line_id

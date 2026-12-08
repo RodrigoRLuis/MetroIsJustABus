@@ -1,5 +1,7 @@
 """HTTP handlers for /api/v1/admin/stops and /api/v1/admin/lines: check the staff token, validate
-input, call the service, map results and errors. Bodies follow contracts/openapi/core-v1.yaml."""
+input, call the service, map results and errors. Also the public reads /api/v1/lines and
+/api/v1/stops (FR-INF-01..03), which never read a token: an Authorization header is ignored
+(FR-INF-09). Bodies follow contracts/openapi/core-v1.yaml."""
 
 import logging
 import uuid
@@ -34,6 +36,9 @@ from platform_common.runtime import error_response, required_env
 STAFF = "staff"
 STOPS = "/api/v1/admin/stops"
 LINES = "/api/v1/admin/lines"
+PUBLIC_STOPS = "/api/v1/stops"
+PUBLIC_LINES = "/api/v1/lines"
+SEARCH_MAX = 200
 
 blueprint = Blueprint("network", __name__)
 logger = logging.getLogger("core.network")
@@ -180,6 +185,48 @@ def deactivate_line(line_id: str) -> Any:
         line = service(connection).deactivate_line(line_uuid, g.correlation_id)
     log(f"Line deactivation handled line_id={line.line_id}")
     return jsonify(line.snapshot())
+
+
+# Public reads (TD-001, TD-002 of add-passenger-consultation) -------------------------------------
+
+
+def search_text() -> str | None:
+    # Taken as sent, not trimmed: the repository matches it literally.
+    name = request.args.get("name")
+    if name is not None and not 1 <= len(name) <= SEARCH_MAX:
+        raise RequestInvalid(f"name must be 1 to {SEARCH_MAX} characters.")
+    return name
+
+
+@blueprint.get(PUBLIC_LINES)
+def list_lines() -> Any:
+    with connect(database_url()) as connection:
+        lines = service(connection).public_lines()
+    return jsonify({"items": [line.snapshot() for line in lines]})
+
+
+@blueprint.get(f"{PUBLIC_LINES}/<line_id>")
+def get_line(line_id: str) -> Any:
+    line_uuid = parse_uuid("line_id", line_id)
+    with connect(database_url()) as connection:
+        line = service(connection).public_line(line_uuid)
+    return jsonify(line.snapshot())
+
+
+@blueprint.get(PUBLIC_STOPS)
+def list_stops() -> Any:
+    name = search_text()
+    with connect(database_url()) as connection:
+        stops = service(connection).public_stops(name)
+    return jsonify({"items": [stop.snapshot() for stop in stops]})
+
+
+@blueprint.get(f"{PUBLIC_STOPS}/<stop_id>")
+def get_stop(stop_id: str) -> Any:
+    stop_uuid = parse_uuid("stop_id", stop_id)
+    with connect(database_url()) as connection:
+        stop, line_ids = service(connection).public_stop(stop_uuid)
+    return jsonify({**stop.snapshot(), "line_ids": [str(line_id) for line_id in line_ids]})
 
 
 ERRORS: dict[type[Exception], tuple[str, str, int]] = {

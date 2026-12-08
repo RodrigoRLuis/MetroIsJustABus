@@ -348,3 +348,85 @@ TRIP=$(curl -s "localhost:8000/api/v1/trips?line_id=$LINE728&limit=500" \
 curl -s -X PUT localhost:8000/api/v1/admin/trips/$TRIP/capacity -H "$AUTH" \
   -H 'Content-Type: application/json' -d '{"capacity": 100}' | jq .capacity   # 100
 ```
+
+## Passenger consultation
+
+Passengers read the network without an account. These seven reads need no token, and an
+`Authorization` header sent with them is ignored, even an expired one:
+
+| Method and path                                   | Answers                                                       |
+|---------------------------------------------------|---------------------------------------------------------------|
+| `GET /api/v1/lines`                               | the active lines, by code                                     |
+| `GET /api/v1/lines/{line_id}`                     | a line with its stops in order and their `travel_minutes`     |
+| `GET /api/v1/stops?name=`                         | the active stops by name, optionally whose name contains `name` |
+| `GET /api/v1/stops/{stop_id}`                     | a stop and the ids of the active lines serving it             |
+| `GET /api/v1/lines/{line_id}/timetable?date=`     | what is planned: the line's template trips on that date, and its disruption notices |
+| `GET /api/v1/stops/{stop_id}/departures?from=&limit=` | what is running: the next departures at the stop across all lines |
+| `GET /api/v1/disruptions?line_id=&stop_id=`       | the active and planned disruptions                            |
+
+- **Deactivated lines and stops** stay readable by id, with `status: deactivated`, because past trips,
+  tickets and notifications link to them. They are never listed, a deactivated stop has no `line_ids`,
+  and their timetable and departures are empty. An unknown id answers `404` (`LINE_NOT_FOUND`,
+  `STOP_NOT_FOUND`), and a malformed id or query value `400 VALIDATION_ERROR`.
+- **Stop search** ignores case and takes `name` literally: `%` and `_` are characters, not wildcards.
+  `name` is 1 to 200 characters.
+- **Timetable.** The published schedule with the highest priority covering the date applies, and its
+  template trips are listed by departure with the local time at every stop of the line as it is now.
+  Times past midnight read `24:35`, and a daylight-saving day shows the same local times as any other.
+  With no published schedule for the date, `schedule_id` is `null` and `trips` is empty. `notices`
+  holds the line's disruptions that touch the date, including resolved ones over the time they were in
+  effect and those naming the date's trips that run past midnight. Withdrawn disruptions are never
+  notices.
+- **Departures** are the stop times at the stop expected at or after `from` (default now), ordered by
+  expected time, at most `limit` (default 10, maximum 50). Cancelled trips are listed so passengers see
+  the cancellation; withdrawn trips are not, and a trip's last stop is never a departure. A stop that a
+  diversion skips shows `not_served: true` and the `alternative_stop_id`.
+- **Disruption filters.** `line_id` keeps the disruptions of that line. `stop_id` keeps those naming the
+  stop, and those naming no stop that cover an active line serving it: a line-wide cancellation reaches
+  every stop of its line, a diversion only the stops it names. With both, both must match. Status is
+  derived: `planned` before `starts_at`, `active` inside the window, `resolved` once staff resolve it or
+  its `ends_at` has passed.
+
+**Limitation.** A diverted trip is not listed in the departures of its alternative stop. Core stores
+no time there, and showing the skipped stop's time would be wrong by the length of the detour. The
+trip appears at its own stop, not served, naming the alternative. Timing at the alternative stop comes
+with disruption management (FEAT-CORE-06, issue #53).
+
+In the same shell as the schedule example above (it uses `LINE728`, `X` and `TODAY`):
+
+```text
+curl -s localhost:8000/api/v1/lines | jq -c '[.items[].code]'
+curl -s localhost:8000/api/v1/lines/$LINE728 | jq -c '[.status, [.stops[].travel_minutes]]'
+curl -s "localhost:8000/api/v1/stops?name=marq" | jq -c '[.items[].name]'   # ["Marquês de Pombal"]
+curl -s localhost:8000/api/v1/stops/$X | jq -c .line_ids
+curl -s "localhost:8000/api/v1/lines/$LINE728/timetable?date=$TODAY" \
+  | jq -c '[.schedule_id != null, [.trips[].departure], (.notices | length)]'
+curl -s "localhost:8000/api/v1/stops/$X/departures?limit=3" | jq -c '[.items[] | [.local_time, .status]]'
+curl -s "localhost:8000/api/v1/disruptions?stop_id=$X" | jq -c '[.items[].status]'
+```
+
+### Measuring consultation performance
+
+NFR-PRF-01 asks each consultation read to answer within 500 ms at the 95th percentile under nominal
+load: about 20 lines of 25 stops, a 90-day schedule of about 100k trips, and 10 concurrent clients. Two
+checks cover it:
+
+- **In CI**, `core/tests/integration/test_consultation_performance.py` seeds that volume once and fails
+  if the departures, timetable notice or disruption queries scan `trips` or `trip_stop_times`
+  sequentially. It checks query plans, not timing, so it does not depend on the runner's speed.
+- **On demand**, `make test-performance` measures timing. On a fresh `make compose-up`, it seeds the
+  nominal volume into the local compose database and sends 300 requests per read with 10 workers. It
+  prints the median and 95th percentile of each read, and fails if any p95 is above 200 ms (the web's
+  per-attempt timeout, stricter than the requirement) or any response is not `200`.
+
+```text
+make compose-up
+make test-performance
+docker compose --env-file .env down -v   # removes the seeded volume and every other compose volume
+```
+
+The seeding refuses to run when the core database already holds lines, so it never doubles the
+volume or mixes with your own data: start from an empty database (`down -v`, then `compose-up`). It
+takes about a minute and a half. The target talks to the local compose project only; never point it at
+a deployed environment. Rerun it after a change to these reads, their SQL or core's indexes, and
+record the p95s in the change's `review.md`.

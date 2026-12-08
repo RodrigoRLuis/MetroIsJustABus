@@ -15,8 +15,11 @@ from core.schedules.model import (
     PlannedTrip,
     Schedule,
     TemplateTrip,
+    days,
+    winning_schedule,
 )
-from core.schedules.planner import TripPlanner, stop_rows
+from core.schedules.planner import LineDays, TripPlanner, stop_rows
+from core.schedules.service import template_trips
 from core.trips.timing import stop_times
 
 NOW = datetime(2026, 12, 7, 10, 0, tzinfo=timezone.utc)
@@ -252,3 +255,29 @@ def test_fr_net_07_recompute_skips_trips_with_unchanged_stop_times():
     assert event["data"]["trip_id"] == str(stale)
     assert [stop["local_time"] for stop in event["data"]["stops"]] == ["07:15", "07:55", "08:30"]
     assert event["data"]["capacity"] == 80 and event["data"]["status"] == SCHEDULED
+
+
+def test_fr_inf_04_timetable_and_reconciliation_share_winner():
+    """The timetable (FR-INF-04) and reconciliation pick a day's schedule with one function, so a
+    day's timetable shows the template trips of exactly the schedule whose trips were generated."""
+    store = MemoryPlannerStore()
+    base = store.publish(0, date(2026, 12, 21), date(2026, 12, 31))
+    store.publish(1, date(2026, 12, 24), date(2026, 12, 24), departures=("09:00",))
+    store.publish(2, date(2026, 12, 24), date(2026, 12, 25), departures=("10:00",),
+                  days_of_week=(4,))
+    trip_planner, _ = planner(store)
+    first, last = date(2026, 12, 19), date(2026, 12, 31)
+    trip_planner.reconcile(LINE, first, last, NOW, CID)
+
+    context = LineDays(True, store.stops, store.published_schedules(LINE, first, last), {})
+    for day in days(first, last):
+        winner = winning_schedule(store.published_schedules(LINE, day, day), day)
+        assert context.winner(day) == winner, day
+        generated = set(store.on(day))
+        assert generated == ({winner.schedule_id} if winner else set()), day
+        if winner:
+            departures = [trip["departure"] for trip in template_trips(winner, store.stops, day)]
+            assert len(departures) == len(store.on(day)[winner.schedule_id]), day
+    # Weekend days of the base window are covered by no schedule.
+    assert winning_schedule(store.schedules, date(2026, 12, 26)) is None
+    assert winning_schedule(store.schedules, date(2026, 12, 28)) == base

@@ -2,6 +2,7 @@
 repository."""
 
 import uuid
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from typing import Any
@@ -69,6 +70,14 @@ class PlannedTrip:
     departure_minutes: int
     # expected_at of sequence 1; None only for a trip stored without stop times.
     first_expected_at: datetime | None
+
+
+def winning_schedule(schedules: Iterable[Schedule], day: date) -> Schedule | None:
+    """TD-004 of add-core-schema-and-contracts: the published schedule with the highest priority
+    covering the day. The exclusion constraint leaves at most one per priority. Reconciliation and
+    the timetable both use it, so they cannot disagree on a day's schedule."""
+    covering = [schedule for schedule in schedules if schedule.covers(day)]
+    return max(covering, key=lambda schedule: schedule.priority, default=None)
 
 
 def days(first: date, last: date) -> list[date]:

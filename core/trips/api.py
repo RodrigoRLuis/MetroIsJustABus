@@ -1,6 +1,7 @@
-"""HTTP handlers for GET /api/v1/trips and GET /api/v1/trips/{trip_id}, which are public (FR-INF-09,
-TD-014), and for the staff capacity override PUT /api/v1/admin/trips/{trip_id}/capacity (FR-OCC-01):
-validate input, call the service, map results and errors."""
+"""HTTP handlers for GET /api/v1/trips, GET /api/v1/trips/{trip_id} and GET
+/api/v1/stops/{stop_id}/departures, which are public (FR-INF-06, FR-INF-09, TD-014), and for the
+staff capacity override PUT /api/v1/admin/trips/{trip_id}/capacity (FR-OCC-01): validate input,
+call the service, map results and errors."""
 
 import base64
 import binascii
@@ -14,6 +15,8 @@ from typing import Any
 from flask import Blueprint, current_app, g, jsonify, request
 
 from core.database import connect
+from core.network.model import StopNotFound
+from core.network.repository import NetworkRepository
 from core.outbox import Outbox
 from core.trips.model import Position, TripFilter
 from core.trips.repository import TripRepository
@@ -23,6 +26,8 @@ from platform_common.runtime import error_response, required_env
 
 DEFAULT_LIMIT = 100
 MAX_LIMIT = 500
+DEPARTURES_DEFAULT_LIMIT = 10
+DEPARTURES_MAX_LIMIT = 50
 CURSOR_VERSION = 1
 
 UUID_PATTERN = re.compile(r"^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$")
@@ -66,12 +71,14 @@ def parse_instant(name: str, value: str) -> datetime:
     raise RequestInvalid(f"{name} must be a date-time with a time zone, for example ...Z.")
 
 
-def parse_limit(value: str | None) -> int:
+def parse_limit(
+    value: str | None, default: int = DEFAULT_LIMIT, maximum: int = MAX_LIMIT
+) -> int:
     if value is None:
-        return DEFAULT_LIMIT
-    if LIMIT_PATTERN.match(value) and 1 <= int(value) <= MAX_LIMIT:
+        return default
+    if LIMIT_PATTERN.match(value) and 1 <= int(value) <= maximum:
         return int(value)
-    raise RequestInvalid(f"limit must be an integer from 1 to {MAX_LIMIT}.")
+    raise RequestInvalid(f"limit must be an integer from 1 to {maximum}.")
 
 
 def encode_cursor(position: Position) -> str:
@@ -105,7 +112,10 @@ def optional(name: str, parse: Any) -> Any:
 
 def service(connection: Any) -> TripService:
     return TripService(
-        TripRepository(connection), current_app.extensions["core.clock"], Outbox(connection)
+        TripRepository(connection),
+        current_app.extensions["core.clock"],
+        Outbox(connection),
+        NetworkRepository(connection),
     )
 
 
@@ -140,6 +150,18 @@ def list_trips() -> Any:
         items, next_position = service(connection).list_trips(filters, after, limit)
     next_cursor = encode_cursor(next_position) if next_position else None
     return jsonify({"items": items, "next_cursor": next_cursor})
+
+
+@blueprint.get("/api/v1/stops/<stop_id>/departures")
+def list_stop_departures(stop_id: str) -> Any:
+    stop_uuid = parse_uuid("stop_id", stop_id)
+    start = optional("from", parse_instant)
+    limit = parse_limit(
+        request.args.get("limit"), DEPARTURES_DEFAULT_LIMIT, DEPARTURES_MAX_LIMIT
+    )
+    with connect(database_url()) as connection:
+        items = service(connection).departures(stop_uuid, start, limit)
+    return jsonify({"stop_id": str(stop_uuid), "items": items})
 
 
 def capacity_body() -> int:
@@ -183,3 +205,8 @@ def request_invalid(error: RequestInvalid) -> Any:
 @blueprint.errorhandler(TripNotFound)
 def trip_not_found(error: TripNotFound) -> Any:
     return error_response("TRIP_NOT_FOUND", "No trip with this id exists.", 404)
+
+
+@blueprint.errorhandler(StopNotFound)
+def stop_not_found(error: StopNotFound) -> Any:
+    return error_response("STOP_NOT_FOUND", "No stop with this id exists.", 404)
