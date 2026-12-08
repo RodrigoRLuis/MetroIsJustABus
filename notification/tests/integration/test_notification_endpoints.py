@@ -1,6 +1,7 @@
 """Acceptance tests of the notification history against a real, migrated notification database,
 reached with the application role as in the deployed topology (FR-NOT-06, FR-HIS-01, NFR-SEC-01,
-NFR-DAT-03, NFR-COM-03; TD-003, TD-004, TD-007, TD-008 of add-notification-history).
+NFR-DAT-03, NFR-COM-03; TD-003, TD-004, TD-007, TD-008 of add-notification-history, TD-003 of
+accept-network-events-v2).
 
 Nothing in notification delivers notifications yet (#44), so the tests insert them through the
 application role, the role delivery will use. Core is not running: tokens are verified with the
@@ -179,6 +180,57 @@ def test_nfr_sec_01_other_passengers_notification_returns_404(client, delivery):
         assert response.json["error"]["code"] == "NOTIFICATION_NOT_FOUND"
     assert foreign.json["error"]["message"] == unknown.json["error"]["message"]
     assert ana.get(notification_id).status_code == 200
+
+
+def test_fr_not_06_read_v2_line_notification(client, delivery):
+    ana = Passenger(client)
+    event = event_example("core.line.updated", version=2)
+    notification_id = deliver(
+        delivery,
+        ana,
+        0,
+        change_type="core.line.updated",
+        event_type="schedule_change",
+        event_id=uuid.UUID(event["event_id"]),
+        version=2,
+    )
+
+    response = ana.get(notification_id)
+    listed = client.get(LIST, headers=ana.headers)
+
+    assert response.status_code == 200, response.json
+    assert response.json["event_version"] == 2
+    assert response.json["snapshot"] == event["data"]
+    assert [stop["travel_minutes"] for stop in response.json["snapshot"]["stops"]] == [
+        stop["travel_minutes"] for stop in event["data"]["stops"]
+    ]
+    assert listed.json["items"] == [response.json]
+    for path, answer in ((ONE, response), (LIST, listed)):
+        problems = contracts.validate_response(
+            path, "get", answer.status_code, answer.json, openapi=contracts.NOTIFICATION_OPENAPI
+        )
+        assert problems == [], (path, problems)
+
+
+def test_nfr_sec_01_other_passengers_v2_notification_returns_404(client, delivery):
+    ana, rui = Passenger(client), Passenger(client)
+    notification_id = deliver(
+        delivery,
+        ana,
+        0,
+        change_type="core.stop.updated",
+        event_type="schedule_change",
+        version=2,
+    )
+
+    foreign = rui.get(notification_id)
+    unknown = rui.get(str(uuid.uuid4()))
+
+    for response in (foreign, unknown):
+        assert response.status_code == 404
+        assert response.json["error"]["code"] == "NOTIFICATION_NOT_FOUND"
+    assert foreign.json["error"]["message"] == unknown.json["error"]["message"]
+    assert ana.get(notification_id).json["event_version"] == 2
 
 
 def test_fr_his_01_later_change_keeps_earlier_notification(client, delivery):

@@ -11,6 +11,7 @@ import pytest
 from jsonschema import Draft202012Validator
 from openapi_spec_validator import validate as validate_openapi
 
+from notification.events.contract import handled_versions
 from testsupport import contracts
 from testsupport.event_compatibility import (
     check_event_contract_compatibility,
@@ -451,12 +452,13 @@ def notification_examples(node) -> list[dict]:
 
 
 # Each Notification names the event_version of its snapshot (add-notification-history TD-010).
-# Today notification-v1.yaml holds the data of v1 core events only. event_schemas() is keyed by
-# type and version (#102).
-NOTIFIED_EVENT_VERSION = 1
+# Its branches follow the versions notification's worker handles: v1 for every change type, and
+# v2 for line and stop changes (accept-network-events-v2 TD-001, TD-003). event_schemas() is keyed
+# by type and version (#102). Every event type routed to notification has a BASE_EVENT_VERSION.
+BASE_EVENT_VERSION = 1
 
 
-def event_data_schema_uri(event_type: str, version: int = NOTIFIED_EVENT_VERSION) -> str:
+def event_data_schema_uri(event_type: str, version: int = BASE_EVENT_VERSION) -> str:
     path, document = event_schemas()[(event_type, version)]
     return contracts.resolve(document["properties"]["data"]["$ref"], contracts.uri(path))[0]
 
@@ -487,19 +489,21 @@ def test_nfr_com_03_notification_snapshot_schema_follows_event_contracts():
     for branch in schemas["Notification"]["oneOf"]:
         snapshot_uri = contracts.resolve(branch["properties"]["snapshot"]["$ref"], base)[0]
         version = branch["properties"]["event_version"]["const"]
-        assert version == NOTIFIED_EVENT_VERSION
         for change_type in branch["properties"]["change_type"]["enum"]:
-            mapped.append(change_type)
-            assert snapshot_uri == event_data_schema_uri(change_type, version), change_type
-    assert sorted(mapped) == sorted(change_types)
-    for change_type in change_types:
-        _, event = event_schemas()[(change_type, NOTIFIED_EVENT_VERSION)]
-        assert "notification" in event["x-consumers"], change_type
+            pair = (change_type, version)
+            mapped.append(pair)
+            assert snapshot_uri == event_data_schema_uri(*pair), pair
+            _, event = event_schemas()[pair]
+            assert "notification" in event["x-consumers"], pair
+    # One branch per change type and version the worker handles, and no other.
+    handled = [(kind, v) for kind in change_types for v in handled_versions(kind)]
+    assert sorted(mapped) == sorted(handled)
+    assert {v for _, v in mapped} == {1, 2}
     # Creations and account deletion reach notification but never notify a passenger (TD-003).
     routed = {
         event_type
         for (event_type, version), (_, event) in event_schemas().items()
-        if version == NOTIFIED_EVENT_VERSION and "notification" in event["x-consumers"]
+        if version == BASE_EVENT_VERSION and "notification" in event["x-consumers"]
     }
     assert routed - set(change_types) == {
         "core.stop.created",

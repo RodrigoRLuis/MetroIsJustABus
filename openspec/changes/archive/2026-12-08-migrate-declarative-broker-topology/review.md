@@ -103,3 +103,17 @@ The PR review found that `make test-integration` never loaded the definitions, t
 - Exit code: N/A (stopped locally after 15 minutes of per-test database migrations)
 - Verdict: DEFERRED
 - Follow up: Confirm `backend-quality-and-tests` is green on the pull request before merging.
+
+## Merge of main after #106
+
+`main` added `test_fr_net_06_core_v2_network_events_reach_notification_worker` to `tests/integration/test_core_to_notification_events.py`, with helpers that deleted the broker's topology and imported constants this change removed from `core/messaging.py`. Resolution: keep the new test with the declarative helpers; the purge now empties every queue of the definitions, dead-letter queues included, because the new test counts dead-lettered messages. #106 changed nothing in `core/messaging.py`, `contracts/events/`, `infra/` or Compose, and its v2 events keep the routing keys bound in `definitions.json`.
+
+- Claim: The core-to-notification tests (including the new v2 network events test) and the routing tests pass against a broker loaded by `load-definitions.sh`.
+- Command: `python -m pytest -m integration tests/integration/test_core_to_notification_events.py core/tests/integration/test_event_routing.py`
+- Exit code: 0 (10 passed, 1 skipped: the opt-in restart test)
+- Verdict: PASS
+
+- Claim: Lint, unit tests and Compose configuration pass after the merge.
+- Command: `python -m ruff check shared core ticketing notification tests testsupport conftest.py infra`; `python -m pytest -m "not integration"`; `docker compose --env-file .env.example config -q`
+- Exit code: 0; 1 (694 passed, 5 failed: `test_deployment_config.py`'s key step and four tests of `notification/tests/test_event_contract.py`, which fail the same way on a clean `origin/main` checkout on this Windows host); 0
+- Verdict: PASS (the five failures are not caused by this branch)

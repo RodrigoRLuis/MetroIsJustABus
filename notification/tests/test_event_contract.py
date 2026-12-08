@@ -1,5 +1,6 @@
 """Messages from the core event queue are checked against contracts/events/ (NFR-COM-03, NFR-SEC-08,
-NFR-COM-08, NFR-SEC-06; TD-002 of add-core-event-consumer)."""
+NFR-COM-08, NFR-SEC-06, FR-NET-06; TD-002 of add-core-event-consumer, TD-001 and TD-002 of
+accept-network-events-v2)."""
 
 import json
 import uuid
@@ -8,7 +9,13 @@ from datetime import datetime, timezone
 import pytest
 from jsonschema import Draft202012Validator
 
-from notification.events.contract import Contracts, MalformedEvent, load_contracts, parse
+from notification.events.contract import (
+    NETWORK_EVENT_TYPES,
+    Contracts,
+    MalformedEvent,
+    load_contracts,
+    parse,
+)
 from platform_common.events import serialize_event
 from testsupport.contracts import CONTRACTS, load
 from testsupport.core_events import body, core_event
@@ -37,10 +44,14 @@ def test_nfr_com_03_consumed_event_types_and_queue_come_from_contracts():
     contracts = load_contracts()
 
     assert contracts.queue == "notification.core-events.v1"
-    assert set(contracts.validators) == routed_to_notification()
-    assert len(contracts.validators) == 19
-    assert "core.account.deleted" in contracts.validators
-    assert "core.trip.scheduled" not in contracts.validators
+    assert contracts.event_types == routed_to_notification()
+    assert len(contracts.event_types) == 19
+    assert "core.account.deleted" in contracts.event_types
+    assert "core.trip.scheduled" not in contracts.event_types
+    # Core writes stop and line events as v2 since #93; every other type is handled at v1 only.
+    for event_type in contracts.event_types:
+        expected = [1, 2] if event_type in NETWORK_EVENT_TYPES else [1]
+        assert contracts.versions(event_type) == expected, event_type
 
 
 @pytest.mark.parametrize("event_type", sorted(routed_to_notification()))
@@ -51,6 +62,7 @@ def test_nfr_com_03_every_consumed_event_example_is_valid(event_type):
 
     assert event.event_id == uuid.UUID(sent["event_id"])
     assert event.event_type == event_type
+    assert event.event_version == 1
     assert event.occurred_at == datetime.fromisoformat(sent["occurred_at"])
     assert event.occurred_at.tzinfo is not None
     assert event.correlation_id == "corr-1"
@@ -151,7 +163,9 @@ def test_nfr_sec_08_malformed_messages_are_rejected(case):
 @pytest.mark.parametrize("occurred_at", ["2026-12-07 10:00:00", "yesterday"])
 def test_nfr_sec_08_occurred_at_python_cannot_read_is_rejected(occurred_at):
     # A validator that accepts anything stands for a format check that disagrees with Python.
-    permissive = Contracts(queue="test", validators={"core.trip.delayed": Draft202012Validator({})})
+    permissive = Contracts(
+        queue="test", validators={("core.trip.delayed", 1): Draft202012Validator({})}
+    )
 
     with pytest.raises(MalformedEvent) as raised:
         parse(with_changes("core.trip.delayed", occurred_at=occurred_at), permissive)
@@ -213,7 +227,7 @@ def test_nfr_com_03_contracts_load_from_another_directory(tmp_path):
 
     contracts = load_contracts(tmp_path)
 
-    assert set(contracts.validators) == routed_to_notification()
+    assert contracts.event_types == routed_to_notification()
     message = json.loads(body(core_event("core.stop.updated")))
     assert parse(json.dumps(message).encode(), contracts).event_type == "core.stop.updated"
 
@@ -233,16 +247,19 @@ def contracts_with_a_v2(directory, event_type: str):
     return directory
 
 
+# core.trip.updated stands for any type notification handles at v1 only. Network events are no
+# example, because notification handles their v2 (accept-network-events-v2 TD-001).
 def test_nfr_com_08_a_new_event_version_does_not_replace_v1(tmp_path):
-    contracts = load_contracts(contracts_with_a_v2(tmp_path, "core.line.updated"))
+    contracts = load_contracts(contracts_with_a_v2(tmp_path, "core.trip.updated"))
 
-    assert set(contracts.validators) == routed_to_notification()
-    assert parse(body(core_event("core.line.updated")), contracts).event_type == "core.line.updated"
+    assert contracts.event_types == routed_to_notification()
+    assert contracts.versions("core.trip.updated") == [1]
+    assert parse(body(core_event("core.trip.updated")), contracts).event_type == "core.trip.updated"
 
 
 def test_nfr_com_08_an_event_version_notification_does_not_handle_is_rejected(tmp_path):
-    contracts = load_contracts(contracts_with_a_v2(tmp_path, "core.line.updated"))
-    sent = core_event("core.line.updated")
+    contracts = load_contracts(contracts_with_a_v2(tmp_path, "core.trip.updated"))
+    sent = core_event("core.trip.updated")
     sent["event_version"] = 2
 
     with pytest.raises(MalformedEvent) as raised:
@@ -260,3 +277,100 @@ def test_nfr_com_03_contracts_without_a_notification_queue_fail_at_start(tmp_pat
 
     with pytest.raises(RuntimeError, match="Expected one notification queue"):
         load_contracts(tmp_path)
+
+
+@pytest.mark.parametrize("event_type", NETWORK_EVENT_TYPES)
+def test_fr_net_06_v2_network_event_examples_are_valid(event_type):
+    sent = core_event(event_type, version=2, correlation_id="corr-2")
+
+    event = parse(body(sent))
+
+    assert event.event_type == event_type
+    assert event.event_version == 2
+    assert event.event_id == uuid.UUID(sent["event_id"])
+    assert event.data == sent["data"]
+
+
+LINE_V2 = core_event("core.line.updated", version=2)
+STOP_V2 = core_event("core.stop.updated", version=2)
+BROKEN_V2 = {
+    "line stop without travel_minutes": (
+        "core.line.updated",
+        {
+            **LINE_V2["data"],
+            "stops": [
+                {
+                    key: value
+                    for key, value in stop.items()
+                    if not (index == 1 and key == "travel_minutes")
+                }
+                for index, stop in enumerate(LINE_V2["data"]["stops"])
+            ],
+        },
+        "data/stops/1: required travel_minutes",
+    ),
+    "stop without coordinates": (
+        "core.stop.updated",
+        {**STOP_V2["data"], "latitude": None},
+        "data/latitude: type number",
+    ),
+}
+
+
+@pytest.mark.parametrize("case", sorted(BROKEN_V2))
+def test_nfr_sec_08_v2_network_events_that_break_their_contract_are_rejected(case):
+    event_type, data, reason = BROKEN_V2[case]
+    sent = core_event(event_type, version=2, data=data)
+
+    with pytest.raises(MalformedEvent) as raised:
+        parse(body(sent))
+
+    assert raised.value.reason == reason
+    assert raised.value.event_id == sent["event_id"]
+
+
+@pytest.mark.parametrize("version", [0, 3, 99])
+def test_nfr_com_08_network_version_notification_does_not_handle_is_rejected(version):
+    sent = core_event("core.stop.updated", version=2)
+    sent["event_version"] = version
+
+    with pytest.raises(MalformedEvent) as raised:
+        parse(body(sent))
+
+    assert raised.value.reason == "event_version: enum [1, 2]"
+
+
+@pytest.mark.parametrize(
+    ("version", "reason"),
+    [(None, "(envelope): required event_version"), ("2", "event_version: type integer")],
+)
+def test_nfr_sec_08_network_event_without_an_integer_version_is_rejected(version, reason):
+    sent = core_event("core.line.updated", version=2)
+    if version is None:
+        sent.pop("event_version")
+    else:
+        sent["event_version"] = version
+
+    with pytest.raises(MalformedEvent) as raised:
+        parse(body(sent))
+
+    assert raised.value.reason == reason
+
+
+def test_nfr_com_08_network_events_keep_v2_without_their_v1_contracts(tmp_path):
+    # Core may remove the v1 network contracts later; the worker then handles v2 without a change.
+    for folder in ("events", "schemas"):
+        (tmp_path / folder).mkdir()
+        for path in (CONTRACTS / folder).glob("*.schema.json"):
+            if path.name.startswith(("core.stop.", "core.line.")) and "-v1." in path.name:
+                continue
+            (tmp_path / folder / path.name).write_text(path.read_text(encoding="utf-8"))
+
+    contracts = load_contracts(tmp_path)
+
+    assert contracts.event_types == routed_to_notification()
+    assert contracts.versions("core.line.updated") == [2]
+    assert parse(body(core_event("core.line.updated", version=2)), contracts).event_version == 2
+    with pytest.raises(MalformedEvent) as raised:
+        parse(body(core_event("core.line.updated")), contracts)
+    assert raised.value.reason == "event_version: const 2"

@@ -1,5 +1,5 @@
 """Core events as notification consumes them, checked against contracts/events/
-(add-core-event-consumer, TD-002).
+(add-core-event-consumer TD-002; accept-network-events-v2 TD-001).
 
 The event types and the queue come from the contracts' x-consumers and x-queues, the same source
 core binds the queue from. Validation is a tolerant reader: top-level keys outside the envelope are
@@ -33,10 +33,26 @@ ENVELOPE_FIELDS = (
 )
 # A correlation id is any string a client sent; only a bounded prefix goes into the logs.
 MAX_LOGGED_CORRELATION_ID = 100
-# The event version whose data the service handles (TD-002). After a breaking change, core adds a
-# <event_type>-v2.schema.json next to v1 (contracts/README.md). That file must neither replace the
-# v1 contract nor make v2 events acceptable before notification handles them.
-HANDLED_EVENT_VERSION = 1
+# The event versions whose data the service handles. After a breaking change, core adds a
+# <event_type>-v2.schema.json next to v1 (contracts/README.md). A new file must neither replace an
+# older contract nor make its events acceptable before notification handles them, so every version
+# is named here (add-core-event-consumer TD-002, accept-network-events-v2 TD-001).
+DEFAULT_HANDLED_VERSIONS = (1,)
+# Core writes stop and line events as version 2 since #93 (add-network-management TD-013). Their v1
+# contracts stay until core removes them; a handled version without a contract is skipped.
+NETWORK_EVENT_TYPES = (
+    "core.stop.created",
+    "core.stop.updated",
+    "core.stop.deactivated",
+    "core.line.created",
+    "core.line.updated",
+    "core.line.deactivated",
+)
+HANDLED_EVENT_VERSIONS = {event_type: (1, 2) for event_type in NETWORK_EVENT_TYPES}
+
+
+def handled_versions(event_type: str) -> tuple[int, ...]:
+    return HANDLED_EVENT_VERSIONS.get(event_type, DEFAULT_HANDLED_VERSIONS)
 
 
 class MalformedEvent(ValueError):
@@ -57,6 +73,8 @@ class MalformedEvent(ValueError):
 class Event:
     event_id: UUID
     event_type: str
+    # Stored with each notification, so the snapshot's schema stays known (#44).
+    event_version: int
     occurred_at: datetime
     correlation_id: str
     data: dict[str, Any]
@@ -65,7 +83,14 @@ class Event:
 @dataclass(frozen=True)
 class Contracts:
     queue: str
-    validators: dict[str, Draft202012Validator]
+    validators: dict[tuple[str, int], Draft202012Validator]
+
+    @property
+    def event_types(self) -> set[str]:
+        return {event_type for event_type, _ in self.validators}
+
+    def versions(self, event_type: str) -> list[int]:
+        return sorted(version for known, version in self.validators if known == event_type)
 
 
 @lru_cache(maxsize=4)
@@ -83,18 +108,19 @@ def load_contracts(directory: Path = CONTRACTS) -> Contracts:
             if folder == "events":
                 event_documents[uri] = document
 
-    validators: dict[str, Draft202012Validator] = {}
+    validators: dict[tuple[str, int], Draft202012Validator] = {}
     queues: set[str] = set()
     for uri, document in event_documents.items():
         consumers = document.get("x-consumers", [])
         if CONSUMER not in consumers:
             continue
-        if document["properties"]["event_version"].get("const") != HANDLED_EVENT_VERSION:
+        event_type = document["properties"]["event_type"]["const"]
+        version = document["properties"]["event_version"].get("const")
+        if version not in handled_versions(event_type):
             continue
         queues.add(document["x-queues"][consumers.index(CONSUMER)])
-        event_type = document["properties"]["event_type"]["const"]
         # A reference to the file's URI, so the schema's relative $refs resolve as written.
-        validators[event_type] = Draft202012Validator(
+        validators[(event_type, version)] = Draft202012Validator(
             {"$ref": uri},
             registry=registry,
             format_checker=Draft202012Validator.FORMAT_CHECKER,
@@ -124,11 +150,18 @@ def parse(body: bytes, contracts: Contracts | None = None) -> Event:
     correlation_id = correlation_id[:MAX_LOGGED_CORRELATION_ID]
     envelope = {key: message[key] for key in ENVELOPE_FIELDS if key in message}
     event_type = envelope.get("event_type")
-    validator = known.validators.get(event_type) if isinstance(event_type, str) else None
-    if validator is None:
+    versions = known.versions(event_type) if isinstance(event_type, str) else []
+    if not versions:
         raise MalformedEvent(
             "event_type is not a type notification consumes", event_id, correlation_id
         )
+    version = envelope.get("event_version")
+    if type(version) is int and version not in versions:
+        # Only the versions notification handles, never the message's value (TD-001).
+        rule = f"const {versions[0]}" if len(versions) == 1 else f"enum {versions}"
+        raise MalformedEvent(f"event_version: {rule}", event_id, correlation_id)
+    # A missing or non-integer version is checked against the newest contract, which names the rule.
+    validator = known.validators[(event_type, version if type(version) is int else versions[-1])]
     error = best_match(validator.iter_errors(envelope))
     if error is not None:
         raise MalformedEvent(_describe(error), event_id, correlation_id)
@@ -144,6 +177,7 @@ def parse(body: bytes, contracts: Contracts | None = None) -> Event:
     return Event(
         event_id=UUID(envelope["event_id"]),
         event_type=event_type,
+        event_version=envelope["event_version"],
         occurred_at=occurred_at,
         correlation_id=envelope["correlation_id"],
         data=envelope["data"],
