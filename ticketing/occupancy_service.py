@@ -1,9 +1,13 @@
+import logging
+
 from ticketing.backfill import DependencyUnavailable
 from ticketing.trip_read_model import InvalidTripSnapshot, read_model_row
 
+logger = logging.getLogger(__name__)
+
 
 def capacity_from(payload):
-    capacity = payload.get("capacity")
+    capacity = payload.get("capacity") if isinstance(payload, dict) else None
     if type(capacity) is not int or capacity < 1:
         raise DependencyUnavailable("Trip capacity is unavailable")
     return capacity
@@ -22,11 +26,10 @@ class OccupancyService:
             raise DependencyUnavailable("Core backfill is unavailable")
         try:
             snapshot = read_model_row(self.backfill.get_trip(str(trip_id), correlation_id))
-        except (InvalidTripSnapshot, AttributeError, TypeError) as error:
+        except InvalidTripSnapshot as error:
             raise DependencyUnavailable("Core returned an invalid trip snapshot") from error
         if snapshot.trip_id != str(trip_id):
             raise DependencyUnavailable("Core returned a different trip")
-        capacity_from(snapshot.payload)
         return self.repository.retain_trip(snapshot)
 
     def current(self, trip_id, correlation_id):
@@ -48,10 +51,23 @@ class OccupancyService:
 class OccupancyProjector:
     def __init__(self, repository):
         self.repository = repository
+        self.after = (None, None)
 
     def project_batch(self, limit=32):
-        for row in self.repository.pending_validations(limit):
-            self.project_boarding(row["validation_id"])
+        pending = self.repository.pending_validations(limit, self.after)
+        for row in pending:
+            try:
+                self.project_boarding(row["validation_id"])
+            except Exception as error:
+                # The failed transaction rolls back without preventing other boardings.
+                logger.warning("Occupancy boarding projection failed (%s)", type(error).__name__)
+        # Skip past a full batch even when its rows all failed. Wrap at the end so
+        # failed rows can be retried without starving other trips.
+        if pending and len(pending) == limit:
+            last = pending[-1]
+            self.after = (last["validated_at"], last["validation_id"])
+        else:
+            self.after = (None, None)
 
     def project_boarding(self, validation_id):
         with self.repository.projection_transaction() as transaction:

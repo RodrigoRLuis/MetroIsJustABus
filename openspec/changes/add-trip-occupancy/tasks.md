@@ -9,11 +9,11 @@
 
 ## 2. Projection and alighting
 
-- [x] 2.1 Implement the bounded projection loop inside Ticketing using committed accepted validations and the existing observation constraints. Verify accepted and rejected decisions in `test_fr_occ_02_project_boarding`, and concurrent retries and restart after rollback in `test_fr_occ_06_projection_is_idempotent`. Verify capacity decreases and increases in `test_fr_occ_03_capacity_bounds`. (Refs: FR-OCC-02, FR-OCC-03, FR-OCC-06, NFR-COM-02, TD-002)
+- [x] 2.1 Implement the bounded projection loop inside Ticketing using committed accepted validations and the existing observation constraints. Verify accepted and rejected decisions in `test_fr_occ_02_project_boarding`, concurrent retries and restart after rollback in `test_fr_occ_06_projection_is_idempotent`, and capacity bounds in `test_fr_occ_03_capacity_bounds`. Verify failure isolation and retry in `test_fr_occ_02_projection_isolates_failed_trip` and `test_fr_occ_02_worker_retries_after_unexpected_scan_failure`. (Refs: FR-OCC-02, FR-OCC-03, FR-OCC-06, NFR-COM-02, TD-002)
 - [ ] 2.2 Confirm the terminal alighting rule with the team before implementation and record the agreement in the design. Verify the cutoff, delayed processing and reset replay in `test_fr_occ_07_terminal_alighting` and overnight and daylight-saving cutoffs in `test_nfr_dat_03_occupancy_cutoff`. (Refs: FR-OCC-07, NFR-DAT-03, TD-003)
 - [ ] 2.3 Verify the deployed Ticketing pipeline from a #37 HTTP boarding decision to updated public occupancy. Replay the validation and verify a single contribution in `test_fr_occ_02_accepted_validation_updates_occupancy`. Retain the issue open until this test passes. (Refs: FR-OCC-02, FR-OCC-03, FR-OCC-06, TD-002)
 
 ## 3. Verification
 
 - [ ] 3.1 Document read semantics, projection recovery and rollback in `docs/ticketing.md`. Run the contract, Ticketing PostgreSQL, deployment smoke and strict OpenSpec checks. (Refs: FR-OCC-03, FR-OCC-04, FR-OCC-06, FR-OCC-07, NFR-COM-05, TD-001, TD-002, TD-003)
-- [ ] 3.2 Write `review.md` with commands, exit codes, reviews and AI-assisted rework. Give each claim a PASS or DEFERRED verdict with a reason and follow-up for each deferral. (Refs: FR-OCC-01, FR-OCC-02, FR-OCC-03, FR-OCC-04, FR-OCC-05, FR-OCC-06, FR-OCC-07, NFR-COM-02, NFR-COM-05, NFR-SEC-01, NFR-DAT-03)
+- [ ] 3.2 Write `review.md` with commands, exit codes, reviews and AI-assisted rework. Give each claim a PASS or DEFERRED verdict with a reason and follow-up for each deferral. (Refs: FR-OCC-01, FR-OCC-02, FR-OCC-03, FR-OCC-04, FR-OCC-05, FR-OCC-06, FR-OCC-07, NFR-COM-02, NFR-COM-05, NFR-SEC-01, NFR-DAT-01, NFR-DAT-03)

@@ -4,7 +4,7 @@
 
 Web #59 needs an occupancy indication for upcoming and ongoing trips. Ticketing already has the capacity contract, a local trip snapshot model and append-only occupancy storage. Issue #38 turns those into usable reads and updates them from successful boarding validations.
 
-Requirements: FR-OCC-01 (Must), FR-OCC-02 (Must), FR-OCC-03 (Must), FR-OCC-04 (Must), FR-OCC-05 (Should), FR-OCC-06 (Must), FR-OCC-07 (Should), NFR-COM-02 (Must), NFR-COM-05 (Must), NFR-SEC-01 (Must), NFR-DAT-03 (Must)
+Requirements: FR-OCC-01 (Must), FR-OCC-02 (Must), FR-OCC-03 (Must), FR-OCC-04 (Must), FR-OCC-05 (Should), FR-OCC-06 (Must), FR-OCC-07 (Should), NFR-COM-02 (Must), NFR-COM-05 (Must), NFR-SEC-01 (Must), NFR-DAT-01 (Must), NFR-DAT-03 (Must)
 
 ## What Changes
 

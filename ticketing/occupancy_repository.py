@@ -57,13 +57,16 @@ class OccupancyRepository:
                 """,
                 (trip_id, start, end),
             ).fetchall()
-    def pending_validations(self, limit):
+
+    def pending_validations(self, limit, after):
+        validated_at, validation_id = after
         with ticketing_connection(self.url) as conn:
             return conn.execute(
                 """
-                SELECT v.validation_id
+                SELECT v.validation_id, v.validated_at
                 FROM validations v
                 WHERE v.decision = 'accepted'
+                  AND (%s::timestamptz IS NULL OR (v.validated_at, v.validation_id) > (%s, %s))
                   AND NOT EXISTS (
                     SELECT 1 FROM trip_occupancy_observations o
                     WHERE o.validation_id = v.validation_id
@@ -71,7 +74,7 @@ class OccupancyRepository:
                 ORDER BY v.validated_at, v.validation_id
                 LIMIT %s
                 """,
-                (limit,),
+                (validated_at, validated_at, validation_id, limit),
             ).fetchall()
 
     @contextmanager

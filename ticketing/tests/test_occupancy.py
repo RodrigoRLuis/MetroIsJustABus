@@ -48,7 +48,7 @@ def trip(repository):
     return selected
 
 
-def boarding(database, trip, decision="accepted"):
+def boarding(database, trip, decision="accepted", *, validated_at=START):
     with database.connect_app() as conn:
         purchase = issued_purchase(conn)
         ticket = issue(conn, purchase)
@@ -61,7 +61,7 @@ def boarding(database, trip, decision="accepted"):
             """,
             (
                 ticket, purchase[1], str(uuid4()), trip["trip_id"], uuid4(),
-                trip["line_id"], START, decision,
+                trip["line_id"], validated_at, decision,
                 None if decision == "accepted" else "TICKET_EXPIRED",
             ),
         ).fetchone()[0]
@@ -227,3 +227,32 @@ def test_fr_occ_03_capacity_bounds(app, database, repository):
     assert (higher["occupancy"], higher["available_capacity"]) == (3, 2)
     history = repository.history(selected["trip_id"], None, None)
     assert [row["capacity"] for row in history] == [2, 2, 2]
+
+
+@pytest.mark.parametrize("batch_size", [1, 32])
+def test_fr_occ_02_projection_isolates_failed_trip(database, repository, trip, caplog, batch_size):
+    bad = snapshot()
+    repository.retain_trip(read_model_row(bad))
+    boarding(database, bad)
+    boarding(database, trip, validated_at=START + timedelta(seconds=1))
+    with database.connect_app() as conn:
+        conn.execute(
+            "UPDATE trip_read_model SET payload = jsonb_set(payload, '{capacity}', '0')"
+            " WHERE trip_id = %s",
+            (bad["trip_id"],),
+        )
+
+    projector = OccupancyProjector(repository)
+    projector.project_batch(limit=batch_size)
+    if batch_size == 1:
+        projector.project_batch(limit=batch_size)
+    assert repository.projected_boardings(trip["trip_id"])["boardings"] == 1
+    assert repository.projected_boardings(bad["trip_id"])["boardings"] == 0
+    assert "Occupancy boarding projection failed (DependencyUnavailable)" in caplog.text
+
+    repaired = snapshot(4, bad["trip_id"], START + timedelta(seconds=2))
+    repository.retain_trip(read_model_row(repaired))
+    projector.project_batch(limit=batch_size)
+    projector.project_batch(limit=batch_size)
+    assert repository.projected_boardings(bad["trip_id"])["boardings"] == 1
+    assert repository.projected_boardings(trip["trip_id"])["boardings"] == 1

@@ -3,12 +3,18 @@ from uuid import uuid4
 
 import pytest
 
+from testsupport import contracts
 from ticketing.backfill import CoreBackfillClient, DependencyUnavailable
 from ticketing.occupancy_repository import OccupancyRepository
 from ticketing.occupancy_service import OccupancyService
 
+TRIP = contracts.load(contracts.CONTRACTS / "schemas/trip-v1.schema.json")["examples"][0]
 
-@pytest.mark.parametrize("reply", [None, {}, {"capacity": 4}])
+
+@pytest.mark.parametrize(
+    "reply",
+    [None, {}, {"capacity": 4}, *({**TRIP, "capacity": value} for value in (None, 0, True, "4"))],
+)
 def test_nfr_com_05_occupancy_rejects_malformed_backfill(reply):
     repository = Mock(spec=OccupancyRepository)
     repository.trip.return_value = None
