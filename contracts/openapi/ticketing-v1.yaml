@@ -118,6 +118,7 @@ paths:
   /api/v1/tickets:
     get:
       summary: List tickets owned by the verified subject
+      description: Returns the passenger's tickets, including expired and exhausted tickets, or an empty list. Web uses a 200 ms timeout per attempt and one retry after 50 ms for retryable failures.
       security: [{bearerAuth: []}]
       x-role: passenger
       responses:
@@ -129,9 +130,11 @@ paths:
               example: [{"ticket_id":"95b07318-6370-46eb-a53b-e8bd957c5295","ticket_type_id":"95b07318-6370-46eb-a53b-e8bd957c5295","revision":1,"state":"issued","remaining_journeys":1,"valid_from":"2026-12-05T13:00:00Z","valid_until":"2026-12-05T14:00:00Z"}]
         '401': {$ref: '#/components/responses/AUTHENTICATION_REQUIRED'}
         '403': {$ref: '#/components/responses/FORBIDDEN'}
+        '503': {$ref: '#/components/responses/DEPENDENCY_UNAVAILABLE'}
   /api/v1/tickets/{ticket_id}:
     get:
       summary: Read a ticket owned by the verified subject
+      description: Unknown and other passengers' ticket identifiers return the same 404 response. Web uses the same timeout and retry policy as the ticket list.
       security: [{bearerAuth: []}]
       x-role: passenger
       parameters:
@@ -146,6 +149,7 @@ paths:
         '401': {$ref: '#/components/responses/AUTHENTICATION_REQUIRED'}
         '403': {$ref: '#/components/responses/FORBIDDEN'}
         '404': {$ref: '#/components/responses/NOT_FOUND'}
+        '503': {$ref: '#/components/responses/DEPENDENCY_UNAVAILABLE'}
   /api/v1/validations:
     post:
       summary: Validate a ticket owned by the verified subject
@@ -344,10 +348,13 @@ components:
         ticket_id: {type: string, format: uuid}
         ticket_type_id: {type: string, format: uuid}
         revision: {type: integer, minimum: 1}
-        state: {type: string, minLength: 1}
+        state:
+          type: string
+          enum: [issued, expired, exhausted]
+          description: A ticket with zero remaining journeys is exhausted. A ticket with journeys expires when valid_until is reached.
         remaining_journeys: {type: integer, minimum: 0}
-        valid_from: {type: string, format: date-time}
-        valid_until: {type: string, format: date-time}
+        valid_from: {type: string, format: date-time, description: Inclusive start in UTC.}
+        valid_until: {type: string, format: date-time, description: Exclusive end in UTC.}
     ValidationInput:
       type: object
       additionalProperties: false
