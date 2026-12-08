@@ -1,0 +1,28 @@
+# Tasks: Passenger Web App Subscription and Notification Screens
+
+## 1. Notification API client
+
+- [x] 1.1 Add `put` to `BackendClient` and `NotificationClient` (`web/src/api/notification.ts`) with the schema types and one method per passenger operation of `contracts/openapi/notification-v1.yaml`: reads on the consultation profile, writes at 1 s with no automatic retry, every call with the token. Verify with `test_fr_sub_01_subscribe_sends_token_and_target_only`, `test_nfr_com_05_writes_time_out_after_1_s_without_retry`, `test_fr_sub_03_preferences_put_replaces_set` and `test_fr_not_06_notifications_page_with_limit_and_cursor` in `web/src/api/notification.test.ts`. No contract change. (Refs: FR-SUB-01, FR-SUB-02, FR-SUB-03, FR-NOT-06, NFR-COM-05, NFR-COM-06, TD-001)
+
+## 2. Following lines, stops and trips
+
+- [x] 2.1 Add `SubscriptionsProvider` and `FollowControl` (`web/src/notifications/`) with the outcome table of TD-002, and place the control on the line, stop and trip screens. Make `AuthProvider` ignore an account answer that arrives after the session ended. Verify with `test_fr_sub_01_passenger_follows_line_from_line_screen`, `test_fr_sub_01_follow_stop_and_trip_targets`, `test_fr_sub_02_pause_resume_and_stop_following_from_control`, `test_nfr_com_06_already_subscribed_reloads_and_shows_followed`, `test_fr_sub_01_limit_reached_message`, `test_nfr_avl_01_notification_down_keeps_line_screen_working`, `test_nfr_sec_01_visitor_and_staff_see_no_follow_control` and `test_nfr_sec_01_subscription_401_expires_session` in `web/src/notifications/follow.test.tsx`. (Refs: FR-SUB-01, FR-SUB-02, NFR-AVL-01, NFR-SEC-01, NFR-COM-06, TD-002)
+
+## 3. Subscriptions and preferences screen
+
+- [x] 3.1 Replace the `/subscriptions` placeholder with `SubscriptionsPage`: the list named from core, with pause, resume and remove. Verify with `test_fr_sub_02_subscriptions_listed_with_names_and_state`, `test_fr_sub_02_pause_resume_remove_from_list`, `test_fr_sub_02_removed_elsewhere_reloads_list`, `test_fr_sub_02_core_unavailable_keeps_subscriptions_manageable`, `test_fr_sub_02_no_subscriptions` and `test_nfr_sec_01_subscriptions_screen_visitor_and_staff` in `web/src/notifications/subscriptions.test.tsx`. (Refs: FR-SUB-02, NFR-SEC-01, NFR-AVL-01, TD-002)
+- [x] 3.2 Add the preferences section. Verify with `test_fr_sub_03_preferences_saved`, `test_fr_sub_03_empty_preferences_warns`, `test_fr_sub_03_preferences_unavailable_keeps_subscriptions` and `test_fr_sub_03_failed_save_can_be_repeated`. (Refs: FR-SUB-03, NFR-USA-04, TD-005)
+
+## 4. Notification history
+
+- [x] 4.1 Add `NotificationsPage` at `/notifications` with the navigation link, the sentence and details of TD-003 and the paging of TD-004. Verify with `test_fr_not_06_history_listed_with_sentence_details_and_times`, `test_fr_not_02_snapshot_details_per_change_type`, `test_nfr_dat_03_trip_notification_past_midnight`, `test_fr_not_02_unknown_change_type_generic_sentence`, `test_fr_not_06_older_pages_appended`, `test_fr_not_06_empty_history`, `test_nfr_avl_01_history_unavailable_keeps_shown_pages` and `test_nfr_sec_01_history_visitor_staff_and_401` in `web/src/notifications/history.test.tsx`. (Refs: FR-NOT-02, FR-NOT-06, NFR-DAT-03, NFR-SEC-01, NFR-AVL-01, TD-003, TD-004)
+
+## 5. Verification and review evidence
+
+- [x] 5.1 Run `npm run lint`, `npm test` and `npm run build` in `web/`, check with a mutation run that the new tests detect broken targets, tokens, write timeouts, duplicate handling, paging and sentence selection, and run `openspec validate add-web-subscription-screens --strict`. (Refs: NFR-TST-01, NFR-TST-05, NFR-TST-06, NFR-TST-09)
+- [x] 5.2 Write `review.md` with a PASS or DEFERRED verdict for each claim from fresh command output, and a follow-up for each deferral. (Refs: NFR-TST-07, NFR-TST-09)
+
+## Workflow follow-up
+
+- Open the pull request for issue #60 on `feat/add-web-subscription-screens`, with green CI, a teammate's approval and the Notification owner's review of the contract use.
+- Archive `add-web-subscription-screens` as the last commit of the implementation PR, once a human asks.
