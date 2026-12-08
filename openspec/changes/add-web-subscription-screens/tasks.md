@@ -22,6 +22,16 @@
 - [x] 5.1 Run `npm run lint`, `npm test` and `npm run build` in `web/`, check with a mutation run that the new tests detect broken targets, tokens, write timeouts, duplicate handling, paging and sentence selection, and run `openspec validate add-web-subscription-screens --strict`. (Refs: NFR-TST-01, NFR-TST-05, NFR-TST-06, NFR-TST-09)
 - [x] 5.2 Write `review.md` with a PASS or DEFERRED verdict for each claim from fresh command output, and a follow-up for each deferral. (Refs: NFR-TST-07, NFR-TST-09)
 
+## 6. Notification owner's review of PR #118
+
+- [x] 6.1 Show the "session expired" notice with a sign-in link in the follow control after a `401` to the passenger's action, and keep the session on a `401` to a read, which shows "could not confirm your sign-in" with Retry. Verify with `test_nfr_sec_01_action_401_expires_session_with_notice`, `test_nfr_avl_01_subscriptions_read_401_keeps_session`, `test_nfr_sec_01_preferences_read_401_keeps_session_save_401_expires` and `test_nfr_sec_01_history_visitor_staff_and_read_401`. (Refs: NFR-SEC-01, NFR-AVL-01, TD-002)
+- [x] 6.2 Show a withdrawn trip, or one whose last stop's expected time has passed, as "No longer in service", and a cancelled one with its status. Verify with `test_fr_sub_02_trip_cancelled_withdrawn_or_run`. (Refs: FR-SUB-02, TD-002)
+- [x] 6.3 Offer Retry after a failed subscribe, pause, resume or remove, with the action shared by the follow control and the list (`useSubscriptionAction`, `SubscriptionActions`). Verify with `test_nfr_avl_01_failed_follow_can_be_retried` and `test_nfr_avl_01_failed_pause_can_be_retried`. (Refs: NFR-AVL-01, NFR-COM-06, TD-002)
+- [x] 6.4 Disable the preferences while a save is in progress. Verify with `test_fr_sub_03_checkboxes_disabled_while_saving`. (Refs: FR-SUB-03, TD-005)
+- [x] 6.5 Leave out snapshot times that are not valid dates, and align the incomplete-snapshot scenario with TD-003. Verify with `test_fr_not_02_invalid_snapshot_time_keeps_screen` and `test_fr_not_02_unknown_change_type_generic_sentence`. (Refs: FR-NOT-02, TD-003)
+- [x] 6.6 Show the disruption highlight on followed items, and cover the past-midnight trip time in the list and the daylight-saving change in the history. Verify with `test_fr_sub_02_disruption_highlight_in_list`, `test_nfr_dat_03_followed_trip_past_midnight` and `test_nfr_dat_03_times_across_dst_change`. (Refs: FR-SUB-02, NFR-DAT-03)
+- [x] 6.7 Use "subscription" in the spec text, with "Follow" as the user-interface label (TD-002), and share one `toApiError` from `web/src/api/client.ts`. Covered by the existing tests and the type check. (Refs: NFR-TST-05)
+
 ## Workflow follow-up
 
 - Open the pull request for issue #60 on `feat/add-web-subscription-screens`, with green CI, a teammate's approval and the Notification owner's review of the contract use.

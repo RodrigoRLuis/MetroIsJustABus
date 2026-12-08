@@ -48,12 +48,17 @@ A `SubscriptionsProvider` loads the signed-in passenger's subscriptions once (`G
 | `409 SUBSCRIPTION_ALREADY_EXISTS` | "already following", the list reloads |
 | `404 SUBSCRIPTION_NOT_FOUND` | the list reloads (it was removed elsewhere) |
 | `422 SUBSCRIPTION_LIMIT_REACHED` | "You can follow at most 100 lines, stops and trips" |
-| `401` | the session expires and the passenger is asked to sign in |
-| timeout, network failure, `502`, `503`, `504`, other | a translated message with the `correlation_id`; the action can be repeated |
+| `401` to the passenger's action (subscribe, pause, resume, remove, save preferences) | the session expires; the screen shows the "session expired" notice with a sign-in link |
+| `401` to a read (the subscriptions list, the preferences, a history page) | a "could not confirm your sign-in" message with Retry; the session is kept |
+| timeout, network failure, `502`, `503`, `504`, other | a translated message with the `correlation_id` and Retry, which repeats the read or the action |
+
+Why a `401` is treated differently: the subscriptions list is read in the background on every screen as soon as a passenger signs in. Notification checks the same core-signed token as core and ticketing, so a `401` from it on a read means Notification has a stale public key or a skewed clock, not that the session ended. Ending the session then would sign the passenger out of tickets and accounts because of a Notification fault (NFR-AVL-01). A `401` to an action the passenger chose ends the session, as the other screens do: by then the passenger expects to be asked to sign in. A token that has really expired is still caught: `AuthProvider` drops it on reload, and core, ticketing and the next action end the session.
 
 A `401` from Notification ends the session while `AuthProvider` may still be reading `/accounts/me` with the same token. `AuthProvider` counts sessions, and a late account answer for an ended session is ignored, so it cannot hide the "session expired" notice.
 
-The `/subscriptions` screen names each subscription from core: lines and stops from the public lists, a trip from its own read, with the line code, the first stop time and the service day. If core does not answer, the subscription is still listed with its type and can be paused or removed. A target that core no longer knows (a deactivated stop, a trip that has run) reads "no longer in service".
+The `/subscriptions` screen names each subscription from core: lines and stops from the public lists, a trip from its own read, with the line code, the first stop time and the service day. If core does not answer, the subscription is still listed with its type and can be paused or removed. A target that core no longer lists (a deactivated line or stop, a deleted trip), a withdrawn trip, or a trip whose last stop's expected time has passed reads "no longer in service". Core keeps past trips (Invariant 9), so a trip that has run still answers `200`, and the screen decides from its status and times. A cancelled trip keeps its name and shows "Cancelled". Each item carries the same disruption highlight as the line, stop and trip screens, from core's disruption list.
+
+The screens say "Follow", "Pause", "Resume" and "Stop following". These are the user-interface labels for creating, pausing, resuming and removing a subscription. The specs, code types and API calls keep the domain term "subscription".
 
 Alternatives considered:
 - **Each control reads its own subscription**: rejected. The contract has no read by target, so each would list all subscriptions anyway.
@@ -73,7 +78,7 @@ Each of the 16 `change_type` values has a translation key with the sentence, for
 | `core.line.*` | the line code and name |
 | `core.stop.*` | the stop name |
 
-Each notification also shows when the change happened and its delivery status: notification stores a notification only when it delivers it (ADR-007), so `delivered_at` is the delivery time. Times are shown in `Europe/Lisbon`; a trip's time is its schedule time, which may pass 24:00. Line codes for trip and schedule notifications come from core's public line list; without it the sentence is shown without the code. A `change_type` this version of web does not know, or a snapshot without the expected fields, shows a generic sentence for its event type, so a newer core event is never hidden.
+Each notification also shows when the change happened and its delivery status: notification stores a notification only when it delivers it (ADR-007), so `delivered_at` is the delivery time. Times are shown in `Europe/Lisbon`; a trip's time is its schedule time, which may pass 24:00. Line codes for trip and schedule notifications come from core's public line list; without it the sentence is shown without the code. A `change_type` this version of web does not know shows the event type tag and one generic sentence, "Something you follow changed", without details, so a newer core event is never hidden. A known `change_type` whose snapshot lacks a field, or has a time that is not a valid date, keeps its own sentence and leaves out only the details it cannot read, so a malformed snapshot never breaks the screen.
 
 Alternatives considered:
 - **Text built by notification**: rejected by notification TD-003. Translation belongs to the client.
@@ -92,7 +97,7 @@ Alternatives considered:
 
 Serves: FR-SUB-03
 
-The `/subscriptions` screen shows the four event types (delay, cancellation, diversion, schedule change) as labelled checkboxes filled from `GET /api/v1/notification-preferences`, and "Save" replaces the set with `PUT`. An empty set is allowed, with a note that no notifications will be received.
+The `/subscriptions` screen shows the four event types (delay, cancellation, diversion, schedule change) as labelled checkboxes filled from `GET /api/v1/notification-preferences`, and "Save" replaces the set with `PUT`. An empty set is allowed, with a note that no notifications will be received. While a save is in progress the checkboxes are disabled, so the answer cannot overwrite a newer choice.
 
 ## Risks / Trade-offs
 

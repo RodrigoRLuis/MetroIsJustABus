@@ -20,10 +20,20 @@ Implements: FR-NOT-02, FR-NOT-06, NFR-SEC-01, NFR-DAT-03, NFR-USA-04
 - **WHEN** a trip notification's first stop time is past 24:00 of its service day
 - **THEN** the time is shown as the next day's time with the service day, as on the trip screen
 
-#### Scenario: Unknown change type or snapshot
+#### Scenario: Times across a daylight-saving change
 
-- **WHEN** a notification has a `change_type` the web application does not know, or a snapshot without the expected fields
-- **THEN** it is shown with a generic sentence for its event type, its times and no details
+- **WHEN** a notification happened or was delivered on the day Lisbon changes its clocks
+- **THEN** its times are shown in the Lisbon time that applied at that instant
+
+#### Scenario: Unknown change type
+
+- **WHEN** a notification has a `change_type` the web application does not know
+- **THEN** it is shown with its event type, the generic sentence "Something you follow changed", its times and no details
+
+#### Scenario: Incomplete or invalid snapshot
+
+- **WHEN** a notification has a known `change_type` but its snapshot lacks the expected fields or has a time that is not a valid date
+- **THEN** it is shown with its own sentence and its times, without the details that cannot be read, and the screen keeps working
 
 #### Scenario: Older notifications
 
@@ -42,5 +52,5 @@ Implements: FR-NOT-02, FR-NOT-06, NFR-SEC-01, NFR-DAT-03, NFR-USA-04
 
 #### Scenario: Visitor, staff or rejected session
 
-- **WHEN** a visitor or a staff member opens the notifications screen, or Notification answers `401`
-- **THEN** nothing is read for the visitor or staff member, who are asked to sign in or told it needs a passenger account, and a `401` ends the session with the "session expired" notice
+- **WHEN** a visitor or a staff member opens the notifications screen, or Notification answers a page read with `401`
+- **THEN** nothing is read for the visitor or staff member, who are asked to sign in or told it needs a passenger account; a `401` is shown as Notification not confirming the sign-in, with a retry action, and the session is kept
