@@ -9,9 +9,10 @@ See proposal.md (Why). The current state that shapes the approach:
   (`event_types`, a subset of `delay`, `cancellation`, `diversion`, `schedule_change`; no row means all four).
   Its TD-003 records how core event types map to those four event types of interest.
 - `add-notification-history` (#84) stores `notifications` with `event_type`, `change_type` (the core event
-  type), `occurred_at`, `delivered_at` (default `now()`), and `snapshot` (the event's data), with
-  `UNIQUE (account_id, event_id)`. The application role cannot update a notification. The history API reads
-  them, and `notification-v1.yaml` ties each snapshot to core's data schema by `change_type`.
+  type), `event_version` (the core event's version, its TD-010), `occurred_at`, `delivered_at` (default
+  `now()`), and `snapshot` (the event's data), with `UNIQUE (account_id, event_id)`. The application role cannot
+  update a notification. The history API reads them, and `notification-v1.yaml` ties each snapshot to core's
+  data schema by `change_type` and `event_version` 1.
 - `add-core-event-consumer` (#86) runs `notification-worker`. Each event is handled in one transaction:
   `processed_events` for duplicates, then `latest_changes` for stale changes. A fresh change ends as
   `Outcome.ACCEPTED`, where the code says "Matching (#43) starts here". Database attempts are limited to 2 s and
@@ -116,8 +117,10 @@ When `EventService.handle` accepts a change, it asks the repository to deliver i
 statement in the transaction that `handle_event` already opens:
 
 ```sql
-INSERT INTO notifications (account_id, event_id, event_type, change_type, occurred_at, snapshot)
-SELECT DISTINCT s.account_id, %(event_id)s, %(event_type)s, %(change_type)s, %(occurred_at)s, %(snapshot)s
+INSERT INTO notifications
+    (account_id, event_id, event_type, change_type, event_version, occurred_at, snapshot)
+SELECT DISTINCT s.account_id, %(event_id)s, %(event_type)s, %(change_type)s, %(event_version)s,
+    %(occurred_at)s, %(snapshot)s
 FROM subscriptions s
 LEFT JOIN notification_preferences p ON p.account_id = s.account_id
 WHERE s.active
@@ -130,7 +133,8 @@ It returns the number of rows it inserted. `DISTINCT` gives one row to a passeng
 subscriptions. The unique key makes a redelivered event a no-op, although `processed_events` already stops it
 before this point. The processed record, the stale check and the notifications commit together, or nothing
 does, so a change is delivered once or retried whole. The snapshot is the event's `data` as received, which
-satisfies the contract's `oneOf` by `change_type`. `delivered_at` is the transaction's `now()` in UTC.
+satisfies the contract's `oneOf` by `change_type` and `event_version` (the worker accepts only version 1,
+`add-core-event-consumer` TD-002). `delivered_at` is the transaction's `now()` in UTC.
 
 - **Read the subscribers, then insert row by row from Python.** Rejected: more round trips under the 2 s limit,
   and the same result.

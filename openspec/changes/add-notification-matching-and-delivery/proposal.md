@@ -67,7 +67,7 @@ None. `notifications` is created by `add-notification-history` (#84), which merg
 - **ticketing, web**: no change. Web's notification screen (#60) reads the history API of #84, which these
   notifications fill.
 - **contracts/**: no change. The `Notification` schema of `notification-v1.yaml` already ties each snapshot to
-  core's data schema by `change_type`.
+  core's data schema by `change_type` and `event_version` (#84, TD-010).
 - **Events**: consumes the same 19 event types as #86. Produces none.
 - **Migrations**: none.
 - **ADRs**: new `docs/adr/010-matching-from-event-relations.md` (Proposed until the core owner agrees). The number
