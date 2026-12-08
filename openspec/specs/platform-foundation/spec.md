@@ -531,6 +531,35 @@ Implements: NFR-COM-03, NFR-ARC-04, NFR-SEC-01
 - **THEN** only core receives `JWT_PRIVATE_KEY`, while ticketing and notification receive `JWT_PUBLIC_KEY`
 - **AND** `.env.example` holds placeholders only and no service is configured to fetch a key from core.
 
+### Requirement: A started trip keeps its scheduled times
+
+Core SHALL change the stop sequence, local times or `scheduled_at` of a trip only while its first stop's
+`expected_at` is after now, and only by recomputing them from the trip's departure and its line's current stops
+and travel times, keeping the trip's `trip_id`, service day and capacity. Once the trip has started, they SHALL
+never change.
+
+Implements: FR-NET-07, NFR-DAT-03, FR-HIS-01
+
+#### Scenario: Line edited while a trip is running
+
+- **GIVEN** a `scheduled` trip whose first stop's `expected_at` is before now
+- **WHEN** staff change the stops or travel times of its line
+- **THEN** the trip's stops, local times, `scheduled_at` and `updated_at` are unchanged.
+
+#### Scenario: Past trips keep their history
+
+- **GIVEN** a trip of service day `2026-12-07` that ended
+- **WHEN** its line is edited on `2026-12-08`
+- **THEN** reading the trip returns the stops and times it ran with.
+
+#### Scenario: Trip not yet started
+
+- **GIVEN** a `scheduled` trip whose first stop's `expected_at` is after now
+- **WHEN** staff change the travel times of its line
+- **THEN** the trip keeps its `trip_id`, service day and capacity, gets new `scheduled_at` values and a later
+  `updated_at`
+- **AND** `scheduled_at` never decreases along its stops.
+
 ### Requirement: Publish committed events from the outbox
 
 Core SHALL publish every event in its outbox whose state change committed, in `occurred_at` order, as a persistent message with publisher confirms and `mandatory=True`. It SHALL mark an event as published only after the broker confirms it, keep the event pending when the publish fails, and never publish an event whose transaction rolled back.

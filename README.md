@@ -177,8 +177,9 @@ to each stop. Every endpoint needs a staff token (`401 AUTHENTICATION_REQUIRED` 
   and for each later stop at least the previous stop's value (two stops in the same minute are fine),
   and at most `1440` (24 hours), so that a departure plus travel time never passes `47:59`.
   Anything else is `400 VALIDATION_ERROR`. Changing only travel times is an update like any other.
-  Travel times reach trips only once schedules exist (FEAT-CORE-04): a trip's stop times will be its
-  departure plus these travel times.
+  A trip's stop times are its departure plus these travel times, so a change of stops or travel
+  times recomputes, in the same request, every trip of the line that has not started yet (see
+  [Schedules and trips as staff](#schedules-and-trips-as-staff)). A rename recomputes nothing.
 - Deactivation is permanent: there is no reactivation, and a deactivated stop or line can no longer be
   changed (`422 STOP_NOT_ACTIVE`, `422 LINE_NOT_ACTIVE`). Repeating a deactivation answers `200` with
   the current state. For a temporary closure, register a diversion instead and keep the stop active.
@@ -231,4 +232,126 @@ curl -s -X POST localhost:8000/api/v1/admin/stops/$A/deactivation -H "$AUTH"   #
 curl -s -X POST localhost:8000/api/v1/admin/lines/$LINE/deactivation -H "$AUTH"
 curl -s "localhost:8000/api/v1/admin/stops?status=deactivated" -H "$AUTH"
 curl -s localhost:8000/api/v1/admin/lines -H "$AUTH"
+```
+
+## Schedules and trips as staff
+
+Schedules say when a line runs, and core generates the trips from them. A schedule belongs to one line
+and has a name, the ISO days of the week it applies on (`1` Monday to `7` Sunday), a window of at most
+90 service days (`valid_from` to `valid_to`), a `priority` (`0` for the base schedule) and its template
+trips. A template trip is only a `departure`, from `00:00` to `23:59`, and a `capacity`. Two template
+trips may depart at the same minute: that is a second bus for a busy run. Stop times are never typed
+in: each stop's time is the departure plus the stop's `travel_minutes` on the line, as a local time
+of the service day that may pass midnight (a `23:30` run reaches a stop 40 minutes on at `24:10`).
+
+| Method and path                                        | Does                                                  |
+|--------------------------------------------------------|-------------------------------------------------------|
+| `GET /api/v1/admin/schedules?line_id=`                 | every schedule, of every status, optionally one line's |
+| `POST /api/v1/admin/schedules`                         | create a draft schedule with its template trips       |
+| `GET /api/v1/admin/schedules/{schedule_id}`            | a schedule and its template trips with stop times     |
+| `POST /api/v1/admin/schedules/{schedule_id}/publication` | publish a draft and generate its trips              |
+| `POST /api/v1/admin/schedules/{schedule_id}/withdrawal` | withdraw a schedule                                  |
+| `PUT /api/v1/admin/trips/{trip_id}/capacity`           | set the capacity of one trip                          |
+
+A schedule goes `draft` -> `published` -> `withdrawn`:
+
+- **Drafts** generate nothing and are not edited: to change one, withdraw it (it is discarded, with no
+  trip and no event) and create a new one. Its stop times always follow the line as it is now.
+- **Publishing** generates one trip, with a random `trip_id` and the template's capacity, for each
+  template trip on each day of the window from today on. Days already past and runs of today that
+  have already departed are skipped, so a window that started in the past is fine. Publishing again
+  answers `200` and changes nothing.
+- **Priorities.** On each day, the published schedule of the line with the highest priority covering
+  that day wins, so overrides stack: base `0`, a holiday `1`, a special event `2`. Publishing an
+  override withdraws the other schedules' trips of its days that have not started; withdrawing it
+  brings back, with their own `trip_id`s, the trips of the schedule that wins next.
+- **Withdrawing** a published schedule withdraws its trips that have not started and reconciles its
+  days as above. A withdrawn schedule is never published again. Withdrawing again answers `200`.
+- **Started trips keep their times.** A trip has started once its first stop's expected time has
+  passed. From then on nothing changes it: not an override, a withdrawal, a line edit or a capacity
+  change. Before that, a change of the line's stops or travel times recomputes it in place, keeping
+  its `trip_id` and capacity, and a withdrawn trip is recomputed when it comes back.
+- **Capacity.** A trip starts with its template's capacity. Staff may set another one for a single
+  `scheduled` trip that has not started; later recomputes keep it, and sending the same capacity again
+  changes nothing.
+
+The errors to expect:
+
+- `409 SCHEDULE_CONFLICT`: a published schedule of the line with the same priority shares a day. Give
+  the override a higher priority.
+- `422 SCHEDULE_STATE_INVALID`: the schedule is withdrawn. Create a new one.
+- `422 INVALID_SCHEDULE`: `valid_to` is before `valid_from`, the window is longer than 90 days, or (at
+  publication) the whole window is in the past.
+- `422 LINE_NOT_ACTIVE`: the line is deactivated.
+- `422 TRIP_STATE_INVALID`: the trip is withdrawn or cancelled, or has started.
+
+Publishing and withdrawing write one `core.schedule.published` or `core.schedule.withdrawn` event, and
+each trip they change writes `core.trip.scheduled`, `core.trip.withdrawn` or `core.trip.reinstated`.
+A line edit writes one `core.line.updated` plus `core.trip.scheduled` for each recomputed trip, and a
+capacity override writes `core.trip.updated`. Large windows write many trips in one request: publishing
+90 days of a line with 60 runs a day writes 5,400 trips.
+
+In the same shell as the network example above (it uses `AUTH` and `stop`), build line 728 and
+publish a base schedule for the next two weeks. The dates come from `jq`, so the commands run as they
+are on any day:
+
+```text
+X=$(stop "Restauradores" 38.715 -9.1415)
+Y=$(stop "Marquês de Pombal" 38.7253 -9.1500)
+Z=$(stop "Colégio Militar" 38.7531 -9.1888)
+LINE728=$(curl -s localhost:8000/api/v1/admin/lines -H "$AUTH" -H 'Content-Type: application/json' \
+  -d "{\"code\": \"728\", \"name\": \"Restauradores - Colégio Militar\", \"stops\": [
+        {\"stop_id\": \"$X\", \"travel_minutes\": 0},
+        {\"stop_id\": \"$Y\", \"travel_minutes\": 40},
+        {\"stop_id\": \"$Z\", \"travel_minutes\": 75}]}" \
+  | jq -r .line_id)
+TODAY=$(jq -nr 'now | strftime("%Y-%m-%d")')
+LAST=$(jq -nr 'now + 13 * 86400 | strftime("%Y-%m-%d")')
+TOMORROW=$(jq -nr 'now + 86400 | strftime("%Y-%m-%d")')
+schedule() {  # name, priority, from, to, trips
+  curl -s localhost:8000/api/v1/admin/schedules -H "$AUTH" -H 'Content-Type: application/json' \
+    -d "{\"line_id\": \"$LINE728\", \"name\": \"$1\", \"days_of_week\": [1, 2, 3, 4, 5, 6, 7],
+         \"priority\": $2, \"valid_from\": \"$3\", \"valid_to\": \"$4\", \"trips\": $5}" \
+    | jq -r .schedule_id
+}
+BASE=$(schedule "Line 728 every day" 0 "$TODAY" "$LAST" \
+  '[{"departure": "07:15", "capacity": 80}, {"departure": "23:30", "capacity": 40}]')
+curl -s localhost:8000/api/v1/admin/schedules/$BASE -H "$AUTH" \
+  | jq '.trips[] | [.departure, [.stop_times[].local_time]]'   # 07:55 and 08:30, 24:10 and 24:45
+curl -s -X POST localhost:8000/api/v1/admin/schedules/$BASE/publication -H "$AUTH"
+curl -s "localhost:8000/api/v1/trips?line_id=$LINE728&limit=500" | jq '.items | length'   # 28, less today's runs that have already left
+```
+
+Override tomorrow with a holiday schedule, see a second override of the same priority refused, then
+withdraw the holiday so the base trips come back:
+
+```text
+HOLIDAY=$(schedule "Holiday" 1 "$TOMORROW" "$TOMORROW" '[{"departure": "09:00", "capacity": 60}]')
+curl -s -X POST localhost:8000/api/v1/admin/schedules/$HOLIDAY/publication -H "$AUTH"
+tomorrow() {
+  curl -s "localhost:8000/api/v1/trips?line_id=$LINE728&service_day_from=$TOMORROW&service_day_to=$TOMORROW" \
+    | jq -c '[.items[] | [.stops[0].local_time, .status]] | sort'
+}
+tomorrow   # [["07:15","withdrawn"],["09:00","scheduled"],["23:30","withdrawn"]]
+SAME=$(schedule "Also a holiday" 1 "$TOMORROW" "$TOMORROW" '[{"departure": "10:00", "capacity": 60}]')
+curl -s -X POST localhost:8000/api/v1/admin/schedules/$SAME/publication -H "$AUTH"   # SCHEDULE_CONFLICT
+curl -s -X POST localhost:8000/api/v1/admin/schedules/$HOLIDAY/withdrawal -H "$AUTH"
+tomorrow   # [["07:15","scheduled"],["09:00","withdrawn"],["23:30","scheduled"]]
+```
+
+Make the second stop slower, see every trip that has not started follow it, and raise the capacity of
+the last trip:
+
+```text
+curl -s -X PATCH localhost:8000/api/v1/admin/lines/$LINE728 -H "$AUTH" \
+  -H 'Content-Type: application/json' \
+  -d "{\"stops\": [{\"stop_id\": \"$X\", \"travel_minutes\": 0},
+        {\"stop_id\": \"$Y\", \"travel_minutes\": 45}, {\"stop_id\": \"$Z\", \"travel_minutes\": 75}]}"
+curl -s "localhost:8000/api/v1/trips?line_id=$LINE728&limit=500" \
+  | jq -c '[.items[] | select(.status == "scheduled") | .stops[1].local_time] | unique'
+# ["08:00","24:15"]; a run already under way keeps its 07:55 or 24:10
+TRIP=$(curl -s "localhost:8000/api/v1/trips?line_id=$LINE728&limit=500" \
+  | jq -r '.items | max_by(.service_day + .stops[0].local_time) | .trip_id')
+curl -s -X PUT localhost:8000/api/v1/admin/trips/$TRIP/capacity -H "$AUTH" \
+  -H 'Content-Type: application/json' -d '{"capacity": 100}' | jq .capacity   # 100
 ```
