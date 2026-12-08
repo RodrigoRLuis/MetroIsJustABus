@@ -154,3 +154,18 @@ The branch starts from #86's branch and merges `main` after #81, #84, #86 and #1
 - Independent check (mutation): with `describe()` ignoring the count, the test failed (1 failed); restored.
 - Exit code: 0
 - Verdict: PASS
+
+### 4.1 End to end
+
+- Claim: `core.trip.cancelled`, published through core's `EventPublisher` and routed by the broker's
+  declarative definitions (loaded with `infra/rabbitmq/load-definitions.sh`), is consumed by notification's
+  worker and listed by `GET /api/v1/notifications` for the passenger who subscribed to the trip's line through
+  `POST /api/v1/subscriptions`: `event_type` `cancellation`, `change_type` `core.trip.cancelled`,
+  `event_version` 1, and the trip as snapshot. The response follows `notification-v1.yaml`. Another passenger's
+  list is empty. `delivered_at` is less than 60 s after `occurred_at`, and `occurred_at` is the event's.
+- Command: `CI=true TEST_POSTGRES_URL=... TEST_RABBITMQ_URL=... RABBITMQ_URL=... RABBITMQ_MANAGEMENT_URL=...
+  python -m pytest -q tests/integration/test_core_to_notification_delivery.py` (2 passed), with
+  `test_fr_not_02_core_change_reaches_passenger_history` and `test_nfr_prf_03_delivered_within_60_seconds`.
+  `python -m ruff check` passed.
+- Exit code: 0
+- Verdict: PASS

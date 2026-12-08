@@ -79,7 +79,7 @@ Assumptions recorded while planning (confirm in review):
 
 ## 4. End to end
 
-- [ ] 4.1 Add `tests/integration/test_core_to_notification_delivery.py`: publish `core.trip.cancelled` through
+- [x] 4.1 Add `tests/integration/test_core_to_notification_delivery.py`: publish `core.trip.cancelled` through
   core's `EventPublisher` with core's real routing, run the worker, and read the history through notification's
   API with each passenger's token. Verify: `test_fr_not_02_core_change_reaches_passenger_history` (the
   subscriber of the line lists it with `event_type` `cancellation`, `change_type` `core.trip.cancelled` and the
