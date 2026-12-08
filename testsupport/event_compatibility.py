@@ -480,5 +480,6 @@ def required_event_contract_base_revision() -> str:
             return result.stdout.strip()
 
     raise RuntimeError(
-        "EVENT_CONTRACT_BASE_REF is unset and could not resolve git merge-base with origin/main or main"
+        "EVENT_CONTRACT_BASE_REF is unset and could not resolve "
+        "git merge-base with origin/main or main"
     )
