@@ -1,9 +1,10 @@
 """Core's publisher reaches notification's worker through the declarative broker topology
 (NFR-COM-02, NFR-TST-04; TD-009 of add-core-event-consumer, TD-001 of accept-network-events-v2,
-TD-001 of migrate-declarative-broker-topology)."""
+TD-001 of migrate-declarative-broker-topology, TD-001 of accept-schedule-events-v2)."""
 
 import json
 import logging
+import uuid
 from datetime import datetime, timezone
 from functools import partial
 from pathlib import Path
@@ -171,6 +172,71 @@ def test_fr_net_06_core_v2_network_events_reach_notification_worker(
             line_v2["data"]["line_id"],
             datetime(2026, 12, 7, 8, 10, tzinfo=timezone.utc),
             line_v2["event_id"],
+        ),
+    }
+    # The broken event left the queue for its dead-letter queue (NFR-SEC-08), not to be retried.
+    check = pika.BlockingConnection(pika.URLParameters(broker_url))
+    channel = check.channel()
+    waiting = channel.queue_declare(queue=NOTIFICATION_QUEUE, passive=True)
+    dead = channel.queue_declare(queue=NOTIFICATION_DEAD_LETTER_QUEUE, passive=True)
+    check.close()
+    assert (waiting.method.message_count, dead.method.message_count) == (0, 1)
+
+
+def test_fr_net_06_core_v2_schedule_events_reach_notification_worker(
+    broker_url, database_factory, tmp_path, caplog
+):
+    database = database_factory("notification")
+    assert worker_for(broker_url, database, tmp_path / "alive").run() == 0
+
+    published = network_event("core.schedule.published", 2, 5)
+    schedule_id = published["data"]["schedule_id"]
+    # A v1 event of the same schedule, older than the v2 one, and a v2 change of another schedule.
+    withdrawn_v1 = network_event("core.schedule.withdrawn", 1, 0, schedule_id=schedule_id)
+    other = network_event("core.schedule.published", 2, 10, schedule_id=str(uuid.uuid4()))
+    broken = network_event("core.schedule.published", 2, 12, schedule_id=str(uuid.uuid4()))
+    broken["data"].pop("line_id")
+
+    connection = pika.BlockingConnection(pika.URLParameters(broker_url))
+    publisher = EventPublisher(connection)
+    for event in (withdrawn_v1, published, published):  # the v2 publication is delivered twice
+        publisher.publish(event)
+    # Core's publisher refuses a broken event, so this one goes to the exchange directly.
+    publisher.channel().basic_publish(
+        exchange=EventPublisher.exchange, routing_key=broken["event_type"], body=body(broken)
+    )
+    publisher.publish(other)
+    connection.close()
+
+    with caplog.at_level(logging.INFO, logger="notification.worker"):
+        assert worker_for(broker_url, database, tmp_path / "alive").run() == 0
+
+    outcomes = [
+        record.getMessage() for record in caplog.records if record.getMessage().startswith("core.")
+    ]
+    assert outcomes == [
+        f"core.schedule.withdrawn {withdrawn_v1['event_id']}: accepted",
+        f"core.schedule.published {published['event_id']}: accepted",
+        f"core.schedule.published {published['event_id']}: duplicate",
+        f"core.schedule.published {other['event_id']}: accepted",
+    ]
+    with database.connect_owner() as owner:
+        processed = [str(row[0]) for row in owner.execute("SELECT event_id FROM processed_events")]
+        latest = {
+            (row[0], str(row[1])): (row[2], str(row[3]))
+            for row in owner.execute(
+                "SELECT resource_type, resource_id, occurred_at, event_id FROM latest_changes"
+            )
+        }
+    assert sorted(processed) == sorted(e["event_id"] for e in (withdrawn_v1, published, other))
+    assert latest == {
+        ("schedule", schedule_id): (
+            datetime(2026, 12, 7, 8, 5, tzinfo=timezone.utc),
+            published["event_id"],
+        ),
+        ("schedule", other["data"]["schedule_id"]): (
+            datetime(2026, 12, 7, 8, 10, tzinfo=timezone.utc),
+            other["event_id"],
         ),
     }
     # The broken event left the queue for its dead-letter queue (NFR-SEC-08), not to be retried.
