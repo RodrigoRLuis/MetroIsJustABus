@@ -488,3 +488,25 @@ Validation of this record: `openspec validate add-core-event-consumer --strict` 
   - `openspec validate --all --strict`: 9 passed, exit 0.
 
   Verdict: PASS.
+
+## Update after merging #84's branch with its review fixes (2026-12-08)
+
+- #81 and #84 addressed their reviews, and #84's branch, which already had #81's, was merged here without a
+  rebase and without conflicts. #84 now stores the core `event_version` with each notification (its TD-010).
+  `notifications.event_version` is `NOT NULL`, so the insert in
+  `test_nfr_dep_08_previous_release_tables_unchanged_by_005` now gives version 1. Without that change the test
+  failed with `NotNullViolation`, as expected. Account deletion deletes rows whatever their version, so the
+  worker does not change. The worker's v1-only validation (7.1) matches the v1 snapshots that `Notification`
+  serves.
+- Re-validation, against PostgreSQL 17 and RabbitMQ 4 with Management:
+  - `python -m ruff check shared core ticketing notification tests testsupport conftest.py infra`: exit 0;
+  - `CI=true python -m pytest --cov=shared --cov=core --cov=ticketing --cov=notification`, with
+    `EVENT_CONTRACT_BASE_REF` set to `origin/main`: 792 passed, 1 skipped (200 integration), exit 0.
+    Line coverage: `notification/events/` 100%, `notification/worker.py` 99%;
+  - `openspec validate --all --strict`: 9 passed, exit 0;
+  - `docker compose --env-file .env.example config`: exit 0.
+- The compose end-to-end check (`e2e86.zsh`) did not run again in this round. The images change only by
+  migration `004`, which the integration tests apply to a real PostgreSQL. The last run, after #102, passed
+  every step.
+
+  Verdict: PASS.
