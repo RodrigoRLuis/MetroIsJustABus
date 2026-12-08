@@ -22,13 +22,13 @@ def test_nfr_dep_03_declarative_topology_configuration():
     )
     env = _env_example()
     rabbitmq = compose["services"]["rabbitmq"]
-    core_environment = compose["services"]["core"]["environment"]
+    dispatcher_environment = compose["services"]["core-dispatcher"]["environment"]
 
     assert env["RABBITMQ_PASSWORD"]
     assert env["RABBITMQ_URL"].endswith("@rabbitmq:5672/")
     assert urlsplit(env["RABBITMQ_URL"]).password == env["RABBITMQ_PASSWORD"]
-    assert core_environment["RABBITMQ_URL"] == "${RABBITMQ_URL}"
-    assert "RABBITMQ_MANAGEMENT_URL" not in core_environment
+    assert dispatcher_environment["RABBITMQ_URL"] == "${RABBITMQ_URL}"
+    assert "RABBITMQ_MANAGEMENT_URL" not in dispatcher_environment
     assert rabbitmq["environment"]["RABBITMQ_DEFAULT_PASS"] == (
         "${RABBITMQ_PASSWORD:?set RABBITMQ_PASSWORD in the env file}"
     )
@@ -48,12 +48,14 @@ def test_nfr_dep_03_declarative_topology_configuration():
     assert (
         "./infra/rabbitmq/definitions.json:/etc/rabbitmq/definitions.json:ro" in loader["volumes"]
     )
-    for consumer in ("core", "notification-worker"):
+    for consumer in ("core-dispatcher", "notification-worker"):
         assert compose["services"][consumer]["depends_on"]["rabbitmq-definitions"] == {
             "condition": "service_completed_successfully"
         }
-    # The notification API never uses the broker, so a broker outage must not keep it from starting.
-    assert "rabbitmq-definitions" not in compose["services"]["notification"]["depends_on"]
+    # Neither API uses the broker, so a broker outage must not keep it from starting.
+    for api in ("core", "notification"):
+        assert "rabbitmq-definitions" not in compose["services"][api]["depends_on"], api
+        assert "RABBITMQ_URL" not in compose["services"][api]["environment"], api
 
 
 def test_nfr_dep_03_ci_broker_loads_declarative_definitions():
@@ -70,3 +72,39 @@ def test_nfr_dep_03_ci_broker_loads_declarative_definitions():
     steps = {step.get("name"): step for step in job["steps"]}
     load_step = steps["Load declarative RabbitMQ definitions"]
     assert load_step["run"] == "sh infra/rabbitmq/load-definitions.sh"
+
+
+def test_nfr_com_05_retry_policy_returns_to_own_primary_queue():
+    """add-event-delivery-retries TD-005: an expired retry goes back to its own consumer only."""
+    import json
+    import re
+
+    definitions = json.loads(
+        (ROOT / "infra" / "rabbitmq" / "definitions.json").read_text(encoding="utf-8")
+    )
+    queues = {queue["name"] for queue in definitions["queues"]}
+    policies = {policy["name"]: policy for policy in definitions["policies"]}
+
+    for consumer in ("ticketing", "notification"):
+        primary = f"{consumer}.core-events.v1"
+        policy = policies[f"{consumer}-retry"]
+        assert policy["apply-to"] == "queues"
+        # The pattern matches the retry queue and no other queue of the topology.
+        assert {name for name in queues if re.search(policy["pattern"], name)} == {
+            f"{primary}.retry"
+        }
+        assert policy["definition"] == {
+            # A ceiling for a message without its own expiration; the longest delay is 8 s.
+            "message-ttl": 8000,
+            # The default exchange routes by queue name: back through core.events.v1 a trip
+            # event would reach the other consumer again.
+            "dead-letter-exchange": "",
+            "dead-letter-routing-key": primary,
+        }
+        # No other policy reaches the retry queue, whatever its priority.
+        others = [
+            name
+            for name, other in policies.items()
+            if name != policy["name"] and re.search(other["pattern"], f"{primary}.retry")
+        ]
+        assert others == []

@@ -1,5 +1,7 @@
 """Notification's event worker: consumes core events from notification's queue and applies each one
-once (add-core-event-consumer TD-001, TD-003, TD-005, TD-007).
+once (add-core-event-consumer TD-001, TD-003, TD-005, TD-007). An event that fails for any reason
+other than the database is retried through the retry queue a bounded number of times, then
+dead-lettered (add-event-delivery-retries TD-005, TD-006).
 
 Run with `python -m notification.worker`; `python -m notification.worker --healthcheck` is the
 container's healthcheck.
@@ -17,12 +19,13 @@ from pathlib import Path
 from typing import Any
 
 import pika
-from pika.exceptions import AMQPChannelError, AMQPConnectionError
+from pika.exceptions import AMQPChannelError, AMQPConnectionError, AMQPError
 
 from notification.events.contract import Event, MalformedEvent, load_contracts, parse
 from notification.events.repository import EventRepository
 from notification.events.service import EventService, Result
-from platform_common import db
+from platform_common import db, heartbeat
+from platform_common.heartbeat import healthy
 from platform_common.runtime import ConfigurationError, configure_logging, required_env, retry
 
 COMPONENT = "notification"
@@ -36,8 +39,12 @@ BLOCKED_CONNECTION_TIMEOUT_SECONDS = 30
 # Touched on every wait for a message and after every event, never on connecting; stale after 15 s
 # means no progress.
 HEARTBEAT_FILE = Path("/tmp/notification-worker-alive")
-HEARTBEAT_MAX_AGE_SECONDS = 15
 IDLE_TICK_SECONDS = 1.0
+# Declared in infra/rabbitmq/definitions.json: a fanout exchange bound to notification's retry
+# queue, whose policy returns an expired message to notification's queue only (TD-005).
+RETRY_EXCHANGE = "notification.retry"
+# How many times the event already went through the retry queue; missing means none.
+RETRY_COUNT_HEADER = "retry_count"
 
 logger = logging.getLogger("notification.worker")
 
@@ -78,6 +85,7 @@ class Worker:
         heartbeat: Path | None = HEARTBEAT_FILE,
         idle_tick: float = IDLE_TICK_SECONDS,
         stop_when_idle: bool = False,
+        retry_delays: tuple[float, ...] = BACKOFF_SECONDS,
     ):
         self.contracts = load_contracts()
         self.connect_broker = connect_broker
@@ -88,6 +96,8 @@ class Worker:
         self.heartbeat = heartbeat
         self.idle_tick = idle_tick
         self.stop_when_idle = stop_when_idle
+        # One delay per retry, then the dead-letter queue; tests pass milliseconds.
+        self.retry_delays = retry_delays
         self.stop = threading.Event()
         self.sessions_without_progress = 0
 
@@ -125,14 +135,16 @@ class Worker:
         # The same durable queue core declares, without bindings: routing is core's (TD-009).
         channel.queue_declare(queue=self.queue, durable=True)
         channel.basic_qos(prefetch_count=1)
+        # A retry copy counts only once the broker confirmed it (TD-005).
+        channel.confirm_delivery()
         # No heartbeat on connecting: a worker that restarts into the same failure keeps the old one
         # and stays unhealthy (TD-007). The first wait for a message, within a second, touches it.
-        for method, _properties, body in channel.consume(
+        for method, properties, body in channel.consume(
             self.queue, inactivity_timeout=self.idle_tick
         ):
             self.sessions_without_progress = 0
             if method is not None:
-                self.process(connection, channel, method.delivery_tag, body)
+                self.process(connection, channel, method.delivery_tag, body, properties)
             elif self.stop_when_idle:
                 self.stop.set()
             self.touch()
@@ -140,7 +152,14 @@ class Worker:
                 break
         channel.cancel()
 
-    def process(self, connection: Any, channel: Any, delivery_tag: int, body: bytes) -> None:
+    def process(
+        self,
+        connection: Any,
+        channel: Any,
+        delivery_tag: int,
+        body: bytes,
+        properties: Any = None,
+    ) -> None:
         try:
             event = parse(body, self.contracts)
         except MalformedEvent as error:
@@ -172,22 +191,93 @@ class Worker:
             )
             raise DatabaseUnavailable(name) from None
         except Exception as error:
-            # A bug, since the event passed its contract: keep the event, do not lose it (TD-005).
-            channel.basic_nack(delivery_tag=delivery_tag, requeue=True)
-            log(
-                logging.ERROR,
-                f"{name}: processing failed ({type(error).__name__});"
-                " the event is back in the queue and the worker exits.",
-                event.correlation_id,
-            )
-            raise
+            # Specific to this event, since it passed its contract and the database answered: retry
+            # it later, and let the events behind it through meanwhile (TD-006).
+            self.retry_later(channel, delivery_tag, body, properties, event, error)
+            return
         # Only after the commit inside handle (TD-003).
         channel.basic_ack(delivery_tag=delivery_tag)
         log(logging.INFO, f"{name}: {result.describe()}", event.correlation_id)
 
+    def retry_later(
+        self,
+        channel: Any,
+        delivery_tag: int,
+        body: bytes,
+        properties: Any,
+        event: Event,
+        error: Exception,
+    ) -> None:
+        name = f"{event.event_type} {event.event_id}"
+        retries = retry_count(properties)
+        failure = type(error).__name__
+        if retries >= len(self.retry_delays):
+            # The dead-letter policy of notification's queue takes it to the DLQ.
+            channel.basic_reject(delivery_tag=delivery_tag, requeue=False)
+            log(
+                logging.ERROR,
+                f"{name}: processing failed ({failure}) on all {retries + 1} attempts;"
+                " the event is in the dead-letter queue.",
+                event.correlation_id,
+            )
+            return
+        delay = self.retry_delays[retries]
+        try:
+            channel.basic_publish(
+                exchange=RETRY_EXCHANGE,
+                routing_key="",
+                body=body,
+                properties=retry_properties(properties, retries + 1, delay),
+                mandatory=True,
+            )
+        except AMQPError:
+            # No confirmed copy exists, so the original must stay: back in the queue, then the
+            # broker-reconnect path of run() (TD-006).
+            try:
+                channel.basic_nack(delivery_tag=delivery_tag, requeue=True)
+            except AMQPError:
+                pass  # The connection is gone: the broker requeues the unacknowledged event.
+            log(
+                logging.ERROR,
+                f"{name}: processing failed ({failure}) and the retry could not be scheduled;"
+                " the event is back in the queue.",
+                event.correlation_id,
+            )
+            raise
+        # Only after the copy is confirmed. A stop in between leaves the event in both queues, and
+        # the processed record applies it once.
+        channel.basic_ack(delivery_tag=delivery_tag)
+        log(
+            logging.WARNING,
+            f"{name}: processing failed ({failure}); retry {retries + 1} of"
+            f" {len(self.retry_delays)} in {delay:g} s.",
+            event.correlation_id,
+        )
+
     def touch(self) -> None:
-        if self.heartbeat is not None:
-            self.heartbeat.touch()
+        heartbeat.touch(self.heartbeat)
+
+
+def retry_count(properties: Any) -> int:
+    headers = getattr(properties, "headers", None) or {}
+    value = headers.get(RETRY_COUNT_HEADER, 0)
+    # Anything but a count, written by hand or by another client, counts as no retry yet.
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else 0
+
+
+def retry_properties(original: Any, retries: int, delay: float) -> pika.BasicProperties:
+    """The original message's identity, persistent, with the new count and its own delay."""
+    headers = dict(getattr(original, "headers", None) or {})
+    headers[RETRY_COUNT_HEADER] = retries
+    return pika.BasicProperties(
+        content_type=getattr(original, "content_type", None) or "application/json",
+        delivery_mode=2,
+        message_id=getattr(original, "message_id", None),
+        correlation_id=getattr(original, "correlation_id", None),
+        headers=headers,
+        # Per-message TTL in the retry queue, in whole milliseconds; the queue's policy caps it.
+        expiration=str(max(1, round(delay * 1000))),
+    )
 
 
 def close(connection: Any) -> None:
@@ -196,17 +286,6 @@ def close(connection: Any) -> None:
             connection.close()
     except (AMQPConnectionError, AMQPChannelError):
         pass
-
-
-def healthy(
-    heartbeat: Path = HEARTBEAT_FILE,
-    now: Callable[[], float] = time.time,
-    max_age: float = HEARTBEAT_MAX_AGE_SECONDS,
-) -> bool:
-    try:
-        return now() - heartbeat.stat().st_mtime < max_age
-    except FileNotFoundError:
-        return False
 
 
 def install_signal_handlers(worker: Worker) -> None:
