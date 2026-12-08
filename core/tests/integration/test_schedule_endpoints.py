@@ -336,7 +336,6 @@ def test_nfr_sec_01_passenger_or_anonymous_cannot_read_schedules(client, staff, 
 
 TRIPS = "/api/v1/trips"
 TRIP_SCHEMA = contracts.uri(contracts.CONTRACTS / "schemas" / "trip-v1.schema.json")
-SUMMARY_SCHEMA = contracts.uri(contracts.CONTRACTS / "schemas" / "schedule-summary-v1.schema.json")
 
 
 def publish(client, headers, schedule_id):

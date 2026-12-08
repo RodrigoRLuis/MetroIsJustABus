@@ -41,7 +41,7 @@ class Schedule:
         return self.valid_from <= day <= self.valid_to and day.isoweekday() in self.days_of_week
 
     def summary(self) -> dict[str, Any]:
-        """contracts/schemas/schedule-summary-v1.schema.json: response body and event data."""
+        """contracts/schemas/schedule-summary-v2.schema.json: response body and event data."""
         return {
             "schedule_id": str(self.schedule_id),
             "line_id": str(self.line_id),
