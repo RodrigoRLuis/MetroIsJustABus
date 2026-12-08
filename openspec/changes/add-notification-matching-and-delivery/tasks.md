@@ -34,7 +34,7 @@ Assumptions recorded while planning (confirm in review):
 
 ## 2. Matching rules
 
-- [ ] 2.1 Add `notification/events/matching.py` with `targets_of(event)` and `interest_of(event)` per TD-001,
+- [x] 2.1 Add `notification/events/matching.py` with `targets_of(event)` and `interest_of(event)` per TD-001,
   TD-002 and TD-003. Verify: `notification/tests/test_matching.py` passes with
   `test_fr_not_01_trip_targets_trip_line_and_stops`, `test_fr_not_01_diverted_trip_targets_alternative_stop`,
   `test_fr_not_01_disruption_targets_expanded_scope`, `test_fr_not_01_schedule_line_and_stop_targets`,

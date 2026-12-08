@@ -38,3 +38,33 @@ The branch starts from #86's branch and merges `main` after #81, #84, #86 and #1
   (11 passed). No test reads `config.yaml` (`grep` over the test folders finds none).
 - Exit code: 0 for the first and last commands; 1 for the second, as expected
 - Verdict: PASS
+
+### 2.1 Matching rules
+
+- Claim: `notification/events/matching.py` holds `targets_of(event)` and `interest_of(event)`, pure functions
+  with no SQL and no broker. Targets follow TD-001: a trip names itself, its line, every stop and every
+  alternative stop; a disruption its `line_ids`, `stop_ids` and `trip_ids`; a schedule its line; a line update
+  or deactivation the line and its stops; a stop update or deactivation the stop. Each target appears once. A
+  trip event with `cause_disruption_id` has no targets and no event type (TD-002). Event types follow TD-003:
+  `core.trip.updated`, `core.account.deleted`, `core.line.created` and `core.stop.created` map to none, a
+  disruption maps by its `type`, and `core.trip.reinstated` maps by the snapshot's `status`.
+- Command: `python -m pytest -q notification/tests/test_matching.py` (47 passed), with the seven tests the task
+  names. Two tests were added while applying: `test_fr_not_01_alternative_stop_on_the_route_is_targeted_once`
+  (in the contract's example, the alternative stop is another stop of the same trip) and
+  `test_fr_not_01_every_contract_example_targets_lines_stops_or_trips`, which runs every example notification
+  handles, at versions 1 and 2, with and without a cause, for the task's check that examples give only line,
+  stop and trip targets. `python -m ruff check` on both files passed.
+- Independent check (mutation, NFR-TST-09): each change below was made to `matching.py`, the test file was run
+  and the file was restored (`diff` clean afterwards).
+  - Alternative stops dropped: `test_fr_not_01_diverted_trip_targets_alternative_stop` failed (1 failed).
+  - `core.trip.reinstated` always `cancellation`: the per-type and the reinstated tests failed (2 failed).
+  - The cause check removed from `targets_of`: the six cases of
+    `test_fr_not_03_trip_event_caused_by_disruption_targets_nothing` failed.
+  - A disruption's `trip_ids` dropped: the four cases of `test_fr_not_01_disruption_targets_expanded_scope`
+    failed.
+  - A line's stops dropped: both versions of `test_fr_not_01_schedule_line_and_stop_targets` failed.
+  - `core.trip.updated` mapped to `schedule_change`: `test_fr_sub_03_event_type_of_interest_per_core_event`
+    failed.
+  - Targets not deduplicated: the alternative-stop test and the diverted example failed (2 failed).
+- Exit code: 0
+- Verdict: PASS
