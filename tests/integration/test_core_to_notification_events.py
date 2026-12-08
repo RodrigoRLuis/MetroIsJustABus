@@ -110,13 +110,13 @@ def test_nfr_com_02_core_publisher_reaches_notification_worker(
     assert processed == {event["event_id"] for event in events[:3]}
 
 
-def network_event(event_type: str, version: int, minute: int, **data_changes) -> dict:
+def written_by_core(event_type: str, version: int, minute: int, **data_changes) -> dict:
     """An event as core writes it: core's envelope with the data of the contract's example."""
     data = {**core_event(event_type, version=version)["data"], **data_changes}
     at = datetime(2026, 12, 7, 8, minute, tzinfo=timezone.utc)
     data["updated_at"] = at.isoformat().replace("+00:00", "Z")
     return event_envelope(
-        event_type, data, "core-v2-network", "core", occurred_at=at, event_version=version
+        event_type, data, "core-written-event", "core", occurred_at=at, event_version=version
     )
 
 
@@ -126,12 +126,12 @@ def test_fr_net_06_core_v2_network_events_reach_notification_worker(
     database = database_factory("notification")
     assert worker_for(broker_url, database, tmp_path / "alive").run() == 0
 
-    stop_v2 = network_event("core.stop.updated", 2, 5)
+    stop_v2 = written_by_core("core.stop.updated", 2, 5)
     stop_id = stop_v2["data"]["stop_id"]
     # A v1 event of the same stop, older than the v2 one, and a v2 line change after both.
-    stop_v1 = network_event("core.stop.updated", 1, 0, stop_id=stop_id)
-    line_v2 = network_event("core.line.updated", 2, 10)
-    broken = network_event("core.line.updated", 2, 12)
+    stop_v1 = written_by_core("core.stop.updated", 1, 0, stop_id=stop_id)
+    line_v2 = written_by_core("core.line.updated", 2, 10)
+    broken = written_by_core("core.line.updated", 2, 12)
     broken["data"]["stops"][0].pop("travel_minutes")
 
     connection = pika.BlockingConnection(pika.URLParameters(broker_url))
@@ -189,12 +189,12 @@ def test_fr_net_06_core_v2_schedule_events_reach_notification_worker(
     database = database_factory("notification")
     assert worker_for(broker_url, database, tmp_path / "alive").run() == 0
 
-    published = network_event("core.schedule.published", 2, 5)
+    published = written_by_core("core.schedule.published", 2, 5)
     schedule_id = published["data"]["schedule_id"]
     # A v1 event of the same schedule, older than the v2 one, and a v2 change of another schedule.
-    withdrawn_v1 = network_event("core.schedule.withdrawn", 1, 0, schedule_id=schedule_id)
-    other = network_event("core.schedule.published", 2, 10, schedule_id=str(uuid.uuid4()))
-    broken = network_event("core.schedule.published", 2, 12, schedule_id=str(uuid.uuid4()))
+    withdrawn_v1 = written_by_core("core.schedule.withdrawn", 1, 0, schedule_id=schedule_id)
+    other = written_by_core("core.schedule.published", 2, 10, schedule_id=str(uuid.uuid4()))
+    broken = written_by_core("core.schedule.published", 2, 12, schedule_id=str(uuid.uuid4()))
     broken["data"].pop("line_id")
 
     connection = pika.BlockingConnection(pika.URLParameters(broker_url))
