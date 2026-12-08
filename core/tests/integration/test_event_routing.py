@@ -1,26 +1,31 @@
-"""Per-consumer routing against a real RabbitMQ broker (NFR-COM-02, NFR-COM-03; TD-013)."""
+"""Per-consumer routing against a declarative RabbitMQ broker (NFR-COM-02, NFR-COM-03)."""
 
+import base64
 import json
 import os
 import subprocess
+import urllib.request
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 import pika
 import pytest
 
-from core.messaging import (
-    CATCH_ALL,
-    NOTIFICATION_QUEUE,
-    QUEUE_BINDINGS,
-    TICKETING_QUEUE,
-    EventPublisher,
-)
+from core.messaging import EventPublisher
 from platform_common.events import event_envelope, serialize_event
 from testsupport import contracts
+from testsupport.database import require_url
 
 pytestmark = pytest.mark.integration
 ROOT = Path(__file__).resolve().parents[3]
+TICKETING_QUEUE = "ticketing.core-events.v1"
+NOTIFICATION_QUEUE = "notification.core-events.v1"
+PRIMARY_QUEUES = (TICKETING_QUEUE, NOTIFICATION_QUEUE)
+ALL_QUEUES = tuple(
+    primary + suffix
+    for primary in PRIMARY_QUEUES
+    for suffix in ("", ".retry", ".dlq")
+)
 
 
 def example_data(event_type: str) -> dict:
@@ -32,44 +37,60 @@ def event(event_type: str) -> dict:
     return event_envelope(event_type, example_data(event_type), "routing-test", producer="core")
 
 
+def management_url() -> str:
+    return require_url("RABBITMQ_MANAGEMENT_URL")
+
+
+def load_definitions(broker_url: str) -> None:
+    """Load the definitions with the same script the rabbitmq-definitions step and CI run."""
+    broker = urlsplit(broker_url)
+    subprocess.run(
+        ["sh", str(ROOT / "infra" / "rabbitmq" / "load-definitions.sh")],
+        env={
+            **os.environ,
+            "RABBITMQ_DEFAULT_USER": unquote(broker.username or ""),
+            "RABBITMQ_DEFAULT_PASS": unquote(broker.password or ""),
+            "RABBITMQ_MANAGEMENT_URL": management_url(),
+            "RABBITMQ_DEFINITIONS_FILE": str(ROOT / "infra" / "rabbitmq" / "definitions.json"),
+            "RABBITMQ_DEFINITIONS_ATTEMPTS": "1",
+        },
+        check=True,
+        timeout=30,
+    )
+
+
+def notification_routing_keys(broker_url: str) -> list[str]:
+    """Routing keys binding core's exchange to the notification queue, from the Management API."""
+    broker = urlsplit(broker_url)
+    request = urllib.request.Request(
+        f"{management_url()}/exchanges/%2F/{EventPublisher.exchange}/bindings/source"
+    )
+    credentials = f"{unquote(broker.username or '')}:{unquote(broker.password or '')}"
+    request.add_header("Authorization", "Basic " + base64.b64encode(credentials.encode()).decode())
+    with urllib.request.urlopen(request, timeout=5) as response:
+        bindings = json.load(response)
+    return sorted(
+        binding["routing_key"]
+        for binding in bindings
+        if binding["destination"] == NOTIFICATION_QUEUE
+    )
+
+
 @pytest.fixture
 def broker_url(rabbitmq_url):
-    """A clean broker before and after each test."""
+    """Purge declarative queues before and after each test."""
 
-    def reset() -> None:
+    def purge_all() -> None:
         connection = pika.BlockingConnection(pika.URLParameters(rabbitmq_url))
-        queues = [
-            primary_queue + suffix
-            for primary_queue in QUEUE_BINDINGS
-            for suffix in ("", ".retry", ".dlq")
-        ]
-        exchanges = {EventPublisher.exchange}
-        for primary_queue in QUEUE_BINDINGS:
-            consumer = primary_queue.split(".", 1)[0]
-            exchanges.update((f"{consumer}.retry", f"{consumer}.dead-letter"))
-        deletions = [
-            lambda channel, queue=queue: channel.queue_delete(queue=queue)
-            for queue in queues
-        ]
-        deletions.extend(
-            lambda channel, exchange=exchange: channel.exchange_delete(exchange=exchange)
-            for exchange in exchanges
-        )
-        for delete in deletions:
-            # One channel per deletion: a missing queue or exchange may close the channel (404).
-            channel = connection.channel()
-            try:
-                delete(channel)
-            except pika.exceptions.ChannelClosedByBroker as error:
-                if error.reply_code != 404:
-                    raise
-            if channel.is_open:
-                channel.close()
+        channel = connection.channel()
+        for queue in ALL_QUEUES:
+            channel.queue_purge(queue=queue)
+        channel.close()
         connection.close()
 
-    reset()
+    purge_all()
     yield rabbitmq_url
-    reset()
+    purge_all()
 
 
 @pytest.fixture
@@ -113,7 +134,7 @@ def test_nfr_com_02_trip_cancelled_routed_to_both_consumers(connections):
     EventPublisher(connections()).publish(published)
 
     consumer = connections()
-    for queue in (TICKETING_QUEUE, NOTIFICATION_QUEUE):
+    for queue in PRIMARY_QUEUES:
         assert [message["event_id"] for message in received(consumer, queue)] == [
             published["event_id"]
         ], queue
@@ -147,30 +168,78 @@ def test_nfr_com_02_event_waits_in_queue_while_consumer_down(connections):
     assert json.loads(body)["event_id"] == published["event_id"]
 
 
-def test_nfr_com_02_stale_catchall_binding_is_removed(connections):
-    # Topology as an earlier release left it: both queues bound with the catch-all key.
-    legacy = connections().channel()
-    legacy.exchange_declare(exchange=EventPublisher.exchange, exchange_type="topic", durable=True)
-    for queue in QUEUE_BINDINGS:
-        legacy.queue_declare(queue=queue, durable=True)
-        legacy.queue_bind(queue=queue, exchange=EventPublisher.exchange, routing_key=CATCH_ALL)
+def test_nfr_com_04_unroutable_mandatory_publish_fails(connections):
+    # Every contract event type is bound, so make one unroutable: core.trip.scheduled has only
+    # the ticketing binding (TD-002).
+    channel = connections().channel()
+    channel.queue_unbind(
+        queue=TICKETING_QUEUE, exchange=EventPublisher.exchange, routing_key="core.trip.scheduled"
+    )
+    try:
+        with pytest.raises(pika.exceptions.UnroutableError):
+            EventPublisher(connections()).publish(event("core.trip.scheduled"))
+    finally:
+        channel.queue_bind(
+            queue=TICKETING_QUEUE,
+            exchange=EventPublisher.exchange,
+            routing_key="core.trip.scheduled",
+        )
+    assert channel.queue_declare(queue=TICKETING_QUEUE, passive=True).method.message_count == 0
 
-    publisher = EventPublisher(connections())
-    publisher.declare_topology()
-    publisher.publish(event("core.trip.scheduled"))
 
+def test_nfr_com_02_stale_catchall_binding_is_removed(broker_url, connections):
+    channel = connections().channel()
+    # A queue as an earlier release left it: bound to every event with the catch-all key.
+    channel.queue_bind(queue=NOTIFICATION_QUEUE, exchange=EventPublisher.exchange, routing_key="#")
+    try:
+        # The import is additive: it does not remove the stale binding by itself.
+        load_definitions(broker_url)
+        assert "#" in notification_routing_keys(broker_url)
+    finally:
+        # The documented cleanup step (docs/broker-topology.md).
+        channel.queue_unbind(
+            queue=NOTIFICATION_QUEUE, exchange=EventPublisher.exchange, routing_key="#"
+        )
+    load_definitions(broker_url)
+    routing_keys = notification_routing_keys(broker_url)
+    assert "#" not in routing_keys
+
+    published = event("core.trip.scheduled")
+    EventPublisher(connections()).publish(published)
     consumer = connections()
-    assert len(received(consumer, TICKETING_QUEUE)) == 1
     assert received(consumer, NOTIFICATION_QUEUE) == []
+    assert [message["event_id"] for message in received(consumer, TICKETING_QUEUE)] == [
+        published["event_id"]
+    ]
 
-    again = EventPublisher(connections())
-    again.declare_topology()
-    again.declare_topology()
-    again.publish(event("core.disruption.registered"))
-    again.publish(event("core.trip.scheduled"))
+    # Reloading the declarative definitions changes nothing.
+    load_definitions(broker_url)
+    assert notification_routing_keys(broker_url) == routing_keys
 
-    assert len(received(consumer, NOTIFICATION_QUEUE)) == 1
-    assert len(received(consumer, TICKETING_QUEUE)) == 1
+
+def test_nfr_dep_03_incompatible_existing_queue_is_left_untouched(broker_url, connections):
+    queue = f"{NOTIFICATION_QUEUE}.retry"
+    channel = connections().channel()
+    # The queue exists with an argument the definitions do not declare, and holds a message.
+    channel.queue_delete(queue=queue)
+    try:
+        channel.queue_declare(queue=queue, durable=True, arguments={"x-max-length": 10})
+        channel.basic_publish(
+            exchange="",
+            routing_key=queue,
+            body=b"kept",
+            properties=pika.BasicProperties(delivery_mode=2),
+        )
+
+        load_definitions(broker_url)
+
+        # Same arguments, or the broker would close the channel (PRECONDITION_FAILED).
+        kept = channel.queue_declare(queue=queue, durable=True, arguments={"x-max-length": 10})
+        assert kept.method.message_count == 1
+    finally:
+        # Restore the declarative queue and its retry binding for the other tests.
+        connections().channel().queue_delete(queue=queue)
+        load_definitions(broker_url)
 
 
 def test_nfr_rel_02_rejected_delivery_reaches_consumer_dlq(connections):
@@ -201,31 +270,6 @@ def test_nfr_rel_02_rejected_delivery_reaches_consumer_dlq(connections):
         ).method.message_count
         == 0
     )
-
-
-def test_nfr_dep_03_incompatible_legacy_queue_fails_without_data_loss(connections):
-    legacy = connections().channel()
-    legacy.exchange_declare(exchange="ticketing.retry", exchange_type="fanout", durable=True)
-    legacy.queue_declare(
-        queue=TICKETING_QUEUE,
-        durable=True,
-        arguments={"x-dead-letter-exchange": "ticketing.retry"},
-    )
-    published = event("core.trip.scheduled")
-    legacy.basic_publish(
-        exchange="",
-        routing_key=TICKETING_QUEUE,
-        body=json.dumps(published).encode("utf-8"),
-        properties=pika.BasicProperties(delivery_mode=2),
-    )
-
-    publisher = EventPublisher(connections())
-    with pytest.raises(RuntimeError, match="incompatible with Core's topology"):
-        publisher.declare_topology()
-
-    state = legacy.queue_declare(queue=TICKETING_QUEUE, passive=True).method
-    assert state.message_count == 1
-    assert publisher._channel is None
 
 
 def test_nfr_rel_02_persistent_event_survives_broker_restart(broker_url, connections):
@@ -287,11 +331,10 @@ def test_nfr_rel_02_persistent_event_survives_broker_restart(broker_url, connect
             durable=True,
             passive=True,
         )
-    for queue in QUEUE_BINDINGS:
-        for suffix in ("", ".retry", ".dlq"):
-            channel.queue_declare(queue=f"{queue}{suffix}", durable=True, passive=True)
+    for queue in ALL_QUEUES:
+        channel.queue_declare(queue=queue, durable=True, passive=True)
 
-    for queue in (TICKETING_QUEUE, NOTIFICATION_QUEUE):
+    for queue in PRIMARY_QUEUES:
         assert [message["event_id"] for message in received(consumer, queue)] == [
             published["event_id"]
         ]
@@ -309,7 +352,7 @@ def test_nfr_rel_02_persistent_event_survives_broker_restart(broker_url, connect
         ),
         mandatory=True,
     )
-    for queue in (TICKETING_QUEUE, NOTIFICATION_QUEUE):
+    for queue in PRIMARY_QUEUES:
         assert [message["event_id"] for message in received(consumer, queue)] == [
             routed_after_restart["event_id"]
         ]
