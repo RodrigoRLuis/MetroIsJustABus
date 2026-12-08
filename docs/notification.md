@@ -57,6 +57,10 @@ notifications.
 | `diversion` | `core.trip.diverted`; `core.disruption.*` with type `diversion` |
 | `schedule_change` | `core.trip.updated`, `core.trip.withdrawn`, `core.schedule.published`, `core.schedule.withdrawn`, `core.line.updated`, `core.line.deactivated`, `core.stop.updated`, `core.stop.deactivated` |
 
+`core.line.created` and `core.stop.created` concern nothing anyone can be subscribed to yet. `core.trip.scheduled`
+does not reach notification (`contracts/README.md`): `core.schedule.published` already covers a schedule publish.
+`core.account.deleted` is cleanup, not a notification (ADR-007).
+
 ## Notifications
 
 Under ADR-007 delivery is in-app: a notification is delivered when notification stores it for the account, and
@@ -69,6 +73,7 @@ new notification.
 | `notification_id` | Notification's own id |
 | `event_type` | The event type of interest (`delay`, `cancellation`, `diversion`, `schedule_change`), as in the preferences |
 | `change_type` | The core event that caused it (below) |
+| `event_version` | The version of that core event. With `change_type` it selects the snapshot's schema |
 | `occurred_at` | When the change happened in core: the event's `occurred_at` |
 | `delivered_at` | When notification delivered it. This is the delivery status: a passenger can only read delivered notifications |
 | `snapshot` | The event's `data`, unchanged: the trip, disruption, schedule, line or stop as core published it with the change |
@@ -89,7 +94,9 @@ includes the staff's passenger-facing `description`.
 
 Creations (`core.line.created`, `core.stop.created`) and `core.account.deleted` never notify anyone. Because
 the notification contract refers to these core schemas, a breaking change to one of them needs a coordinated
-change to `notification-v1.yaml` as well.
+change to `notification-v1.yaml` as well. Today every notification has `event_version` 1. History is never
+rewritten, so after core moves an event to version 2, the older notifications keep version 1 and their v1
+snapshot, next to the new ones.
 
 ## Event worker
 

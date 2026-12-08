@@ -76,10 +76,10 @@ Implements: FR-NOT-06, NFR-SEC-01, NFR-SEC-08
 
 ### Requirement: Notification content
 
-Each notification SHALL carry its event type of interest, the type of the core event that caused it, when the
-change occurred, when it was delivered, and the snapshot of the changed line, stop, trip, schedule or
-disruption as core published it. The snapshot SHALL match the core data schema of that event type. A
-notification SHALL carry no user-facing text of its own.
+Each notification SHALL carry its event type of interest, the type and version of the core event that caused
+it, when the change occurred, when it was delivered, and the snapshot of the changed line, stop, trip, schedule
+or disruption as core published it. The snapshot SHALL match the core data schema of that event type and
+version. A notification SHALL carry no user-facing text of its own.
 
 Implements: FR-NOT-06, FR-HIS-01
 
@@ -87,8 +87,8 @@ Implements: FR-NOT-06, FR-HIS-01
 
 - **GIVEN** a notification delivered for a `core.trip.delayed` event
 - **WHEN** the passenger reads it
-- **THEN** it has `event_type` `delay`, `change_type` `core.trip.delayed`, the event's `occurred_at`, its
-  `delivered_at`, and a `snapshot` that is the trip as the event carried it.
+- **THEN** it has `event_type` `delay`, `change_type` `core.trip.delayed`, the event's `event_version` and
+  `occurred_at`, its `delivered_at`, and a `snapshot` that is the trip as the event carried it.
 
 #### Scenario: Disruption notification
 
@@ -96,6 +96,17 @@ Implements: FR-NOT-06, FR-HIS-01
 - **WHEN** the passenger reads it
 - **THEN** its `snapshot` is the disruption as the event carried it, including the staff's passenger-facing
   `description`.
+
+#### Scenario: Notifications from two versions of a core event
+
+- **GIVEN** a notification stored from a `core.trip.delayed` event of version 1
+- **WHEN** a notification from version 2 of the same event type is stored for the same passenger
+- **THEN** each keeps its own `event_version` and its snapshot as core published it.
+
+#### Scenario: A notification without a valid event version
+
+- **WHEN** a notification is stored without an `event_version`, or with a version below 1
+- **THEN** the database rejects it.
 
 ### Requirement: Notification history is retained
 

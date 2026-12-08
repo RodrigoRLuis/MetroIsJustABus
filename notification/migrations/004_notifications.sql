@@ -8,6 +8,8 @@ CREATE TABLE notifications (
     event_id UUID NOT NULL,
     event_type TEXT NOT NULL,
     change_type TEXT NOT NULL,
+    -- The core event's event_version: the version of the data schema the snapshot follows (TD-010).
+    event_version SMALLINT NOT NULL,
     occurred_at TIMESTAMPTZ NOT NULL,
     delivered_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     snapshot JSONB NOT NULL,
@@ -23,6 +25,7 @@ CREATE TABLE notifications (
         'core.line.updated', 'core.line.deactivated',
         'core.stop.updated', 'core.stop.deactivated'
     )),
+    CONSTRAINT notifications_event_version_check CHECK (event_version >= 1),
     CONSTRAINT notifications_snapshot_check CHECK (jsonb_typeof(snapshot) = 'object'),
     -- At most one notification per account and core event, also when the event is redelivered (FR-NOT-03).
     CONSTRAINT notifications_account_event_key UNIQUE (account_id, event_id)

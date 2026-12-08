@@ -10,7 +10,7 @@ See proposal.md (Why). The current state that shapes the approach:
   and a 150 ms statement timeout, `503 DEPENDENCY_UNAVAILABLE`, `notification-v1.yaml` in OpenAPI 3.1.0, and
   `testsupport/tokens.py` for test tokens. Its migration is `003_subscriptions`. That change is not on `main`
   yet, so this branch starts from its branch.
-- ADR-007 (PR #80, approved by the notification owner, not merged yet) decides that delivery is in-app only:
+- ADR-007 (merged in #80) decides that delivery is in-app only:
   a notification is delivered when notification stores it for the account, web reads it through notification's
   REST API by polling, the web list is also the history (FR-NOT-06), and an account's notifications are
   deleted with the account. Its design leaves a time-based retention limit for history to #45.
@@ -75,7 +75,8 @@ the database when the row is inserted.
 Serves: FR-NOT-06, FR-HIS-01, NFR-COM-03.
 
 A notification is `notification_id`, `event_type` (one of the four event types of interest from
-`add-subscriptions-and-preferences` TD-003), `change_type` (the core event type), `occurred_at` (the event's),
+`add-subscriptions-and-preferences` TD-003), `change_type` (the core event type), `event_version` (the core
+event's version, TD-010), `occurred_at` (the event's),
 `delivered_at` and `snapshot`: the event's `data`, unchanged. History therefore shows the line, stop, trip,
 schedule or disruption as it was when the change happened, not as it is now. Web builds the sentence from
 `event_type` and `change_type` with its translation files, the project rule for user-facing text, and renders the
@@ -86,6 +87,11 @@ type of interest: `core.trip.delayed`, `.cancelled`, `.reinstated`, `.diverted`,
 `core.disruption.registered`, `.updated`, `.resolved`, `.withdrawn`; `core.schedule.published`, `.withdrawn`;
 `core.line.updated`, `.deactivated`; `core.stop.updated`, `.deactivated`. Creations and `core.account.deleted`
 never notify anyone.
+
+The database checks `event_type` and `change_type` each on its own. A `CHECK` on the fixed pairs, such as
+`delay` only with `core.trip.delayed` or `core.disruption.*`, is left to #43, which owns the mapping
+(`add-subscriptions-and-preferences` TD-003). The core owner asked about it in the review of #84, and the
+notification owner chose to keep it with #43.
 
 - **A message text built by notification.** Rejected: user-facing text would be hard-coded in a backend and in
   one language.
@@ -180,6 +186,30 @@ against the schema of its change type.
   core's published data, so core's schema is the source.
 - **`snapshot` as any object.** Rejected: web would get no checked shape to render.
 
+### TD-010: Each notification records the core event version
+
+Serves: NFR-COM-08, NFR-COM-03, FR-HIS-01.
+
+`notifications.event_version` (`SMALLINT NOT NULL`, `CHECK (event_version >= 1)`) stores the envelope's
+`event_version`, and `Notification` returns it as a required field. With `change_type`, it names the data
+schema of the snapshot. History is never rewritten (TD-004) and is kept for the life of the account (TD-006).
+So when core publishes a breaking change as a new event version (`contracts/README.md`), the v1 notifications
+stay next to the new ones, and web (#60) can choose how to render each one from `event_version`. In
+`notification-v1.yaml` each snapshot branch is tied to `event_version` 1. Serving v2 snapshots is a
+coordinated change: a v2 branch in the contract, the consumer (#42) and delivery (#44) accepting v2, and web
+rendering it.
+
+The core owner raised this in the review of #84. The notification owner chose the column over a decision
+recorded for later, on 2026-12-08, while `004_notifications` was still off `main`.
+
+- **Record now how v2 will be stored, and add the column with v2.** Rejected: once `004` is on `main` and web
+  reads the response, it takes a new migration and a contract change for every client. The old rows would
+  also need a default that assumes their version.
+- **Infer the version from the snapshot's shape.** Rejected: versions can share most fields, and web would need
+  a heuristic instead of a field.
+- **Convert old snapshots to the new version.** Rejected: rows cannot be updated (TD-004), and history would
+  no longer show what core published at the time.
+
 ## Cross-component interactions
 
 - **web → notification (REST, synchronous).** The passenger is looking at the screen and waits for the list
@@ -192,7 +222,8 @@ against the schema of its change type.
 - **core → notification.** No runtime interaction in this change. The contract references core's v1 data
   schemas. A breaking change to one of them needs a new event version anyway (contract rule), and from now on
   also a coordinated change to `notification-v1.yaml`, because stored history keeps v1 snapshots
-  (invariant 12).
+  (invariant 12). Each notification records its event version (TD-010), and `contracts/README.md` names the
+  core data schemas that `notification-v1.yaml` serves.
 
 ## Data
 
@@ -200,7 +231,8 @@ Owner: notification. Migration `004_notifications` (with `004_notifications.roll
 
 - `notifications`: `id` UUID primary key (`gen_random_uuid()`), `account_id` UUID, `event_id` UUID (the core
   event), `event_type` text with `CHECK` for the four event types of interest, `change_type` text with `CHECK`
-  for the 16 core event types of TD-003, `occurred_at` timestamptz, `delivered_at` timestamptz default `now()`,
+  for the 16 core event types of TD-003, `event_version` smallint with `CHECK (event_version >= 1)` (TD-010),
+  `occurred_at` timestamptz, `delivered_at` timestamptz default `now()`,
   `snapshot` jsonb with `CHECK (jsonb_typeof(snapshot) = 'object')`. All columns `NOT NULL`.
   `UNIQUE (account_id, event_id)` (TD-005). Index `(account_id, delivered_at DESC, id DESC)` (TD-007). No
   foreign keys: accounts and the snapshot's resources live in core's database. `REVOKE UPDATE` from
@@ -215,24 +247,28 @@ are core's public network data.
 
 ## Risks / Trade-offs
 
-- [ADR-007 and `add-subscriptions-and-preferences` are not merged] → The PR states the merge order (#80, #81,
-  then this). This branch starts from #81's branch and is rebased onto `main` once #81 is squash-merged.
+- [`add-subscriptions-and-preferences` is not merged] → ADR-007 merged in #80. The PR states the merge order
+  (#81, then this). This branch starts from #81's branch. `main` and #81's later commits reach it through
+  merges, never a rebase, so the published history stays as reviewers saw it.
 - [Nothing writes notifications until #44] → In a deployed system both endpoints return an empty history.
   Tests insert rows, and the end-to-end check from a core change to the passenger's list is deferred to #44.
 - [The table is designed before #44] → Its columns are the ones ADR-007 fixes. #44 adds anything else with its
   own migration. Because history rows cannot be updated (TD-004), #44 cannot keep a delivery state in them,
   which matches TD-002.
 - [Notification's contract now depends on core's v1 data schemas] → Stated in proposal Impact. The core owner
-  reviews it.
+  reviews it, and `contracts/README.md` names those schemas under Versioning.
 - [FR-HIS-01 says notifications are retained, ADR-007 deletes them with the account] → Accepted with ADR-007
   (its Consequences). The retention rule is documented in `docs/notification.md`.
-- [Snapshots make list pages larger] → At most 100 notifications per page, 20 by default. Each snapshot is a
-  few kilobytes at most.
-
+- [Snapshots make list pages larger, and their size is not bounded] → At most 100 notifications per page, 20
+  by default. The contract examples are 0.2 to 1.2 kB, but no schema bounds a snapshot. `disruption-v1` has no
+  `maxItems` on `trip_ids` (about 40 bytes per trip), and a trip lists all its stops. A line-wide disruption
+  over several days, with 500 trips, is about 20 kB, so a page of 100 such notifications is about 2 MB. #44
+  measures real sizes with delivery. If pages are too large, notification lowers the maximum `limit`, or core
+  bounds `trip_ids`, which the core owner offered in the review of #84.
 ## Migration Plan
 
-1. Merge `adopt-in-app-notifications` (#80) and `add-subscriptions-and-preferences` (#81) first, then this
-   change.
+1. `adopt-in-app-notifications` merged in #80. Merge `add-subscriptions-and-preferences` (#81) first, then
+   this change.
 2. Deploy as usual: `notification-migrate` applies `004_notifications`, then the new notification image starts.
 3. Rollback: redeploy the previous notification image. It ignores the table, which stays.
    `004_notifications.rollback.sql` drops it and is meant only for disposable databases or an explicitly

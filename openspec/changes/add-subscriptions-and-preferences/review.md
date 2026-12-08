@@ -252,7 +252,6 @@ Superseded after #83 merged: notification now uses core's module. See the last u
 
 | Claim | Why deferred | Follow-up |
 |---|---|---|
-| End-to-end with a token issued by core's `POST /api/v1/sessions` | Core does not issue tokens yet (FEAT-CORE-02, #49). Tests and the smoke check sign tokens with the claims of `access-token-v1.schema.json` and a generated RS256 pair. | When #49 merges: log in through core and call `GET /api/v1/subscriptions` with that token (end-to-end tests, #62). |
 | Subscriptions and preferences removed on `core.account.deleted` (ADR-007) | Needs the event consumer, which this change does not build. | #42 (FEAT-NOT-03). |
 | `make test-integration` itself on this machine | Its RabbitMQ container exits with an `.erlang.cookie` eacces error under OrbStack (see 1.3). The same command ran against equivalent containers. | CI runs `make`'s images unchanged on Linux; the PR's CI run is the evidence. |
 
@@ -261,7 +260,7 @@ Superseded after #83 merged: notification now uses core's module. See the last u
 | Task | Verdict |
 |---|---|
 | 1.1 Dependencies and CI install | PASS |
-| 1.2 Token verification | PASS |
+| 1.2 Token verification | PASS, superseded by 6.1 |
 | 1.3 Database connection with timeouts | PASS |
 | 2.1 Migration 003 | PASS |
 | 3.1 Contract | PASS |
@@ -271,7 +270,10 @@ Superseded after #83 merged: notification now uses core's module. See the last u
 | 4.3 Acceptance tests | PASS |
 | 4.4 Documentation | PASS |
 | 5.1 Full validation and compose smoke | PASS |
-| End-to-end with core's token, account-deletion cleanup, local `make test-integration` | DEFERRED (follow-ups above) |
+| 6.1 Core's token verification (#83) | PASS |
+| 6.2 End to end with core's login | PASS |
+| 6.3 Documents and full validation | PASS |
+| Account-deletion cleanup, local `make test-integration` | DEFERRED (follow-ups above) |
 
 Requirements delivered: FR-SUB-01, FR-SUB-02, FR-SUB-03, NFR-SEC-01, NFR-SEC-08, NFR-COM-03, NFR-COM-05,
 NFR-DAT-01, NFR-DEP-08.
@@ -416,5 +418,66 @@ NFR-DAT-01, NFR-DEP-08.
     images in an isolated compose project: each image validated `core.trip.cancelled`, exit 0. So the
     notification image with this change's `PYTHONPATH` finds `platform_common` and `/app/contracts`.
 - The end-to-end check with compose (`e2e81.zsh`) ran again and every step passed, as before. Exit 0.
+
+  Verdict: PASS.
+
+## Update after the review of `f62e91f` (2026-12-08)
+
+The review asked for two changes before merge and listed four follow-ups. All six are handled here.
+
+- Closed items no longer listed as open:
+  - The deferred table and the summary no longer list the end-to-end check with core's token, which the update
+    after #83 closed.
+  - The summary has rows for 6.1 to 6.3, and 1.2 is marked as superseded by 6.1.
+  - Task 5.2 no longer defers the end-to-end check with core's token (#49) or the merge of
+    `adopt-in-app-notifications` (#80).
+  - In `design.md`, the context line about CI names the core and ticketing requirements, plus notification's from
+    task 1.1. The shared-code risk names `connect` in `db.py` as the only addition.
+- The PR description describes core's auth module, the current validation figures and this rework.
+- Follow-ups:
+  - TD-003 and `docs/notification.md` say that `core.trip.scheduled` does not reach notification
+    (`contracts/README.md`), because `core.schedule.published` covers it. The count of core event types is now
+    20.
+  - TD-007 and the risks list say that the wait for the advisory lock counts toward the 150 ms statement
+    timeout, so a long wait answers `503`, not `409`.
+  - Check: one connection from `platform_common.db.connect` held the account's lock while a second one
+    asked for it. The second got `DependencyUnavailable` after 160 ms, caused by `QueryCanceled`. The check was
+    a scratchpad script against the PostgreSQL 17 test container, exit 0.
+  - `testsupport/tokens.py` takes `ISSUER`, `AUDIENCE` and `TOKEN_LIFETIME_SECONDS` from
+    `platform_common.auth`, so notification's test tokens follow core's claims.
+- The compose end-to-end check, written as steps that can be repeated without the scratchpad script. #62
+  is where it becomes a committed end-to-end test.
+  1. `python infra/dev_keys.py <env-file>`, then add `GIT_COMMIT=e2e81` to that file.
+  2. `docker compose -p metro-e2e81 --env-file <env-file> up --build -d core notification`.
+  3. Wait until `GET :8000/health` and `GET :8002/health` answer.
+  4. Check `notification-migrate`'s exit code with `docker inspect`.
+  5. Register a passenger with `POST :8000/api/v1/accounts`, using a random email and password.
+  6. Log in with `POST :8000/api/v1/sessions` and keep `access_token`.
+  7. Read the account id from `GET :8000/api/v1/accounts/me`.
+  8. With the token:
+     - `GET :8002/api/v1/subscriptions` must answer `200`;
+     - `POST :8002/api/v1/subscriptions` with a random line id must answer `201`;
+     - `GET :8002/api/v1/notification-preferences` must answer `200`.
+  9. Check the stored row:
+     `docker compose -p metro-e2e81 exec -T notification-db psql -U notification -d notification_db -tAc
+     "SELECT account_id FROM subscriptions WHERE target_id = '<line id>'"` must return the id from step 7, in
+     one row.
+  10. `GET :8002/api/v1/subscriptions` must answer `401` without a token, and also with the token's last
+     character changed.
+  11. `docker compose -p metro-e2e81 logs core notification` must contain neither the token nor the password.
+  12. `docker compose -p metro-e2e81 run --rm --no-deps -e JWT_PUBLIC_KEY=replace-with-rs256-public-key-pem
+     notification` must exit 1 with `ConfigurationError`. Its output must not contain the placeholder.
+  13. `docker compose -p metro-e2e81 down -v --remove-orphans`, then delete the env file.
+- The review of #84 found one blank line, instead of two, around `PLACEHOLDER_KEY` in
+  `notification/tests/test_subscription_api.py`, left by the #83 merge resolution. It is fixed here, at its
+  source, after the re-validation below. The change is whitespace only: ruff exits 0 and the file's 52 tests
+  pass.
+- Re-validation after these changes, against PostgreSQL 17 and RabbitMQ 4 with Management:
+  - `python -m ruff check shared core ticketing notification tests testsupport conftest.py infra`: exit 0;
+  - `CI=true python -m pytest --cov=shared --cov=core --cov=ticketing --cov=notification`, with
+    `EVENT_CONTRACT_BASE_REF` set to `origin/main`: 589 passed, 1 skipped (151 integration), exit 0. Line
+    coverage: `notification/subscriptions/` 100%;
+  - `openspec validate --all --strict`: 7 passed, exit 0;
+  - `docker compose --env-file .env.example config`: exit 0.
 
   Verdict: PASS.

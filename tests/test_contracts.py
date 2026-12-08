@@ -434,13 +434,14 @@ def notification_examples(node) -> list[dict]:
     return []
 
 
-# notification-v1.yaml stores the data of v1 core events, so it follows their v1 contracts.
-# event_schemas() is keyed by type and version (#102).
+# Each Notification names the event_version of its snapshot (add-notification-history TD-010).
+# Today notification-v1.yaml holds the data of v1 core events only. event_schemas() is keyed by
+# type and version (#102).
 NOTIFIED_EVENT_VERSION = 1
 
 
-def event_data_schema_uri(event_type: str) -> str:
-    path, document = event_schemas()[(event_type, NOTIFIED_EVENT_VERSION)]
+def event_data_schema_uri(event_type: str, version: int = NOTIFIED_EVENT_VERSION) -> str:
+    path, document = event_schemas()[(event_type, version)]
     return contracts.resolve(document["properties"]["data"]["$ref"], contracts.uri(path))[0]
 
 
@@ -454,7 +455,9 @@ def test_nfr_com_03_notification_example_snapshots_match_core_schemas():
     ]
     assert len(found) >= 3
     for notification in found:
-        schema_uri = event_data_schema_uri(notification["change_type"])
+        schema_uri = event_data_schema_uri(
+            notification["change_type"], notification["event_version"]
+        )
         problems = contracts.errors(schema_uri, notification["snapshot"])
         assert not problems, f"{notification['notification_id']}: {problems}"
 
@@ -467,9 +470,11 @@ def test_nfr_com_03_notification_snapshot_schema_follows_event_contracts():
     mapped = []
     for branch in schemas["Notification"]["oneOf"]:
         snapshot_uri = contracts.resolve(branch["properties"]["snapshot"]["$ref"], base)[0]
+        version = branch["properties"]["event_version"]["const"]
+        assert version == NOTIFIED_EVENT_VERSION
         for change_type in branch["properties"]["change_type"]["enum"]:
             mapped.append(change_type)
-            assert snapshot_uri == event_data_schema_uri(change_type), change_type
+            assert snapshot_uri == event_data_schema_uri(change_type, version), change_type
     assert sorted(mapped) == sorted(change_types)
     for change_type in change_types:
         _, event = event_schemas()[(change_type, NOTIFIED_EVENT_VERSION)]
