@@ -19,6 +19,7 @@ from referencing.jsonschema import DRAFT202012
 REPO_ROOT = Path(__file__).resolve().parents[1]
 CONTRACTS = REPO_ROOT / "contracts"
 CORE_OPENAPI = CONTRACTS / "openapi" / "core-v1.yaml"
+NOTIFICATION_OPENAPI = CONTRACTS / "openapi" / "notification-v1.yaml"
 HTTP_METHODS = ("get", "put", "post", "delete", "patch", "head", "options", "trace")
 
 
@@ -158,15 +159,20 @@ def response_object(document: dict, response: dict) -> tuple[str, dict]:
     return "", response
 
 
-def response_schema_uri(path: str, method: str, status: int | str) -> str:
-    """URI of the JSON response schema that core-v1.yaml declares for one operation and status."""
-    document = load(CORE_OPENAPI)
+def response_schema_uri(
+    path: str, method: str, status: int | str, openapi: Path = CORE_OPENAPI
+) -> str:
+    """URI of the JSON response schema that an OpenAPI document (default core-v1.yaml) declares for
+    one operation and status."""
+    document = load(openapi)
     response = document["paths"][path][method]["responses"][str(status)]
     pointer, _ = response_object(document, response)
     if not pointer:
         pointer = f"/paths/{escape(path)}/{method}/responses/{status}"
-    return f"{uri(CORE_OPENAPI)}#{pointer}/content/application~1json/schema"
+    return f"{uri(openapi)}#{pointer}/content/application~1json/schema"
 
 
-def validate_response(path: str, method: str, status: int, body: Any) -> list[str]:
-    return errors(response_schema_uri(path, method, status), body)
+def validate_response(
+    path: str, method: str, status: int, body: Any, openapi: Path = CORE_OPENAPI
+) -> list[str]:
+    return errors(response_schema_uri(path, method, status, openapi), body)
