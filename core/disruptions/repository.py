@@ -127,6 +127,9 @@ def disruption(row: dict[str, Any]) -> Disruption:
     )
 
 
+UPDATABLE = {"description", "ends_at", "delay_minutes", "resolved_at", "withdrawn_at"}
+
+
 class DisruptionRepository:
     def __init__(self, connection: psycopg.Connection, lock_timeout_ms: int = LOCK_TIMEOUT_MS):
         self.connection = connection
@@ -255,3 +258,16 @@ class DisruptionRepository:
         """FOR UPDATE, first in the lock order of update, resolution and withdrawal (TD-008)."""
         rows = self._rows("SELECT id FROM disruptions WHERE id = %s FOR UPDATE", (disruption_id,))
         return self.find(disruption_id) if rows else None
+
+    def update_disruption(
+        self, disruption_id: uuid.UUID, changes: dict[str, Any], now: datetime
+    ) -> None:
+        """Set the changed fields and updated_at. Names come from code (the service), never from
+        a request, so they can be spliced into the statement."""
+        assert set(changes) <= UPDATABLE, changes
+        assignments = ", ".join(f"{name} = %({name})s" for name in sorted(changes))
+        self._rows(
+            f"UPDATE disruptions SET {assignments}, updated_at = %(now)s WHERE id = %(id)s"
+            " RETURNING id",
+            {**changes, "now": now, "id": disruption_id},
+        )

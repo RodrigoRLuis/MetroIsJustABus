@@ -119,7 +119,7 @@ row against its event schema. Unit tests run with `make test`, endpoint tests wi
 
 ## 6. Update, resolve and withdraw
 
-- [ ] 6.1 Implement `updateDisruption`: lock order of TD-008, re-matching when `ends_at` moves (TD-006),
+- [x] 6.1 Implement `updateDisruption`: lock order of TD-008, re-matching when `ends_at` moves (TD-006),
   `planner.rebuild`, and `core.disruption.updated` only when something changed. Endpoint tests:
   `test_fr_dis_02_delay_update_replaces_minutes`, `test_fr_dis_02_shortened_cancellation_reinstates_trips`,
   `test_fr_dis_02_description_only_writes_one_event`, `test_fr_dis_02_delay_minutes_on_cancellation_422`,

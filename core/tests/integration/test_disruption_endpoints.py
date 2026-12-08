@@ -513,3 +513,141 @@ def test_fr_dis_04_long_cancellation_within_statement_timeout(database_factory, 
         assert cancelled == scheduled
     print(f"\nRegistration covering {covered} trips ({scheduled} cancelled now) took"
           f" {elapsed * 1000:.0f} ms.")
+
+
+# FR-DIS-02: update ----------------------------------------------------------------------------
+
+
+def patch(client, headers, disruption_id, body):
+    return client.patch(f"{DISRUPTIONS}/{disruption_id}", json=body, headers=headers)
+
+
+def registered(client, headers, body) -> str:
+    response = register(client, headers, body)
+    assert response.status_code == 201, response.json
+    return response.json["disruption_id"]
+
+
+def added_events(before: list[dict], owner) -> list[dict]:
+    known = {event["event_id"] for event in before}
+    return [event for event in events(owner) if event["event_id"] not in known]
+
+
+def test_fr_dis_02_delay_update_replaces_minutes(client, owner, staff, network):
+    trip_id = network.trips["10:00"]
+    disruption_id = registered(client, staff, delay(trip_id))
+    before = events(owner)
+
+    response = patch(client, staff, disruption_id, {"delay_minutes": 15})
+
+    assert response.status_code == 200, response.json
+    assert contracts.validate_response(f"{DISRUPTIONS}/{{disruption_id}}", "patch", 200,
+                                       response.json) == []
+    assert response.json["delay_minutes"] == 15
+    for sequence in (1, 2, 3):
+        scheduled, expected, *_ = stop_row(owner, trip_id, sequence)
+        assert expected - scheduled == timedelta(minutes=15)  # replaced, not 25
+    added = added_events(before, owner)
+    assert [event["event_type"] for event in added] == [
+        "core.disruption.updated", "core.trip.delayed"
+    ]
+    for event in added:
+        assert contracts.errors(event_schema(event["event_type"]), event) == []
+    assert added[1]["data"]["cause_disruption_id"] == disruption_id
+
+
+def test_fr_dis_02_shortened_cancellation_reinstates_trips(client, owner, staff, network):
+    disruption_id = registered(client, staff, line_cancellation(network))
+    before = events(owner)
+
+    response = patch(client, staff, disruption_id, {"ends_at": "2026-12-07T12:00:00Z"})
+
+    assert response.status_code == 200, response.json
+    state_now = statuses(owner)
+    assert [state_now[network.trips[departure]] for departure in DEPARTURES] == [
+        "cancelled", "cancelled", "scheduled", "scheduled"
+    ]
+    reinstated = [event for event in added_events(before, owner)
+                  if event["event_type"] == "core.trip.reinstated"]
+    assert sorted(event["data"]["trip_id"] for event in reinstated) == sorted(
+        [network.trips["15:00"], network.trips["21:00"]]
+    )
+    assert {event["data"]["cause_disruption_id"] for event in reinstated} == {disruption_id}
+    # Rows are never removed: the disruption keeps every trip it ever affected (TD-006).
+    assert sorted(response.json["trip_ids"]) == sorted(network.trips.values())
+
+
+def test_fr_dis_02_extended_cancellation_links_trips(client, owner, staff, network):
+    body = line_cancellation(network, ends_at="2026-12-07T12:00:00Z")
+    disruption_id = registered(client, staff, body)
+
+    response = patch(client, staff, disruption_id, {"ends_at": None})
+
+    assert response.status_code == 200, response.json
+    assert sorted(response.json["trip_ids"]) == sorted(network.trips.values())
+    assert set(statuses(owner).values()) == {"cancelled"}
+
+
+def test_fr_dis_02_description_only_writes_one_event(client, owner, staff, network):
+    disruption_id = registered(client, staff, diversion(network))
+    trips_before, before = state(owner)[4:6], events(owner)
+
+    response = patch(client, staff, disruption_id, {"description": "Santos closed; use Cais."})
+
+    assert response.status_code == 200, response.json
+    assert response.json["description"] == "Santos closed; use Cais."
+    assert state(owner)[4:6] == trips_before
+    assert [event["event_type"] for event in added_events(before, owner)] == [
+        "core.disruption.updated"
+    ]
+    # The same value again changes nothing, so nothing is written (TD-007).
+    unchanged = state(owner)
+    assert patch(client, staff, disruption_id, {"description": "Santos closed; use Cais."}
+                 ).status_code == 200
+    assert state(owner) == unchanged
+
+
+def test_fr_dis_02_delay_minutes_on_cancellation_422(client, owner, staff, network):
+    disruption_id = registered(client, staff, line_cancellation(network))
+    before = state(owner)
+
+    for body in ({"delay_minutes": 5}, {"ends_at": "2026-12-07T00:00:00Z"}):
+        response = patch(client, staff, disruption_id, body)
+
+        assert_error(response, 422, "INVALID_DISRUPTION_SCOPE")
+        assert contracts.validate_response(f"{DISRUPTIONS}/{{disruption_id}}", "patch", 422,
+                                           response.json) == []
+    assert state(owner) == before
+
+
+@pytest.mark.parametrize("closed", ["resolved_at", "withdrawn_at"])
+def test_fr_dis_02_update_closed_disruption_422(client, owner, staff, network, closed):
+    disruption_id = registered(client, staff, line_cancellation(network))
+    owner.execute(f"UPDATE disruptions SET {closed} = %s WHERE id = %s", (NOW, disruption_id))
+    before = state(owner)
+
+    response = patch(client, staff, disruption_id, {"description": "Changed."})
+
+    assert_error(response, 422, "DISRUPTION_CLOSED")
+    assert state(owner) == before
+
+
+def test_fr_dis_02_update_unknown_404(client, staff):
+    response = patch(client, staff, uuid.uuid4(), {"description": "Changed."})
+
+    assert_error(response, 404, "DISRUPTION_NOT_FOUND")
+    assert contracts.validate_response(f"{DISRUPTIONS}/{{disruption_id}}", "patch", 404,
+                                       response.json) == []
+    assert_error(patch(client, staff, "not-a-uuid", {"description": "x"}), 400,
+                 "VALIDATION_ERROR")
+
+
+def test_nfr_sec_01_passenger_cannot_update_disruption(client, owner, token, staff, network):
+    disruption_id = registered(client, staff, line_cancellation(network))
+    before = state(owner)
+
+    assert_error(patch(client, token("passenger"), disruption_id, {"description": "x"}), 403,
+                 "FORBIDDEN")
+    assert_error(patch(client, {}, disruption_id, {"description": "x"}), 401,
+                 "AUTHENTICATION_REQUIRED")
+    assert state(owner) == before

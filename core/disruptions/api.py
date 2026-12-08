@@ -207,6 +207,48 @@ def preview_disruption() -> Any:
     return jsonify(preview)
 
 
+UPDATE_FIELDS = {
+    "description": description_field,
+    "ends_at": optional_instant_field,
+    "delay_minutes": lambda name, value: integer(name, value, 1),
+}
+
+
+def disruption_id_of(value: str) -> uuid.UUID:
+    return parse_uuid("disruption_id", value)
+
+
+@blueprint.patch(f"{DISRUPTIONS}/<disruption_id>")
+@require_auth(role=STAFF)
+def update_disruption(disruption_id: str) -> Any:
+    target = disruption_id_of(disruption_id)
+    changes = body(UPDATE_FIELDS, required=set())
+    with connect(database_url()) as connection, lock_wait_is_conflict():
+        snapshot = writer(connection).update(target, changes, g.correlation_id)
+    log(f"Disruption {target} updated.")
+    return jsonify(snapshot)
+
+
+@blueprint.post(f"{DISRUPTIONS}/<disruption_id>/resolution")
+@require_auth(role=STAFF)
+def resolve_disruption(disruption_id: str) -> Any:
+    target = disruption_id_of(disruption_id)
+    with connect(database_url()) as connection, lock_wait_is_conflict():
+        snapshot = writer(connection).resolve(target, g.correlation_id)
+    log(f"Disruption {target} resolved.")
+    return jsonify(snapshot)
+
+
+@blueprint.post(f"{DISRUPTIONS}/<disruption_id>/withdrawal")
+@require_auth(role=STAFF)
+def withdraw_disruption(disruption_id: str) -> Any:
+    target = disruption_id_of(disruption_id)
+    with connect(database_url()) as connection, lock_wait_is_conflict():
+        snapshot = writer(connection).withdraw(target, g.correlation_id)
+    log(f"Disruption {target} withdrawn.")
+    return jsonify(snapshot)
+
+
 # Errors ------------------------------------------------------------------------------------------
 
 ERRORS: dict[type[Exception], tuple[str, str, int]] = {

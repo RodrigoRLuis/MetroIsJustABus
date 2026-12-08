@@ -3,6 +3,7 @@ writes (FR-DIS-01 to FR-DIS-07; add-disruption-management): no HTTP, no SQL."""
 
 import uuid
 from collections.abc import Sequence
+from dataclasses import replace
 from datetime import date, datetime
 from typing import Any, Protocol
 
@@ -16,7 +17,9 @@ from core.disruptions.model import (
     RESOLVED,
     WITHDRAWN,
     Disruption,
+    DisruptionClosed,
     DisruptionInput,
+    DisruptionNotFound,
     IdempotencyConflict,
     InvalidScope,
     Scope,
@@ -126,6 +129,14 @@ class WriteStore(ScopeStore, Protocol):
     def insert_scope(self, disruption_id: uuid.UUID, scope: Scope) -> None: ...
 
     def find(self, disruption_id: uuid.UUID) -> Disruption | None: ...
+
+    def lock(self, disruption_id: uuid.UUID) -> Disruption | None: ...
+
+    def link_trips(self, disruption_id: uuid.UUID, trip_ids: Sequence[uuid.UUID]) -> None: ...
+
+    def update_disruption(
+        self, disruption_id: uuid.UUID, changes: dict[str, Any], now: datetime
+    ) -> None: ...
 
 
 class TripRebuild(Protocol):
@@ -280,17 +291,95 @@ class DisruptionWriter:
             if any(stops.get(stop_id) != LINE_ACTIVE for stop_id in alternatives):
                 raise InvalidScope("Every alternative stop must exist and be active.")
         candidate = as_disruption(draft, uuid.uuid4(), line_ids, (), now)
-        trips = self.trips.trips_between(line_ids, draft.starts_at, draft.ends_at)
+        return Scope(line_ids, tuple(sorted(draft.stops)), self._match(candidate, now))
+
+    def _match(self, candidate: Disruption, now: datetime) -> tuple[uuid.UUID, ...]:
+        """The trips of a line form that the disruption covers now, by the effects function
+        itself, so matching and the rebuild cannot disagree (TD-006)."""
+        window = candidate.window()
+        if window is None:
+            return ()
+        trips = self.trips.trips_between(candidate.line_ids, *window)
         stored = self.trips.stop_times_of([trip.trip_id for trip in trips])
-        covered = sorted(
+        return tuple(sorted(
             trip.trip_id for trip in trips
             if stored.get(trip.trip_id)
             and candidate.disruption_id in effects.apply(
                 trip, effects.stored_plan(stored[trip.trip_id]), stored[trip.trip_id],
                 [candidate], now,
             ).causes
-        )
-        return Scope(line_ids, tuple(sorted(draft.stops)), tuple(covered))
+        ))
+
+    # Update, resolution, withdrawal (TD-006 to TD-008) ------------------------------------------
+
+    def _lock_open(self, disruption_id: uuid.UUID) -> Disruption:
+        """The disruption FOR UPDATE, then its lines and alternative stops (TD-008); the trips are
+        locked by the rebuild."""
+        self.store.limit_lock_wait()
+        disruption = self.store.lock(disruption_id)
+        if disruption is None:
+            raise DisruptionNotFound()
+        if disruption.resolved_at is not None or disruption.withdrawn_at is not None:
+            raise DisruptionClosed()
+        self.store.line_statuses(disruption.line_ids, lock=True)
+        alternatives = sorted({alt for _, alt in disruption.alternatives if alt is not None})
+        if alternatives:
+            self.store.stop_statuses(alternatives, lock=True)
+        return disruption
+
+    def update(
+        self, disruption_id: uuid.UUID, changes: dict[str, Any], correlation_id: str
+    ) -> dict[str, Any]:
+        """Change description, ends_at or delay_minutes, and re-apply the disruption to its
+        trips. Moving ends_at links the trips a line form now covers (TD-006); an update that
+        changes nothing writes nothing (TD-007)."""
+        assert self.planner is not None
+        disruption = self._lock_open(disruption_id)
+        if "delay_minutes" in changes and disruption.type != DELAY:
+            raise InvalidScope("Only a delay has delay_minutes.")
+        ends_at = changes.get("ends_at", disruption.ends_at)
+        if ends_at is not None and ends_at <= disruption.starts_at:
+            raise InvalidScope("ends_at must be after starts_at.")
+        changed = {
+            name: value for name, value in changes.items()
+            if getattr(disruption, name) != value
+        }
+        now = self.clock()
+        if not changed:
+            return disruption.snapshot(derived_status(disruption, now))
+        self.store.update_disruption(disruption_id, changed, now)
+        if set(changed) & {"ends_at", "delay_minutes"}:
+            linked = set(disruption.trip_ids)
+            if "ends_at" in changed and not disruption.trips_named:
+                matched = self._match(replace(disruption, ends_at=ends_at), now)
+                self.store.link_trips(disruption_id, [t for t in matched if t not in linked])
+                linked |= set(matched)
+            self.planner.rebuild(sorted(linked), disruption_id, now, correlation_id)
+        snapshot = self._snapshot(disruption_id, now)
+        self._event("core.disruption.updated", snapshot, now, correlation_id)
+        return snapshot
+
+    def resolve(self, disruption_id: uuid.UUID, correlation_id: str) -> dict[str, Any]:
+        """resolved_at = now: the window closes now, and the disruption stays as history."""
+        return self._close(disruption_id, "resolved_at", "core.disruption.resolved",
+                           correlation_id)
+
+    def withdraw(self, disruption_id: uuid.UUID, correlation_id: str) -> dict[str, Any]:
+        """withdrawn_at = now: the effects on trips that have not passed are reverted."""
+        return self._close(disruption_id, "withdrawn_at", "core.disruption.withdrawn",
+                           correlation_id)
+
+    def _close(
+        self, disruption_id: uuid.UUID, field: str, event_type: str, correlation_id: str
+    ) -> dict[str, Any]:
+        assert self.planner is not None
+        disruption = self._lock_open(disruption_id)
+        now = self.clock()
+        self.store.update_disruption(disruption_id, {field: now}, now)
+        self.planner.rebuild(disruption.trip_ids, disruption_id, now, correlation_id)
+        snapshot = self._snapshot(disruption_id, now)
+        self._event(event_type, snapshot, now, correlation_id)
+        return snapshot
 
 
 def as_disruption(
