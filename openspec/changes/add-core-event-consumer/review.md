@@ -429,3 +429,42 @@ Validation of this record: `openspec validate add-core-event-consumer --strict` 
 - The planning documents no longer say that #83 is open. The context, a non-goal and a risk in `design.md`, and
   the core line of `proposal.md`, now say that core writes `core.account.deleted` to its outbox, which no relay
   publishes yet. Only these documents changed; `tasks.md` keeps task 6.2 as it was carried out.
+
+## Update after merging #84's branch with #99, #102 and #91 (2026-12-08)
+
+- `main` gained #99, #102 (event contract versioning) and #91. #81's and #84's branches merged them, and
+  #84's branch was merged here without a rebase.
+- Conflict and overlaps:
+  - `notification/requirements.txt`: #102 added the same `jsonschema` and `rfc3339-validator` pins this change
+    uses. One copy is kept, with this change's comment, which now also names #102.
+  - `notification/Dockerfile`: #102 copies all of `contracts/` to `/app/contracts`, so this change's two
+    copies of `contracts/events` and `contracts/schemas` were dropped. The worker reads the same path.
+  - #102's `platform_common.events.validate_event` overlaps the worker's own validation (TD-002). The worker
+    keeps its own: #102's messages quote the failing value, which TD-002 and NFR-SEC-06 forbid in logs, and
+    #102 rejects unknown envelope fields, which the tolerant reader of `contracts/README.md` ignores.
+- Since #102, `serialize_event` validates before serializing. `testsupport/core_events.body()` used it, so the
+  tests that send broken events on purpose could no longer build them: `notification/tests/test_event_contract.py`
+  failed to collect, and `test_nfr_obs_03_outcome_logged_with_correlation_id_and_without_account_id` failed.
+  `body()` now writes core's wire format itself (compact JSON, sorted keys) without validating. The new
+  `test_nfr_com_03_test_bodies_match_core_wire_format` checks, for each of the 19 event types, that it gives the
+  same bytes as `serialize_event`. Independent check (NFR-TST-09): with `sort_keys=False` in `body()`, all 19
+  cases failed; the file was restored from a copy, compared identical, and they passed.
+- Re-validation on the merged branch, against PostgreSQL 17 and RabbitMQ 4 with Management:
+  - `python -m ruff check shared core ticketing notification tests testsupport conftest.py infra`: exit 0;
+  - `CI=true python -m pytest --cov=shared --cov=core --cov=ticketing --cov=notification`, with
+    `EVENT_CONTRACT_BASE_REF` set to `origin/main`: 786 passed, 1 skipped (196 integration), exit 0. Line
+    coverage: `notification/events/` 100%, `notification/worker.py` 99%;
+  - `openspec validate --all --strict`: 9 passed, exit 0;
+  - `docker compose --env-file .env.example config`: exit 0;
+  - #102's `python tests/smoke_event_contract_images.py`, after building the three images in an isolated
+    compose project: each validated `core.trip.cancelled`, exit 0.
+- The end-to-end check with compose (`e2e86.zsh`) ran again and every step passed, including the dead-letter
+  step: one rejected message in `notification.core-events.v1.dlq`, the worker healthy with 0 restarts. Exit 0.
+
+  Verdict: PASS.
+- Found in this round, not fixed yet: the worker keeps one validator per `event_type`. Once a
+  `<event_type>-v2.schema.json` sits next to v1, as #102 asks for a breaking change, the v2 validator replaces
+  v1 and every v1 event of that type is rejected (checked on a copy of `contracts/` with a v2 of
+  `core.line.updated`: the v1 example was rejected with `event_version: const 2`). Follow-up: key the
+  validators by type and version, and reject versions notification does not handle, before core publishes a
+  v2 event.
