@@ -107,24 +107,26 @@ other notification has version 1. History is never rewritten: notifications from
 ## Event worker
 
 `notification-worker` runs `python -m notification.worker` from the notification image. It consumes the durable
-queue `notification.core-events.v1`, which core binds to the 19 event types whose contract in
-`contracts/events/` lists notification in `x-consumers`. The worker takes its queue name and those event types
-from the same contracts. It declares the queue (durable, no arguments) so that it can start before core has
-published, and leaves the bindings to core. The passenger API does not use the broker.
+queue `notification.core-events.v1`, which the broker's declarative definitions (`infra/rabbitmq/definitions.json`,
+#114) bind to the 19 event types whose contract in `contracts/events/` lists notification in `x-consumers`. The
+worker takes its queue name and those event types from the same contracts. It declares the queue (durable, no
+arguments, as in the definitions) so that it can start before the definitions are loaded, and leaves the bindings
+and the dead-letter policy to the definitions. The passenger API does not use the broker.
 
 For each message, one at a time:
 
-1. **Validate.** The body must be a JSON object that follows its event contract: the envelope, an
-   `event_version` that notification handles for that event type, and the data schema of that version.
-   Notification handles versions 1 and 2 of the six network events (`core.stop.*` and `core.line.*`: `created`,
-   `updated`, `deactivated`) and of the two schedule events (`core.schedule.published`, `.withdrawn`), and
-   version 1 of every other event type (`HANDLED_EVENT_VERSIONS` in `notification/events/contract.py`). Fields that the contract does not define are ignored. Any other version
-   is rejected with the reason `event_version: const 1` or `event_version: enum [1, 2]`, also when core adds a
-   later contract (`-v3.schema.json`), until notification handles it. A message that fails is rejected without
-   requeue, and one `ERROR` line gives the reason (field and rule, never the value) and the `event_id` if it has
-   one. Core's dead-letter policy moves the message to `notification.core-events.v1.dlq`, where it waits for
-   inspection; nothing replays it. See [broker-topology.md](broker-topology.md) before purging that queue. The
-   next message is then processed.
+1. **Validate.** The body must be a JSON object that follows its event contract: the envelope, an `event_version`
+   that notification handles for that event type, and the data schema of that version. Notification handles
+   versions 1 and 2 of the six network events (`core.stop.*` and `core.line.*`: `created`, `updated`,
+   `deactivated`) and of the two schedule events (`core.schedule.published`, `.withdrawn`), and version 1 of every
+   other event type (`HANDLED_EVENT_VERSIONS` in `notification/events/contract.py`). Fields that the contract does
+   not define are ignored. Any other version is rejected with the reason `event_version: const 1` or
+   `event_version: enum [1, 2]`, also when core adds a later contract (`-v3.schema.json`), until notification
+   handles it. A message that fails is rejected without requeue, and one `ERROR` line gives the reason (field and
+   rule, never the value) and the `event_id` if it has one. The broker's dead-letter policy
+   (`notification-dead-letter`, in the definitions) moves the message to `notification.core-events.v1.dlq`, where
+   it waits for inspection; nothing replays it. See [broker-topology.md](broker-topology.md) before purging that
+   queue. The next message is then processed.
 2. **Apply, in one transaction.** The `event_id` goes into `processed_events`. If it is already there, the event
    is a `duplicate` and nothing else happens. Otherwise:
 
