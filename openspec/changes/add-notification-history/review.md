@@ -333,3 +333,23 @@ Validation of this record: `openspec validate add-notification-history --strict`
 
   Verdict: PASS.
 
+
+## Update after merging #81's branch with #75 (2026-12-08)
+
+- #81's branch merged `main` again, which gained #75 (durable broker topology), and that branch was merged
+  here without a rebase. The merge had no conflicts and changes no file of this change.
+- Re-validation on the merged branch, against PostgreSQL 17 and RabbitMQ 4 with Management (the local test
+  container now runs `rabbitmq:4-management-alpine`, as `make test-integration` does):
+  - `python -m ruff check shared core ticketing notification tests testsupport conftest.py infra`: exit 0;
+  - `CI=true python -m pytest --cov=shared --cov=core --cov=ticketing --cov=notification`, with
+    `RABBITMQ_URL` and `RABBITMQ_MANAGEMENT_URL` set as in CI: 592 passed, 1 skipped (169 integration), exit 0.
+    The skipped test is #75's broker restart test, which needs a dedicated compose broker; CI skips it too. Line
+    coverage stays at 100% in `notification/notifications/`;
+  - `openspec validate --all --strict`: 9 passed, exit 0;
+  - `docker compose --env-file .env.example config`: exit 0.
+- The end-to-end check with compose (`e2e84.zsh`) ran again, with the env file built from the new
+  `.env.example`. Every step passed: core's token accepted by the subscription and history endpoints, `200` with
+  an empty history, `404` for an unknown notification, `401` without a token and with a changed signature, no
+  token or password in the logs, and exit 1 with the placeholder public key, without printing the value. Exit 0.
+
+  Verdict: PASS.
