@@ -158,6 +158,7 @@ def test_fr_not_06_read_one_notification_with_delivered_at(client, delivery):
         "notification_id": notification_id,
         "event_type": "diversion",
         "change_type": "core.disruption.registered",
+        "event_version": event["event_version"],
         "occurred_at": event["occurred_at"],
         "delivered_at": "2026-12-07T07:00:00Z",
         "snapshot": event["data"],

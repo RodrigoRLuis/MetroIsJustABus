@@ -246,6 +246,7 @@ paths:
                   - notification_id: 23ff8093-e467-4e7d-96be-0693c1ceac14
                     event_type: delay
                     change_type: core.trip.delayed
+                    event_version: 1
                     occurred_at: "2026-12-07T07:20:00Z"
                     delivered_at: "2026-12-07T07:20:41.512304Z"
                     snapshot:
@@ -292,6 +293,7 @@ paths:
                 notification_id: 1d91fc6a-226f-4a42-aaab-4feab8029235
                 event_type: diversion
                 change_type: core.disruption.registered
+                event_version: 1
                 occurred_at: "2026-12-01T09:30:00Z"
                 delivered_at: "2026-12-01T09:30:12.087113Z"
                 snapshot:
@@ -511,12 +513,19 @@ components:
         One delivered notification, kept unchanged as history. It holds no text: web builds the sentence from
         event_type and change_type with its translation files and shows the snapshot (TD-003).
       type: object
-      required: [notification_id, event_type, change_type, occurred_at, delivered_at, snapshot]
+      required: [notification_id, event_type, change_type, event_version, occurred_at, delivered_at, snapshot]
       additionalProperties: false
       properties:
         notification_id: {$ref: "../schemas/common-v1.schema.json#/$defs/uuid"}
         event_type: {$ref: "#/components/schemas/EventType"}
         change_type: {$ref: "#/components/schemas/ChangeType"}
+        event_version:
+          description: >-
+            The event_version of the core event. With change_type it selects the data schema the snapshot
+            follows. History is never rewritten, so after core moves an event to a new version, older
+            notifications keep their version and their snapshot (TD-010). Only version 1 exists today.
+          type: integer
+          minimum: 1
         occurred_at:
           description: When the change happened in core (the event's occurred_at).
           $ref: "../schemas/common-v1.schema.json#/$defs/utc_instant"
@@ -526,30 +535,37 @@ components:
         snapshot:
           description: >-
             The data of the core event, unchanged: the trip, disruption, schedule, line or stop as core
-            published it with the change. Its schema is the event's data schema, selected by change_type.
+            published it with the change. Its schema is the event's data schema, selected by change_type and
+            event_version.
           type: object
       oneOf:
         - properties:
             change_type:
               enum: [core.trip.delayed, core.trip.cancelled, core.trip.reinstated, core.trip.diverted, core.trip.updated, core.trip.withdrawn]
+            event_version: {const: 1}
             snapshot: {$ref: "../schemas/trip-event-data-v1.schema.json"}
         - properties:
             change_type:
               enum: [core.disruption.registered, core.disruption.updated, core.disruption.resolved, core.disruption.withdrawn]
+            event_version: {const: 1}
             snapshot: {$ref: "../schemas/disruption-v1.schema.json"}
         - properties:
             change_type: {enum: [core.schedule.published, core.schedule.withdrawn]}
+            event_version: {const: 1}
             snapshot: {$ref: "../schemas/schedule-summary-v1.schema.json"}
         - properties:
             change_type: {enum: [core.line.updated, core.line.deactivated]}
+            event_version: {const: 1}
             snapshot: {$ref: "../schemas/line-v1.schema.json"}
         - properties:
             change_type: {enum: [core.stop.updated, core.stop.deactivated]}
+            event_version: {const: 1}
             snapshot: {$ref: "../schemas/stop-v1.schema.json"}
       examples:
         - notification_id: 6556c1fd-7612-4226-bd33-c51ba8931671
           event_type: delay
           change_type: core.trip.delayed
+          event_version: 1
           occurred_at: "2026-10-24T22:41:00Z"
           delivered_at: "2026-10-24T22:41:03.300125Z"
           snapshot:

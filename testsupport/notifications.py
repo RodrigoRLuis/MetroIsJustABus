@@ -14,8 +14,9 @@ from testsupport.contracts import CONTRACTS, load
 
 INSERT_NOTIFICATION = (
     "INSERT INTO notifications"
-    " (account_id, event_id, event_type, change_type, occurred_at, delivered_at, snapshot)"
-    " VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING id"
+    " (account_id, event_id, event_type, change_type, event_version, occurred_at, delivered_at,"
+    " snapshot)"
+    " VALUES (%s, %s, %s, %s, %s, %s, %s, %s) RETURNING id"
 )
 
 
@@ -46,6 +47,7 @@ def insert_notification(
             event_id or uuid.uuid4(),
             event_type,
             change_type,
+            event["event_version"],
             event["occurred_at"],
             delivered_at,
             Jsonb(event["data"] if snapshot is None else snapshot),
