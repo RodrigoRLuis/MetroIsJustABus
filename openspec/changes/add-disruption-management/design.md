@@ -107,6 +107,13 @@ Serves: FR-HIS-01, NFR-DAT-03, FR-DIS-03.
   line's current stops and travel times, as reinstatement already does (`add-schedules-and-trips`). A started trip
   keeps its stored plan.
 
+- Reconciliation leaves `cancelled` trips alone (TD-005 of `add-schedules-and-trips`), so a cancelled trip may
+  belong to a schedule that no longer wins its day, or to a line deactivated meanwhile. When the rebuild would
+  turn such a trip, not yet started, back to `scheduled`, it withdraws it instead (`core.trip.withdrawn` with
+  `cause_disruption_id`), so lifting a cancellation never runs two schedules on one day. A trip of the winning
+  schedule of an active line is reinstated as above. Decided with the core owner on 2026-12-08, instead of changing
+  reconciliation in `add-schedules-and-trips`.
+
 This is a separate rule from the planner's "started trips are never changed", which still holds for schedule and
 line changes.
 
@@ -170,6 +177,7 @@ Serves: FR-DIS-06, FR-NET-06, NFR-REL-02.
 |---|---|
 | `scheduled` to `cancelled` | `core.trip.cancelled` |
 | `cancelled` to `scheduled` | `core.trip.reinstated` |
+| `cancelled` to `withdrawn` (schedule lost its day or line deactivated, TD-003) | `core.trip.withdrawn` |
 | otherwise, some `expected_at` changed | `core.trip.delayed` |
 | otherwise, some `not_served` or `alternative_stop_id` changed | `core.trip.diverted` |
 

@@ -81,7 +81,9 @@ row against its event schema. Unit tests run with `make test`, endpoint tests wi
   TD-003 (fresh plan for a trip that is reinstated before it starts), write the changed ones, and choose each event
   by TD-007. Unit tests: `test_fr_dis_06_trip_event_type_by_change` (one case per table row, including delay and
   diversion removal), `test_fr_dis_06_unchanged_trip_writes_no_event`,
-  `test_fr_dis_02_reinstated_trip_follows_current_line`. Verify with `make test`.
+  `test_fr_dis_02_reinstated_trip_follows_current_line`,
+  `test_fr_dis_02_lifted_cancellation_withdraws_trip_of_losing_schedule` (an override published meanwhile, and a
+  deactivated line). Verify with `make test`.
   (Refs: FR-DIS-02, FR-DIS-06, FR-NET-06, TD-003, TD-005, TD-007)
 
 ## 5. Registration and preview
