@@ -18,7 +18,8 @@ See proposal.md (Why). The current state that shapes the approach:
   ADR-007 and rewords FR-SUB-03 to "the types of events of interest", without channels. It merged in #80.
 - `core/trips` is the reference for the layering: handler (`api.py`) → service (no HTTP, no SQL) →
   repository (SQL only), with database failures mapped to `503 DEPENDENCY_UNAVAILABLE`.
-- CI installs only `core/requirements.txt` in the backend job.
+- CI's backend job installs the requirements of core and ticketing (#85). This change adds notification's
+  (task 1.1).
 
 ## Goals / Non-Goals
 
@@ -80,9 +81,11 @@ The intended mapping of core event types, which #43 implements:
 | `schedule_change` | `core.trip.updated`, `core.trip.withdrawn`, `core.schedule.published`, `core.schedule.withdrawn`, `core.line.updated`, `core.line.deactivated`, `core.stop.updated`, `core.stop.deactivated` |
 
 `core.line.created` and `core.stop.created` concern nothing anyone can be subscribed to yet.
+`core.trip.scheduled` does not reach notification (`contracts/README.md`): a schedule publish produces one per
+generated trip, and `core.schedule.published` already covers that change.
 `core.account.deleted` is cleanup, not a notification.
 
-- **Core event type names as preferences.** Rejected: web would depend on the internal event catalogue (19
+- **Core event type names as preferences.** Rejected: web would depend on the internal event catalogue (20
   names), and every new event type would change the preferences API.
 - **Event types per subscription.** Rejected: FR-SUB-03 asks for preferences of the passenger, and a second
   filter on every subscription doubles the rules for the same need (KISS).
@@ -139,6 +142,11 @@ The subscribe transaction takes `pg_advisory_xact_lock` on the account, counts t
 inserts only below 100; otherwise `422 SUBSCRIPTION_LIMIT_REACHED`. With the limit, the list endpoint returns
 everything at once, newest first (`created_at DESC, id`). The lock serialises only the subscribe requests of one
 account, so concurrent requests cannot pass 100.
+
+The wait for the lock counts toward the 150 ms `statement_timeout` (TD-009). If one account's subscribes queue
+for longer than that, the waiting request gets `503 DEPENDENCY_UNAVAILABLE` instead of the `409` or `201` the
+spec scenarios describe, and the client can retry. Each request holds the lock for one count and one insert,
+so this needs many simultaneous subscribes from one passenger.
 
 - **Pagination without a limit.** Rejected: more code in notification and web, and the number of subscriptions
   per passenger is small anyway. Matching cost (#43) would also grow without bound.
@@ -257,9 +265,10 @@ Lifecycle and retention (NFR-DAT-01):
 - [Tests do not depend on core's login] → Tests sign their own RS256 tokens with a key pair generated in the
   test. Since #83, core issues tokens, and a compose check used a token from core's login (review.md).
 - [The advisory lock makes one account's subscribes wait for each other] → Only one passenger's own requests
-  queue, and each holds the lock for one count and one insert.
-- [Shared code changes reach every backend image] → Both additions are new functions. Nothing that core or
-  ticketing calls changes, and their tests run in the same CI job.
+  queue, and each holds the lock for one count and one insert. A wait longer than the statement timeout
+  answers `503`, not `409` (TD-007).
+- [Shared code changes reach every backend image] → The only addition, `connect` in `db.py`, is a new
+  function. Nothing that core or ticketing calls changes, and their tests run in the same CI job.
 
 ## Migration Plan
 
