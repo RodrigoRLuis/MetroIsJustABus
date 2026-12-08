@@ -125,7 +125,7 @@ export function TicketsPage({ ticketing }: { ticketing: TicketingClient }) {
     setPhase({ kind: "submitting", intent });
     try {
       await ticketing.purchase(passengerToken, intent.ticketTypeId, intent.key);
-      clearIntent();
+      clearIntent(intent.accountId);
       setPhase({ kind: "purchased" });
       tickets.reload();
     } catch (reason) {
@@ -141,7 +141,8 @@ export function TicketsPage({ ticketing }: { ticketing: TicketingClient }) {
         expireSession();
         return;
       }
-      clearIntent();
+      // A definitive answer from Ticketing: the intent is settled and its key is not reused.
+      clearIntent(intent.accountId);
       if (failure === "declined") {
         setPhase({ kind: "declined", typeId: intent.ticketTypeId, error });
       } else if (failure === "unavailable") {
@@ -163,12 +164,6 @@ export function TicketsPage({ ticketing }: { ticketing: TicketingClient }) {
     void submit(intent);
   };
 
-  const discard = () => {
-    clearIntent();
-    setPhase({ kind: "idle" });
-    tickets.reload();
-  };
-
   const busy = phase.kind === "submitting" || phase.kind === "unconfirmed";
   const correlation = (error: ApiError | null) =>
     error?.correlationId ? ` (${t("status.correlationId")}: ${error.correlationId})` : "";
@@ -177,6 +172,8 @@ export function TicketsPage({ ticketing }: { ticketing: TicketingClient }) {
     switch (phase.kind) {
       case "submitting":
         return <p role="status">{t("tickets.processing")}</p>;
+      // The request may still commit, so the intent cannot be dismissed: only a retry with the same
+      // key gets Ticketing's definitive answer. Other purchases wait until then (TD-002, FR-TKT-05).
       case "unconfirmed":
         return (
           <div className="feedback-error" role="alert">
@@ -184,18 +181,14 @@ export function TicketsPage({ ticketing }: { ticketing: TicketingClient }) {
               {typeName(phase.intent.ticketTypeId)}: {t("tickets.unconfirmed")}
               {correlation(phase.error)}
             </p>
-            <div className="btn-row">
-              <button
-                type="button"
-                className="btn-primary"
-                onClick={() => void submit(phase.intent)}
-              >
-                {t("tickets.retryPurchase")}
-              </button>
-              <button type="button" className="btn-secondary" onClick={discard}>
-                {t("tickets.cancel")}
-              </button>
-            </div>
+            <p>{t("tickets.unconfirmedBlocks")}</p>
+            <button
+              type="button"
+              className="btn-primary"
+              onClick={() => void submit(phase.intent)}
+            >
+              {t("tickets.retryPurchase")}
+            </button>
           </div>
         );
       case "purchased":

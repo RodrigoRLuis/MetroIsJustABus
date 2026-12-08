@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it } from "vitest";
 import { App } from "../App";
 import { createServiceClients } from "../api/services";
@@ -21,7 +21,10 @@ import {
   tokenFor,
   type TicketingFetch,
 } from "../test/ticketFixtures";
-import { PENDING_PURCHASE_KEY } from "./purchase";
+import { pendingPurchaseKey } from "./purchase";
+
+const PENDING = pendingPurchaseKey(PASSENGER_ID);
+const OTHER_PENDING = pendingPurchaseKey(OTHER_PASSENGER_ID);
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
@@ -121,7 +124,7 @@ describe("Ticket screens", () => {
     expect(call.body).toEqual({ ticket_type_id: SINGLE });
     expect(purchases(fetchMock)).toHaveLength(1);
     // The outcome is known, so no intent is kept, and the ticket list is read again.
-    expect(window.sessionStorage.getItem(PENDING_PURCHASE_KEY)).toBeNull();
+    expect(window.sessionStorage.getItem(PENDING)).toBeNull();
     await waitFor(() => expect(ticketingCalls(fetchMock, "/api/v1/tickets")).toHaveLength(2));
   });
 
@@ -137,7 +140,7 @@ describe("Ticket screens", () => {
     await buy("Day pass", "€6.50");
     const alert = await screen.findByText(/Payment declined. No ticket was issued./);
     expect(alert).toHaveTextContent("cid-declined");
-    expect(window.sessionStorage.getItem(PENDING_PURCHASE_KEY)).toBeNull();
+    expect(window.sessionStorage.getItem(PENDING)).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     const confirm = screen.getByRole("group", { name: "Buy Day pass" });
@@ -159,7 +162,7 @@ describe("Ticket screens", () => {
 
     expect(await screen.findByText(/This ticket type is no longer available./)).toBeInTheDocument();
     await waitFor(() => expect(ticketingCalls(fetchMock, "/api/v1/ticket-types")).toHaveLength(2));
-    expect(window.sessionStorage.getItem(PENDING_PURCHASE_KEY)).toBeNull();
+    expect(window.sessionStorage.getItem(PENDING)).toBeNull();
   });
 
   it("test_fr_tkt_05_unconfirmed_purchase_retries_manually_with_same_key", async () => {
@@ -179,7 +182,7 @@ describe("Ticket screens", () => {
     // No automatic retry of a purchase, and no second purchase can start meanwhile.
     expect(purchases(fetchMock)).toHaveLength(1);
     expect(screen.getByRole("button", { name: "Buy Day pass" })).toBeDisabled();
-    const saved = JSON.parse(window.sessionStorage.getItem(PENDING_PURCHASE_KEY)!);
+    const saved = JSON.parse(window.sessionStorage.getItem(PENDING)!);
     expect(saved).toEqual({
       accountId: PASSENGER_ID,
       ticketTypeId: SINGLE,
@@ -191,12 +194,66 @@ describe("Ticket screens", () => {
     const [first, retry] = purchases(fetchMock);
     expect(retry.headers["Idempotency-Key"]).toBe(first.headers["Idempotency-Key"]);
     expect(retry.body).toEqual(first.body);
-    expect(window.sessionStorage.getItem(PENDING_PURCHASE_KEY)).toBeNull();
+    expect(window.sessionStorage.getItem(PENDING)).toBeNull();
+  });
+
+  it("test_fr_tkt_05_unconfirmed_purchase_cannot_be_dismissed_or_bought_again", async () => {
+    // The first request may have committed in Ticketing, so a second key could issue a second ticket.
+    const fetchMock = renderTickets(
+      purchaseAnswers(
+        () => errorResponse("DEPENDENCY_UNAVAILABLE", 503),
+        () => json(PURCHASE, 201),
+        () => json(PURCHASE, 201)
+      ),
+      tokenFor(PASSENGER_ID)
+    );
+
+    await buy("Single journey", "€1.60");
+    const alert = (await screen.findByText(/We could not confirm your purchase/)).closest("div")!;
+    expect(alert).toHaveTextContent("you can buy another ticket once this purchase is confirmed or declined");
+    expect(within(alert).queryByRole("button", { name: "Cancel" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Buy Single journey" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Buy Day pass" })).toBeDisabled();
+
+    // Leaving and coming back still offers only the retry, with the same key.
+    const key = purchases(fetchMock)[0].headers["Idempotency-Key"];
+    cleanup();
+    renderTickets(fetchMock, tokenFor(PASSENGER_ID));
+    expect(await screen.findByText(/Single journey: We could not confirm your purchase/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Buy Single journey" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Retry purchase" }));
+    expect(await screen.findByText(/Ticket purchased/)).toBeInTheDocument();
+    expect(purchases(fetchMock)[1].headers["Idempotency-Key"]).toBe(key);
+
+    // Once Ticketing has answered, buying the same type again is a deliberate new purchase.
+    await buy("Single journey", "€1.60");
+    await waitFor(() => expect(purchases(fetchMock)).toHaveLength(3));
+    expect(purchases(fetchMock)[2].headers["Idempotency-Key"]).not.toBe(key);
+  });
+
+  it("test_fr_tkt_05_pending_intent_survives_another_accounts_purchase", async () => {
+    const intent = { accountId: PASSENGER_ID, ticketTypeId: DAY_PASS, key: "saved-key-1" };
+    window.sessionStorage.setItem(PENDING, JSON.stringify(intent));
+
+    // Another passenger signs in on the same tab and buys a ticket.
+    const fetchMock = renderTickets(ticketingFetch(), tokenFor(OTHER_PASSENGER_ID));
+    await buy("Single journey", "€1.60");
+    expect(await screen.findByText(/Ticket purchased/)).toBeInTheDocument();
+    expect(window.sessionStorage.getItem(OTHER_PENDING)).toBeNull();
+    expect(JSON.parse(window.sessionStorage.getItem(PENDING)!)).toEqual(intent);
+
+    // The first passenger signs back in and can still retry with the original key.
+    cleanup();
+    renderTickets(fetchMock, tokenFor(PASSENGER_ID));
+    expect(await screen.findByText(/Day pass: We could not confirm your purchase/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Retry purchase" }));
+    expect(await screen.findByText(/Ticket purchased/)).toBeInTheDocument();
+    expect(purchases(fetchMock)[1].headers["Idempotency-Key"]).toBe("saved-key-1");
   });
 
   it("test_fr_tkt_05_reload_offers_saved_intent_to_same_account_only", async () => {
     const intent = { accountId: PASSENGER_ID, ticketTypeId: DAY_PASS, key: "saved-key-1" };
-    window.sessionStorage.setItem(PENDING_PURCHASE_KEY, JSON.stringify(intent));
+    window.sessionStorage.setItem(PENDING, JSON.stringify(intent));
 
     const fetchMock = renderTickets(ticketingFetch(), tokenFor(PASSENGER_ID));
     expect(await screen.findByText(/Day pass: We could not confirm your purchase/)).toBeInTheDocument();
@@ -209,7 +266,7 @@ describe("Ticket screens", () => {
 
   it("test_fr_tkt_05_saved_intent_hidden_from_another_account", async () => {
     const intent = { accountId: PASSENGER_ID, ticketTypeId: DAY_PASS, key: "saved-key-1" };
-    window.sessionStorage.setItem(PENDING_PURCHASE_KEY, JSON.stringify(intent));
+    window.sessionStorage.setItem(PENDING, JSON.stringify(intent));
 
     renderTickets(ticketingFetch(), tokenFor(OTHER_PASSENGER_ID));
     expect(await screen.findByRole("button", { name: "Buy Day pass" })).toBeEnabled();
@@ -236,7 +293,7 @@ describe("Ticket screens", () => {
 
     expect(await screen.findByText(/Your session has expired/)).toBeInTheDocument();
     expect(window.sessionStorage.getItem(SESSION_STORAGE_KEY)).toBeNull();
-    expect(JSON.parse(window.sessionStorage.getItem(PENDING_PURCHASE_KEY)!)).toMatchObject({
+    expect(JSON.parse(window.sessionStorage.getItem(PENDING)!)).toMatchObject({
       accountId: PASSENGER_ID,
       ticketTypeId: SINGLE,
     });

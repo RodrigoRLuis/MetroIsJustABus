@@ -113,6 +113,7 @@ export const pt: TranslationDictionary = {
   "tickets.tryAgain": "Tentar novamente",
   "tickets.unavailable": "Este tipo de bilhete já não está disponível.",
   "tickets.unconfirmed": "Não foi possível confirmar a compra. Tentar novamente é seguro: não será cobrado duas vezes.",
+  "tickets.unconfirmedBlocks": "O bilhete pode já ter sido emitido, por isso só pode comprar outro bilhete depois de esta compra ser confirmada ou recusada.",
   "tickets.retryPurchase": "Repetir compra",
   "tickets.failed": "Não foi possível concluir a compra.",
   "tickets.signInToBuy": "Inicie sessão com uma conta de passageiro para comprar e consultar os seus bilhetes.",

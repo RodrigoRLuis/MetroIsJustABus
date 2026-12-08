@@ -17,7 +17,7 @@ Implements: FR-TKT-02, NFR-USA-01, NFR-USA-04
 
 ### Requirement: Passenger web purchase with simulated payment and safe retries
 
-The web application SHALL let a signed-in passenger buy a ticket type after confirming its price, sending one `Idempotency-Key` per purchase intent with a 4 s timeout and no automatic retry, keeping the key until the outcome is known, and reusing it only when the passenger retries.
+The web application SHALL let a signed-in passenger buy a ticket type after confirming its price, sending one `Idempotency-Key` per purchase intent with a 4 s timeout and no automatic retry, keeping the key per account until Ticketing gives a definitive outcome, and reusing it only when the passenger retries.
 Implements: FR-TKT-03, FR-TKT-04, FR-TKT-05, NFR-SEC-01, NFR-COM-05, NFR-COM-06
 
 #### Scenario: Approved purchase
@@ -40,10 +40,20 @@ Implements: FR-TKT-03, FR-TKT-04, FR-TKT-05, NFR-SEC-01, NFR-COM-05, NFR-COM-06
 - **WHEN** the purchase times out, fails on the network or receives `502`, `503` or `504`
 - **THEN** the client does not retry by itself, the screen says the purchase could not be confirmed and that retrying is safe, and Retry sends the same key and type
 
+#### Scenario: Unconfirmed purchase cannot be dismissed
+
+- **WHEN** a purchase is unconfirmed and the passenger tries to buy again, including the same type
+- **THEN** no new key is created: the only purchase action is Retry with the saved key, and Buy is available again only after Ticketing answers with a definitive outcome
+
 #### Scenario: Reload during an unconfirmed purchase
 
 - **WHEN** the passenger reloads the screen before the outcome of a purchase is known
 - **THEN** the same account is offered the retry with the saved key, and another account is not
+
+#### Scenario: Another account buys on the same tab
+
+- **WHEN** a passenger has an unconfirmed purchase and another passenger signs in on the same tab and buys a ticket
+- **THEN** the first passenger's saved intent is kept, and after signing back in they are offered the retry with the original key
 
 #### Scenario: Not signed in or not a passenger
 

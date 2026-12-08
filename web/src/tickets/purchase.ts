@@ -8,23 +8,29 @@ export interface PurchaseIntent {
   key: string;
 }
 
-export const PENDING_PURCHASE_KEY = "metro_pending_purchase";
+/**
+ * One storage entry per account, so another account signing in on the same tab and buying never
+ * overwrites or clears a pending intent (TD-002).
+ */
+export function pendingPurchaseKey(accountId: string): string {
+  return `metro_pending_purchase:${accountId}`;
+}
 
 /**
- * Saved before the call and cleared once the outcome is known, so a reload after a lost response
- * retries with the same key instead of starting a second purchase.
+ * Saved before the call and cleared only once Ticketing gives a definitive outcome, so a reload
+ * after a lost response retries with the same key instead of starting a second purchase.
  */
 export function saveIntent(intent: PurchaseIntent): void {
   try {
-    window.sessionStorage.setItem(PENDING_PURCHASE_KEY, JSON.stringify(intent));
+    window.sessionStorage.setItem(pendingPurchaseKey(intent.accountId), JSON.stringify(intent));
   } catch {
     // Storage can be unavailable; the intent then only survives in the page.
   }
 }
 
-export function clearIntent(): void {
+export function clearIntent(accountId: string): void {
   try {
-    window.sessionStorage.removeItem(PENDING_PURCHASE_KEY);
+    window.sessionStorage.removeItem(pendingPurchaseKey(accountId));
   } catch {
     // Nothing to clear.
   }
@@ -33,7 +39,7 @@ export function clearIntent(): void {
 /** The saved intent of this account, if any. Another account's intent is never offered. */
 export function loadIntent(accountId: string): PurchaseIntent | null {
   try {
-    const stored = window.sessionStorage.getItem(PENDING_PURCHASE_KEY);
+    const stored = window.sessionStorage.getItem(pendingPurchaseKey(accountId));
     const intent = stored ? (JSON.parse(stored) as Partial<PurchaseIntent>) : null;
     if (
       intent &&

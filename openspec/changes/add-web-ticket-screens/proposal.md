@@ -2,7 +2,7 @@
 
 ## Why
 
-Issue #59 (FEAT-WEB-04) asks for the passenger ticket screens: the ticket types with their prices and conditions, buying a ticket with the payment step and safe retries, the passenger's own tickets with state, remaining journeys and validity window, and an occupancy indication for upcoming and ongoing trips. The `/tickets` screen is a placeholder today. Ticketing specifies and serves every operation these screens need in `contracts/openapi/ticketing-v1.yaml`. Payment is simulated by Ticketing (ADR-008), so Web collects no payment details.
+Issue #59 (FEAT-WEB-04) asks for the passenger ticket screens: the ticket types with their prices and conditions, buying a ticket with the payment step and safe retries, the passenger's own tickets with state, remaining journeys and validity window, and an occupancy indication for upcoming and ongoing trips. The `/tickets` screen is a placeholder today. Ticketing specifies and serves every operation these screens need in `contracts/openapi/ticketing-v1.yaml`. Payment is simulated by Ticketing (ADR-009), so Web collects no payment details.
 
 Requirements: FR-TKT-02 (Must), FR-TKT-03 (Must), FR-TKT-04 (Must), FR-TKT-05 (Must), FR-TKT-06 (Must), FR-TKT-07 (Must), FR-TKT-08 (Must), FR-OCC-05 (Should), NFR-SEC-01 (Must), NFR-COM-05 (Must), NFR-COM-06 (Must), NFR-AVL-03 (Should), NFR-DAT-03 (Must), NFR-USA-01 (Must), NFR-USA-04 (Could), NFR-TST-01 (Must), NFR-TST-05 (Must), NFR-TST-06 (Must), NFR-TST-07 (Must), NFR-TST-09 (Must)
 
@@ -10,7 +10,7 @@ Requirements: FR-TKT-02 (Must), FR-TKT-03 (Must), FR-TKT-04 (Must), FR-TKT-05 (M
 
 - Add a typed `TicketingClient` (`web/src/api/ticketing.ts`) for the passenger operations of `ticketing-v1.yaml`: list ticket types, purchase a ticket, list own tickets and read a trip's occupancy.
 - Replace the `/tickets` placeholder with the ticket types (name, price, validity, journeys, conditions), a confirmation step that shows the amount before a simulated payment, and the signed-in passenger's tickets with the ticket ID to present at validation.
-- Send each purchase intent once with a fresh `Idempotency-Key`, keep the key in session storage until the outcome is known, and offer a manual retry with the same key after a timeout, lost response or `503`. A declined payment offers a new attempt with a new key.
+- Send each purchase intent once with a fresh `Idempotency-Key`, keep the key in session storage, per account, until Ticketing gives a definitive outcome, and offer a manual retry with the same key after a timeout, lost response or `503`. A declined payment offers a new attempt with a new key.
 - Show an occupancy indication on the trip screen for trips that are upcoming or running.
 - Add `en`/`pt` translations, styles and Vitest tests.
 
