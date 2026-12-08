@@ -306,9 +306,9 @@ Deferred claims:
 |---|---|---|
 | End to end: a change committed in core reaches the worker | Core has its outbox table, but nothing relays it to the broker yet. One test publishes through core's `EventPublisher` and its real routing, and the smoke published contract examples. | Core's outbox relay adds the test from a committed core change to `processed_events`. |
 | A real `core.account.deleted` from core | Core does not publish it yet (#83 is open). The contract's example and the integration and smoke tests use the contract. | #83, then the end-to-end check above. |
-| Rejected messages are kept for inspection | They are dropped with an `ERROR` line holding the reason and the `event_id` (TD-002). A dead-letter queue changes core's queue declaration. | A dead-letter queue, agreed with the core owner. |
+| Rejected messages are kept for inspection | They are dropped with an `ERROR` line holding the reason and the `event_id` (TD-002). A dead-letter queue changes core's queue declaration. | A dead-letter queue, agreed with the core owner. Closed on 2026-12-08 by #75: see "Update after merging #84's branch with #75". |
 | No writes after an account's deletion | An access token stays valid for up to 30 minutes (ADR-005). A subscription created with it after the deletion was processed would stay. | With the core owner: refuse writes for deleted accounts, or delete again when the last token expires. |
-| `add-subscriptions-and-preferences` and `add-notification-history` are on `main` | PRs #81 and #84 are open. This branch starts from #84's branch. | Merge #81, then #84, then rebase this branch onto `main` and re-run CI before merging. |
+| `add-subscriptions-and-preferences` and `add-notification-history` are on `main` | PRs #81 and #84 are open. This branch starts from #84's branch. | Merge #81, then #84, then merge `main` into this branch, without a rebase, and re-run CI before merging. |
 | `make test-integration` itself | Under OrbStack RabbitMQ needs its Erlang cookie passed as an argument, which the Makefile does not do. The same pytest command ran against equivalent containers. | This PR's CI job on Linux runs the integration suite. |
 
 Verdicts: 1.1 PASS, 1.2 PASS, 2.1 PASS, 3.1 PASS, 4.1 PASS, 4.2 PASS, 5.1 PASS, 5.2 PASS, 6.1 PASS. The deferred
@@ -391,3 +391,38 @@ Validation of this record: `openspec validate add-core-event-consumer --strict` 
 
   Verdict: PASS.
 
+
+## Update after merging #84's branch with #75 (2026-12-08)
+
+- `main` gained #75 (durable broker topology). #81's and #84's branches merged it, and #84's branch was merged
+  here without a rebase. The merge had no conflicts: `docker-compose.yml` merged automatically, with core's
+  broker settings from #75 and this change's `notification-worker` service unchanged.
+- #75 closes the deferred claim "Rejected messages are kept for inspection". Core now applies a dead-letter
+  policy to `notification.core-events.v1` through the Management API, without declaration arguments, so the
+  worker's plain durable declaration of the queue stays compatible. A message the worker rejects without
+  requeue goes to `notification.core-events.v1.dlq`. TD-002, its Non-Goals line and its risk, and the worker's
+  section of `docs/notification.md` now say so. The code does not change.
+- Re-validation on the merged branch, against PostgreSQL 17 and RabbitMQ 4 with Management (the local test
+  container now runs `rabbitmq:4-management-alpine`, as `make test-integration` does):
+  - `python -m ruff check shared core ticketing notification tests testsupport conftest.py infra`: exit 0;
+  - `CI=true python -m pytest --cov=shared --cov=core --cov=ticketing --cov=notification`, with
+    `RABBITMQ_URL` and `RABBITMQ_MANAGEMENT_URL` set as in CI: 686 passed, 1 skipped (189 integration), exit 0.
+    The skipped test is #75's broker restart test, which needs a dedicated compose broker; CI skips it too.
+    `tests/integration/test_core_to_notification_events.py` now runs core's `declare_topology` with the
+    Management API after the worker has declared the queue, and passes. Line coverage: `notification/events/`
+    100%, `notification/worker.py` 99%;
+  - `openspec validate --all --strict`: 10 passed, exit 0;
+  - `docker compose --env-file .env.example config`: exit 0.
+- The end-to-end check with compose (`e2e86.zsh`) ran again, with the env file built from the new
+  `.env.example`, and gained a broker step:
+  - as before: the worker healthy with 0 restarts, core's token accepted by the subscription and history
+    endpoints, `401` without a token and with a changed signature, no token or password in the logs, and exit 1
+    with the placeholder public key, without printing the value;
+  - new: with the worker already consuming, core's `EventPublisher.declare_topology()` ran in the core container
+    (exit 0), and one message whose body is not JSON was published to `core.events.v1` with the key
+    `core.stop.updated`. The worker logged `Rejected a malformed message (event unknown): the body is not JSON`
+    at `ERROR`, without the body. Afterwards `notification.core-events.v1.dlq` held 1 message,
+    `notification.core-events.v1` held 0, one dead-letter policy for notification existed, and the worker was
+    still healthy with 0 restarts.
+
+  Command: a scratchpad script (`e2e86.zsh`), exit 0. Verdict: PASS.

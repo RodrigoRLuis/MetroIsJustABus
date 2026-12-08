@@ -371,3 +371,26 @@ NFR-DAT-01, NFR-DEP-08.
   - `docker compose --env-file .env.example config`: exit 0.
 
   Verdict: PASS.
+
+## Update after merging `main` with #75 (2026-12-08)
+
+- `main` gained #75 (durable broker topology). `main` was merged again, without a rebase, and the merge had no
+  conflicts. It changes no file of this change: `notification/`, `shared/`, `testsupport/` and this change's
+  documents are as before. `.github/workflows/ci-cd.yml` merged automatically and still installs
+  `notification/requirements.txt`.
+- Core's topology tests now need a RabbitMQ with the Management API, so the local RabbitMQ test container was
+  recreated from `rabbitmq:4-management-alpine` with its Management port, as `make test-integration` now does.
+- Re-validation on the merged branch, against PostgreSQL 17 and RabbitMQ 4 with Management:
+  - `python -m ruff check shared core ticketing notification tests testsupport conftest.py infra`: exit 0;
+  - `CI=true python -m pytest --cov=shared --cov=core --cov=ticketing --cov=notification`, with
+    `RABBITMQ_URL` and `RABBITMQ_MANAGEMENT_URL` set as in CI: 508 passed, 1 skipped (144 integration), exit 0.
+    The skipped test is #75's broker restart test, which runs only when `RABBITMQ_TEST_COMPOSE_PROJECT` names a
+    dedicated compose broker; CI skips it too;
+  - `openspec validate --all --strict`: 8 passed, exit 0;
+  - `docker compose --env-file .env.example config`: exit 0.
+- The end-to-end check with compose (`e2e81.zsh`) ran again on the merged branch, with the env file built from
+  the new `.env.example` (which adds `RABBITMQ_DEFAULT_USER` and `RABBITMQ_MANAGEMENT_URL`). Every step passed:
+  core's token accepted by notification, `401` without a token and with a changed signature, no token or password
+  in the logs, and exit 1 with the placeholder public key, without printing the value. Exit 0.
+
+  Verdict: PASS.

@@ -29,6 +29,17 @@ class RecordingConnection:
         return self.channel_instance
 
 
+class RecordingManagementApi:
+    def __init__(self):
+        self.policies = []
+
+    def queue_arguments(self, queue):
+        return None
+
+    def apply_dead_letter_policy(self, queue, exchange):
+        self.policies.append((queue, exchange))
+
+
 def contract_bindings() -> dict[str, set[str]]:
     bindings: dict[str, set[str]] = defaultdict(set)
     for path in (contracts.CONTRACTS / "events").glob("core.*-v1.schema.json"):
@@ -41,23 +52,36 @@ def contract_bindings() -> dict[str, set[str]]:
     return dict(bindings)
 
 
-def test_nfr_com_03_queue_bindings_match_event_contracts():
+def test_nfr_com_02_core_routes_events_to_assigned_queues():
     expected = contract_bindings()
     assert {queue: set(types) for queue, types in QUEUE_BINDINGS.items()} == expected
 
     connection = RecordingConnection()
-    EventPublisher(connection).declare_topology()
+    management_api = RecordingManagementApi()
+    EventPublisher(connection, management_api).declare_topology()
     calls = connection.channel_instance.calls
 
     bound: dict[str, set[str]] = defaultdict(set)
     for name, kwargs in calls:
-        if name == "queue_bind":
+        if name == "queue_bind" and kwargs["exchange"] == EventPublisher.exchange:
             assert kwargs["routing_key"] != CATCH_ALL
             bound[kwargs["queue"]].add(kwargs["routing_key"])
     assert dict(bound) == expected
     unbound = {kwargs["queue"] for name, kwargs in calls if name == "queue_unbind"}
     assert unbound == set(expected)
+    declared_queues = {
+        kwargs["queue"] for name, kwargs in calls if name == "queue_declare"
+    }
     assert all(kwargs.get("durable") for name, kwargs in calls if name == "queue_declare")
+    assert declared_queues == {
+        queue + suffix
+        for queue in QUEUE_BINDINGS
+        for suffix in ("", ".retry", ".dlq")
+    }
+    assert management_api.policies == [
+        (queue, f"{queue.split('.', 1)[0]}.dead-letter")
+        for queue in QUEUE_BINDINGS
+    ]
     assert ("confirm_delivery", {}) in calls
 
 
@@ -94,10 +118,13 @@ class FailingUnbindChannel:
 
 def test_nfr_com_02_missing_catch_all_binding_is_not_an_error():
     connection = UnbindFailingConnection(404)
-    EventPublisher(connection).declare_topology()
+    EventPublisher(connection, RecordingManagementApi()).declare_topology()
     assert any(name == "queue_bind" for name, _ in connection.channel_instance.calls)
 
 
 def test_nfr_com_02_other_broker_errors_while_unbinding_propagate():
     with pytest.raises(BrokerError):
-        EventPublisher(UnbindFailingConnection(403)).declare_topology()
+        EventPublisher(
+            UnbindFailingConnection(403),
+            RecordingManagementApi(),
+        ).declare_topology()

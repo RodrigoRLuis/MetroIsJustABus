@@ -103,9 +103,10 @@ For each message, one at a time:
 
 1. **Validate.** The body must be a JSON object that follows its event contract: the envelope,
    `event_version` 1, and the data schema of an event type routed to notification. Fields that the contract does
-   not define are ignored. A message that fails is rejected without requeue, so the broker drops it, and one
-   `ERROR` line gives the reason (field and rule, never the value) and the `event_id` if it has one. The next
-   message is then processed.
+   not define are ignored. A message that fails is rejected without requeue, and one `ERROR` line gives the
+   reason (field and rule, never the value) and the `event_id` if it has one. Core's dead-letter policy moves
+   the message to `notification.core-events.v1.dlq`, where it waits for inspection; nothing replays it. See
+   [broker-topology.md](broker-topology.md) before purging that queue. The next message is then processed.
 2. **Apply, in one transaction.** The `event_id` goes into `processed_events`. If it is already there, the event
    is a `duplicate` and nothing else happens. Otherwise:
 
