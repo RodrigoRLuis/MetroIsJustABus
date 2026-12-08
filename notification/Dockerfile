@@ -1,6 +1,8 @@
 FROM python:3.12-slim
 WORKDIR /app
 COPY shared /app/shared
+# The worker (add-core-event-consumer TD-002) and platform_common.events (#102) validate events
+# against contracts/.
 COPY contracts /app/contracts
 COPY notification/requirements.txt /app/requirements.txt
 RUN pip install --no-cache-dir -r /app/requirements.txt
