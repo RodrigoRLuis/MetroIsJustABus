@@ -3,16 +3,12 @@ import shutil
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
-from datetime import datetime
 from unittest.mock import Mock
 from urllib.request import Request, urlopen
 from uuid import uuid4
 
-import jwt
 import psycopg
 import pytest
-from cryptography.hazmat.primitives import serialization
-from cryptography.hazmat.primitives.asymmetric import rsa
 from werkzeug.serving import make_server
 
 from testsupport import contracts
@@ -35,65 +31,6 @@ TERMS = {
     "active": True,
 }
 LIMIT = 2147483647
-
-
-@pytest.fixture(scope="module")
-def keys():
-    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-    public = key.public_key().public_bytes(
-        serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
-    )
-    return key, public
-
-
-@pytest.fixture
-def token(keys, monkeypatch):
-    class FixedClock(datetime):
-        @classmethod
-        def now(cls, tz=None):
-            return datetime.fromtimestamp(NOW, tz)
-
-    monkeypatch.setattr(jwt.api_jwt, "datetime", FixedClock)
-    subject = str(uuid4())
-
-    def sign(**overrides):
-        claims = {
-            "sub": subject,
-            "iss": "core",
-            "aud": "metroisjustabus",
-            "role": "staff",
-            "iat": NOW,
-            "exp": NOW + 1800,
-            **overrides,
-        }
-        return jwt.encode(claims, keys[0], algorithm="RS256")
-
-    return sign
-
-
-@pytest.fixture
-def database(database_factory):
-    return database_factory("ticketing")
-
-
-def configured_app(database, keys):
-    app = create_app()
-    app.config.update(
-        TESTING=True,
-        JWT_PUBLIC_KEY=keys[1],
-        TICKETING_DATABASE_URL=database.app_url,
-    )
-    return app
-
-
-@pytest.fixture
-def app(database, keys):
-    return configured_app(database, keys)
-
-
-@pytest.fixture
-def headers(token):
-    return {"Authorization": "Bearer " + token(), "Idempotency-Key": "create"}
 
 
 def test_fr_tkt_02_public_catalogue_contract():
@@ -216,7 +153,7 @@ def test_fr_tkt_02_public_catalogue(app, headers):
 
 
 @pytest.mark.integration
-def test_nfr_com_06_staff_creation_replay(app, database, keys, headers, token):
+def test_nfr_com_06_staff_creation_replay(app, database, app_factory, headers, token):
     barrier = threading.Barrier(2, timeout=15)
 
     def create(_):
@@ -228,7 +165,7 @@ def test_nfr_com_06_staff_creation_replay(app, database, keys, headers, token):
     with ThreadPoolExecutor(max_workers=2) as workers:
         first, second = workers.map(create, range(2))
     assert first == second
-    client = configured_app(database, keys).test_client()
+    client = app_factory(database).test_client()
     client.put(
         ADMIN + "/" + first["ticket_type_id"], headers=headers, json={**TERMS, "name": "New"}
     )
@@ -339,7 +276,7 @@ def test_fr_tkt_01_catalogue_workflow(app, headers):
 
 
 @pytest.mark.integration
-def test_nfr_com_06_creation_requests_upgrade(database_factory, tmp_path, keys, headers):
+def test_nfr_com_06_creation_requests_upgrade(database_factory, tmp_path, app_factory, headers):
     db = database_factory("ticketing", migrate=False)
     for path in migrations_dir("ticketing").glob("00[123]*.sql"):
         shutil.copy(path, tmp_path)
@@ -359,7 +296,7 @@ def test_nfr_com_06_creation_requests_upgrade(database_factory, tmp_path, keys, 
         ).fetchone() == (True,)
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
             conn.execute("DELETE FROM ticket_type_creation_requests")
-    client = configured_app(db, keys).test_client()
+    client = app_factory(db).test_client()
     for _ in range(2):
         response = client.put(f"{ADMIN}/{ident}", json=TERMS, headers=headers)
         assert response.status_code == 200

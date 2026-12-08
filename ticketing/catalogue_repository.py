@@ -23,13 +23,17 @@ def representation(row):
     return {**row, "ticket_type_id": str(row["ticket_type_id"])}
 
 
-@contextmanager
-def catalogue_transaction(url):
+def ticketing_connection(url):
     if not url:
         raise psycopg.OperationalError("Missing Ticketing database configuration")
-    with psycopg.connect(
+    return psycopg.connect(
         url, connect_timeout=2, options="-c statement_timeout=200ms", row_factory=dict_row
-    ) as conn:
+    )
+
+
+@contextmanager
+def catalogue_transaction(url):
+    with ticketing_connection(url) as conn:
         yield CatalogueRepository(conn)
 
 

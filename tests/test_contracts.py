@@ -5,12 +5,20 @@ Requirements: NFR-COM-03, NFR-SEC-01.
 
 import copy
 import re
+import subprocess
 
 import pytest
 from jsonschema import Draft202012Validator
 from openapi_spec_validator import validate as validate_openapi
 
 from testsupport import contracts
+from testsupport.event_compatibility import (
+    check_event_contract_compatibility,
+    event_contract_compatibility_issues,
+    event_contract_validator,
+    required_event_contract_base_revision,
+    schema_compatibility_issues,
+)
 
 DOCUMENTS = contracts.documents()
 EXAMPLES = [
@@ -48,13 +56,15 @@ ERROR_SCHEMA = contracts.uri(contracts.CONTRACTS / "schemas" / "error-v1.schema.
 TOKEN_SCHEMA = contracts.uri(contracts.CONTRACTS / "tokens" / "access-token-v1.schema.json")
 
 
-def event_schemas() -> dict[str, tuple]:
+def event_schemas() -> dict[tuple[str, int], tuple]:
     found = {}
     for path in sorted((contracts.CONTRACTS / "events").glob("*.schema.json")):
         if path == ENVELOPE:
             continue
         document = contracts.load(path)
-        found[document["properties"]["event_type"]["const"]] = (path, document)
+        event_type = document["properties"]["event_type"]["const"]
+        version = document["properties"]["event_version"]["const"]
+        found[(event_type, version)] = (path, document)
     return found
 
 
@@ -95,20 +105,26 @@ def test_nfr_com_03_contract_examples_validate(document, example_id, schema_uri,
 
 def test_nfr_com_03_every_event_type_has_schema():
     schemas = event_schemas()
-    assert set(schemas) == EVENT_TYPES
-    for event_type, (path, document) in schemas.items():
-        assert path.name == f"{event_type}-v1.schema.json"
+    assert {event_type for event_type, _ in schemas} == EVENT_TYPES
+    versions_by_event = {event_type: [] for event_type in EVENT_TYPES}
+    for (event_type, version), (path, document) in schemas.items():
+        versions_by_event[event_type].append(version)
+        assert path.name == f"{event_type}-v{version}.schema.json"
         assert {"$ref": "core-event-v1.schema.json"} in document["allOf"], event_type
-        assert document["properties"]["event_version"] == {"const": 1}, event_type
+        assert document["properties"]["event_version"] == {"const": version}, event_type
         assert document["properties"]["data"]["$ref"].startswith("../schemas/"), event_type
         assert document["x-consumers"] == expected_consumers(event_type), event_type
         assert len(document["examples"]) == 1, event_type
         assert document["examples"][0]["event_type"] == event_type
+    for event_type, versions in versions_by_event.items():
+        assert sorted(versions) == list(range(1, max(versions) + 1)), event_type
 
 
 def test_nfr_com_03_trip_events_share_trip_schema():
-    for event_type, (path, document) in event_schemas().items():
+    for (event_type, version), (path, document) in event_schemas().items():
         if not event_type.startswith("core.trip."):
+            continue
+        if version != 1:
             continue
         data_uri, data_schema = contracts.resolve(
             document["properties"]["data"]["$ref"], contracts.uri(path)
@@ -129,6 +145,217 @@ def test_nfr_com_03_trip_events_share_trip_schema():
     assert contracts.resolve(page["$ref"], base)[0] == TRIP_SCHEMA
 
 
+def test_nfr_com_08_event_schema_compatibility_allows_optional_additions():
+    previous = {
+        "type": "object",
+        "properties": {"trip_id": {"type": "string"}},
+        "required": ["trip_id"],
+    }
+    candidate = copy.deepcopy(previous)
+    candidate["properties"]["cause_disruption_id"] = {"type": "string"}
+    assert schema_compatibility_issues(previous, candidate) == []
+
+
+@pytest.mark.parametrize(
+    "candidate, expected",
+    [
+        (
+            {"type": "object", "properties": {}},
+            "properties.trip_id was removed",
+        ),
+        (
+            {
+                "type": "object",
+                "properties": {"trip_identifier": {"type": "string"}},
+            },
+            "properties.trip_id was removed",
+        ),
+        (
+            {
+                "type": "object",
+                "properties": {"trip_id": {"type": "string"}},
+                "required": ["trip_id"],
+            },
+            "required adds a required property",
+        ),
+        (
+            {"type": "object", "properties": {"trip_id": {"type": "integer"}}},
+            "type excludes a previously accepted type",
+        ),
+        (
+            {
+                "type": "object",
+                "properties": {"trip_id": {"type": "string", "enum": ["scheduled"]}},
+            },
+            "enum excludes a previously accepted value",
+        ),
+        (
+            {
+                "type": "object",
+                "properties": {"trip_id": {"type": "string", "minLength": 2}},
+            },
+            "minLength tightens a constraint",
+        ),
+        (
+            {
+                "type": "object",
+                "properties": {"trip_id": {"type": "string", "maxLength": 10}},
+            },
+            "maxLength tightens a constraint",
+        ),
+        (
+            {
+                "type": "object",
+                "properties": {"trip_id": {"type": "string"}},
+                "patternProperties": {"^trip_": {"type": "string"}},
+            },
+            "patternProperties changed to an unclassified keyword",
+        ),
+    ],
+)
+def test_nfr_com_08_event_schema_compatibility_rejects_breaking_changes(
+    candidate, expected
+):
+    previous = {
+        "type": "object",
+        "properties": {
+            "trip_id": {
+                "type": "string",
+                "enum": ["scheduled", "delayed"],
+                "minLength": 1,
+                "maxLength": 20,
+            }
+        },
+    }
+    assert any(expected in issue for issue in schema_compatibility_issues(previous, candidate))
+
+
+def _compatibility_fixture():
+    envelope_path = "contracts/events/core-event-v1.schema.json"
+    event_v1_path = "contracts/events/core.trip.updated-v1.schema.json"
+    envelope = {
+        "type": "object",
+        "required": [
+            "event_id",
+            "event_type",
+            "event_version",
+            "occurred_at",
+            "producer",
+            "correlation_id",
+            "data",
+        ],
+        "properties": {
+            "event_id": {"type": "string"},
+            "event_type": {"type": "string"},
+            "event_version": {"const": 1},
+            "occurred_at": {"type": "string"},
+            "producer": {"type": "string"},
+            "correlation_id": {"type": "string"},
+            "data": {"type": "object"},
+        },
+        "additionalProperties": False,
+    }
+    event_v1 = {
+        "allOf": [{"$ref": "core-event-v1.schema.json"}],
+        "properties": {
+            "event_type": {"const": "core.trip.updated"},
+            "event_version": {"const": 1},
+            "producer": {"const": "core"},
+            "data": {"$ref": "../schemas/trip-v1.schema.json"},
+        },
+        "examples": [
+            {
+                "event_id": "event-1",
+                "event_type": "core.trip.updated",
+                "event_version": 1,
+                "occurred_at": "2026-01-01T00:00:00Z",
+                "producer": "core",
+                "correlation_id": "correlation-1",
+                "data": {"trip_id": "trip-1"},
+            }
+        ],
+    }
+    documents = {
+        envelope_path: envelope,
+        event_v1_path: event_v1,
+        "contracts/schemas/trip-v1.schema.json": {
+            "type": "object",
+            "required": ["trip_id"],
+            "properties": {"trip_id": {"type": "string"}},
+        },
+    }
+    return documents
+
+
+def test_nfr_com_08_event_schema_compatibility_allows_a_new_version():
+    previous = _compatibility_fixture()
+    candidate = copy.deepcopy(previous)
+    candidate["contracts/events/core-event-v1.schema.json"]["properties"][
+        "event_version"
+    ] = {"type": "integer", "minimum": 1}
+    event_v2_path = "contracts/events/core.trip.updated-v2.schema.json"
+    candidate[event_v2_path] = {
+        "allOf": [{"$ref": "core-event-v1.schema.json"}],
+        "properties": {
+            "event_type": {"const": "core.trip.updated"},
+            "event_version": {"const": 2},
+            "producer": {"const": "core"},
+            "data": {"$ref": "../schemas/trip-v2.schema.json"},
+        },
+        "examples": [
+            {
+                "event_id": "event-2",
+                "event_type": "core.trip.updated",
+                "event_version": 2,
+                "occurred_at": "2026-01-01T00:00:00Z",
+                "producer": "core",
+                "correlation_id": "correlation-1",
+                "data": {"trip_id": "trip-1", "revision": 2},
+            }
+        ],
+    }
+    candidate["contracts/schemas/trip-v2.schema.json"] = {
+        "type": "object",
+        "required": ["trip_id", "revision"],
+        "properties": {
+            "trip_id": {"type": "string"},
+            "revision": {"type": "integer"},
+        },
+    }
+    assert event_contract_compatibility_issues(previous, candidate) == []
+    validator = event_contract_validator(candidate, event_v2_path)
+    assert list(validator.iter_errors(candidate[event_v2_path]["examples"][0])) == []
+
+
+def test_nfr_com_08_event_schema_compatibility_checks_referenced_payloads():
+    previous = _compatibility_fixture()
+    candidate = copy.deepcopy(previous)
+    candidate["contracts/schemas/trip-v1.schema.json"]["required"].append("revision")
+    candidate["contracts/schemas/trip-v1.schema.json"]["properties"]["revision"] = {
+        "type": "integer"
+    }
+    issues = event_contract_compatibility_issues(previous, candidate)
+    assert any("required adds a required property" in issue for issue in issues)
+
+
+def test_nfr_com_08_event_compatibility_gate():
+    base_revision = required_event_contract_base_revision()
+    issues = check_event_contract_compatibility(base_revision)
+    assert not issues, "\n".join(issues)
+
+
+def test_nfr_com_08_event_compatibility_gate_fails_without_base(monkeypatch):
+    monkeypatch.setenv("CI", "true")
+    monkeypatch.delenv("EVENT_CONTRACT_BASE_REF", raising=False)
+    with pytest.raises(RuntimeError, match="EVENT_CONTRACT_BASE_REF is required"):
+        required_event_contract_base_revision()
+
+
+def test_nfr_com_08_event_compatibility_gate_fails_without_base_history():
+    with pytest.raises(subprocess.CalledProcessError):
+        check_event_contract_compatibility("0" * 40)
+
+
 def test_nfr_com_03_errors_use_shared_shape():
     document = contracts.load(contracts.CORE_OPENAPI)
     base = contracts.uri(contracts.CORE_OPENAPI)
@@ -140,7 +367,10 @@ def test_nfr_com_03_errors_use_shared_shape():
             media = resolved["content"]["application/json"]
             where = f"{method.upper()} {path} {status}"
             assert contracts.resolve(media["schema"]["$ref"], base)[0] == ERROR_SCHEMA, where
-            assert re.fullmatch(r"[A-Z][A-Z0-9_]*", media["example"]["error"]["code"]), where
+            codes = error_codes(media)
+            assert codes, where
+            for code in codes:
+                assert re.fullmatch(r"[A-Z][A-Z0-9_]*", code), where
 
 
 def test_nfr_sec_01_protected_endpoints_declare_unauthorized_cases():
@@ -163,12 +393,25 @@ def test_nfr_sec_01_protected_endpoints_declare_unauthorized_cases():
     assert checked > 0
 
 
-def error_code(document: dict, operation: dict, status: str) -> str | None:
+def error_codes(media: dict) -> list[str]:
+    """Error codes of a media type's `example`, or of each of its named `examples`."""
+    if "example" in media:
+        return [media["example"]["error"]["code"]]
+    return [example["value"]["error"]["code"] for example in media.get("examples", {}).values()]
+
+
+def response_codes(document: dict, operation: dict, status: str) -> list[str]:
     response = operation["responses"].get(status)
     if response is None:
-        return None
+        return []
     _, resolved = contracts.response_object(document, response)
-    return resolved["content"]["application/json"]["example"]["error"]["code"]
+    return error_codes(resolved["content"]["application/json"])
+
+
+def error_code(document: dict, operation: dict, status: str) -> str | None:
+    codes = response_codes(document, operation, status)
+    assert len(codes) <= 1, codes
+    return codes[0] if codes else None
 
 
 def test_nfr_com_03_login_declares_invalid_credentials():
@@ -235,3 +478,159 @@ def test_fr_acc_05_delete_own_account_contract_declares_forbidden():
     assert error_code(document, delete, "403") == "FORBIDDEN"
     assert error_code(document, delete, "503") == "DEPENDENCY_UNAVAILABLE"
     assert "staff" in delete["responses"]["403"]["description"].lower()
+
+
+CORE_SCHEMAS = f"{contracts.uri(contracts.CORE_OPENAPI)}#/components/schemas"
+STOP_SCHEMA = contracts.uri(contracts.CONTRACTS / "schemas" / "stop-v2.schema.json")
+
+
+def test_fr_net_01_stop_contract_requires_coordinates():
+    valid = {"name": "Rossio", "latitude": 38.714, "longitude": -9.139}
+    assert contracts.errors(f"{CORE_SCHEMAS}/StopInput", valid) == []
+    without_latitude = {"name": "Rossio", "longitude": -9.139}
+    assert contracts.errors(f"{CORE_SCHEMAS}/StopInput", without_latitude)
+    assert contracts.errors(f"{CORE_SCHEMAS}/StopInput", {**valid, "longitude": None})
+    assert contracts.errors(f"{CORE_SCHEMAS}/StopUpdate", {"latitude": None})
+
+    stop = contracts.load(contracts.CONTRACTS / "schemas" / "stop-v2.schema.json")["examples"][0]
+    assert contracts.errors(STOP_SCHEMA, stop) == []
+    assert contracts.errors(STOP_SCHEMA, {**stop, "latitude": None})
+    assert contracts.errors(STOP_SCHEMA, {**stop, "longitude": None})
+
+
+LINE_SCHEMA = contracts.uri(contracts.CONTRACTS / "schemas" / "line-v2.schema.json")
+
+
+def test_fr_net_02_line_contract_takes_travel_times():
+    a, b = "738985b6-f41c-4484-8e96-2bc80d79c5bf", "ac755c98-3dba-4d79-ac7a-3a286d0e8c24"
+    stops = [{"stop_id": a, "travel_minutes": 0}, {"stop_id": b, "travel_minutes": 4}]
+    valid = {"code": "3", "name": "Praça do Comércio - Alcântara", "stops": stops}
+    assert contracts.errors(f"{CORE_SCHEMAS}/LineInput", valid) == []
+    assert contracts.errors(f"{CORE_SCHEMAS}/LineUpdate", {"stops": stops}) == []
+    old_input = {"code": "3", "name": "Praça do Comércio - Alcântara", "stop_ids": [a, b]}
+    assert contracts.errors(f"{CORE_SCHEMAS}/LineInput", old_input)
+    assert contracts.errors(f"{CORE_SCHEMAS}/LineUpdate", {"stop_ids": [a, b]})
+    without_time = [stops[0], {"stop_id": b}]
+    assert contracts.errors(f"{CORE_SCHEMAS}/LineInput", {**valid, "stops": without_time})
+    for minutes in (2.5, -1, 1441):
+        invalid = [stops[0], {"stop_id": b, "travel_minutes": minutes}]
+        assert contracts.errors(f"{CORE_SCHEMAS}/LineInput", {**valid, "stops": invalid}), minutes
+        assert contracts.errors(f"{CORE_SCHEMAS}/LineUpdate", {"stops": invalid}), minutes
+    longest = [stops[0], {"stop_id": b, "travel_minutes": 1440}]
+    assert contracts.errors(f"{CORE_SCHEMAS}/LineInput", {**valid, "stops": longest}) == []
+
+    line = contracts.load(contracts.CONTRACTS / "schemas" / "line-v2.schema.json")["examples"][0]
+    assert contracts.errors(LINE_SCHEMA, line) == []
+    untimed = {**line, "stops": [{"sequence": 1, "stop_id": a}, {"sequence": 2, "stop_id": b}]}
+    assert contracts.errors(LINE_SCHEMA, untimed)
+    *earlier, last = line["stops"]
+    for minutes, valid_time in ((1440, True), (1441, False)):
+        timed = {**line, "stops": [*earlier, {**last, "travel_minutes": minutes}]}
+        assert (contracts.errors(LINE_SCHEMA, timed) == []) is valid_time, minutes
+
+
+NETWORK_SNAPSHOTS = {"core.stop": "stop", "core.line": "line"}
+
+
+def test_nfr_com_08_network_events_have_v2_schemas():
+    schemas = event_schemas()
+    for prefix, entity in NETWORK_SNAPSHOTS.items():
+        for action in ("created", "updated", "deactivated"):
+            event_type = f"{prefix}.{action}"
+            assert (event_type, 2) in schemas, event_type
+            _, document = schemas[(event_type, 2)]
+            assert document["properties"]["data"] == {
+                "$ref": f"../schemas/{entity}-v2.schema.json"
+            }, event_type
+            assert document["examples"][0]["event_version"] == 2, event_type
+            _, previous = schemas[(event_type, 1)]
+            assert document["x-consumers"] == previous["x-consumers"], event_type
+            assert document["x-queues"] == previous["x-queues"], event_type
+
+def admin_operation(document: dict, path: str, method: str) -> dict:
+    return document["paths"][f"/api/v1/admin/{path}"][method]
+
+
+def test_fr_net_02_line_operations_declare_in_use_and_not_active():
+    document = contracts.load(contracts.CORE_OPENAPI)
+    deactivate = admin_operation(document, "lines/{line_id}/deactivation", "post")
+    assert error_code(document, deactivate, "422") == "LINE_IN_USE"
+    assert "200 with the current state" in deactivate["description"]
+    update = admin_operation(document, "lines/{line_id}", "patch")
+    assert sorted(response_codes(document, update, "422")) == ["LINE_NOT_ACTIVE", "STOP_NOT_ACTIVE"]
+    assert error_code(document, admin_operation(document, "lines", "post"), "422") == (
+        "STOP_NOT_ACTIVE"
+    )
+    assert "LineNotActive" in document["components"]["responses"]
+
+
+def test_fr_net_01_update_stop_declares_stop_not_active():
+    document = contracts.load(contracts.CORE_OPENAPI)
+    update = admin_operation(document, "stops/{stop_id}", "patch")
+    assert error_code(document, update, "422") == "STOP_NOT_ACTIVE"
+    assert error_code(document, update, "404") == "STOP_NOT_FOUND"
+    deactivate = admin_operation(document, "stops/{stop_id}/deactivation", "post")
+    assert error_code(document, deactivate, "422") == "STOP_IN_USE"
+    assert "200 with the current state" in deactivate["description"]
+    for rule in ("active line", "scheduled trip", "alternative stop", "resolved nor withdrawn"):
+        assert rule in deactivate["description"], rule
+
+
+def test_fr_net_07_line_update_contract_has_no_code():
+    update = f"{CORE_SCHEMAS}/LineUpdate"
+    assert contracts.errors(update, {"name": "Praça do Comércio - Belém"}) == []
+    assert contracts.errors(update, {"code": "15F"})
+    document = contracts.load(contracts.CORE_OPENAPI)
+    operation = admin_operation(document, "lines/{line_id}", "patch")
+    assert response_codes(document, operation, "409") == ["CONCURRENT_CHANGE"]
+    assert "code is fixed at creation" in operation["description"]
+
+
+LOCKING_NETWORK_OPERATIONS = {
+    "updateStop": ["CONCURRENT_CHANGE"],
+    "deactivateStop": ["CONCURRENT_CHANGE"],
+    "createLine": ["CONCURRENT_CHANGE", "LINE_CODE_TAKEN"],
+    "updateLine": ["CONCURRENT_CHANGE"],
+    "deactivateLine": ["CONCURRENT_CHANGE"],
+}
+
+
+def test_nfr_rel_03_locking_operations_declare_concurrent_change():
+    document = contracts.load(contracts.CORE_OPENAPI)
+    for operation_id, codes in LOCKING_NETWORK_OPERATIONS.items():
+        operation = admin_operation(document, *ADMIN_NETWORK_OPERATIONS[operation_id])
+        assert sorted(response_codes(document, operation, "409")) == codes, operation_id
+    # createStop locks nothing, so it has no lock wait to run out (TD-012).
+    create_stop = admin_operation(document, *ADMIN_NETWORK_OPERATIONS["createStop"])
+    assert response_codes(document, create_stop, "409") == []
+
+
+ADMIN_NETWORK_OPERATIONS = {
+    "listAdminStops": ("stops", "get"),
+    "createStop": ("stops", "post"),
+    "updateStop": ("stops/{stop_id}", "patch"),
+    "deactivateStop": ("stops/{stop_id}/deactivation", "post"),
+    "listAdminLines": ("lines", "get"),
+    "createLine": ("lines", "post"),
+    "updateLine": ("lines/{line_id}", "patch"),
+    "deactivateLine": ("lines/{line_id}/deactivation", "post"),
+}
+
+
+def test_fr_net_01_admin_network_operations_implemented_and_staff_only():
+    document = contracts.load(contracts.CORE_OPENAPI)
+    for operation_id, (path, method) in ADMIN_NETWORK_OPERATIONS.items():
+        operation = admin_operation(document, path, method)
+        assert operation["operationId"] == operation_id
+        assert operation["x-implemented"] is True, operation_id
+        assert operation["x-feature"] == "FEAT-CORE-03", operation_id
+        assert operation["security"] == [{"bearerAuth": ["staff"]}], operation_id
+        assert error_code(document, operation, "401") == "AUTHENTICATION_REQUIRED", operation_id
+        assert error_code(document, operation, "403") == "FORBIDDEN", operation_id
+
+    for path in ("stops", "lines"):
+        listing = admin_operation(document, path, "get")
+        (status,) = [contracts.response_object(document, p)[1] for p in listing["parameters"]]
+        assert status["name"] == "status" and status["in"] == "query"
+        assert status["schema"] == {"enum": ["active", "deactivated"]}
+        assert error_code(document, listing, "400") == "VALIDATION_ERROR"
