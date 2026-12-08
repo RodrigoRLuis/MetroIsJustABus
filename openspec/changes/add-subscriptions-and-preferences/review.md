@@ -394,3 +394,27 @@ NFR-DAT-01, NFR-DEP-08.
   in the logs, and exit 1 with the placeholder public key, without printing the value. Exit 0.
 
   Verdict: PASS.
+
+## Update after merging `main` with #99, #102 and #91 (2026-12-08)
+
+- `main` gained #99 (archive of the accounts and consultation changes), #102 (event contract versioning) and
+  #91 (simulated ticket payment). `main` was merged again, without a rebase.
+- The only conflict was `notification/requirements.txt`: #102 added `jsonschema` and `rfc3339-validator`, and
+  this branch adds `PyJWT[crypto]` and `cryptography`. Both are kept. `notification/Dockerfile` merged
+  automatically: it keeps #102's `COPY contracts /app/contracts` and this change's `PYTHONPATH=/app/shared:/app`
+  and `python -m notification.app`. No code of `main` imports from the old `/app/notification` path.
+- Re-validation on the merged branch, against PostgreSQL 17 and RabbitMQ 4 with Management:
+  - `python -m ruff check shared core ticketing notification tests testsupport conftest.py infra`: exit 0;
+  - `CI=true python -m pytest --cov=shared --cov=core --cov=ticketing --cov=notification`: 588 passed,
+    1 skipped and 1 failed (151 integration). The failure was #102's
+    `test_nfr_com_08_event_compatibility_gate`, which requires `EVENT_CONTRACT_BASE_REF`; CI sets it to the
+    pull request's base. Run again with `EVENT_CONTRACT_BASE_REF` set to `origin/main`, its three gate tests
+    passed. Line coverage: `notification/subscriptions/api.py` 100%, `platform_common/auth.py` 98%;
+  - `openspec validate --all --strict`: 7 passed, exit 0 (#99 archived two changes);
+  - `docker compose --env-file .env.example config`: exit 0;
+  - #102's `python tests/smoke_event_contract_images.py`, after building the core, ticketing and notification
+    images in an isolated compose project: each image validated `core.trip.cancelled`, exit 0. So the
+    notification image with this change's `PYTHONPATH` finds `platform_common` and `/app/contracts`.
+- The end-to-end check with compose (`e2e81.zsh`) ran again and every step passed, as before. Exit 0.
+
+  Verdict: PASS.
