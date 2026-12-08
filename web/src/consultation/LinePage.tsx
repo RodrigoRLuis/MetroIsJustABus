@@ -23,6 +23,7 @@ import {
 } from "./shared";
 import { DisruptionSummary, isCurrent } from "./DisruptionsPage";
 import { TripStatus } from "./TripPage";
+import { FollowControl } from "../notifications/FollowControl";
 
 /** A line's stop sequence, its timetable for a date and the trips running that day (FR-INF-02, 04, 05, 07). */
 export function LinePage({ lineId }: { lineId: string }) {
@@ -71,6 +72,7 @@ export function LinePage({ lineId }: { lineId: string }) {
           <span className="line-code">{data.code}</span> {data.name}
         </h2>
         <DisruptionBadge disruptions={affecting(disruptions.data, "line", data.line_id)} />
+        <FollowControl targetType="line" targetId={data.line_id} />
         {disruptions.error && <DisruptionsUnavailable onRetry={disruptions.reload} />}
         {stops.error && <ErrorNotice error={stops.error} onRetry={stops.reload} />}
 
