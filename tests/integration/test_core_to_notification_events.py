@@ -1,55 +1,57 @@
-"""Core's publisher reaches notification's worker through core's real routing (NFR-COM-02,
-NFR-TST-04; TD-009 of add-core-event-consumer, TD-001 of accept-network-events-v2)."""
+"""Core's publisher reaches notification's worker through the declarative broker topology
+(NFR-COM-02, NFR-TST-04; TD-009 of add-core-event-consumer, TD-001 of accept-network-events-v2,
+TD-001 of migrate-declarative-broker-topology)."""
 
+import json
 import logging
 from datetime import datetime, timezone
 from functools import partial
+from pathlib import Path
 
 import pika
 import pytest
 
-from core.messaging import (
-    DEAD_LETTER_SUFFIX,
-    NOTIFICATION_QUEUE,
-    QUEUE_BINDINGS,
-    RETRY_SUFFIX,
-    EventPublisher,
-)
+from core.messaging import EventPublisher
 from notification.worker import Worker, broker_parameters, handle_event
 from platform_common.events import event_envelope
 from testsupport.core_events import body, core_event
 
 pytestmark = pytest.mark.integration
+DEFINITIONS = Path(__file__).resolve().parents[2] / "infra" / "rabbitmq" / "definitions.json"
+NOTIFICATION_QUEUE = "notification.core-events.v1"
+NOTIFICATION_DEAD_LETTER_QUEUE = f"{NOTIFICATION_QUEUE}.dlq"
 
 
-def reset(url: str) -> None:
-    """No core exchange and no consumer queues (nor their retry and dead-letter queues), as on a
-    broker where core has never published."""
+def definitions() -> dict:
+    return json.loads(DEFINITIONS.read_text(encoding="utf-8"))
+
+
+def bound_queues() -> set[str]:
+    """Queues that RabbitMQ's declarative definitions bind to core's exchange."""
+    return {
+        binding["destination"]
+        for binding in definitions()["bindings"]
+        if binding["source"] == EventPublisher.exchange
+        and binding["destination_type"] == "queue"
+    }
+
+
+def purge(url: str) -> None:
+    """Empty every queue of the definitions, retry and dead-letter queues included. They are not
+    deleted: the topology belongs to the broker's definitions, loaded before the tests, and core
+    no longer declares it."""
     connection = pika.BlockingConnection(pika.URLParameters(url))
-    deletions = [
-        lambda channel, queue=queue: channel.queue_delete(queue=queue)
-        for primary in QUEUE_BINDINGS
-        for queue in (primary, f"{primary}{RETRY_SUFFIX}", f"{primary}{DEAD_LETTER_SUFFIX}")
-    ]
-    deletions.append(lambda channel: channel.exchange_delete(exchange=EventPublisher.exchange))
-    for delete in deletions:
-        # One channel per deletion: a missing queue or exchange may close the channel (404).
-        channel = connection.channel()
-        try:
-            delete(channel)
-        except pika.exceptions.ChannelClosedByBroker as error:
-            if error.reply_code != 404:
-                raise
-        if channel.is_open:
-            channel.close()
+    channel = connection.channel()
+    for queue in definitions()["queues"]:
+        channel.queue_purge(queue=queue["name"])
     connection.close()
 
 
 @pytest.fixture
 def broker_url(rabbitmq_url):
-    reset(rabbitmq_url)
+    purge(rabbitmq_url)
     yield rabbitmq_url
-    reset(rabbitmq_url)
+    purge(rabbitmq_url)
 
 
 def worker_for(broker_url: str, database, heartbeat) -> Worker:
@@ -76,12 +78,14 @@ def test_nfr_com_02_core_publisher_reaches_notification_worker(
             stop_when_idle=True,
         )
 
-    # Both sides name the same queue: notification from the contracts, core from its bindings.
+    # Both sides name the same queue: notification from the contracts, the broker from its
+    # declarative bindings to core's exchange.
     assert notification_worker().queue == NOTIFICATION_QUEUE
-    # Notification starts first and declares the queue core has not declared yet.
+    assert NOTIFICATION_QUEUE in bound_queues()
+    # Notification declares the queue the definitions already declared, which must not conflict.
     assert notification_worker().run() == 0
 
-    # Core then declares its topology on that queue, which must not conflict, and publishes.
+    # Core publishes through the declarative bindings.
     connection = pika.BlockingConnection(pika.URLParameters(broker_url))
     publisher = EventPublisher(connection)
     events = [
@@ -173,6 +177,6 @@ def test_fr_net_06_core_v2_network_events_reach_notification_worker(
     check = pika.BlockingConnection(pika.URLParameters(broker_url))
     channel = check.channel()
     waiting = channel.queue_declare(queue=NOTIFICATION_QUEUE, passive=True)
-    dead = channel.queue_declare(queue=f"{NOTIFICATION_QUEUE}{DEAD_LETTER_SUFFIX}", passive=True)
+    dead = channel.queue_declare(queue=NOTIFICATION_DEAD_LETTER_QUEUE, passive=True)
     check.close()
     assert (waiting.method.message_count, dead.method.message_count) == (0, 1)

@@ -29,7 +29,8 @@ def test_nfr_obs_04_worker_runs_notification_image_with_healthcheck():
     assert worker["restart"] == "unless-stopped"
     assert worker["depends_on"] == {
         "notification-migrate": {"condition": "service_completed_successfully"},
-        "rabbitmq": {"condition": "service_healthy"},
+        # Broker healthy and declarative topology loaded (migrate-declarative-broker-topology).
+        "rabbitmq-definitions": {"condition": "service_completed_successfully"},
     }
     # Only what it uses: no signing key, no port, no migration credentials.
     assert set(worker["environment"]) == {
