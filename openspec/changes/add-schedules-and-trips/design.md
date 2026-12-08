@@ -203,7 +203,7 @@ Serves: FR-NET-04, FR-NET-05, FR-OCC-01, NFR-REL-03.
 | Operation                                   | Locks, in order                                                         |
 |---------------------------------------------|-------------------------------------------------------------------------|
 | publish, withdraw                           | line `FOR NO KEY UPDATE`, then check it is active (publish of a draft); schedule `FOR UPDATE`; the trips reconcile reads `FOR UPDATE OF trips` |
-| update a line (FEAT-CORE-03, now with recompute) | line `FOR UPDATE`; new stops `FOR SHARE`; the line's `scheduled` trips from today `FOR UPDATE OF trips` |
+| update a line (FEAT-CORE-03, now with recompute) | line `FOR UPDATE`; new stops `FOR SHARE`; every trip of the line from today, whatever its status, `FOR UPDATE` |
 | override a trip's capacity                  | trip `FOR UPDATE OF trips`                                              |
 
 Each request reads `now` after its last lock.
@@ -226,7 +226,7 @@ write `core.trip.scheduled` with the new stop times and capacity `80`. Core's ro
 would get two snapshots that are each partly stale. With the lock, the second request reads the row the first one
 committed, so each event carries the committed row. Reading `now` after the trip locks makes the later commit
 carry the later `updated_at` and `occurred_at`, so ticketing, which keeps the newest snapshot, ends on the row
-core holds. A recompute therefore locks the line's `scheduled` trips from today, then reads `now`, then picks those
+core holds. A recompute therefore locks every trip of the line from today, then reads `now`, then picks those
 not yet started.
 
 - Rejected: `FOR SHARE` as in the brief. It allows the race above.

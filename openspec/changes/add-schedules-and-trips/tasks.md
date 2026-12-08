@@ -288,7 +288,7 @@ commit before this change's archive (see the workflow follow-up).
 
 - [x] 8.1 Lock the trips that reconcile and recompute read (TD-007):
   - `trips_on_days` and `unstarted_trips` select `FOR UPDATE OF trips`, after the line lock;
-  - a recompute locks the line's `scheduled` trips from today, then reads `now`, then picks those not yet
+  - a recompute locks every trip of the line from today, then reads `now`, then picks those not yet
     started; the schedule and network services read `now` after the trip locks;
   - each trip event is built from the locked row.
 
@@ -308,7 +308,7 @@ commit before this change's archive (see the workflow follow-up).
   - mark row 1.3 superseded by 1.4, and correct row 4.3 to the v2 schema of `core.schedule.published`;
   - re-run the commands of 7.1 at the final head and record their counts in row 7.1;
   - add rows for 8.1 and 8.2, and the new race tests to the NFR-REL-03 requirement row;
-  - update the precondition's deferred claim after the archive of `add-network-management`.
+  - update the precondition's deferred claim with the archive plan; the archive commits close it.
 
   (Refs: NFR-MNT-01, NFR-TST-09)
 
