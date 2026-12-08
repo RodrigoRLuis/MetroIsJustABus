@@ -28,7 +28,8 @@ See proposal.md (Why). The current state that shapes the approach:
   relevant change.
 - The project context lists as open how notification gets the relations it needs for indirect matching:
   carried in core events, a local copy fed by events, or entered in notification. It must be settled with the
-  team and recorded as an ADR. The core owner agreed to the first option (ADR-010) on 2026-12-08.
+  team and recorded as an ADR. The core owner agreed to the first option on #43 on 2026-12-08, and ADR-010 is
+  Accepted.
 - Since #106, the worker accepts line and stop events at versions 1 and 2, and #120 does the same for schedule
   events. `line-v2` keeps `stops[].stop_id` and `schedule-summary-v2` keeps `line_id`, so matching reads the same
   fields at both versions.
@@ -72,7 +73,7 @@ A pure function `targets_of(event)` returns the `(target_type, target_id)` pairs
 | `core.stop.updated`, `core.stop.deactivated` | the stop |
 
 A passenger is affected when one of their active subscriptions has one of those targets. This is the first
-option of the open decision, recorded as ADR-010 for the core owner's approval. Notification keeps no copy of
+option of the open decision, recorded as ADR-010 and approved by the core owner. Notification keeps no copy of
 the network, adds no contract and no communication path, and never calls core.
 
 Two limits are accepted. A stop event names no line, so it reaches only the stop's subscribers. A line edit
@@ -220,8 +221,6 @@ notification is kept until the account is deleted, and it is never updated. The 
 
 ## Risks / Trade-offs
 
-- [The core owner's agreement to ADR-010 is not on record yet] → It came by private message on 2026-12-08.
-  Task 1.1 waits for it on #43 before the ADR becomes Accepted.
 - [A disruption's `trip_ids` miss a trip whose events carry its id] → Ruled out by the core owner on 2026-12-08:
   `trip_ids` only grow (TD-002). An integration test pins the expected shape with the contract's example.
 - [Core starts writing `core.trip.updated` for a change passengers should hear about] → The core owner said no
@@ -233,7 +232,7 @@ notification is kept until the account is deleted, and it is never updated. The 
 
 ## Migration Plan
 
-1. ADR-010 is approved by the core owner before implementation.
+1. ADR-010 is approved by the core owner before implementation. Done on #43 on 2026-12-08.
 2. #81, #84 and #86 merge first. This branch starts from #86's branch and is updated from `main` after them.
 3. Deploy as usual. There is no migration, and the new image starts delivering on the next change it consumes.
 4. Rollback: redeploy the previous image. Changes are consumed again without delivery, and notifications

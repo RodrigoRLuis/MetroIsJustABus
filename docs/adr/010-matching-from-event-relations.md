@@ -1,7 +1,7 @@
 # ADR-010: Notification Matches Subscribers on the Relations Carried in Core Events
 
-- Status: Proposed. The core owner agreed on 2026-12-08; it becomes Accepted once that answer is on #43.
-- Date: 2026-12-07, updated 2026-12-08 with the core owner's answers
+- Status: Accepted
+- Date: 2026-12-07, updated and accepted on 2026-12-08 with the core owner's answers on #43
 
 ## Context
 
@@ -62,8 +62,9 @@ it causes as a single relevant change (FR-NOT-03).
 - If line subscribers must later hear about changes to their stops, this ADR can be superseded by a local copy
   of line and stop relations fed by line events, without changing the contracts.
 - The decision affects notification and core. It needs the approval of the core owner, who owns the events and
-  their snapshots, and of the notification owner. The core owner agreed on 2026-12-08, and confirmed that no
-  contract change is needed.
+  their snapshots, and of the notification owner. The core owner agreed on 2026-12-08
+  ([#43](https://github.com/RodrigoRLuis/MetroIsJustABus/issues/43#issuecomment-7529235193)), and confirmed that
+  no contract change is needed.
 
 ## Alternatives
 
