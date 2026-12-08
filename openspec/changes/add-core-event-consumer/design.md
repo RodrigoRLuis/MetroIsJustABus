@@ -72,7 +72,9 @@ event types it accepts, and its queue name, are the ones whose contract lists `n
 A message is valid when it is a UTF-8 JSON object and, after dropping top-level keys outside the seven envelope
 fields, it validates against `<event_type>-v1.schema.json` with format checks (`uuid`, `date-time`). Dropping
 unknown envelope keys, and the data schemas' open objects, make the worker a tolerant reader, as
-`contracts/README.md` asks.
+`contracts/README.md` asks. Only the v1 contract of each type is loaded, because v1 is the data the service
+handles. Since #102, a breaking change adds `<event_type>-v2.schema.json` next to v1. That file neither
+replaces the v1 contract nor makes v2 events valid: they are rejected until notification handles v2.
 
 A message that fails is rejected with `basic_reject(requeue=False)` and logged at `ERROR` with the reason
 (the failing JSON path and schema keyword, never the value) and the `event_id` when it has one. Core's
@@ -80,6 +82,11 @@ dead-letter policy (#75) then moves it to `notification.core-events.v1.dlq`, whe
 and the next event is consumed.
 
 - **Hand-written field checks.** Rejected: they would repeat the contracts and drift from them.
+- **`platform_common.events.validate_event` from #102.** Rejected for the worker: its messages quote the
+  failing value, which the logs must not hold (NFR-SEC-06), and it rejects envelope fields the contract does
+  not define, which a tolerant reader ignores.
+- **Accept every version whose contract lists notification.** Rejected: a v2 event would reach a service that
+  reads v1 data, and one validator per type would let a v2 file replace v1 and reject every v1 event.
 - **Strict validation, including unknown envelope fields.** Rejected: if core added an optional field and
   published before notification was redeployed, notification would reject valid events and lose them.
 - **Requeue malformed messages.** Rejected: with one unacknowledged event at a time, the same message would

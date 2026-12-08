@@ -311,8 +311,8 @@ Deferred claims:
 | `add-subscriptions-and-preferences` and `add-notification-history` are on `main` | PRs #81 and #84 are open. This branch starts from #84's branch. | Merge #81, then #84, then merge `main` into this branch, without a rebase, and re-run CI before merging. |
 | `make test-integration` itself | Under OrbStack RabbitMQ needs its Erlang cookie passed as an argument, which the Makefile does not do. The same pytest command ran against equivalent containers. | This PR's CI job on Linux runs the integration suite. |
 
-Verdicts: 1.1 PASS, 1.2 PASS, 2.1 PASS, 3.1 PASS, 4.1 PASS, 4.2 PASS, 5.1 PASS, 5.2 PASS, 6.1 PASS. The deferred
-claims above have follow-ups.
+Verdicts: 1.1 PASS, 1.2 PASS, 2.1 PASS, 3.1 PASS, 4.1 PASS, 4.2 PASS, 5.1 PASS, 5.2 PASS, 6.1 PASS, 7.1 PASS
+(at the end). The deferred claims above have follow-ups.
 
 Defects and rework during apply:
 
@@ -467,4 +467,24 @@ Validation of this record: `openspec validate add-core-event-consumer --strict` 
   v1 and every v1 event of that type is rejected (checked on a copy of `contracts/` with a v2 of
   `core.line.updated`: the v1 example was rejected with `event_version: const 2`). Follow-up: key the
   validators by type and version, and reject versions notification does not handle, before core publishes a
-  v2 event.
+  v2 event. Fixed the same day by task 7.1 (next section).
+
+## 7.1 Event versions after #102 (2026-12-08)
+
+- `load_contracts` in `notification/events/contract.py` now skips every event contract whose `event_version`
+  is not `HANDLED_EVENT_VERSION` (1). A `<event_type>-v2.schema.json` next to v1 no longer replaces the v1
+  validator, and a v2 event is rejected without requeue (`event_version: const 1`) until notification handles
+  it. TD-002, a new scenario in `specs/notifications/spec.md`, task 7.1 and `docs/notification.md` record it.
+- Tests: `test_nfr_com_08_a_new_event_version_does_not_replace_v1` and
+  `test_nfr_com_08_an_event_version_notification_does_not_handle_is_rejected` build a copy of
+  `contracts/events` and `contracts/schemas` with a v2 of `core.line.updated`. Independent check (NFR-TST-09):
+  with the version check removed, both failed (2 failed); restored, `notification/tests/test_event_contract.py`
+  had 65 passed.
+- Re-validation, against PostgreSQL 17 and RabbitMQ 4 with Management:
+  - `python -m ruff check shared core ticketing notification tests testsupport conftest.py infra`: exit 0;
+  - `CI=true python -m pytest --cov=shared --cov=core --cov=ticketing --cov=notification`, with
+    `EVENT_CONTRACT_BASE_REF` set to `origin/main`: 788 passed, 1 skipped, exit 0. Line coverage:
+    `notification/events/` 100%, `notification/worker.py` 99%;
+  - `openspec validate --all --strict`: 9 passed, exit 0.
+
+  Verdict: PASS.

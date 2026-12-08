@@ -135,6 +135,15 @@ Assumptions recorded while planning (confirm in review):
 
   Verify: `openspec validate add-core-event-consumer --strict` exits 0. (Refs: NFR-MNT-01, NFR-TST-09)
 
+## 7. Event versions after #102
+
+- [x] 7.1 Load only the v1 contract of each event type in `notification/events/contract.py`, so that a
+  `<event_type>-v2.schema.json` next to v1 neither replaces it nor makes v2 events valid (TD-002). Verify:
+  `notification/tests/test_event_contract.py` passes with
+  `test_nfr_com_08_a_new_event_version_does_not_replace_v1` and
+  `test_nfr_com_08_an_event_version_notification_does_not_handle_is_rejected`, and both fail without the
+  version check. (Refs: NFR-COM-08, NFR-COM-03, TD-002)
+
 ## Workflow follow-up
 
 - Branch `feat/add-core-event-consumer`. Commits `<type>(notification): ...`, each with the footer
