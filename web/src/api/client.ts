@@ -20,6 +20,13 @@ export class ApiError extends Error {
   }
 }
 
+/** Any failure as an `ApiError`: an unexpected one reads as the dependency being unavailable. */
+export function toApiError(reason: unknown): ApiError {
+  return reason instanceof ApiError
+    ? reason
+    : new ApiError("DEPENDENCY_UNAVAILABLE", String(reason), "", 0);
+}
+
 export function generateCorrelationId(): string {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
     return crypto.randomUUID();
@@ -129,6 +136,20 @@ export class BackendClient {
     );
   }
 
+  async put<T>(path: string, body: unknown, options?: RequestOptions): Promise<T> {
+    const cid = options?.correlationId ?? generateCorrelationId();
+    const timeoutMs = options?.timeoutMs ?? this.timeoutMs;
+    return this.request<T>(
+      "PUT",
+      path,
+      cid,
+      timeoutMs,
+      JSON.stringify(body),
+      { "Content-Type": "application/json" },
+      options?.token
+    );
+  }
+
   async delete<T = void>(path: string, options?: RequestOptions): Promise<T> {
     const cid = options?.correlationId ?? generateCorrelationId();
     const timeoutMs = options?.timeoutMs ?? this.timeoutMs;
@@ -136,7 +157,7 @@ export class BackendClient {
   }
 
   private async request<T>(
-    method: "GET" | "POST" | "PATCH" | "DELETE",
+    method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE",
     path: string,
     correlationId: string,
     timeoutMs: number,

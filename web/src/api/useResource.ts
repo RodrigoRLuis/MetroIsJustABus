@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { ApiError } from "./client";
+import { type ApiError, toApiError } from "./client";
 
 export interface Resource<T> {
   data: T | null;
@@ -39,11 +39,7 @@ export function useResource<T>(load: (() => Promise<T>) | null): Resource<T> {
       .catch((reason: unknown) => {
         if (current) {
           setData(null);
-          setError(
-            reason instanceof ApiError
-              ? reason
-              : new ApiError("DEPENDENCY_UNAVAILABLE", String(reason), "", 0)
-          );
+          setError(toApiError(reason));
         }
       })
       .finally(() => {

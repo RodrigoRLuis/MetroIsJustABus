@@ -42,6 +42,24 @@ def test_fr_tkt_03_purchase_contract():
     }
 
 
+def test_fr_tkt_06_ticket_contract():
+    paths = DOC["paths"]
+    listing = paths[BASE + "tickets"]["get"]["responses"]
+    detail = paths[BASE + "tickets/{ticket_id}"]["get"]["responses"]
+    assert set(listing) == {"200", "401", "403", "503"}
+    assert set(detail) == {*listing, "404"}
+    for responses in (listing, detail):
+        _, unavailable = contracts.response_object(DOC, responses["503"])
+        assert unavailable["content"]["application/json"]["example"]["error"]["code"] == (
+            "DEPENDENCY_UNAVAILABLE"
+        )
+    schema = contracts.uri(API) + "#/components/schemas/Ticket"
+    ticket = detail["200"]["content"]["application/json"]["example"]
+    for state in ("issued", "expired", "exhausted"):
+        assert not contracts.errors(schema, {**ticket, "state": state})
+    assert contracts.errors(schema, {**ticket, "state": "unknown"})
+
+
 def test_nfr_com_03_ticketing_retry():
     for resource in ("purchases", "validations"):
         operation = DOC["paths"][BASE + resource]["post"]
@@ -62,6 +80,22 @@ def test_nfr_com_03_backfill_failure_contract():
     example = response["content"]["application/json"]["example"]
     assert example["error"]["code"] == "DEPENDENCY_UNAVAILABLE"
     assert "without consuming a journey" in operation["description"]
+
+
+def test_fr_occ_05_occupancy_contract():
+    current = DOC["paths"][BASE + "trips/{trip_id}/occupancy"]["get"]
+    history = DOC["paths"][BASE + "admin/trips/{trip_id}/occupancy"]["get"]
+    assert "security" not in current
+    assert set(current["responses"]) == {"200", "404", "503"}
+    assert set(history["responses"]) == {"200", "400", "401", "403", "404", "503"}
+    assert history["x-role"] == "staff"
+    assert history["description"].find("inclusive from and exclusive until") >= 0
+    for operation in (current, history):
+        _, response = contracts.response_object(DOC, operation["responses"]["503"])
+        example = response["content"]["application/json"]["example"]
+        assert example["error"]["code"] == "DEPENDENCY_UNAVAILABLE"
+    example = current["responses"]["200"]["content"]["application/json"]["example"]
+    assert example["available_capacity"] == example["capacity"] - example["occupancy"]
 
 
 def test_nfr_tst_04_ticketing_trip_contract():

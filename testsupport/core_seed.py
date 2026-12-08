@@ -31,17 +31,23 @@ def insert_stop(connection: psycopg.Connection, name: str = "Stop") -> str:
 
 
 def insert_line(
-    connection: psycopg.Connection, stop_ids: list[str], code: str | None = None
+    connection: psycopg.Connection,
+    stop_ids: list[str],
+    code: str | None = None,
+    travel_minutes: list[int] | None = None,
 ) -> str:
+    """Insert a line; travel_minutes defaults to 5 minutes between consecutive stops."""
     row = connection.execute(
         "INSERT INTO lines (code, name) VALUES (%s, %s) RETURNING id",
         (code or uuid.uuid4().hex[:8], "Test line"),
     ).fetchone()
     line_id = str(row[0])
-    for sequence, stop_id in enumerate(stop_ids, start=1):
+    times = travel_minutes or [5 * index for index in range(len(stop_ids))]
+    for sequence, (stop_id, minutes_from_start) in enumerate(zip(stop_ids, times), start=1):
         connection.execute(
-            "INSERT INTO line_stops (line_id, sequence, stop_id) VALUES (%s, %s, %s)",
-            (line_id, sequence, stop_id),
+            "INSERT INTO line_stops (line_id, sequence, stop_id, travel_minutes)"
+            " VALUES (%s, %s, %s, %s)",
+            (line_id, sequence, stop_id, minutes_from_start),
         )
     return line_id
 

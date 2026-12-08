@@ -54,9 +54,15 @@ def migrations_dir(component: str) -> Path:
     return REPO_ROOT / component / "migrations"
 
 
-def yoyo_command(command: str, database_url: str, directory: Path) -> list[str]:
-    """The yoyo CLI call of the migrate services; rollback in batch mode needs --all."""
-    extra = ["--all"] if command == "rollback" else []
+def yoyo_command(
+    command: str, database_url: str, directory: Path, revision: str | None = None
+) -> list[str]:
+    """The yoyo CLI call of the migrate services; rollback in batch mode needs --all, or a revision
+    to roll back only that migration and the ones after it."""
+    if revision is not None:
+        extra = ["--revision", revision]
+    else:
+        extra = ["--all"] if command == "rollback" else []
     return [
         sys.executable,
         "-m",
@@ -71,9 +77,11 @@ def yoyo_command(command: str, database_url: str, directory: Path) -> list[str]:
     ]
 
 
-def yoyo(command: str, database_url: str, directory: Path) -> subprocess.CompletedProcess[str]:
+def yoyo(
+    command: str, database_url: str, directory: Path, revision: str | None = None
+) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        yoyo_command(command, database_url, directory),
+        yoyo_command(command, database_url, directory, revision),
         capture_output=True,
         text=True,
         timeout=120,
@@ -118,8 +126,12 @@ class TestDatabase:
     def migrate(self, directory: Path | None = None) -> subprocess.CompletedProcess[str]:
         return yoyo("apply", self.migration_url, directory or migrations_dir(self.component))
 
-    def rollback(self, directory: Path | None = None) -> subprocess.CompletedProcess[str]:
-        return yoyo("rollback", self.migration_url, directory or migrations_dir(self.component))
+    def rollback(
+        self, directory: Path | None = None, revision: str | None = None
+    ) -> subprocess.CompletedProcess[str]:
+        return yoyo(
+            "rollback", self.migration_url, directory or migrations_dir(self.component), revision
+        )
 
     def connect_owner(self, **kwargs: object) -> psycopg.Connection:
         return psycopg.connect(self.owner_url, **kwargs)

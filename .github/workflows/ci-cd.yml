@@ -58,16 +58,13 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r core/requirements.txt -r ticketing/requirements.txt -r notification/requirements.txt pytest-cov typeguard
 
-      - name: Wait for RabbitMQ Management API
-        run: |
-          for attempt in $(seq 1 30); do
-            if curl --fail --silent --user test:test http://localhost:15672/api/overview > /dev/null; then
-              exit 0
-            fi
-            sleep 1
-          done
-          echo "RabbitMQ Management API did not become ready"
-          exit 1
+      # Same script as the rabbitmq-definitions step in docker-compose.yml; it retries until the API is up.
+      - name: Load declarative RabbitMQ definitions
+        env:
+          RABBITMQ_DEFAULT_USER: test
+          RABBITMQ_DEFAULT_PASS: test
+          RABBITMQ_DEFINITIONS_FILE: infra/rabbitmq/definitions.json
+        run: sh infra/rabbitmq/load-definitions.sh
 
       - name: Run linter (ruff)
         run: python -m ruff check shared core ticketing notification tests testsupport conftest.py infra
@@ -186,9 +183,9 @@ jobs:
             sleep 3
           done
 
-      - name: Verify migrate steps exited successfully
+      - name: Verify one-off steps exited successfully
         run: |
-          for service in core-migrate ticketing-migrate notification-migrate; do
+          for service in core-migrate ticketing-migrate notification-migrate rabbitmq-definitions; do
             state=$(docker compose --env-file .env.example ps -a --format '{{.State}} {{.ExitCode}}' "$service")
             echo "$service: $state"
             if [ "$state" != "exited 0" ]; then
@@ -302,6 +299,17 @@ jobs:
             for port in 8000 8001 8002; do curl -fsS --max-time 3 "http://localhost:$port/version"; echo; done
           }
 
+          # Runs only after a healthy deploy, so the images kept are the next rollback target
+          # (.last-healthy-commit). Plain builder prune keeps the cache the current images use, so builds stay
+          # fast. A cleanup failure never fails a deploy that already passed its probes.
+          prune_old_images() {
+            docker images 'metroisjustabus/*' --format '{{.Repository}}:{{.Tag}}' | grep -v ":$1\$" \
+              | xargs -r docker rmi || true
+            docker image prune -f > /dev/null || true
+            docker builder prune -f > /dev/null || true
+            df -h / | tail -1
+          }
+
           previous=$(cat .last-healthy-commit 2>/dev/null || true)
 
           # Deploy the commit that triggered this run, so the run, the image tags and GET /version agree.
@@ -315,6 +323,7 @@ jobs:
             git rev-parse HEAD > .last-healthy-commit
             echo "Production stack healthy at commit $commit"
             show_versions
+            prune_old_images "$commit"
             exit 0
           fi
 
