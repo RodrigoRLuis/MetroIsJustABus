@@ -33,7 +33,10 @@ def test_nfr_dep_03_declarative_topology_configuration():
         "${RABBITMQ_PASSWORD:?set RABBITMQ_PASSWORD in the env file}"
     )
     assert "rabbitmq-data:/var/lib/rabbitmq" in rabbitmq["volumes"]
-    assert "./infra/rabbitmq/rabbitmq.conf:/etc/rabbitmq/rabbitmq.conf:ro" in rabbitmq["volumes"]
+    assert (
+        "./infra/rabbitmq/rabbitmq.conf:/etc/rabbitmq/conf.d/20-definitions.conf:ro"
+        in rabbitmq["volumes"]
+    )
     assert (
         "./infra/rabbitmq/definitions.json:/etc/rabbitmq/definitions.json:ro"
         in rabbitmq["volumes"]
