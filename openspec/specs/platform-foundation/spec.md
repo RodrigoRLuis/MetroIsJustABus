@@ -406,10 +406,7 @@ Implements: NFR-ARC-04, NFR-DEP-08
 
 ### Requirement: Per-consumer event routing
 
-Core SHALL route each core event only to the consumer queues bound to its event type as listed in
-`contracts/events/`: trip events to ticketing; disruption events, trip events other than `core.trip.scheduled`,
-stop, line and schedule events and `core.account.deleted` to notification. Core SHALL declare these bindings at
-runtime and remove any stale catch-all `#` binding idempotently.
+RabbitMQ declarative broker definitions SHALL bind each consumer queue only to the event types listed in `contracts/events/`: trip events to ticketing; disruption events, trip events other than `core.trip.scheduled`, stop, line and schedule events and `core.account.deleted` to notification. Core SHALL publish persistent events with `mandatory=True` and publisher confirms without declaring topology at runtime.
 
 Implements: NFR-COM-02, NFR-COM-03, NFR-COM-04
 
@@ -439,14 +436,20 @@ Implements: NFR-COM-02, NFR-COM-03, NFR-COM-04
 
 #### Scenario: Catch-all binding left from an earlier release
 
-- **GIVEN** a consumer queue that is still bound to the core exchange with the catch-all routing key `#`
-- **WHEN** core declares its broker topology
-- **THEN** the catch-all binding is removed and the queue receives only its listed event types
-- **AND** declaring the topology again changes nothing.
+- **GIVEN** a consumer queue from an earlier release that still has a stale catch-all `#` binding
+- **WHEN** the stale `#` binding is removed and RabbitMQ loads its declarative definitions
+- **THEN** the queue receives only its listed event types
+- **AND** reloading the declarative definitions changes nothing.
+
+#### Scenario: Unroutable event fails publish when mandatory is enabled
+
+- **GIVEN** an event whose routing key has no bound queue on `core.events.v1`
+- **WHEN** core publishes the event with `mandatory=True`
+- **THEN** the broker returns the unroutable message and core fails the publish explicitly without silently dropping the event.
 
 ### Requirement: Durable broker queues and dead-letter routing
 
-RabbitMQ SHALL provide a durable topic exchange and separate durable primary, retry, and dead-letter queues for each consumer. Rejected messages SHALL reach only the rejecting consumer's dead-letter queue. The topology and queued events SHALL survive broker restarts when the named volume is retained.
+RabbitMQ declarative broker definitions SHALL provide a durable topic exchange, consumer retry and dead-letter exchanges, separate durable primary, retry, and dead-letter queues for each consumer, and dead-letter policies. Rejected messages SHALL reach only the rejecting consumer's dead-letter queue. The topology and queued events SHALL survive broker restarts when the named volume is retained.
 
 Implements: NFR-COM-02, NFR-COM-04, NFR-REL-02, NFR-DEP-03
 
@@ -476,29 +479,14 @@ Implements: NFR-COM-02, NFR-COM-04, NFR-REL-02, NFR-DEP-03
 
 #### Scenario: Existing queue has incompatible declaration arguments
 
-- **GIVEN** a queue in the topology already exists with declaration arguments incompatible with Core's declaration
-- **WHEN** Core declares the broker topology
-- **THEN** Core fails topology initialization with an actionable migration error
-- **AND** it leaves the queue and its messages untouched and does not publish events.
+- **GIVEN** a queue in the topology already exists with declaration arguments incompatible with RabbitMQ's declarative definitions
+- **WHEN** the declarative definitions are loaded on deployment
+- **THEN** RabbitMQ leaves the existing queue and its messages untouched without silently altering or deleting them.
 
 #### Scenario: Broker restarts with queued events
 
 - **WHEN** RabbitMQ restarts while persistent events are queued and its named data volume is retained
 - **THEN** the exchange, bindings, queued events, retry queues, and dead-letter queues remain available after readiness is restored.
-
-### Requirement: Failed topology initialization prevents event publishing
-
-Core SHALL fail topology initialization when the Management API cannot apply a required policy and SHALL NOT publish events until initialization succeeds.
-
-Implements: NFR-COM-04, NFR-REL-02
-
-#### Scenario: Management API unavailable during topology initialization
-
-- **GIVEN** RabbitMQ's Management API remains unavailable through the configured request attempts
-- **WHEN** Core initializes the topology and cannot apply a required dead-letter policy
-- **THEN** topology initialization fails with an explicit dependency error
-- **AND** Core does not publish the event
-- **AND** existing queued messages remain untouched.
 
 ### Requirement: Access token contract
 

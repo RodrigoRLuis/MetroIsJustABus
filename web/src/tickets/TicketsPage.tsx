@@ -1,0 +1,364 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { ApiError, generateCorrelationId, toApiError } from "../api/client";
+import type { Money, Ticket, TicketingClient, TicketType } from "../api/ticketing";
+import { useResource } from "../api/useResource";
+import { useAuth } from "../auth/AuthContext";
+import { instant } from "../api/coreNetwork";
+import { isUnavailable, Link, Loading } from "../consultation/shared";
+import { formatLisbonDateTime, localeTag } from "../format/time";
+import { useI18n } from "../i18n";
+import type { TranslationKey } from "../i18n/en";
+import {
+  clearIntent,
+  loadIntent,
+  purchaseFailure,
+  saveIntent,
+  type PurchaseIntent,
+} from "./purchase";
+
+type Translate = (key: TranslationKey) => string;
+
+export function formatMoney(price: Money, locale: string): string {
+  return new Intl.NumberFormat(localeTag(locale), {
+    style: "currency",
+    currency: price.currency,
+  }).format(price.amount / 100);
+}
+
+/** Whole days or hours when the validity divides evenly, otherwise minutes. */
+export function formatValidity(minutes: number, t: Translate): string {
+  if (minutes % 1440 === 0) {
+    const days = minutes / 1440;
+    return `${days} ${t(days === 1 ? "tickets.unit.day" : "tickets.unit.days")}`;
+  }
+  if (minutes % 60 === 0) {
+    const hours = minutes / 60;
+    return `${hours} ${t(hours === 1 ? "tickets.unit.hour" : "tickets.unit.hours")}`;
+  }
+  return `${minutes} ${t("tickets.unit.minutes")}`;
+}
+
+// The contract's states (#36). A state added later shows its code, so it is never hidden (TD-003).
+const STATE_KEY: Record<string, TranslationKey | undefined> = {
+  issued: "tickets.state.issued",
+  expired: "tickets.state.expired",
+  exhausted: "tickets.state.exhausted",
+};
+
+/** A failed Ticketing read: a translated message, the correlation ID and a retry. */
+export function TicketingError({ error, onRetry }: { error: ApiError; onRetry: () => void }) {
+  const { t } = useI18n();
+  return (
+    <div className="feedback-error" role="alert">
+      <p>
+        {isUnavailable(error) || error.status === 503
+          ? t("tickets.error.unavailable")
+          : t("consult.error.generic")}
+        {error.correlationId ? ` (${t("status.correlationId")}: ${error.correlationId})` : ""}
+      </p>
+      <button type="button" className="btn-secondary" onClick={onRetry}>
+        {t("status.retry")}
+      </button>
+    </div>
+  );
+}
+
+type Phase =
+  | { kind: "idle" }
+  | { kind: "confirm"; typeId: string }
+  | { kind: "submitting"; intent: PurchaseIntent }
+  | { kind: "unconfirmed"; intent: PurchaseIntent; error: ApiError | null }
+  | { kind: "purchased" }
+  | { kind: "declined"; typeId: string; error: ApiError }
+  | { kind: "unavailable"; error: ApiError }
+  | { kind: "failed"; error: ApiError };
+
+/** Ticket types, buying a ticket and the passenger's own tickets (FR-TKT-02 to FR-TKT-06). */
+export function TicketsPage({ ticketing }: { ticketing: TicketingClient }) {
+  const { t, locale } = useI18n();
+  const { token, claims, sessionExpired, expireSession } = useAuth();
+  const passengerToken = claims?.role === "passenger" ? token : null;
+  const accountId = passengerToken ? (claims?.sub ?? null) : null;
+
+  const types = useResource(useCallback(() => ticketing.listTicketTypes(), [ticketing]));
+  const tickets = useResource(
+    useMemo(
+      () => (passengerToken ? () => ticketing.listTickets(passengerToken) : null),
+      [ticketing, passengerToken]
+    )
+  );
+
+  // A purchase left unconfirmed before a reload is offered again, to its own account only.
+  const [phase, setPhase] = useState<Phase>(() => {
+    const saved = accountId ? loadIntent(accountId) : null;
+    return saved ? { kind: "unconfirmed", intent: saved, error: null } : { kind: "idle" };
+  });
+
+  useEffect(() => {
+    if (tickets.error?.status === 401) {
+      expireSession();
+    }
+  }, [tickets.error, expireSession]);
+
+  const typeName = (typeId: string) => {
+    const type = types.data?.find((candidate) => candidate.ticket_type_id === typeId);
+    if (type) {
+      return type.name;
+    }
+    return types.data
+      ? t("tickets.typeNotSold")
+      : types.error
+        ? t("tickets.typeNameUnavailable")
+        : t("consult.loading");
+  };
+
+  const submit = async (intent: PurchaseIntent) => {
+    if (!passengerToken) {
+      return;
+    }
+    setPhase({ kind: "submitting", intent });
+    try {
+      await ticketing.purchase(passengerToken, intent.ticketTypeId, intent.key);
+      clearIntent(intent.accountId);
+      setPhase({ kind: "purchased" });
+      tickets.reload();
+    } catch (reason) {
+      const error = toApiError(reason);
+      const failure = purchaseFailure(error);
+      if (failure === "unconfirmed") {
+        setPhase({ kind: "unconfirmed", intent, error });
+        return;
+      }
+      if (failure === "expired") {
+        // The intent stays saved, so the same account can retry it after signing in again.
+        setPhase({ kind: "idle" });
+        expireSession();
+        return;
+      }
+      // A definitive answer from Ticketing: the intent is settled and its key is not reused.
+      clearIntent(intent.accountId);
+      if (failure === "declined") {
+        setPhase({ kind: "declined", typeId: intent.ticketTypeId, error });
+      } else if (failure === "unavailable") {
+        setPhase({ kind: "unavailable", error });
+        types.reload();
+      } else {
+        setPhase({ kind: "failed", error });
+      }
+    }
+  };
+
+  // Each confirmed purchase is a new intent with a new key; retries reuse the intent (TD-002).
+  const startPurchase = (typeId: string) => {
+    if (!accountId) {
+      return;
+    }
+    const intent = { accountId, ticketTypeId: typeId, key: generateCorrelationId() };
+    saveIntent(intent);
+    void submit(intent);
+  };
+
+  const busy = phase.kind === "submitting" || phase.kind === "unconfirmed";
+  const correlation = (error: ApiError | null) =>
+    error?.correlationId ? ` (${t("status.correlationId")}: ${error.correlationId})` : "";
+
+  const feedback = () => {
+    switch (phase.kind) {
+      case "submitting":
+        return <p role="status">{t("tickets.processing")}</p>;
+      // The request may still commit, so the intent cannot be dismissed: only a retry with the same
+      // key gets Ticketing's definitive answer. Other purchases wait until then (TD-002, FR-TKT-05).
+      case "unconfirmed":
+        return (
+          <div className="feedback-error" role="alert">
+            <p>
+              {typeName(phase.intent.ticketTypeId)}: {t("tickets.unconfirmed")}
+              {correlation(phase.error)}
+            </p>
+            <p>{t("tickets.unconfirmedBlocks")}</p>
+            <button
+              type="button"
+              className="btn-primary"
+              onClick={() => void submit(phase.intent)}
+            >
+              {t("tickets.retryPurchase")}
+            </button>
+          </div>
+        );
+      case "purchased":
+        return (
+          <div className="feedback-ok" role="status">
+            {t("tickets.purchased")}
+          </div>
+        );
+      case "declined":
+        return (
+          <div className="feedback-error" role="alert">
+            <p>
+              {t("tickets.declined")}
+              {correlation(phase.error)}
+            </p>
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={() => setPhase({ kind: "confirm", typeId: phase.typeId })}
+            >
+              {t("tickets.tryAgain")}
+            </button>
+          </div>
+        );
+      case "unavailable":
+        return (
+          <div className="feedback-error" role="alert">
+            {t("tickets.unavailable")}
+            {correlation(phase.error)}
+          </div>
+        );
+      case "failed":
+        return (
+          <div className="feedback-error" role="alert">
+            {t("tickets.failed")}
+            {correlation(phase.error)}
+          </div>
+        );
+      default:
+        return null;
+    }
+  };
+
+  const buyArea = (type: TicketType) => {
+    if (!accountId) {
+      return null;
+    }
+    if (phase.kind === "confirm" && phase.typeId === type.ticket_type_id) {
+      return (
+        <div className="purchase-confirm" role="group" aria-label={`${t("tickets.buy")} ${type.name}`}>
+          <p>
+            {t("tickets.confirmAmount")} <strong>{formatMoney(type.price, locale)}</strong>
+          </p>
+          <p>{t("tickets.simulatedNote")}</p>
+          <div className="btn-row">
+            <button
+              type="button"
+              className="btn-primary"
+              onClick={() => startPurchase(type.ticket_type_id)}
+            >
+              {t("tickets.confirmPay")}
+            </button>
+            <button type="button" className="btn-secondary" onClick={() => setPhase({ kind: "idle" })}>
+              {t("tickets.cancel")}
+            </button>
+          </div>
+        </div>
+      );
+    }
+    return (
+      <button
+        type="button"
+        className="btn-primary"
+        disabled={busy}
+        aria-label={`${t("tickets.buy")} ${type.name}`}
+        onClick={() => setPhase({ kind: "confirm", typeId: type.ticket_type_id })}
+      >
+        {t("tickets.buy")}
+      </button>
+    );
+  };
+
+  return (
+    <>
+      <section className="card" aria-labelledby="page-heading">
+        <h2 id="page-heading">{t("tickets.typesTitle")}</h2>
+        <p>{t("tickets.typesDescription")}</p>
+        {sessionExpired && (
+          <div className="feedback-error" role="alert">
+            {t("auth.sessionExpired")}
+          </div>
+        )}
+        {!token && (
+          <p>
+            {t("tickets.signInToBuy")} <Link to="/account">{t("tickets.signIn")}</Link>
+          </p>
+        )}
+        {claims?.role === "staff" && <p role="note">{t("tickets.passengerOnly")}</p>}
+        {feedback()}
+
+        {types.error ? (
+          <TicketingError error={types.error} onRetry={types.reload} />
+        ) : types.loading || !types.data ? (
+          <Loading />
+        ) : types.data.length === 0 ? (
+          <p>{t("tickets.noTypes")}</p>
+        ) : (
+          <ul className="item-list ticket-list">
+            {types.data.map((type) => (
+              <li key={type.ticket_type_id}>
+                <h3>{type.name}</h3>
+                <dl className="profile-list">
+                  <dt>{t("tickets.price")}</dt>
+                  <dd>{formatMoney(type.price, locale)}</dd>
+                  <dt>{t("tickets.validity")}</dt>
+                  <dd>{formatValidity(type.validity_minutes, t)}</dd>
+                  <dt>{t("tickets.journeys")}</dt>
+                  <dd>{type.permitted_journeys}</dd>
+                  <dt>{t("tickets.conditions")}</dt>
+                  <dd>{type.conditions}</dd>
+                </dl>
+                {buyArea(type)}
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      {passengerToken && (
+        <section className="card" aria-labelledby="my-tickets-heading">
+          <h2 id="my-tickets-heading">{t("tickets.mineTitle")}</h2>
+          {tickets.error ? (
+            <TicketingError error={tickets.error} onRetry={tickets.reload} />
+          ) : tickets.loading || !tickets.data ? (
+            <Loading />
+          ) : tickets.data.length === 0 ? (
+            <p>{t("tickets.noTickets")}</p>
+          ) : (
+            <ul className="item-list ticket-list">
+              {[...tickets.data]
+                .sort((a, b) => instant(b.valid_from) - instant(a.valid_from))
+                .map((ticket) => (
+                  <TicketItem key={ticket.ticket_id} ticket={ticket} name={typeName(ticket.ticket_type_id)} />
+                ))}
+            </ul>
+          )}
+        </section>
+      )}
+    </>
+  );
+}
+
+function TicketItem({ ticket, name }: { ticket: Ticket; name: string }) {
+  const { t, locale } = useI18n();
+  const stateKey = STATE_KEY[ticket.state];
+  return (
+    <li data-testid="ticket">
+      <h3>{name}</h3>
+      <dl className="profile-list">
+        <dt>{t("tickets.state")}</dt>
+        <dd>{stateKey ? t(stateKey) : <code>{ticket.state}</code>}</dd>
+        <dt>{t("tickets.remaining")}</dt>
+        <dd>{ticket.remaining_journeys}</dd>
+        <dt>{t("tickets.validFrom")}</dt>
+        <dd>
+          <time dateTime={ticket.valid_from}>{formatLisbonDateTime(ticket.valid_from, locale)}</time>
+        </dd>
+        <dt>{t("tickets.validUntil")}</dt>
+        <dd>
+          <time dateTime={ticket.valid_until}>{formatLisbonDateTime(ticket.valid_until, locale)}</time>
+        </dd>
+        <dt>{t("tickets.ticketId")}</dt>
+        <dd>
+          <code className="ticket-id">{ticket.ticket_id}</code>
+        </dd>
+      </dl>
+    </li>
+  );
+}
