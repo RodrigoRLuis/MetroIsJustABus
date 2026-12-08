@@ -813,3 +813,70 @@ def test_fr_inf_09_consultation_operations_public_and_implemented():
     assert "Withdrawn trips are left out" in departures and "last stop" in departures
     disruptions = document["paths"]["/api/v1/disruptions"]["get"]["description"]
     assert "name no stops" in disruptions and "status is derived" in disruptions
+
+
+# add-disruption-management: the five staff operations (FEAT-CORE-06) -----------------------------
+
+DISRUPTION_OPERATIONS = {
+    "registerDisruption": ("disruptions", "post"),
+    "previewDisruption": ("disruptions/preview", "post"),
+    "updateDisruption": ("disruptions/{disruption_id}", "patch"),
+    "resolveDisruption": ("disruptions/{disruption_id}/resolution", "post"),
+    "withdrawDisruption": ("disruptions/{disruption_id}/withdrawal", "post"),
+}
+# Error codes each operation declares, by status. Preview writes and locks nothing, so it has no
+# 409; the operations on one disruption have its 404 (TD-008, TD-009, TD-010).
+DISRUPTION_ERRORS = {
+    "registerDisruption": {
+        "400": ["VALIDATION_ERROR"],
+        "409": ["CONCURRENT_CHANGE", "IDEMPOTENCY_CONFLICT"],
+        "422": ["INVALID_DISRUPTION_SCOPE"],
+    },
+    "previewDisruption": {
+        "400": ["VALIDATION_ERROR"],
+        "422": ["INVALID_DISRUPTION_SCOPE"],
+    },
+    "updateDisruption": {
+        "400": ["VALIDATION_ERROR"],
+        "404": ["DISRUPTION_NOT_FOUND"],
+        "409": ["CONCURRENT_CHANGE"],
+        "422": ["DISRUPTION_CLOSED", "INVALID_DISRUPTION_SCOPE"],
+    },
+    "resolveDisruption": {
+        "400": ["VALIDATION_ERROR"],
+        "404": ["DISRUPTION_NOT_FOUND"],
+        "409": ["CONCURRENT_CHANGE"],
+        "422": ["DISRUPTION_CLOSED"],
+    },
+    "withdrawDisruption": {
+        "400": ["VALIDATION_ERROR"],
+        "404": ["DISRUPTION_NOT_FOUND"],
+        "409": ["CONCURRENT_CHANGE"],
+        "422": ["DISRUPTION_CLOSED"],
+    },
+}
+
+
+def test_fr_dis_01_disruption_operations_staff_and_implemented():
+    document = contracts.load(contracts.CORE_OPENAPI)
+    for operation_id, (path, method) in DISRUPTION_OPERATIONS.items():
+        operation = admin_operation(document, path, method)
+        assert operation["operationId"] == operation_id
+        assert operation["x-implemented"] is True, operation_id
+        assert operation["x-feature"] == "FEAT-CORE-06", operation_id
+        assert operation["security"] == [{"bearerAuth": ["staff"]}], operation_id
+        assert error_code(document, operation, "401") == "AUTHENTICATION_REQUIRED", operation_id
+        assert error_code(document, operation, "403") == "FORBIDDEN", operation_id
+        assert error_code(document, operation, "503") == "DEPENDENCY_UNAVAILABLE", operation_id
+        for status in ("400", "404", "409", "422"):
+            expected = DISRUPTION_ERRORS[operation_id].get(status, [])
+            assert sorted(response_codes(document, operation, status)) == expected, (
+                operation_id,
+                status,
+            )
+
+    register = admin_operation(document, *DISRUPTION_OPERATIONS["registerDisruption"])
+    (key,) = [contracts.response_object(document, p)[1] for p in register["parameters"]]
+    assert (key["name"], key["in"], key["required"]) == ("Idempotency-Key", "header", False)
+    for rule in ("scheduled_at", "latest registered wins", "delays add up"):
+        assert rule in register["description"], rule

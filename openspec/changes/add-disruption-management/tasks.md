@@ -24,7 +24,7 @@ row against its event schema. Unit tests run with `make test`, endpoint tests wi
 
 ## 2. Contract and migration
 
-- [ ] 2.1 In `contracts/openapi/core-v1.yaml`, on the five FEAT-CORE-06 operations: set `x-implemented: true`; add
+- [x] 2.1 In `contracts/openapi/core-v1.yaml`, on the five FEAT-CORE-06 operations: set `x-implemented: true`; add
   the optional `Idempotency-Key` header and a `409 IDEMPOTENCY_CONFLICT` response to `registerDisruption`; add
   `409 CONCURRENT_CHANGE` to register, update, resolve and withdraw; add `422 INVALID_DISRUPTION_SCOPE` to update;
   state TD-002 to TD-004 in the descriptions. Change no schema. Add
@@ -32,7 +32,7 @@ row against its event schema. Unit tests run with `make test`, endpoint tests wi
   `security` requires `staff`, and the declared `401`, `403`, `404`, `409`, `422` and `503` codes. Verify
   `python -m pytest tests/test_contracts.py` passes, including the event compatibility gate.
   (Refs: FR-DIS-01, FR-DIS-02, NFR-SEC-01, NFR-COM-06, TD-010)
-- [ ] 2.2 Add `core/migrations/010_disruption_registration.sql` and its rollback: `idempotency_key` and
+- [x] 2.2 Add `core/migrations/010_disruption_registration.sql` and its rollback: `idempotency_key` and
   `request_hash` nullable on `disruptions`, a check that both are set or both null, and a unique constraint on
   `idempotency_key`; `trips_named BOOLEAN NOT NULL DEFAULT false` with a check that it is true for delays and false
   for diversions. Extend `core/tests/integration/test_core_schema.py` with

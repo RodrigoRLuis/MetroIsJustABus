@@ -861,13 +861,29 @@ paths:
       tags: [admin]
       operationId: registerDisruption
       description: >-
-        Registers a disruption and applies its effects to existing trips; trips generated later get them
-        too (TD-008). A delay names one trip, its starting stop sequence and the minutes; a cancellation
-        names lines and a window or specific trips; a diversion names lines and the stops not served, each
-        with an optional alternative.
-      x-implemented: false
+        Registers a disruption and applies its effects to existing trips; trips generated, recomputed or
+        reinstated later get them too. A delay names one trip, its starting stop sequence and the minutes; a
+        cancellation names active lines or specific trips, not both; a diversion names active lines and the
+        stops not served, each served by one of those lines and with an optional active alternative. Named
+        trips must be neither withdrawn nor finished.
+        The effective window runs from starts_at to the earlier of ends_at and resolved_at, and is empty once
+        withdrawn. Matching uses each stop's scheduled_at, never expected_at: a line cancellation cancels the
+        trips whose first stop is scheduled inside the window; a diversion marks a named stop not served on
+        trips of the named lines scheduled there inside the window; a cancellation by trips cancels each named
+        trip whose first stop is scheduled before the window's end; a delay shifts expected_at by
+        delay_minutes on each stop from delay_from_sequence scheduled before the window's end. Named forms
+        ignore the window's start, which only sets the status planned (TD-002 of add-disruption-management).
+        Stops whose expected_at has passed, and finished trips, never change (TD-003).
+        Combined disruptions: delays add up, each from its own stop; delays and diversions apply
+        independently; a cancelled trip keeps the other effects on its stops; for a stop named by two
+        diversions the latest registered wins (TD-004).
+        With an Idempotency-Key, a repeat with the same body answers 201 with the disruption's current state
+        and writes nothing; the same key with another body answers 409 IDEMPOTENCY_CONFLICT (TD-009).
+      x-implemented: true
       x-feature: FEAT-CORE-06
       security: [{bearerAuth: [staff]}]
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: true
         content:
@@ -890,6 +906,19 @@ paths:
         "400": {$ref: "#/components/responses/ValidationError"}
         "401": {$ref: "#/components/responses/AuthenticationRequired"}
         "403": {$ref: "#/components/responses/Forbidden"}
+        "409":
+          description: >-
+            IDEMPOTENCY_CONFLICT when the Idempotency-Key was already used for a different body (TD-009);
+            CONCURRENT_CHANGE when a concurrent write held a line, stop or trip for longer than the lock
+            timeout, so nothing was changed and the request can be retried with the same key (TD-008)
+          content:
+            application/json:
+              schema: {$ref: "../schemas/error-v1.schema.json"}
+              examples:
+                idempotencyConflict:
+                  value: {error: {code: IDEMPOTENCY_CONFLICT, message: This Idempotency-Key was used for a different request., correlation_id: 6f1d0c2a-6a4e-4a43-9d1e-3c8f6b0a9e21}}
+                concurrentChange:
+                  value: {error: {code: CONCURRENT_CHANGE, message: Another change of the same data is in progress; try again., correlation_id: 6f1d0c2a-6a4e-4a43-9d1e-3c8f6b0a9e21}}
         "422": {$ref: "#/components/responses/InvalidDisruptionScope"}
         "503": {$ref: "#/components/responses/DependencyUnavailable"}
 
@@ -899,9 +928,11 @@ paths:
       operationId: previewDisruption
       summary: Preview the trips a disruption would affect
       description: >-
-        Takes the same body as registration and returns the trips that would be affected. This operation has
-        no side effects: it stores nothing, changes no trip and publishes no event (TD-008).
-      x-implemented: false
+        Takes the same body as registration, validates it in the same way and returns the lines, stops and
+        trips registration would affect now, by the matching rules of registerDisruption. This operation has
+        no side effects: it stores nothing, changes no trip and publishes no event (TD-006 of
+        add-disruption-management).
+      x-implemented: true
       x-feature: FEAT-CORE-06
       x-side-effects: false
       security: [{bearerAuth: [staff]}]
@@ -926,7 +957,13 @@ paths:
     patch:
       tags: [admin]
       operationId: updateDisruption
-      x-implemented: false
+      description: >-
+        Changes the description, ends_at or delay_minutes of a disruption that is neither resolved nor
+        withdrawn, and re-applies it to its trips. Type and scope never change: a different scope is a
+        withdrawal plus a new registration. delay_minutes replaces the delay's minutes, so a delay is changed
+        by updating it, not by registering a second one (TD-004). Moving ends_at links newly covered trips
+        (TD-006). An update that changes nothing writes no event.
+      x-implemented: true
       x-feature: FEAT-CORE-06
       security: [{bearerAuth: [staff]}]
       parameters:
@@ -947,15 +984,38 @@ paths:
         "401": {$ref: "#/components/responses/AuthenticationRequired"}
         "403": {$ref: "#/components/responses/Forbidden"}
         "404": {$ref: "#/components/responses/DisruptionNotFound"}
-        "422": {$ref: "#/components/responses/DisruptionClosed"}
+        "409":
+          description: >-
+            CONCURRENT_CHANGE when a concurrent write held a line, stop, trip or this disruption for longer
+            than the lock timeout, so nothing was changed and the request can be retried (TD-008)
+          content:
+            application/json:
+              schema: {$ref: "../schemas/error-v1.schema.json"}
+              example: {error: {code: CONCURRENT_CHANGE, message: Another change of the same data is in progress; try again., correlation_id: 6f1d0c2a-6a4e-4a43-9d1e-3c8f6b0a9e21}}
+        "422":
+          description: >-
+            DISRUPTION_CLOSED when the disruption is already resolved or withdrawn; INVALID_DISRUPTION_SCOPE
+            when delay_minutes is sent for a disruption that is not a delay, or ends_at is at or before
+            starts_at
+          content:
+            application/json:
+              schema: {$ref: "../schemas/error-v1.schema.json"}
+              examples:
+                disruptionClosed:
+                  value: {error: {code: DISRUPTION_CLOSED, message: The disruption is already resolved or withdrawn., correlation_id: 6f1d0c2a-6a4e-4a43-9d1e-3c8f6b0a9e21}}
+                invalidDisruptionScope:
+                  value: {error: {code: INVALID_DISRUPTION_SCOPE, message: Only a delay has delay_minutes., correlation_id: 6f1d0c2a-6a4e-4a43-9d1e-3c8f6b0a9e21}}
         "503": {$ref: "#/components/responses/DependencyUnavailable"}
 
   /api/v1/admin/disruptions/{disruption_id}/resolution:
     post:
       tags: [admin]
       operationId: resolveDisruption
-      description: Marks the disruption resolved; it stays available as history (FR-DIS-02).
-      x-implemented: false
+      description: >-
+        Sets resolved_at to now, which ends the effective window: later stops that have not passed lose the
+        effect, and passed stops and finished trips keep it (TD-003). The disruption is never deleted and stays
+        a timetable notice over its window (FR-DIS-02, FR-HIS-01). A repeat answers 422 DISRUPTION_CLOSED.
+      x-implemented: true
       x-feature: FEAT-CORE-06
       security: [{bearerAuth: [staff]}]
       parameters:
@@ -970,6 +1030,14 @@ paths:
         "401": {$ref: "#/components/responses/AuthenticationRequired"}
         "403": {$ref: "#/components/responses/Forbidden"}
         "404": {$ref: "#/components/responses/DisruptionNotFound"}
+        "409":
+          description: >-
+            CONCURRENT_CHANGE when a concurrent write held a line, stop, trip or this disruption for longer
+            than the lock timeout, so nothing was changed and the request can be retried (TD-008)
+          content:
+            application/json:
+              schema: {$ref: "../schemas/error-v1.schema.json"}
+              example: {error: {code: CONCURRENT_CHANGE, message: Another change of the same data is in progress; try again., correlation_id: 6f1d0c2a-6a4e-4a43-9d1e-3c8f6b0a9e21}}
         "422": {$ref: "#/components/responses/DisruptionClosed"}
         "503": {$ref: "#/components/responses/DependencyUnavailable"}
 
@@ -977,8 +1045,12 @@ paths:
     post:
       tags: [admin]
       operationId: withdrawDisruption
-      description: Withdraws a disruption registered by mistake and reverts its effects on trips.
-      x-implemented: false
+      description: >-
+        Withdraws a disruption registered by mistake: sets withdrawn_at to now, which empties the effective
+        window, and reverts its effects on stops and trips that have not passed (TD-003). A trip that becomes
+        scheduled again before it starts takes the stop times its line gives now. A repeat answers 422
+        DISRUPTION_CLOSED.
+      x-implemented: true
       x-feature: FEAT-CORE-06
       security: [{bearerAuth: [staff]}]
       parameters:
@@ -993,6 +1065,14 @@ paths:
         "401": {$ref: "#/components/responses/AuthenticationRequired"}
         "403": {$ref: "#/components/responses/Forbidden"}
         "404": {$ref: "#/components/responses/DisruptionNotFound"}
+        "409":
+          description: >-
+            CONCURRENT_CHANGE when a concurrent write held a line, stop, trip or this disruption for longer
+            than the lock timeout, so nothing was changed and the request can be retried (TD-008)
+          content:
+            application/json:
+              schema: {$ref: "../schemas/error-v1.schema.json"}
+              example: {error: {code: CONCURRENT_CHANGE, message: Another change of the same data is in progress; try again., correlation_id: 6f1d0c2a-6a4e-4a43-9d1e-3c8f6b0a9e21}}
         "422": {$ref: "#/components/responses/DisruptionClosed"}
         "503": {$ref: "#/components/responses/DependencyUnavailable"}
 
@@ -1033,6 +1113,13 @@ components:
       in: query
       description: Only stops or lines with this status; all of them when omitted.
       schema: {enum: [active, deactivated]}
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: false
+      description: >-
+        Optional key for a safe retry of registerDisruption, a random UUID per intended registration (TD-009).
+      schema: {type: string, minLength: 1, maxLength: 200}
     DisruptionId:
       name: disruption_id
       in: path
