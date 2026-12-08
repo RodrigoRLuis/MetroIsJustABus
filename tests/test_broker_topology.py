@@ -15,7 +15,7 @@ def _env_example() -> dict[str, str]:
     return values
 
 
-def test_nfr_dep_03_runtime_topology_configuration():
+def test_nfr_dep_03_declarative_topology_configuration():
     compose = yaml.safe_load((ROOT / "docker-compose.yml").read_text(encoding="utf-8"))
     integration = yaml.safe_load(
         (ROOT / "docker-compose.integration.yml").read_text(encoding="utf-8")
@@ -27,24 +27,25 @@ def test_nfr_dep_03_runtime_topology_configuration():
     assert env["RABBITMQ_PASSWORD"]
     assert env["RABBITMQ_URL"].endswith("@rabbitmq:5672/")
     assert urlsplit(env["RABBITMQ_URL"]).password == env["RABBITMQ_PASSWORD"]
-    assert env["RABBITMQ_MANAGEMENT_URL"] == "http://rabbitmq:15672/api"
     assert core_environment["RABBITMQ_URL"] == "${RABBITMQ_URL}"
-    assert (
-        core_environment["RABBITMQ_MANAGEMENT_URL"]
-        == "${RABBITMQ_MANAGEMENT_URL:?set RABBITMQ_MANAGEMENT_URL in the env file}"
-    )
+    assert "RABBITMQ_MANAGEMENT_URL" not in core_environment
     assert rabbitmq["environment"]["RABBITMQ_DEFAULT_PASS"] == (
         "${RABBITMQ_PASSWORD:?set RABBITMQ_PASSWORD in the env file}"
     )
     assert "rabbitmq-data:/var/lib/rabbitmq" in rabbitmq["volumes"]
+    assert "./infra/rabbitmq/rabbitmq.conf:/etc/rabbitmq/rabbitmq.conf:ro" in rabbitmq["volumes"]
+    assert (
+        "./infra/rabbitmq/definitions.json:/etc/rabbitmq/definitions.json:ro"
+        in rabbitmq["volumes"]
+    )
     assert "ports" not in rabbitmq
-    assert not any("definitions.json" in volume for volume in rabbitmq["volumes"])
-    assert not any("start-with-user.sh" in volume for volume in rabbitmq["volumes"])
     assert "command" not in rabbitmq
     assert "127.0.0.1:15673:15672" in integration["services"]["rabbitmq"]["ports"]
+    rabbitmq_conf = (ROOT / "infra" / "rabbitmq" / "rabbitmq.conf").read_text(encoding="utf-8")
+    assert "management.load_definitions = /etc/rabbitmq/definitions.json" in rabbitmq_conf
 
 
-def test_nfr_dep_03_ci_broker_provides_management_api():
+def test_nfr_dep_03_ci_broker_loads_declarative_definitions():
     workflow = yaml.safe_load(
         (ROOT / ".github" / "workflows" / "ci-cd.yml").read_text(encoding="utf-8")
     )
@@ -55,4 +56,5 @@ def test_nfr_dep_03_ci_broker_provides_management_api():
     assert "15672:15672" in rabbitmq["ports"]
     assert job["env"]["CI"] == "true"
     assert job["env"]["RABBITMQ_URL"] == job["env"]["TEST_RABBITMQ_URL"]
-    assert job["env"]["RABBITMQ_MANAGEMENT_URL"] == "http://localhost:15672/api"
+    step_names = [step.get("name") for step in job["steps"]]
+    assert "Load declarative RabbitMQ definitions" in step_names

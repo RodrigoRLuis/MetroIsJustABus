@@ -69,6 +69,13 @@ jobs:
           echo "RabbitMQ Management API did not become ready"
           exit 1
 
+      - name: Load declarative RabbitMQ definitions
+        run: |
+          curl --fail --silent --show-error --user test:test \
+            -X POST -H "Content-Type: application/json" \
+            --data-binary @infra/rabbitmq/definitions.json \
+            http://localhost:15672/api/definitions
+
       - name: Run linter (ruff)
         run: python -m ruff check shared core ticketing notification tests testsupport conftest.py infra
 
