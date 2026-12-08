@@ -89,7 +89,7 @@ Assumptions recorded while planning (confirm in review):
 
 ## 5. Documentation
 
-- [ ] 5.1 Update `docs/notification.md`: which passengers a change reaches (TD-001, TD-002), how preferences
+- [x] 5.1 Update `docs/notification.md`: which passengers a change reaches (TD-001, TD-002), how preferences
   apply, with the event type table of #81 changed for `core.trip.updated` and `core.trip.reinstated` (TD-003),
   delivery and its failure behaviour, and the log line. Verify: each event family, `cause_disruption_id`,
   `delivered_at` and ADR-010 are named in the document, and `core.trip.updated` is no longer in the table

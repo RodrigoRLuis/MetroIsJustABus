@@ -169,3 +169,21 @@ The branch starts from #86's branch and merges `main` after #81, #84, #86 and #1
   `python -m ruff check` passed.
 - Exit code: 0
 - Verdict: PASS
+
+### 5.1 Documentation
+
+- Claim: `docs/notification.md` says matching and delivery are implemented, and that until core relays its
+  outbox no event reaches notification. A new "Who is notified" section gives the targets of each event family
+  with a link to ADR-010, the caused trip events, preferences, paused subscriptions, one notification per
+  passenger and change, the two accepted limits, and that delivery is one statement in the event's transaction
+  with `occurred_at` and `delivered_at`. The event type table follows TD-003: `core.trip.reinstated` by its
+  status, and no `core.trip.updated`, which the text below it explains. The worker section says fresh events are
+  delivered in their transaction, how a database failure during delivery behaves, and gives the log line
+  `accepted, 2 notifications`. The data and test sections name delivery and the new end-to-end test. The
+  sentences on the queue's bindings and the dead-letter policy are left as they are, because #120 corrects them.
+- Command: `grep -c` over the document finds `core.trip.` (10), `core.disruption.` (5), `core.schedule.` (4),
+  `core.line.` (8), `core.stop.` (7), `cause_disruption_id` (2), `delivered_at` (3) and `ADR-010` (2). No row of
+  the event type table names `core.trip.updated` (count 0). The snapshot table still lists `.updated` for trips,
+  because the history contract still allows that change type; nothing writes it any more.
+- Exit code: 0
+- Verdict: PASS
