@@ -14,7 +14,7 @@ The broker uses the `rabbitmq-data` named volume. Configure `RABBITMQ_DEFAULT_US
 
 ## Run real-broker tests
 
-CI runs the routing, rejection, and incompatible-queue tests against its Management-enabled RabbitMQ service. Locally, `make test-integration` starts disposable PostgreSQL and RabbitMQ containers. To run the routing tests against a dedicated Compose broker and also opt into the broker-restart test, start the project and set the test URLs:
+CI runs the routing, unroutable-event, rejection, stale catch-all and incompatible-queue tests against its Management-enabled RabbitMQ service, after loading the definitions with `infra/rabbitmq/load-definitions.sh`. Locally, `make test-integration` starts disposable PostgreSQL and RabbitMQ containers and loads the definitions with the same script before running the tests. The script uses `curl` when the host has it and `wget` otherwise. The catch-all and incompatible-queue tests run the script themselves, so they need `RABBITMQ_MANAGEMENT_URL`. To run the routing tests against a dedicated Compose broker and also opt into the broker-restart test, start the project and set the test URLs:
 
 ```powershell
 docker compose --env-file .env.example -f docker-compose.yml -f docker-compose.integration.yml -p broker-topology-test up --detach --wait --wait-timeout 90 rabbitmq

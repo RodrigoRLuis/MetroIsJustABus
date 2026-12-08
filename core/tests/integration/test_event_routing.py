@@ -1,10 +1,12 @@
 """Per-consumer routing against a declarative RabbitMQ broker (NFR-COM-02, NFR-COM-03)."""
 
+import base64
 import json
 import os
 import subprocess
+import urllib.request
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 import pika
 import pytest
@@ -12,6 +14,7 @@ import pytest
 from core.messaging import EventPublisher
 from platform_common.events import event_envelope, serialize_event
 from testsupport import contracts
+from testsupport.database import require_url
 
 pytestmark = pytest.mark.integration
 ROOT = Path(__file__).resolve().parents[3]
@@ -32,6 +35,45 @@ def example_data(event_type: str) -> dict:
 
 def event(event_type: str) -> dict:
     return event_envelope(event_type, example_data(event_type), "routing-test", producer="core")
+
+
+def management_url() -> str:
+    return require_url("RABBITMQ_MANAGEMENT_URL")
+
+
+def load_definitions(broker_url: str) -> None:
+    """Load the definitions with the same script the rabbitmq-definitions step and CI run."""
+    broker = urlsplit(broker_url)
+    subprocess.run(
+        ["sh", str(ROOT / "infra" / "rabbitmq" / "load-definitions.sh")],
+        env={
+            **os.environ,
+            "RABBITMQ_DEFAULT_USER": unquote(broker.username or ""),
+            "RABBITMQ_DEFAULT_PASS": unquote(broker.password or ""),
+            "RABBITMQ_MANAGEMENT_URL": management_url(),
+            "RABBITMQ_DEFINITIONS_FILE": str(ROOT / "infra" / "rabbitmq" / "definitions.json"),
+            "RABBITMQ_DEFINITIONS_ATTEMPTS": "1",
+        },
+        check=True,
+        timeout=30,
+    )
+
+
+def notification_routing_keys(broker_url: str) -> list[str]:
+    """Routing keys binding core's exchange to the notification queue, from the Management API."""
+    broker = urlsplit(broker_url)
+    request = urllib.request.Request(
+        f"{management_url()}/exchanges/%2F/{EventPublisher.exchange}/bindings/source"
+    )
+    credentials = f"{unquote(broker.username or '')}:{unquote(broker.password or '')}"
+    request.add_header("Authorization", "Basic " + base64.b64encode(credentials.encode()).decode())
+    with urllib.request.urlopen(request, timeout=5) as response:
+        bindings = json.load(response)
+    return sorted(
+        binding["routing_key"]
+        for binding in bindings
+        if binding["destination"] == NOTIFICATION_QUEUE
+    )
 
 
 @pytest.fixture
@@ -127,16 +169,77 @@ def test_nfr_com_02_event_waits_in_queue_while_consumer_down(connections):
 
 
 def test_nfr_com_04_unroutable_mandatory_publish_fails(connections):
+    # Every contract event type is bound, so make one unroutable: core.trip.scheduled has only
+    # the ticketing binding (TD-002).
     channel = connections().channel()
-    channel.confirm_delivery()
-    with pytest.raises(pika.exceptions.UnroutableError):
-        channel.basic_publish(
+    channel.queue_unbind(
+        queue=TICKETING_QUEUE, exchange=EventPublisher.exchange, routing_key="core.trip.scheduled"
+    )
+    try:
+        with pytest.raises(pika.exceptions.UnroutableError):
+            EventPublisher(connections()).publish(event("core.trip.scheduled"))
+    finally:
+        channel.queue_bind(
+            queue=TICKETING_QUEUE,
             exchange=EventPublisher.exchange,
-            routing_key="core.unroutable.event",
-            body=b"{}",
-            properties=pika.BasicProperties(content_type="application/json", delivery_mode=2),
-            mandatory=True,
+            routing_key="core.trip.scheduled",
         )
+    assert channel.queue_declare(queue=TICKETING_QUEUE, passive=True).method.message_count == 0
+
+
+def test_nfr_com_02_stale_catchall_binding_is_removed(broker_url, connections):
+    channel = connections().channel()
+    # A queue as an earlier release left it: bound to every event with the catch-all key.
+    channel.queue_bind(queue=NOTIFICATION_QUEUE, exchange=EventPublisher.exchange, routing_key="#")
+    try:
+        # The import is additive: it does not remove the stale binding by itself.
+        load_definitions(broker_url)
+        assert "#" in notification_routing_keys(broker_url)
+    finally:
+        # The documented cleanup step (docs/broker-topology.md).
+        channel.queue_unbind(
+            queue=NOTIFICATION_QUEUE, exchange=EventPublisher.exchange, routing_key="#"
+        )
+    load_definitions(broker_url)
+    routing_keys = notification_routing_keys(broker_url)
+    assert "#" not in routing_keys
+
+    published = event("core.trip.scheduled")
+    EventPublisher(connections()).publish(published)
+    consumer = connections()
+    assert received(consumer, NOTIFICATION_QUEUE) == []
+    assert [message["event_id"] for message in received(consumer, TICKETING_QUEUE)] == [
+        published["event_id"]
+    ]
+
+    # Reloading the declarative definitions changes nothing.
+    load_definitions(broker_url)
+    assert notification_routing_keys(broker_url) == routing_keys
+
+
+def test_nfr_dep_03_incompatible_existing_queue_is_left_untouched(broker_url, connections):
+    queue = f"{NOTIFICATION_QUEUE}.retry"
+    channel = connections().channel()
+    # The queue exists with an argument the definitions do not declare, and holds a message.
+    channel.queue_delete(queue=queue)
+    try:
+        channel.queue_declare(queue=queue, durable=True, arguments={"x-max-length": 10})
+        channel.basic_publish(
+            exchange="",
+            routing_key=queue,
+            body=b"kept",
+            properties=pika.BasicProperties(delivery_mode=2),
+        )
+
+        load_definitions(broker_url)
+
+        # Same arguments, or the broker would close the channel (PRECONDITION_FAILED).
+        kept = channel.queue_declare(queue=queue, durable=True, arguments={"x-max-length": 10})
+        assert kept.method.message_count == 1
+    finally:
+        # Restore the declarative queue and its retry binding for the other tests.
+        connections().channel().queue_delete(queue=queue)
+        load_definitions(broker_url)
 
 
 def test_nfr_rel_02_rejected_delivery_reaches_consumer_dlq(connections):

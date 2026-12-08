@@ -24,7 +24,9 @@ def test_nfr_com_04_publish_uses_mandatory_and_publisher_confirms():
     assert kwargs["mandatory"] is True
 
 
-def test_nfr_com_04_unroutable_mandatory_publish_fails():
+def test_nfr_com_04_publish_propagates_broker_failure():
+    # The publisher must not swallow a broker failure, so the outbox keeps the event. The
+    # unroutable case itself runs against a real broker in tests/integration/test_event_routing.py.
     connection = MagicMock()
     connection.channel.return_value.basic_publish.side_effect = RuntimeError("unroutable")
     publisher = EventPublisher(connection)

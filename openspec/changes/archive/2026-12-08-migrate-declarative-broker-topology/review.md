@@ -4,6 +4,7 @@
 - Command: `python -m pytest --noconftest tests/test_event_routing.py tests/test_broker_topology.py core/tests/test_messaging.py`
 - Exit code: 0 (6 passed in 5.86s)
 - Verdict: PASS
+- Superseded: the Compose part of this claim (mounting `rabbitmq.conf`) no longer holds; see "Rework: definitions loaded by a one-off step" below.
 
 - Claim: Linting passes across all Python packages, tests, and infra scripts.
 - Command: `python -m ruff check shared core ticketing notification tests testsupport conftest.py infra`
@@ -31,6 +32,7 @@
 - Exit code: N/A (not run locally; no live Docker/RabbitMQ container in sandbox)
 - Verdict: DEFERRED
 - Follow up: Run in CI (`backend-quality-and-tests`) after `Load declarative RabbitMQ definitions`.
+- Resolved: run locally in "Review follow-up" below.
 
 ## Rework: definitions loaded by a one-off step (task 1.3)
 
@@ -76,3 +78,28 @@ The CI deployment job failed with `container metroisjustabus-rabbitmq-1 is unhea
 - Exit code: N/A (skipped locally: no `TEST_RABBITMQ_URL`)
 - Verdict: DEFERRED
 - Follow up: Confirm it passes in CI on the pull request before merging.
+
+## Review follow-up (task 1.4)
+
+The PR review found that `make test-integration` never loaded the definitions, that the unroutable-event test did not go through `EventPublisher`, and that the stale catch-all and incompatible-queue scenarios had lost their tests. Observed on a real broker before writing the tests: loading the definitions over a queue with extra arguments exits 0 and leaves the queue's arguments and messages untouched; the import keeps a stale `#` binding until it is removed by hand.
+
+- Claim: The routing integration tests, including the three failure-scenario tests, and the core-to-notification test pass against a broker loaded by `load-definitions.sh` (run from the host through `curl`, as `make test-integration` does).
+- Command: `python -m pytest -m integration core/tests/integration/test_event_routing.py tests/integration/test_core_to_notification_events.py`
+- Exit code: 0 (9 passed, 1 skipped: the opt-in restart test)
+- Verdict: PASS
+
+- Claim: `test_nfr_com_04_unroutable_mandatory_publish_fails` detects the loss of `mandatory=True`.
+- Command: the same test with `mandatory=False` in `core/messaging.py`, then the file restored
+- Exit code: 1 (1 failed, as expected)
+- Verdict: PASS
+
+- Claim: Unit tests, lint and spec validation pass.
+- Command: `python -m pytest -m "not integration"`; `python -m ruff check shared core ticketing notification tests testsupport conftest.py infra`; `openspec validate platform-foundation --strict`
+- Exit code: 1 (681 passed, 4 failed: the same four Windows-host failures as on `origin/main`); 0; 0
+- Verdict: PASS
+
+- Claim: The whole integration suite passes against the declaratively configured broker.
+- Command: `python -m pytest -m integration`
+- Exit code: N/A (stopped locally after 15 minutes of per-test database migrations)
+- Verdict: DEFERRED
+- Follow up: Confirm `backend-quality-and-tests` is green on the pull request before merging.
