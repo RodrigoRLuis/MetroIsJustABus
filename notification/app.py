@@ -4,6 +4,7 @@ from typing import Any
 
 from flask import Flask, g
 
+from notification.notifications.api import blueprint as notifications_blueprint
 from notification.subscriptions.api import blueprint as subscriptions_blueprint
 from platform_common.auth import Clock, TokenVerifier, install_auth, load_public_key, utc_clock
 from platform_common.db import DependencyUnavailable
@@ -33,6 +34,7 @@ def create_app(
     key = load_public_key("JWT_PUBLIC_KEY", public_key or os.getenv("JWT_PUBLIC_KEY"))
     install_auth(app, TokenVerifier(key, clock or utc_clock))
     app.register_blueprint(subscriptions_blueprint)
+    app.register_blueprint(notifications_blueprint)
 
     @app.errorhandler(DependencyUnavailable)
     def dependency_unavailable(error: DependencyUnavailable) -> Any:

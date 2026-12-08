@@ -14,9 +14,9 @@ import pytest
 from notification.app import create_app
 from platform_common.runtime import ConfigurationError
 from testsupport import contracts
+from testsupport.notification_api import UNREACHABLE, assert_error, send
 from testsupport.tokens import NOW, NOW_AT, signer
 
-UNREACHABLE = "postgresql://notification_app:unused@127.0.0.1:1/notification_db"
 LIST = "/api/v1/subscriptions"
 ONE = "/api/v1/subscriptions/{subscription_id}"
 PREFERENCES = "/api/v1/notification-preferences"
@@ -40,23 +40,8 @@ def client():
     ).test_client()
 
 
-def send(client, method, url, body=None, headers=None, **kwargs):
-    headers = {"X-Correlation-Id": "api-test", **(headers or {})}
-    return client.open(url, method=method.upper(), json=body, headers=headers, **kwargs)
-
-
 def passenger() -> dict[str, str]:
     return signer().headers(uuid.uuid4())
-
-
-def assert_error(response, status, code, method, path) -> None:
-    assert response.status_code == status, response.get_data(as_text=True)
-    assert response.json["error"]["code"] == code
-    assert response.json["error"]["correlation_id"] == "api-test"
-    problems = contracts.validate_response(
-        path, method, status, response.json, openapi=contracts.NOTIFICATION_OPENAPI
-    )
-    assert problems == [], problems
 
 
 @pytest.mark.parametrize("method,path,url,body", OPERATIONS, ids=lambda value: str(value))

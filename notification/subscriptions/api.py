@@ -5,12 +5,11 @@ the database, so an unauthenticated or malformed request never reaches the data.
 comes from the token, never from the request.
 """
 
-import re
-import uuid
 from typing import Any
 
-from flask import Blueprint, current_app, g, jsonify, request
+from flask import Blueprint, g, jsonify, request
 
+from notification.api_support import RequestInvalid, database_url, parse_uuid
 from notification.subscriptions.repository import SubscriptionRepository
 from notification.subscriptions.service import (
     EVENT_TYPES,
@@ -23,22 +22,9 @@ from notification.subscriptions.service import (
 )
 from platform_common.auth import require_auth
 from platform_common.db import connect
-from platform_common.runtime import error_response, required_env
-
-# Canonical lower-case form, as in contracts/schemas/common-v1.schema.json.
-UUID_PATTERN = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+from platform_common.runtime import error_response
 
 blueprint = Blueprint("subscriptions", __name__)
-
-
-class RequestInvalid(ValueError):
-    """The request is malformed; answered with 400 VALIDATION_ERROR."""
-
-
-def parse_uuid(name: str, value: Any) -> uuid.UUID:
-    if not isinstance(value, str) or not UUID_PATTERN.match(value):
-        raise RequestInvalid(f"{name} must be a UUID.")
-    return uuid.UUID(value)
 
 
 def json_object(fields: set[str]) -> dict[str, Any]:
@@ -69,12 +55,6 @@ def parse_event_types(value: Any) -> list[str]:
     if len(set(value)) != len(value):
         raise RequestInvalid("event_types must not repeat a type.")
     return value
-
-
-def database_url() -> str:
-    return current_app.config.get("NOTIFICATION_DATABASE_URL") or required_env(
-        "NOTIFICATION_DATABASE_URL"
-    )
 
 
 def service(connection: Any) -> SubscriptionService:
