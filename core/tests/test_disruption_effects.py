@@ -362,12 +362,13 @@ def test_fr_dis_03_result_independent_of_order():
     ]
     now = on_dec_7("06:30")
 
-    results = {
-        repr(apply(affected, plan, stored(plan), order, now))
+    # Compared by equality, not repr: a frozenset of causes may print in insertion order.
+    results = [
+        apply(affected, plan, stored(plan), order, now)
         for order in itertools.permutations(disruptions)
-    }
+    ]
 
-    assert len(results) == 1
+    assert all(result == results[0] for result in results)
     state = apply(affected, plan, stored(plan), disruptions, now)
     assert state.status == CANCELLED
     assert diverted(state)[1] == (True, RATO)
