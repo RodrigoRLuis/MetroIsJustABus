@@ -510,3 +510,44 @@ Validation of this record: `openspec validate add-core-event-consumer --strict` 
   every step.
 
   Verdict: PASS.
+
+## Update after merging `main` with #93 (2026-12-08)
+
+- #93 (core's network management) merged into `main`. Merging it here conflicted only in
+  `tests/test_contracts.py`: #81's notification token test sits next to #93's new `error_codes` and
+  `response_codes` helpers. The resolution keeps the test and uses #93's `error_code`, which replaces the one
+  this branch had (`f5194c3`).
+- Since #93, core writes its stop and line events with `event_version` 2. This worker rejects them
+  (`event_version: const 1`, TD-002) until `accept-network-events-v2` (#106) merges. Nothing publishes them
+  yet, because core's outbox relay does not exist (FEAT-CORE-07).
+- Re-validation, against PostgreSQL 17 and RabbitMQ 4 with Management:
+  - `python -m ruff check shared core ticketing notification tests testsupport conftest.py infra`: exit 0;
+  - `CI=true python -m pytest`, with `EVENT_CONTRACT_BASE_REF` set to `origin/main`: 944 passed, 1 skipped,
+    exit 0;
+  - `openspec validate --all --strict`: 10 passed, exit 0.
+
+  Verdict: PASS.
+
+## 8.1 Foundation consumer evidence (2026-12-08)
+
+- Claim: for notification, the foundation requirement "Event contracts are validated at producer and consumer
+  boundaries" (`openspec/specs/platform-foundation/spec.md`) is met by the worker, not by the stub
+  `notification/consumer.py`, which the worker never imports:
+
+  | Scenario "Consumer rejects an invalid or unsupported event" | Notification's evidence |
+  |---|---|
+  | Raises an explicit contract validation error | `test_nfr_sec_08_malformed_messages_are_rejected` (bad envelope, bad data, type not routed, `event_version` 2: each raises `MalformedEvent` with its reason), `test_nfr_com_08_an_event_version_notification_does_not_handle_is_rejected` |
+  | Does not invoke event processing | `test_nfr_com_03_event_that_breaks_its_contract_is_rejected_before_handling` (new: invalid envelope, invalid data, unsupported version), `test_nfr_sec_08_malformed_message_rejected_without_requeue`, and against RabbitMQ `test_nfr_sec_08_malformed_message_does_not_block_queue` |
+
+- Command: `python -m pytest -q notification/tests/test_worker.py notification/tests/test_event_contract.py`
+  (85 passed), `python -m ruff check shared core ticketing notification tests testsupport conftest.py infra`,
+  and `CI=true python -m pytest -m "not integration"` with `EVENT_CONTRACT_BASE_REF` set (664 passed).
+- Independent check (mutation): with `parse` not validating (`error = None` in
+  `notification/events/contract.py`), the three new cases failed; restored.
+- The stub stays, and `tests/test_messaging.py` still imports it. #107 tracks removing it and rewriting the
+  notification cases of that file against the worker, with the agreement of its authors.
+- Integration tests were not run again: since the run above, only a unit test and planning artifacts changed.
+  This PR's CI runs them.
+- Exit code: 0 for every command above
+
+  Verdict: PASS.

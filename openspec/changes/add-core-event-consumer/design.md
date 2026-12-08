@@ -235,7 +235,11 @@ Serves: NFR-MNT-02.
   queue as core, with no arguments, so that it can start before core has published. It declares no bindings,
   because routing is core's (TD-013).
 - `notification/consumer.py` and `ticketing/consumer.py` (foundation stubs) and `tests/test_messaging.py` stay
-  unchanged. Removing the stub would change a foundation test, which is left to its authors.
+  unchanged in this change. For notification, the foundation requirement "Event contracts are validated at
+  producer and consumer boundaries" is checked on the worker by its own tests (task 8.1), not on the stub.
+  #107 tracks removing `notification/consumer.py` and rewriting the notification cases of
+  `tests/test_messaging.py` against the worker, with the agreement of that file's authors. Whether
+  `ticketing/consumer.py` stays is for the ticketing owner.
 
 ## Cross-component interactions
 
