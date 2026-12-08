@@ -481,7 +481,7 @@ def test_fr_acc_05_delete_own_account_contract_declares_forbidden():
 
 
 CORE_SCHEMAS = f"{contracts.uri(contracts.CORE_OPENAPI)}#/components/schemas"
-STOP_SCHEMA = contracts.uri(contracts.CONTRACTS / "schemas" / "stop-v1.schema.json")
+STOP_SCHEMA = contracts.uri(contracts.CONTRACTS / "schemas" / "stop-v2.schema.json")
 
 
 def test_fr_net_01_stop_contract_requires_coordinates():
@@ -492,13 +492,13 @@ def test_fr_net_01_stop_contract_requires_coordinates():
     assert contracts.errors(f"{CORE_SCHEMAS}/StopInput", {**valid, "longitude": None})
     assert contracts.errors(f"{CORE_SCHEMAS}/StopUpdate", {"latitude": None})
 
-    stop = contracts.load(contracts.CONTRACTS / "schemas" / "stop-v1.schema.json")["examples"][0]
+    stop = contracts.load(contracts.CONTRACTS / "schemas" / "stop-v2.schema.json")["examples"][0]
     assert contracts.errors(STOP_SCHEMA, stop) == []
     assert contracts.errors(STOP_SCHEMA, {**stop, "latitude": None})
     assert contracts.errors(STOP_SCHEMA, {**stop, "longitude": None})
 
 
-LINE_SCHEMA = contracts.uri(contracts.CONTRACTS / "schemas" / "line-v1.schema.json")
+LINE_SCHEMA = contracts.uri(contracts.CONTRACTS / "schemas" / "line-v2.schema.json")
 
 
 def test_fr_net_02_line_contract_takes_travel_times():
@@ -519,7 +519,7 @@ def test_fr_net_02_line_contract_takes_travel_times():
     longest = [stops[0], {"stop_id": b, "travel_minutes": 1440}]
     assert contracts.errors(f"{CORE_SCHEMAS}/LineInput", {**valid, "stops": longest}) == []
 
-    line = contracts.load(contracts.CONTRACTS / "schemas" / "line-v1.schema.json")["examples"][0]
+    line = contracts.load(contracts.CONTRACTS / "schemas" / "line-v2.schema.json")["examples"][0]
     assert contracts.errors(LINE_SCHEMA, line) == []
     untimed = {**line, "stops": [{"sequence": 1, "stop_id": a}, {"sequence": 2, "stop_id": b}]}
     assert contracts.errors(LINE_SCHEMA, untimed)
@@ -528,6 +528,24 @@ def test_fr_net_02_line_contract_takes_travel_times():
         timed = {**line, "stops": [*earlier, {**last, "travel_minutes": minutes}]}
         assert (contracts.errors(LINE_SCHEMA, timed) == []) is valid_time, minutes
 
+
+NETWORK_SNAPSHOTS = {"core.stop": "stop", "core.line": "line"}
+
+
+def test_nfr_com_08_network_events_have_v2_schemas():
+    schemas = event_schemas()
+    for prefix, entity in NETWORK_SNAPSHOTS.items():
+        for action in ("created", "updated", "deactivated"):
+            event_type = f"{prefix}.{action}"
+            assert (event_type, 2) in schemas, event_type
+            _, document = schemas[(event_type, 2)]
+            assert document["properties"]["data"] == {
+                "$ref": f"../schemas/{entity}-v2.schema.json"
+            }, event_type
+            assert document["examples"][0]["event_version"] == 2, event_type
+            _, previous = schemas[(event_type, 1)]
+            assert document["x-consumers"] == previous["x-consumers"], event_type
+            assert document["x-queues"] == previous["x-queues"], event_type
 
 def admin_operation(document: dict, path: str, method: str) -> dict:
     return document["paths"][f"/api/v1/admin/{path}"][method]

@@ -53,7 +53,7 @@ none sleeps or reads the real clock. Concurrency tests reuse the `in_parallel` h
   `test_fr_net_07_line_update_contract_has_no_code` (`LineUpdate` with `code` is rejected) and
   `test_nfr_rel_03_locking_operations_declare_concurrent_change`, and verify
   `python -m pytest tests/test_contracts.py` passes. (Refs: FR-NET-02, FR-NET-07, NFR-REL-03, TD-011, TD-012)
-- [ ] 1.7 Move the snapshot changes to `event_version` 2, after merging `main` (#102): restore
+- [x] 1.7 Move the snapshot changes to `event_version` 2, after merging `main` (#102): restore
   `contracts/schemas/stop-v1.schema.json`, `line-v1.schema.json` and the six v1 `core.stop.*` and `core.line.*`
   event schemas to their `main` content; add `schemas/stop-v2.schema.json` and `schemas/line-v2.schema.json` with the
   changes of 1.1, 1.4 and 1.5, and `events/core.stop.{created,updated,deactivated}-v2.schema.json` and
@@ -207,7 +207,7 @@ none sleeps or reads the real clock. Concurrency tests reuse the `in_parallel` h
   retry advice to the README section of 4.6. Verify the race tests of 4.5 and
   `test_fr_net_05_concurrent_line_creation_one_code_one_event` still pass.
   (Refs: FR-NET-05, NFR-REL-03, TD-007, TD-012)
-- [ ] 4.10 Write network events with `event_version` 2: give `platform_common.events.event_envelope` an
+- [x] 4.10 Write network events with `event_version` 2: give `platform_common.events.event_envelope` an
   `event_version` argument that defaults to `1`, and pass `2` from the network service. Add unit
   `test_fr_net_06_network_events_use_version_2` (all six event types), extend integration
   `test_fr_net_01_staff_create_stop` and `test_fr_net_02_staff_create_line_with_sequence` so the outbox event has
@@ -217,10 +217,10 @@ none sleeps or reads the real clock. Concurrency tests reuse the `in_parallel` h
 
 ## 5. Integration and review
 
-- [ ] 5.1 Run `make lint`, `make test`, `make test-integration` and
+- [x] 5.1 Run `make lint`, `make test`, `make test-integration` and
   `openspec validate add-network-management --strict`; verify all exit 0. (Refs: NFR-TST-01, NFR-TST-02,
   NFR-TST-05)
-- [ ] 5.2 Write `review.md` in this change folder with Claim, Command, Exit code and Verdict (PASS or DEFERRED) for
+- [x] 5.2 Write `review.md` in this change folder with Claim, Command, Exit code and Verdict (PASS or DEFERRED) for
   each requirement and task, replacing the evidence of reopened tasks and the FR-NET-07 claim on outdated marking.
   The FR-NET-07 row claims stable ids and fixed line codes (TD-011), with names and coordinates shown as current by
   decision; add evidence for 1.6, 4.8 and 4.9; replace the reviewer note on lock waits with TD-012; add evidence for

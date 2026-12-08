@@ -19,6 +19,7 @@ from core.network.model import (
     StopNotActive,
 )
 from core.network.service import NetworkService
+from platform_common.events import validate_event
 from testsupport.clock import FixedClock
 
 NOW = datetime(2026, 12, 7, 10, 0, tzinfo=timezone.utc)
@@ -188,6 +189,24 @@ def test_fr_net_01_repeated_stop_deactivation_writes_no_event(service, outbox, c
     types = [event["event_type"] for event in outbox.events]
     assert types == ["core.stop.created", "core.stop.deactivated"]
 
+
+
+def test_fr_net_06_network_events_use_version_2(service, outbox):
+    a, b, c = stops(service, 3)
+    service.update_stop(c, {"name": "Renamed"}, CID)
+    line = service.create_line("28", "Martim Moniz", timed([a, b]), CID)
+    service.update_line(line.line_id, {"name": "Prazeres"}, CID)
+    service.deactivate_line(line.line_id, CID)
+    service.deactivate_stop(c, CID)
+
+    assert {event["event_type"] for event in outbox.events} == {
+        f"core.{entity}.{action}"
+        for entity in ("stop", "line")
+        for action in ("created", "updated", "deactivated")
+    }
+    for event in outbox.events:
+        assert event["event_version"] == 2, event["event_type"]
+        validate_event(event)
 
 # Lines -----------------------------------------------------------------------------------------
 

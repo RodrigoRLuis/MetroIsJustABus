@@ -14,12 +14,13 @@ consumer, and coordinate breaking changes with the owner of every consumer.
 | `schemas/error-v1.schema.json` | Error body of every component: `error.code`, `error.message`, `error.correlation_id`. |
 | `schemas/trip-v1.schema.json` | Trip snapshot, returned by the trip endpoints and carried by every trip event. |
 | `schemas/trip-event-data-v1.schema.json` | Trip snapshot plus the optional `cause_disruption_id`; data of `core.trip.*`. |
-| `schemas/stop-v1.schema.json`, `schemas/line-v1.schema.json` | Stop and Line (with stop sequence) snapshots. |
+| `schemas/stop-v1.schema.json`, `schemas/line-v1.schema.json` | Stop and Line (with stop sequence) snapshots of the v1 network events, kept until notification has moved to v2. |
+| `schemas/stop-v2.schema.json`, `schemas/line-v2.schema.json` | Stop (coordinates required) and Line (each stop with `travel_minutes`) snapshots: bodies of the stop and line endpoints and data of the v2 `core.stop.*` and `core.line.*` events. |
 | `schemas/schedule-summary-v1.schema.json` | Schedule without its trips. |
 | `schemas/disruption-v1.schema.json` | Disruption with expanded `line_ids`, `stop_ids`, `trip_ids`. |
 | `schemas/account-deleted-v1.schema.json` | Data of `core.account.deleted`. |
 | `events/core-event-v1.schema.json` | Shared event envelope: `event_id`, `event_type`, `event_version`, `occurred_at`, `producer`, `correlation_id`, `data`. |
-| `events/<event_type>-v1.schema.json` | One schema per event type: the envelope with a constant `event_type` and its `data` schema, the consumers (`x-consumers`), their queues (`x-queues`) and one example. |
+| `events/<event_type>-v<N>.schema.json` | One schema per event type and version (`core.stop.*` and `core.line.*` have v1 and v2): the envelope with a constant `event_type` and its `data` schema, the consumers (`x-consumers`), their queues (`x-queues`) and one example. |
 | `tokens/access-token-v1.schema.json` | Claims of the RS256 access token core issues (ADR-005). |
 
 Each data schema is defined once in `schemas/` and referenced by relative `$ref` from both the OpenAPI

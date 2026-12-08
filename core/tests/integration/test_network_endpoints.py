@@ -25,12 +25,13 @@ STOPS = "/api/v1/admin/stops"
 LINES = "/api/v1/admin/lines"
 UNREACHABLE = "postgresql://core_app:unused@127.0.0.1:1/core_db"
 CORRELATION_ID = "3c0a6f9e-2b7d-4e51-8a3f-9d6c1b2e4f70"
-STOP_SCHEMA = contracts.uri(contracts.CONTRACTS / "schemas" / "stop-v1.schema.json")
-LINE_SCHEMA = contracts.uri(contracts.CONTRACTS / "schemas" / "line-v1.schema.json")
+STOP_SCHEMA = contracts.uri(contracts.CONTRACTS / "schemas" / "stop-v2.schema.json")
+LINE_SCHEMA = contracts.uri(contracts.CONTRACTS / "schemas" / "line-v2.schema.json")
 
 
 def event_schema(event_type: str) -> str:
-    return contracts.uri(contracts.CONTRACTS / "events" / f"{event_type}-v1.schema.json")
+    """Schema of the version core writes for network events (TD-013)."""
+    return contracts.uri(contracts.CONTRACTS / "events" / f"{event_type}-v2.schema.json")
 
 
 @pytest.fixture
@@ -256,6 +257,7 @@ def test_fr_net_01_staff_create_stop(client, owner, staff):
     assert event["event_type"] == "core.stop.created"
     assert event["data"] == body
     assert event["correlation_id"] == CORRELATION_ID
+    assert event["event_version"] == 2
     assert contracts.errors(event_schema("core.stop.created"), event) == []
 
 
@@ -611,6 +613,7 @@ def test_fr_net_02_staff_create_line_with_sequence(client, owner, staff):
     [event] = events(owner, "core.line.created")
     assert event["data"] == body
     assert event["correlation_id"] == CORRELATION_ID
+    assert event["event_version"] == 2
     assert contracts.errors(event_schema("core.line.created"), event) == []
 
 

@@ -31,6 +31,9 @@ COORDINATE_STEP = Decimal("0.000001")
 # 24 h: with departures at 00:00-23:59 (FEAT-CORE-04), departure plus travel time never exceeds
 # 47:59, the latest stop time a trip can store (TD-008).
 MAX_TRAVEL_MINUTES = 1440
+# Stop and Line snapshots require coordinates and travel times, a breaking change to the v1 event
+# schemas, so every core.stop.* and core.line.* event is written as version 2 (TD-013).
+NETWORK_EVENT_VERSION = 2
 
 
 class NetworkStore(Protocol):
@@ -116,7 +119,16 @@ class NetworkService:
         self.outbox = outbox
 
     def _event(self, event_type: str, snapshot: dict[str, Any], at: datetime, cid: str) -> None:
-        self.outbox.append(event_envelope(event_type, snapshot, cid, "core", occurred_at=at))
+        self.outbox.append(
+            event_envelope(
+                event_type,
+                snapshot,
+                cid,
+                "core",
+                occurred_at=at,
+                event_version=NETWORK_EVENT_VERSION,
+            )
+        )
 
     # Stops -------------------------------------------------------------------------------------
 

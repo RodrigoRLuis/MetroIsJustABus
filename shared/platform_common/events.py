@@ -175,13 +175,18 @@ def event_envelope(
     correlation_id: str,
     producer: str,
     occurred_at: datetime | None = None,
+    event_version: int = 1,
 ) -> dict[str, Any]:
-    """Build an event in the shared envelope; occurred_at defaults to now and is given in UTC."""
+    """Build an event in the shared envelope; occurred_at defaults to now and is given in UTC.
+
+    event_version names the event-type schema the data follows; it only moves past 1 for event
+    types that have a newer `<event_type>-v<N>.schema.json`.
+    """
     instant = occurred_at or datetime.now(timezone.utc)
     return {
         "event_id": str(uuid.uuid4()),
         "event_type": event_type,
-        "event_version": 1,
+        "event_version": event_version,
         "occurred_at": instant.astimezone(timezone.utc).isoformat(),
         "producer": producer,
         "correlation_id": correlation_id,

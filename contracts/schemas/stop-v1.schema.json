@@ -8,8 +8,8 @@
   "properties": {
     "stop_id": {"$ref": "common-v1.schema.json#/$defs/uuid"},
     "name": {"type": "string", "minLength": 1, "maxLength": 200},
-    "latitude": {"type": "number", "minimum": -90, "maximum": 90},
-    "longitude": {"type": "number", "minimum": -180, "maximum": 180},
+    "latitude": {"oneOf": [{"type": "number", "minimum": -90, "maximum": 90}, {"type": "null"}]},
+    "longitude": {"oneOf": [{"type": "number", "minimum": -180, "maximum": 180}, {"type": "null"}]},
     "status": {"enum": ["active", "deactivated"]},
     "updated_at": {"$ref": "common-v1.schema.json#/$defs/utc_instant"}
   },

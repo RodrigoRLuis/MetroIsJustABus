@@ -259,7 +259,7 @@ paths:
           description: The line
           content:
             application/json:
-              schema: {$ref: "../schemas/line-v1.schema.json"}
+              schema: {$ref: "../schemas/line-v2.schema.json"}
         "400": {$ref: "#/components/responses/ValidationError"}
         "404": {$ref: "#/components/responses/LineNotFound"}
         "503": {$ref: "#/components/responses/DependencyUnavailable"}
@@ -419,7 +419,7 @@ paths:
           description: Stop created
           content:
             application/json:
-              schema: {$ref: "../schemas/stop-v1.schema.json"}
+              schema: {$ref: "../schemas/stop-v2.schema.json"}
         "400": {$ref: "#/components/responses/ValidationError"}
         "401": {$ref: "#/components/responses/AuthenticationRequired"}
         "403": {$ref: "#/components/responses/Forbidden"}
@@ -445,7 +445,7 @@ paths:
             Stop updated, or the current state unchanged when the trimmed values equal the stored ones
           content:
             application/json:
-              schema: {$ref: "../schemas/stop-v1.schema.json"}
+              schema: {$ref: "../schemas/stop-v2.schema.json"}
         "400": {$ref: "#/components/responses/ValidationError"}
         "401": {$ref: "#/components/responses/AuthenticationRequired"}
         "403": {$ref: "#/components/responses/Forbidden"}
@@ -479,7 +479,7 @@ paths:
           description: Stop deactivated, or the current state when it already was
           content:
             application/json:
-              schema: {$ref: "../schemas/stop-v1.schema.json"}
+              schema: {$ref: "../schemas/stop-v2.schema.json"}
         "400": {$ref: "#/components/responses/ValidationError"}
         "401": {$ref: "#/components/responses/AuthenticationRequired"}
         "403": {$ref: "#/components/responses/Forbidden"}
@@ -532,7 +532,7 @@ paths:
           description: Line created
           content:
             application/json:
-              schema: {$ref: "../schemas/line-v1.schema.json"}
+              schema: {$ref: "../schemas/line-v2.schema.json"}
         "400": {$ref: "#/components/responses/ValidationError"}
         "401": {$ref: "#/components/responses/AuthenticationRequired"}
         "403": {$ref: "#/components/responses/Forbidden"}
@@ -576,7 +576,7 @@ paths:
             Line updated, or the current state unchanged when the trimmed values equal the stored ones
           content:
             application/json:
-              schema: {$ref: "../schemas/line-v1.schema.json"}
+              schema: {$ref: "../schemas/line-v2.schema.json"}
         "400": {$ref: "#/components/responses/ValidationError"}
         "401": {$ref: "#/components/responses/AuthenticationRequired"}
         "403": {$ref: "#/components/responses/Forbidden"}
@@ -615,7 +615,7 @@ paths:
           description: Line deactivated, or the current state when it already was
           content:
             application/json:
-              schema: {$ref: "../schemas/line-v1.schema.json"}
+              schema: {$ref: "../schemas/line-v2.schema.json"}
         "400": {$ref: "#/components/responses/ValidationError"}
         "401": {$ref: "#/components/responses/AuthenticationRequired"}
         "403": {$ref: "#/components/responses/Forbidden"}
@@ -1181,7 +1181,7 @@ components:
     StopDetail:
       description: A stop and the active lines that serve it (FR-INF-03).
       allOf:
-        - $ref: "../schemas/stop-v1.schema.json"
+        - $ref: "../schemas/stop-v2.schema.json"
       required: [line_ids]
       properties:
         line_ids:
@@ -1193,7 +1193,7 @@ components:
       properties:
         items:
           type: array
-          items: {$ref: "../schemas/stop-v1.schema.json"}
+          items: {$ref: "../schemas/stop-v2.schema.json"}
 
     LineStops:
       description: >-
@@ -1232,7 +1232,7 @@ components:
       properties:
         items:
           type: array
-          items: {$ref: "../schemas/line-v1.schema.json"}
+          items: {$ref: "../schemas/line-v2.schema.json"}
 
     TemplateStopTime:
       type: object
