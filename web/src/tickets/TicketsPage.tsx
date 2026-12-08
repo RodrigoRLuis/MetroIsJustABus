@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ApiError, generateCorrelationId } from "../api/client";
+import { ApiError, generateCorrelationId, toApiError } from "../api/client";
 import type { Money, Ticket, TicketingClient, TicketType } from "../api/ticketing";
 import { useResource } from "../api/useResource";
 import { useAuth } from "../auth/AuthContext";
@@ -44,12 +44,6 @@ const STATE_KEY: Record<string, TranslationKey | undefined> = {
   expired: "tickets.state.expired",
   exhausted: "tickets.state.exhausted",
 };
-
-function toApiError(reason: unknown): ApiError {
-  return reason instanceof ApiError
-    ? reason
-    : new ApiError("DEPENDENCY_UNAVAILABLE", String(reason), "", 0);
-}
 
 /** A failed Ticketing read: a translated message, the correlation ID and a retry. */
 export function TicketingError({ error, onRetry }: { error: ApiError; onRetry: () => void }) {

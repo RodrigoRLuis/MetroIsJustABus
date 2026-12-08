@@ -1,12 +1,13 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
-import { ApiError } from "../api/client";
+import { type ApiError, toApiError } from "../api/client";
 import type { NotificationClient, Subscription, TargetType } from "../api/notification";
 import { useResource } from "../api/useResource";
 import { useAuth } from "../auth/AuthContext";
 import { isUnavailable } from "../consultation/shared";
 import { useI18n } from "../i18n";
+import type { TranslationKey } from "../i18n/en";
 
-/** Why a subscription action did not apply. A `401` ends the session instead (TD-002). */
+/** Why a subscription action did not apply. A `401` to an action ends the session instead (TD-002). */
 export interface ActionFailure {
   kind: "limit" | "failed";
   error: ApiError;
@@ -24,17 +25,11 @@ interface SubscriptionsValue {
   follow: (targetType: TargetType, targetId: string) => Promise<ActionFailure | null>;
   setActive: (subscription: Subscription, active: boolean) => Promise<ActionFailure | null>;
   remove: (subscription: Subscription) => Promise<ActionFailure | null>;
-  /** Ends the session after a `401` from Notification. */
+  /** Ends the session after a `401` to the passenger's own action. */
   expire: () => void;
 }
 
 const SubscriptionsContext = createContext<SubscriptionsValue | null>(null);
-
-export function toApiError(reason: unknown): ApiError {
-  return reason instanceof ApiError
-    ? reason
-    : new ApiError("DEPENDENCY_UNAVAILABLE", String(reason), "", 0);
-}
 
 /**
  * The signed-in passenger's subscriptions, read once and shared by every follow control and the
@@ -58,11 +53,8 @@ export function SubscriptionsProvider({
   );
   const [items, setItems] = useState<Subscription[] | null>(null);
   useEffect(() => setItems(list.data), [list.data]);
-  useEffect(() => {
-    if (list.error?.status === 401) {
-      expireSession();
-    }
-  }, [list.error, expireSession]);
+  // A `401` to this background read is shown as a Notification failure and keeps the session: it is
+  // read on every screen, and ending the session would sign the passenger out of everything (TD-002).
 
   const { reload } = list;
   const run = useCallback(
@@ -130,6 +122,61 @@ export function SubscriptionsProvider({
   return <SubscriptionsContext.Provider value={value}>{children}</SubscriptionsContext.Provider>;
 }
 
+/**
+ * One subscription action at a time, for a follow control or a list item: its failure, and a retry
+ * that repeats the same action (TD-002).
+ */
+export function useSubscriptionAction() {
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState<ActionFailure | null>(null);
+  const [last, setLast] = useState<(() => Promise<ActionFailure | null>) | null>(null);
+  const act = async (action: () => Promise<ActionFailure | null>) => {
+    setBusy(true);
+    setFailure(null);
+    setLast(() => action);
+    setFailure(await action());
+    setBusy(false);
+  };
+  const retry = last ? () => void act(last) : undefined;
+  return { busy, failure, act, retry };
+}
+
+/** Pause or resume, and remove, for a subscription the passenger has. */
+export function SubscriptionActions({
+  subscription,
+  removeLabel,
+  busy,
+  act,
+}: {
+  subscription: Subscription;
+  removeLabel: TranslationKey;
+  busy: boolean;
+  act: (action: () => Promise<ActionFailure | null>) => Promise<void>;
+}) {
+  const { t } = useI18n();
+  const subscriptions = useSubscriptions();
+  return (
+    <div className="btn-row">
+      <button
+        type="button"
+        className="btn-secondary"
+        disabled={busy}
+        onClick={() => void act(() => subscriptions.setActive(subscription, !subscription.active))}
+      >
+        {t(subscription.active ? "follow.pause" : "follow.resume")}
+      </button>
+      <button
+        type="button"
+        className="btn-secondary"
+        disabled={busy}
+        onClick={() => void act(() => subscriptions.remove(subscription))}
+      >
+        {t(removeLabel)}
+      </button>
+    </div>
+  );
+}
+
 export function useSubscriptions(): SubscriptionsValue {
   const ctx = useContext(SubscriptionsContext);
   if (!ctx) {
@@ -151,7 +198,9 @@ export function NotificationError({
   const { t } = useI18n();
   const message = limit
     ? t("follow.limit")
-    : isUnavailable(error) || error.status === 503
+    : error.status === 401
+      ? t("notify.error.session")
+      : isUnavailable(error) || error.status === 503
       ? t("notify.error.unavailable")
       : t("notify.error.generic");
   return (

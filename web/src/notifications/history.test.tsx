@@ -1,7 +1,7 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it } from "vitest";
 import { SESSION_STORAGE_KEY } from "../auth/AuthContext";
-import { ALCANTARA, errorResponse, LINE_3, TRIP_DELAYED, TRIPS } from "../test/networkFixtures";
+import { ALCANTARA, DISRUPTIONS, errorResponse, LINE_3, TRIP_DELAYED, TRIPS } from "../test/networkFixtures";
 import {
   NOTIFICATIONS,
   notificationCalls,
@@ -82,6 +82,40 @@ describe("Notification history screen", () => {
     expect(within(second).queryByRole("link")).not.toBeInTheDocument();
   });
 
+  it("test_fr_not_02_invalid_snapshot_time_keeps_screen", async () => {
+    const invalid = notificationOf(6, "core.disruption.registered", "diversion", {
+      ...DISRUPTIONS[0],
+      starts_at: "not-a-date",
+    });
+    const badEnd = notificationOf(7, "core.disruption.updated", "diversion", {
+      ...DISRUPTIONS[0],
+      ends_at: "2026-13-45T99:00:00Z",
+    });
+    renderAt("/notifications", notificationFetch({ pages: onePage([invalid, badEnd]) }), passenger);
+
+    const [first, second] = await screen.findAllByTestId("notification");
+    expect(first).toHaveTextContent("A new disruption affects something you follow.");
+    expect(first).not.toHaveTextContent("From");
+    expect(first).toHaveTextContent("Delivered7 Dec 2026, 07:20");
+    // A readable start with an unreadable end shows the start only.
+    expect(second).toHaveTextContent("From 8 Dec 2026, 06:00");
+    expect(second).not.toHaveTextContent("until");
+  });
+
+  it("test_nfr_dat_03_times_across_dst_change", async () => {
+    // Lisbon leaves summer time at 01:00Z on 25 Oct 2026: 00:30Z is 01:30 WEST, 01:30Z is 01:30 WET.
+    const change = {
+      ...notificationOf(8, "core.line.updated", "schedule_change", {}),
+      occurred_at: "2026-10-25T00:30:00Z",
+      delivered_at: "2026-10-25T01:30:00Z",
+    };
+    renderAt("/notifications", notificationFetch({ pages: onePage([change]) }), passenger);
+
+    const item = await screen.findByTestId("notification");
+    expect(item).toHaveTextContent("Happened25 Oct 2026, 01:30");
+    expect(item).toHaveTextContent("Delivered25 Oct 2026, 01:30");
+  });
+
   it("test_fr_not_06_older_pages_appended", async () => {
     const fetchMock = notificationFetch({
       pages: {
@@ -144,7 +178,7 @@ describe("Notification history screen", () => {
     await waitFor(() => expect(screen.getAllByTestId("notification")).toHaveLength(5));
   });
 
-  it("test_nfr_sec_01_history_visitor_staff_and_401", async () => {
+  it("test_nfr_sec_01_history_visitor_staff_and_read_401", async () => {
     const visitor = notificationFetch();
     let view = renderAt("/notifications", visitor);
     expect(await screen.findByText(/Sign in with a passenger account/)).toBeInTheDocument();
@@ -158,11 +192,17 @@ describe("Notification history screen", () => {
     expect(notificationCalls(visitor)).toHaveLength(0);
     expect(notificationCalls(staff)).toHaveLength(0);
 
-    const rejected = notificationFetch({}, (url) =>
-      url.pathname === "/api/v1/notifications" ? errorResponse("AUTHENTICATION_REQUIRED", 401) : undefined
+    // A `401` to the read is a Notification fault: the message offers a retry and the session is kept.
+    let reject = true;
+    const rejected = notificationFetch({ pages: onePage([NOTIFICATIONS[0]]) }, (url) =>
+      reject && url.pathname === "/api/v1/notifications" ? errorResponse("AUTHENTICATION_REQUIRED", 401) : undefined
     );
     renderAt("/notifications", rejected, passenger);
-    expect(await screen.findByText(/Your session has expired/)).toBeInTheDocument();
-    expect(window.sessionStorage.getItem(SESSION_STORAGE_KEY)).toBeNull();
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Notifications could not confirm your sign-in.");
+    expect(window.sessionStorage.getItem(SESSION_STORAGE_KEY)).toBe(passenger);
+    reject = false;
+    fireEvent.click(within(alert).getByRole("button", { name: "Retry" }));
+    expect(await screen.findByTestId("notification")).toBeInTheDocument();
   });
 });

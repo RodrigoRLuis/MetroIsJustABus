@@ -1,10 +1,12 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it } from "vitest";
-import { errorResponse } from "../test/networkFixtures";
+import { SESSION_STORAGE_KEY } from "../auth/AuthContext";
+import { errorResponse, TRIP_CANCELLED, TRIP_DELAYED, TRIPS } from "../test/networkFixtures";
 import {
   notificationCalls,
   notificationFetch,
   renderAt,
+  type NotificationFetch,
   SUB_LINE,
   SUB_STOP,
   SUB_TRIP,
@@ -13,6 +15,22 @@ import { PASSENGER_ID, STAFF_ID, tokenFor } from "../test/ticketFixtures";
 
 const passenger = tokenFor(PASSENGER_ID);
 const all = () => [{ ...SUB_LINE }, { ...SUB_STOP }, { ...SUB_TRIP }];
+/** 06:00Z on 7 Dec 2026, before the fixture trips run; the fixtures' clock is 10:00Z, after them. */
+const early = () => Date.UTC(2026, 11, 7, 6, 0, 0) / 1000;
+
+/** The fetch double, with core's or Notification's answer to some requests replaced or delayed. */
+function around(
+  fetchMock: NotificationFetch,
+  handle: (url: URL, init: RequestInit | undefined, next: () => Promise<Response>) => Promise<Response> | undefined
+) {
+  return Object.assign(
+    async (input: RequestInfo | URL, init?: RequestInit) =>
+      handle(new URL(String(input)), init, () => fetchMock(input, init)) ?? fetchMock(input, init),
+    { mock: fetchMock.mock, store: fetchMock.store }
+  ) as unknown as NotificationFetch;
+}
+
+const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
 
 describe("Subscriptions screen", () => {
   beforeEach(() => {
@@ -21,7 +39,7 @@ describe("Subscriptions screen", () => {
 
   it("test_fr_sub_02_subscriptions_listed_with_names_and_state", async () => {
     const fetchMock = notificationFetch({ subscriptions: all() });
-    renderAt("/subscriptions", fetchMock, passenger);
+    renderAt("/subscriptions", fetchMock, passenger, early);
 
     const items = await screen.findAllByTestId("subscription");
     await waitFor(() => expect(items[2]).toHaveTextContent("Line 3 · 07:15 · 2026-12-07"));
@@ -37,6 +55,62 @@ describe("Subscriptions screen", () => {
 
     const [list] = notificationCalls(fetchMock, "/api/v1/subscriptions");
     expect(list.headers.Authorization).toBe(`Bearer ${passenger}`);
+  });
+
+  it("test_fr_sub_02_disruption_highlight_in_list", async () => {
+    renderAt("/subscriptions", notificationFetch({ subscriptions: all() }), passenger, early);
+
+    const [line, stop, trip] = await screen.findAllByTestId("subscription");
+    // Line 3 has an active delay and a planned diversion; the trip has the delay; Cais do Sodré none.
+    await waitFor(() =>
+      expect(within(line).getByTestId("disruption-badge")).toHaveTextContent("Disruption: Diversion, Delay")
+    );
+    await waitFor(() => expect(within(trip).getByTestId("disruption-badge")).toHaveTextContent("Disruption"));
+    expect(stop).toHaveTextContent("Cais do Sodré");
+    expect(within(stop).queryByTestId("disruption-badge")).not.toBeInTheDocument();
+  });
+
+  it("test_nfr_dat_03_followed_trip_past_midnight", async () => {
+    const late = {
+      ...TRIPS[0],
+      stops: [
+        { ...TRIPS[0].stops[0], local_time: "24:35", scheduled_at: "2026-12-08T00:35:00Z", expected_at: "2026-12-08T00:35:00Z" },
+      ],
+    };
+    const fetchMock = around(notificationFetch({ subscriptions: [{ ...SUB_TRIP }] }), (url) =>
+      url.host === "core" && url.pathname === `/api/v1/trips/${TRIP_DELAYED}` ? Promise.resolve(json(late)) : undefined
+    );
+    renderAt("/subscriptions", fetchMock, passenger);
+
+    const [item] = await screen.findAllByTestId("subscription");
+    // 24:35 of service day 7 Dec is 00:35 on 8 Dec, shown as the next day with the service day.
+    await waitFor(() => expect(item).toHaveTextContent("Line 3 · 00:35 (next day) · 2026-12-07"));
+  });
+
+  it("test_fr_sub_02_trip_cancelled_withdrawn_or_run", async () => {
+    const withdrawn = "6b1f0c2e-4d3a-4b5c-8e7f-9a0b1c2d3e4f";
+    const subscriptions = [
+      { ...SUB_TRIP, subscription_id: "sub-cancelled", target_id: TRIP_CANCELLED },
+      { ...SUB_TRIP, subscription_id: "sub-withdrawn", target_id: withdrawn },
+    ];
+    const fetchMock = around(notificationFetch({ subscriptions }), (url) =>
+      url.host === "core" && url.pathname === `/api/v1/trips/${withdrawn}`
+        ? Promise.resolve(json({ ...TRIPS[0], trip_id: withdrawn, status: "withdrawn" }))
+        : undefined
+    );
+    const view = renderAt("/subscriptions", fetchMock, passenger, early);
+
+    const [cancelled, gone] = await screen.findAllByTestId("subscription");
+    await waitFor(() => expect(cancelled).toHaveTextContent("Line 3 · 06:45 · 2026-12-07"));
+    expect(cancelled).toHaveTextContent("Cancelled");
+    await waitFor(() => expect(gone).toHaveTextContent("No longer in service"));
+    view.unmount();
+
+    // At 10:00Z the 07:15 trip has run: core still answers 200 for it.
+    renderAt("/subscriptions", notificationFetch({ subscriptions: [{ ...SUB_TRIP }] }), passenger);
+    const [ran] = await screen.findAllByTestId("subscription");
+    await waitFor(() => expect(ran).toHaveTextContent("No longer in service"));
+    expect(within(ran).queryByRole("link")).not.toBeInTheDocument();
   });
 
   it("test_fr_sub_02_pause_resume_remove_from_list", async () => {
@@ -68,6 +142,25 @@ describe("Subscriptions screen", () => {
 
     await waitFor(() => expect(screen.getAllByTestId("subscription")).toHaveLength(2));
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("test_nfr_avl_01_failed_pause_can_be_retried", async () => {
+    let down = true;
+    const fetchMock = notificationFetch({ subscriptions: all() }, (url, init) =>
+      down && init?.method === "PATCH" ? errorResponse("DEPENDENCY_UNAVAILABLE", 503, "cid-pause") : undefined
+    );
+    renderAt("/subscriptions", fetchMock, passenger);
+
+    const [line] = await screen.findAllByTestId("subscription");
+    fireEvent.click(within(line).getByRole("button", { name: "Pause" }));
+    const alert = await within(line).findByRole("alert");
+    expect(alert).toHaveTextContent("cid-pause");
+    expect(line).toHaveTextContent("NotificationsOn");
+
+    down = false;
+    fireEvent.click(within(alert).getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(line).toHaveTextContent("NotificationsPaused"));
+    expect(within(line).queryByRole("alert")).not.toBeInTheDocument();
   });
 
   it("test_fr_sub_02_core_unavailable_keeps_subscriptions_manageable", async () => {
@@ -196,6 +289,56 @@ describe("Notification preferences", () => {
     down = false;
     fireEvent.click(within(alert).getByRole("button", { name: "Retry" }));
     expect(await screen.findByRole("checkbox", { name: "Delay" })).toBeChecked();
+  });
+
+  it("test_fr_sub_03_checkboxes_disabled_while_saving", async () => {
+    let answer: () => void = () => undefined;
+    const fetchMock = around(notificationFetch(), (url, init, next) =>
+      url.pathname === "/api/v1/notification-preferences" && init?.method === "PUT"
+        ? new Promise<void>((resolve) => (answer = resolve)).then(next)
+        : undefined
+    );
+    renderAt("/subscriptions", fetchMock, passenger);
+
+    const delay = await screen.findByRole("checkbox", { name: "Delay" });
+    fireEvent.click(delay);
+    fireEvent.click(screen.getByRole("button", { name: "Save preferences" }));
+
+    // A box ticked now would be overwritten by the answer, so none can be changed.
+    await waitFor(() => expect(delay).toBeDisabled());
+    expect(screen.getByRole("checkbox", { name: "Diversion" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Save preferences" })).toBeDisabled();
+
+    answer();
+    await screen.findByText("Preferences saved.");
+    expect(delay).toBeEnabled();
+    expect(delay).not.toBeChecked();
+  });
+
+  it("test_nfr_sec_01_preferences_read_401_keeps_session_save_401_expires", async () => {
+    let rejectRead = true;
+    const fetchMock = notificationFetch({}, (url, init) =>
+      url.pathname === "/api/v1/notification-preferences" &&
+      (init?.method === "PUT" || rejectRead)
+        ? errorResponse("AUTHENTICATION_REQUIRED", 401)
+        : undefined
+    );
+    renderAt("/subscriptions", fetchMock, passenger);
+
+    const section = (await screen.findByRole("heading", { name: "Notification preferences" })).closest(
+      "section"
+    )!;
+    const alert = await within(section).findByRole("alert");
+    expect(alert).toHaveTextContent("Notifications could not confirm your sign-in.");
+    expect(window.sessionStorage.getItem(SESSION_STORAGE_KEY)).toBe(passenger);
+
+    rejectRead = false;
+    fireEvent.click(within(alert).getByRole("button", { name: "Retry" }));
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Delay" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save preferences" }));
+
+    expect(await screen.findByText(/Your session has expired/)).toBeInTheDocument();
+    expect(window.sessionStorage.getItem(SESSION_STORAGE_KEY)).toBeNull();
   });
 
   it("test_fr_sub_03_failed_save_can_be_repeated", async () => {

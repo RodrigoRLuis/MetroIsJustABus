@@ -20,6 +20,13 @@ export class ApiError extends Error {
   }
 }
 
+/** Any failure as an `ApiError`: an unexpected one reads as the dependency being unavailable. */
+export function toApiError(reason: unknown): ApiError {
+  return reason instanceof ApiError
+    ? reason
+    : new ApiError("DEPENDENCY_UNAVAILABLE", String(reason), "", 0);
+}
+
 export function generateCorrelationId(): string {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
     return crypto.randomUUID();

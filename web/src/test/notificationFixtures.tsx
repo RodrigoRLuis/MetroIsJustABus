@@ -180,8 +180,13 @@ export function notificationCalls(fetchMock: NotificationFetch, pathname?: strin
     .filter(({ url }) => !pathname || url.pathname.startsWith(pathname));
 }
 
-/** Renders the app at `path`, signed in with `token` when given. */
-export function renderAt(path: string, fetchMock: NotificationFetch, token?: string) {
+/** Renders the app at `path`, signed in with `token` when given, at the fixtures' clock or `nowSeconds`. */
+export function renderAt(
+  path: string,
+  fetchMock: NotificationFetch,
+  token?: string,
+  nowSeconds: () => number = clock
+) {
   if (token) {
     window.sessionStorage.setItem(SESSION_STORAGE_KEY, token);
   }
@@ -194,7 +199,7 @@ export function renderAt(path: string, fetchMock: NotificationFetch, token?: str
   });
   return render(
     <I18nProvider>
-      <App clients={clients} nowSeconds={clock} />
+      <App clients={clients} nowSeconds={nowSeconds} />
     </I18nProvider>
   );
 }

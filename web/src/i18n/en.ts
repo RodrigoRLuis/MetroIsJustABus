@@ -153,6 +153,7 @@ export const en = {
   "follow.unfollow": "Stop following",
   "follow.limit": "You can follow at most 100 lines, stops and trips. Remove one to follow another.",
   "notify.error.unavailable": "Subscriptions and notifications are temporarily unavailable. The rest of the app keeps working.",
+  "notify.error.session": "Notifications could not confirm your sign-in. Try again, or sign out and sign in again.",
   "notify.error.generic": "The request could not be completed.",
   "subs.title": "Subscriptions",
   "subs.description": "The lines, stops and trips you follow. You are notified about changes to them according to your preferences below.",

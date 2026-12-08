@@ -1,18 +1,26 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import type { Line, Stop } from "../api/coreNetwork";
-import type { ApiError } from "../api/client";
+import { instant, type Disruption, type Line, type Stop } from "../api/coreNetwork";
+import { type ApiError, toApiError } from "../api/client";
 import { EVENT_TYPES, type EventType, type Subscription, type TargetType } from "../api/notification";
 import { useResource, type Resource } from "../api/useResource";
 import { useAuth } from "../auth/AuthContext";
-import { ClockTimeText, Link, Loading, useConsultation } from "../consultation/shared";
+import {
+  affecting,
+  affectingAny,
+  ClockTimeText,
+  DisruptionBadge,
+  Link,
+  Loading,
+  useConsultation,
+} from "../consultation/shared";
 import { lisbonClockTime } from "../format/time";
 import { useI18n } from "../i18n";
 import type { TranslationKey } from "../i18n/en";
 import {
   NotificationError,
-  toApiError,
+  SubscriptionActions,
+  useSubscriptionAction,
   useSubscriptions,
-  type ActionFailure,
 } from "./SubscriptionsContext";
 
 export const TARGET_KEY: Record<TargetType, TranslationKey> = {
@@ -54,14 +62,16 @@ function TargetName({
   subscription,
   lines,
   stops,
+  disruptions,
 }: {
   subscription: Subscription;
   lines: Resource<Line[]>;
   stops: Resource<Stop[]>;
+  disruptions: Disruption[] | null;
 }) {
   const { t } = useI18n();
   if (subscription.target_type === "trip") {
-    return <TripName tripId={subscription.target_id} lines={lines} />;
+    return <TripName tripId={subscription.target_id} lines={lines} disruptions={disruptions} />;
   }
   const source = subscription.target_type === "line" ? lines : stops;
   if (!source.data) {
@@ -70,20 +80,38 @@ function TargetName({
   if (subscription.target_type === "line") {
     const line = lines.data?.find((l) => l.line_id === subscription.target_id);
     return line ? (
-      <Link to={`/lines/${line.line_id}`}>
-        <span className="line-code">{line.code}</span> {line.name}
-      </Link>
+      <>
+        <Link to={`/lines/${line.line_id}`}>
+          <span className="line-code">{line.code}</span> {line.name}
+        </Link>{" "}
+        <DisruptionBadge disruptions={affecting(disruptions, "line", line.line_id)} />
+      </>
     ) : (
       <>{t("subs.notInService")}</>
     );
   }
   const stop = stops.data?.find((s) => s.stop_id === subscription.target_id);
-  return stop ? <Link to={`/stops/${stop.stop_id}`}>{stop.name}</Link> : <>{t("subs.notInService")}</>;
+  return stop ? (
+    <>
+      <Link to={`/stops/${stop.stop_id}`}>{stop.name}</Link>{" "}
+      <DisruptionBadge disruptions={affecting(disruptions, "stop", stop.stop_id)} />
+    </>
+  ) : (
+    <>{t("subs.notInService")}</>
+  );
 }
 
-function TripName({ tripId, lines }: { tripId: string; lines: Resource<Line[]> }) {
+function TripName({
+  tripId,
+  lines,
+  disruptions,
+}: {
+  tripId: string;
+  lines: Resource<Line[]>;
+  disruptions: Disruption[] | null;
+}) {
   const { t } = useI18n();
-  const { network } = useConsultation();
+  const { network, nowSeconds } = useConsultation();
   const trip = useResource(useCallback(() => network.getTrip(tripId), [network, tripId]));
   if (trip.error) {
     return <>{trip.error.status === 404 ? t("subs.notInService") : t("subs.nameUnavailable")}</>;
@@ -92,13 +120,30 @@ function TripName({ tripId, lines }: { tripId: string; lines: Resource<Line[]> }
     return <>{t("consult.loading")}</>;
   }
   const data = trip.data;
+  // Core keeps trips that have run and answers 200 for them, so the screen decides from the trip.
+  const last = data.stops[data.stops.length - 1];
+  const hasRun = last !== undefined && instant(last.expected_at) <= nowSeconds() * 1000;
+  if (data.status === "withdrawn" || hasRun) {
+    return <>{t("subs.notInService")}</>;
+  }
   const line = lines.data?.find((l) => l.line_id === data.line_id);
   return (
-    <Link to={`/trips/${data.trip_id}`}>
-      {line ? `${t("consult.line")} ${line.code} · ` : ""}
-      <ClockTimeText value={lisbonClockTime(data.stops[0].scheduled_at, data.service_day)} /> ·{" "}
-      {data.service_day}
-    </Link>
+    <>
+      <Link to={`/trips/${data.trip_id}`}>
+        {line ? `${t("consult.line")} ${line.code} · ` : ""}
+        <ClockTimeText value={lisbonClockTime(data.stops[0].scheduled_at, data.service_day)} /> ·{" "}
+        {data.service_day}
+      </Link>{" "}
+      {data.status === "cancelled" && (
+        <span className="trip-status trip-status--alert">{t("trip.status.cancelled")}</span>
+      )}{" "}
+      <DisruptionBadge
+        disruptions={affectingAny(disruptions, [
+          ["trip", data.trip_id],
+          ["line", data.line_id],
+        ])}
+      />
+    </>
   );
 }
 
@@ -106,25 +151,19 @@ function SubscriptionItem({
   subscription,
   lines,
   stops,
+  disruptions,
 }: {
   subscription: Subscription;
   lines: Resource<Line[]>;
   stops: Resource<Stop[]>;
+  disruptions: Disruption[] | null;
 }) {
   const { t } = useI18n();
-  const subscriptions = useSubscriptions();
-  const [busy, setBusy] = useState(false);
-  const [failure, setFailure] = useState<ActionFailure | null>(null);
-  const act = async (action: () => Promise<ActionFailure | null>) => {
-    setBusy(true);
-    setFailure(null);
-    setFailure(await action());
-    setBusy(false);
-  };
+  const { busy, failure, act, retry } = useSubscriptionAction();
   return (
     <li data-testid="subscription">
       <h3>
-        <TargetName subscription={subscription} lines={lines} stops={stops} />
+        <TargetName subscription={subscription} lines={lines} stops={stops} disruptions={disruptions} />
       </h3>
       <dl className="profile-list">
         <dt>{t("subs.type")}</dt>
@@ -132,25 +171,8 @@ function SubscriptionItem({
         <dt>{t("subs.state")}</dt>
         <dd>{t(subscription.active ? "subs.active" : "subs.paused")}</dd>
       </dl>
-      <div className="btn-row">
-        <button
-          type="button"
-          className="btn-secondary"
-          disabled={busy}
-          onClick={() => void act(() => subscriptions.setActive(subscription, !subscription.active))}
-        >
-          {t(subscription.active ? "follow.pause" : "follow.resume")}
-        </button>
-        <button
-          type="button"
-          className="btn-secondary"
-          disabled={busy}
-          onClick={() => void act(() => subscriptions.remove(subscription))}
-        >
-          {t("subs.remove")}
-        </button>
-      </div>
-      {failure && <NotificationError error={failure.error} />}
+      <SubscriptionActions subscription={subscription} removeLabel="subs.remove" busy={busy} act={act} />
+      {failure && <NotificationError error={failure.error} onRetry={retry} />}
     </li>
   );
 }
@@ -172,11 +194,6 @@ function PreferencesSection() {
       setSelected(stored.data.event_types);
     }
   }, [stored.data]);
-  useEffect(() => {
-    if (stored.error?.status === 401) {
-      expire();
-    }
-  }, [stored.error, expire]);
 
   const toggle = (type: EventType) => {
     setSaved(false);
@@ -229,7 +246,7 @@ function PreferencesSection() {
             void save();
           }}
         >
-          <fieldset className="preference-list">
+          <fieldset className="preference-list" disabled={saving}>
             <legend>{t("prefs.legend")}</legend>
             {EVENT_TYPES.map((type) => (
               <label key={type} className="preference">
@@ -271,6 +288,10 @@ export function SubscriptionsPage() {
   const stops = useResource(
     useMemo(() => (signedIn ? () => network.listStops() : null), [network, signedIn])
   );
+  // Only the highlight depends on it, so a failure leaves the list without highlights.
+  const disruptions = useResource(
+    useMemo(() => (signedIn ? () => network.listDisruptions() : null), [network, signedIn])
+  );
 
   return (
     <>
@@ -293,6 +314,7 @@ export function SubscriptionsPage() {
                 subscription={subscription}
                 lines={lines}
                 stops={stops}
+                disruptions={disruptions.data}
               />
             ))}
           </ul>

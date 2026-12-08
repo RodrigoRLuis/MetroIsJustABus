@@ -7,7 +7,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { ApiError } from "../api/client";
+import { ApiError, toApiError } from "../api/client";
 import type {
   Account,
   AccountRole,
@@ -152,11 +152,7 @@ export function AuthProvider({
           return;
         }
         // Keep the still-valid token on outages so the user can retry (TD-004, NFR-AVL-03).
-        setLoadError(
-          error instanceof ApiError
-            ? error
-            : new ApiError("DEPENDENCY_UNAVAILABLE", String(error), "", 0)
-        );
+        setLoadError(toApiError(error));
       })
       .finally(() => {
         if (!cancelled) {

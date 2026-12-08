@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import type { ApiError } from "../api/client";
+import { type ApiError, toApiError } from "../api/client";
 import type { Line } from "../api/coreNetwork";
 import type { Notification } from "../api/notification";
 import { useResource } from "../api/useResource";
@@ -8,7 +8,7 @@ import { formatLisbonDateTime, scheduleClockTime } from "../format/time";
 import { useI18n } from "../i18n";
 import type { TranslationKey } from "../i18n/en";
 import { EVENT_TYPE_KEY, PassengerOnly } from "./SubscriptionsPage";
-import { NotificationError, toApiError, useSubscriptions } from "./SubscriptionsContext";
+import { NotificationError, useSubscriptions } from "./SubscriptionsContext";
 
 /** One sentence per core event type in the contract's ChangeType (TD-003). */
 const SENTENCE_KEY: Record<string, TranslationKey | undefined> = {
@@ -31,6 +31,11 @@ const SENTENCE_KEY: Record<string, TranslationKey | undefined> = {
 };
 
 const text = (value: unknown): string | null => (typeof value === "string" && value !== "" ? value : null);
+/** A date-time string that can be formatted; `Intl` throws on an invalid date (TD-003). */
+const instantText = (value: unknown): string | null => {
+  const found = text(value);
+  return found && !Number.isNaN(Date.parse(found)) ? found : null;
+};
 
 /**
  * Details from the snapshot, read field by field: the snapshot follows the core event's schema and
@@ -60,9 +65,9 @@ function Details({ notification, lines }: { notification: Notification; lines: L
   } else if (kind === "disruption") {
     const type = text(snapshot.type);
     const description = text(snapshot.description);
-    const startsAt = text(snapshot.starts_at);
+    const startsAt = instantText(snapshot.starts_at);
     if ((type === "delay" || type === "cancellation" || type === "diversion") && description && startsAt) {
-      const endsAt = text(snapshot.ends_at);
+      const endsAt = instantText(snapshot.ends_at);
       parts.push(
         <span key="type" className="notification__tag">
           {disruptionTypeLabel(type, t)}
@@ -128,13 +133,17 @@ function NotificationItem({ notification, lines }: { notification: Notification;
         <dt>{t("notify.occurredAt")}</dt>
         <dd>
           <time dateTime={notification.occurred_at}>
-            {formatLisbonDateTime(notification.occurred_at, locale)}
+            {instantText(notification.occurred_at)
+              ? formatLisbonDateTime(notification.occurred_at, locale)
+              : notification.occurred_at}
           </time>
         </dd>
         <dt>{t("notify.deliveredAt")}</dt>
         <dd>
           <time dateTime={notification.delivered_at}>
-            {formatLisbonDateTime(notification.delivered_at, locale)}
+            {instantText(notification.delivered_at)
+              ? formatLisbonDateTime(notification.delivered_at, locale)
+              : notification.delivered_at}
           </time>
         </dd>
       </dl>
@@ -155,7 +164,7 @@ interface HistoryState {
 export function NotificationsPage() {
   const { t } = useI18n();
   const { network } = useConsultation();
-  const { client, token, expire } = useSubscriptions();
+  const { client, token } = useSubscriptions();
   const [state, setState] = useState<HistoryState>({
     items: [],
     next: null,
@@ -186,16 +195,14 @@ export function NotificationsPage() {
           }));
         }
       } catch (reason) {
+        // A `401` to a read keeps the session and is shown as a Notification failure (TD-002).
         const error = toApiError(reason);
-        if (error.status === 401) {
-          expire();
-        }
         if (current === generation.current) {
           setState((s) => ({ ...s, loading: false, error, failedCursor: cursor }));
         }
       }
     },
-    [client, token, expire]
+    [client, token]
   );
 
   useEffect(() => {
@@ -237,7 +244,7 @@ export function NotificationsPage() {
           ))}
         </ul>
       )}
-      {state.error && state.error.status !== 401 ? (
+      {state.error ? (
         <NotificationError error={state.error} onRetry={() => void load(state.failedCursor)} />
       ) : state.loading ? (
         <Loading />

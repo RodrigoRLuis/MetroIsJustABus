@@ -145,15 +145,68 @@ describe("Follow control on line, stop and trip screens", () => {
     }
   });
 
-  it("test_nfr_sec_01_subscription_401_expires_session", async () => {
-    const fetchMock = notificationFetch({}, (url) =>
-      url.pathname === "/api/v1/subscriptions"
+  it("test_nfr_sec_01_action_401_expires_session_with_notice", async () => {
+    const fetchMock = notificationFetch({}, (url, init) =>
+      url.pathname === "/api/v1/subscriptions" && init?.method === "POST"
         ? errorResponse("AUTHENTICATION_REQUIRED", 401)
         : undefined
     );
     renderAt(`/lines/${LINE_3}`, fetchMock, passenger);
 
-    await waitFor(() => expect(window.sessionStorage.getItem(SESSION_STORAGE_KEY)).toBeNull());
-    expect(screen.queryByTestId("follow")).not.toBeInTheDocument();
+    fireEvent.click(await screen.findByRole("button", { name: "Follow this line" }));
+
+    await waitFor(() => expect(screen.getByTestId("follow")).toHaveTextContent(/Your session has expired/));
+    const control = screen.getByTestId("follow");
+    expect(control).toHaveAttribute("role", "alert");
+    expect(within(control).getByRole("link", { name: "Go to sign-in" })).toHaveAttribute("href", "/account");
+    expect(window.sessionStorage.getItem(SESSION_STORAGE_KEY)).toBeNull();
+    // The line itself is still shown.
+    expect(screen.getByRole("heading", { name: "Stops in order" })).toBeInTheDocument();
+  });
+
+  it("test_nfr_avl_01_subscriptions_read_401_keeps_session", async () => {
+    let rejected = true;
+    const fetchMock = notificationFetch({}, (url, init) =>
+      rejected && url.pathname === "/api/v1/subscriptions" && (init?.method ?? "GET") === "GET"
+        ? errorResponse("AUTHENTICATION_REQUIRED", 401, "cid-401")
+        : undefined
+    );
+    renderAt(`/lines/${LINE_3}`, fetchMock, passenger);
+
+    const control = await screen.findByTestId("follow");
+    const alert = await within(control).findByRole("alert");
+    expect(alert).toHaveTextContent("Notifications could not confirm your sign-in.");
+    expect(alert).toHaveTextContent("cid-401");
+    // A Notification fault does not sign the passenger out of the rest of the app.
+    expect(window.sessionStorage.getItem(SESSION_STORAGE_KEY)).toBe(passenger);
+
+    rejected = false;
+    fireEvent.click(within(alert).getByRole("button", { name: "Retry" }));
+    expect(await screen.findByRole("button", { name: "Follow this line" })).toBeInTheDocument();
+  });
+
+  it("test_nfr_avl_01_failed_follow_can_be_retried", async () => {
+    let down = true;
+    const fetchMock = notificationFetch({}, (url, init) =>
+      down && url.pathname === "/api/v1/subscriptions" && init?.method === "POST"
+        ? errorResponse("DEPENDENCY_UNAVAILABLE", 503, "cid-follow")
+        : undefined
+    );
+    renderAt(`/lines/${LINE_3}`, fetchMock, passenger);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Follow this line" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Subscriptions and notifications are temporarily unavailable.");
+    expect(alert).toHaveTextContent("cid-follow");
+
+    down = false;
+    fireEvent.click(within(alert).getByRole("button", { name: "Retry" }));
+    await screen.findByText("You follow this line and get notified about its changes.");
+    const posts = notificationCalls(fetchMock, "/api/v1/subscriptions").filter((c) => c.method === "POST");
+    // No automatic retry: one call failed, the passenger's Retry sent the same body once more.
+    expect(posts.map((p) => p.body)).toEqual([
+      { target_type: "line", target_id: LINE_3 },
+      { target_type: "line", target_id: LINE_3 },
+    ]);
   });
 });

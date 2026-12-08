@@ -1,8 +1,14 @@
-import { useState } from "react";
 import type { TargetType } from "../api/notification";
+import { useAuth } from "../auth/AuthContext";
+import { Link } from "../consultation/shared";
 import { useI18n } from "../i18n";
 import type { TranslationKey } from "../i18n/en";
-import { NotificationError, useSubscriptions, type ActionFailure } from "./SubscriptionsContext";
+import {
+  NotificationError,
+  SubscriptionActions,
+  useSubscriptionAction,
+  useSubscriptions,
+} from "./SubscriptionsContext";
 
 const FOLLOW_KEY: Record<TargetType, TranslationKey> = {
   line: "follow.line",
@@ -26,12 +32,17 @@ const PAUSED_KEY: Record<TargetType, TranslationKey> = {
  */
 export function FollowControl({ targetType, targetId }: { targetType: TargetType; targetId: string }) {
   const { t } = useI18n();
+  const { sessionExpired } = useAuth();
   const subscriptions = useSubscriptions();
-  const [busy, setBusy] = useState(false);
-  const [failure, setFailure] = useState<ActionFailure | null>(null);
+  const { busy, failure, act, retry } = useSubscriptionAction();
 
   if (!subscriptions.token) {
-    return null;
+    // After a `401` to the passenger's action, say why the control went away (TD-002).
+    return sessionExpired ? (
+      <div className="follow feedback-error" role="alert" data-testid="follow">
+        {t("auth.sessionExpired")} <Link to="/account">{t("tickets.signIn")}</Link>
+      </div>
+    ) : null;
   }
   if (subscriptions.error) {
     return (
@@ -44,12 +55,6 @@ export function FollowControl({ targetType, targetId }: { targetType: TargetType
     return null;
   }
 
-  const act = async (action: () => Promise<ActionFailure | null>) => {
-    setBusy(true);
-    setFailure(null);
-    setFailure(await action());
-    setBusy(false);
-  };
   const subscription = subscriptions.find(targetType, targetId);
 
   return (
@@ -59,24 +64,12 @@ export function FollowControl({ targetType, targetId }: { targetType: TargetType
           <p role="status">
             {t(subscription.active ? FOLLOWING_KEY[targetType] : PAUSED_KEY[targetType])}
           </p>
-          <div className="btn-row">
-            <button
-              type="button"
-              className="btn-secondary"
-              disabled={busy}
-              onClick={() => void act(() => subscriptions.setActive(subscription, !subscription.active))}
-            >
-              {t(subscription.active ? "follow.pause" : "follow.resume")}
-            </button>
-            <button
-              type="button"
-              className="btn-secondary"
-              disabled={busy}
-              onClick={() => void act(() => subscriptions.remove(subscription))}
-            >
-              {t("follow.unfollow")}
-            </button>
-          </div>
+          <SubscriptionActions
+            subscription={subscription}
+            removeLabel="follow.unfollow"
+            busy={busy}
+            act={act}
+          />
         </>
       ) : (
         <button
@@ -88,7 +81,13 @@ export function FollowControl({ targetType, targetId }: { targetType: TargetType
           {t(FOLLOW_KEY[targetType])}
         </button>
       )}
-      {failure && <NotificationError error={failure.error} limit={failure.kind === "limit"} />}
+      {failure && (
+        <NotificationError
+          error={failure.error}
+          limit={failure.kind === "limit"}
+          onRetry={failure.kind === "limit" ? undefined : retry}
+        />
+      )}
     </div>
   );
 }

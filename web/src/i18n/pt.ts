@@ -155,6 +155,7 @@ export const pt: TranslationDictionary = {
   "follow.unfollow": "Deixar de seguir",
   "follow.limit": "Pode seguir no máximo 100 linhas, paragens e viagens. Remova uma para seguir outra.",
   "notify.error.unavailable": "As subscrições e notificações estão temporariamente indisponíveis. O resto da aplicação continua a funcionar.",
+  "notify.error.session": "As notificações não conseguiram confirmar a sua sessão. Tente novamente, ou termine a sessão e volte a entrar.",
   "notify.error.generic": "Não foi possível concluir o pedido.",
   "subs.title": "Subscrições",
   "subs.description": "As linhas, paragens e viagens que segue. É notificado das alterações de acordo com as preferências abaixo.",
