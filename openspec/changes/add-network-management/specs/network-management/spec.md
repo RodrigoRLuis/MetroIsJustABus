@@ -415,8 +415,8 @@ Implements: FR-NET-06, NFR-REL-02
 #### Scenario: Line created
 
 - **WHEN** staff create a line
-- **THEN** the outbox holds one `core.line.created` event whose `data` equals the response body and which
-  validates against the `core.line.created` v1 schema, with the request's correlation id.
+- **THEN** the outbox holds one `core.line.created` event with `event_version` 2 whose `data` equals the response
+  body and which validates against the `core.line.created` v2 schema, with the request's correlation id.
 
 #### Scenario: Update that changes nothing
 

@@ -36,7 +36,7 @@ none sleeps or reads the real clock. Concurrency tests reuse the `in_parallel` h
   first-is-0 and never-decreasing rule), update the `createLine` example, and drop the outdated-schedules sentence
   from `updateLine`; in `contracts/schemas/line-v1.schema.json` add required `travel_minutes` (integer, minimum 0)
   to the stop items, add it to the examples, and replace the description's sentence on schedules with a reference
-  to TD-008. Keep `event_version` 1 of the `core.line.*` event schemas. Add
+  to TD-008 (the snapshot change moves to `line-v2` in 1.7). Add
   `test_fr_net_02_line_contract_takes_travel_times` (`LineInput` with `stop_ids`, a stop without
   `travel_minutes`, and `travel_minutes` `2.5` or `-1` are rejected; the Line schema requires `travel_minutes`),
   and verify `python -m pytest tests/test_contracts.py` passes, including the `core.line.*` event examples.
@@ -53,6 +53,17 @@ none sleeps or reads the real clock. Concurrency tests reuse the `in_parallel` h
   `test_fr_net_07_line_update_contract_has_no_code` (`LineUpdate` with `code` is rejected) and
   `test_nfr_rel_03_locking_operations_declare_concurrent_change`, and verify
   `python -m pytest tests/test_contracts.py` passes. (Refs: FR-NET-02, FR-NET-07, NFR-REL-03, TD-011, TD-012)
+- [ ] 1.7 Move the snapshot changes to `event_version` 2, after merging `main` (#102): restore
+  `contracts/schemas/stop-v1.schema.json`, `line-v1.schema.json` and the six v1 `core.stop.*` and `core.line.*`
+  event schemas to their `main` content; add `schemas/stop-v2.schema.json` and `schemas/line-v2.schema.json` with the
+  changes of 1.1, 1.4 and 1.5, and `events/core.stop.{created,updated,deactivated}-v2.schema.json` and
+  `events/core.line.{created,updated,deactivated}-v2.schema.json` referencing them, with the `x-consumers` and
+  `x-queues` of v1 and one example each; point the stop and line schemas of `core-v1.yaml` to the v2 data schemas;
+  list the v2 files in the `contracts/README.md` layout table. Point `test_fr_net_01_stop_contract_requires_coordinates`
+  and `test_fr_net_02_line_contract_takes_travel_times` at the v2 schemas, add
+  `test_nfr_com_08_network_events_have_v2_schemas` (each of the six network event types has a v2 schema whose `data`
+  references `stop-v2` or `line-v2`), and verify `python -m pytest tests/test_contracts.py` passes, including
+  `test_nfr_com_08_event_compatibility_gate`. (Refs: FR-NET-01, FR-NET-02, FR-NET-06, NFR-COM-08, TD-013)
 
 ## 2. Database rules
 
@@ -196,21 +207,30 @@ none sleeps or reads the real clock. Concurrency tests reuse the `in_parallel` h
   retry advice to the README section of 4.6. Verify the race tests of 4.5 and
   `test_fr_net_05_concurrent_line_creation_one_code_one_event` still pass.
   (Refs: FR-NET-05, NFR-REL-03, TD-007, TD-012)
+- [ ] 4.10 Write network events with `event_version` 2: give `platform_common.events.event_envelope` an
+  `event_version` argument that defaults to `1`, and pass `2` from the network service. Add unit
+  `test_fr_net_06_network_events_use_version_2` (all six event types), extend integration
+  `test_fr_net_01_staff_create_stop` and `test_fr_net_02_staff_create_line_with_sequence` so the outbox event has
+  `event_version` 2 and validates against its v2 schema, and verify
+  `python -m pytest core/tests/test_network_service.py core/tests/integration/test_network_endpoints.py tests/test_messaging.py`
+  passes. (Refs: FR-NET-06, NFR-COM-08, TD-013)
 
 ## 5. Integration and review
 
-- [x] 5.1 Run `make lint`, `make test`, `make test-integration` and
+- [ ] 5.1 Run `make lint`, `make test`, `make test-integration` and
   `openspec validate add-network-management --strict`; verify all exit 0. (Refs: NFR-TST-01, NFR-TST-02,
   NFR-TST-05)
-- [x] 5.2 Write `review.md` in this change folder with Claim, Command, Exit code and Verdict (PASS or DEFERRED) for
+- [ ] 5.2 Write `review.md` in this change folder with Claim, Command, Exit code and Verdict (PASS or DEFERRED) for
   each requirement and task, replacing the evidence of reopened tasks and the FR-NET-07 claim on outdated marking.
   The FR-NET-07 row claims stable ids and fixed line codes (TD-011), with names and coordinates shown as current by
-  decision; add evidence for 1.6, 4.8 and 4.9; replace the reviewer note on lock waits with TD-012; use the test
-  counts of this run, matching the pull request body.
+  decision; add evidence for 1.6, 4.8 and 4.9; replace the reviewer note on lock waits with TD-012; add evidence for
+  1.7 and 4.10 and replace the rationale for keeping `event_version` 1 with TD-013; use the test counts of this run,
+  matching the pull request body.
   Expected DEFERRED claims, each with a follow-up: publishing network events from the outbox (FEAT-CORE-07 relay),
   the line lock when publishing a schedule (FEAT-CORE-04, #51), line edits reaching future trips through travel
   times (FEAT-CORE-04, #51), the alternative stop lock when saving a diversion (FEAT-CORE-06, #53), staff network
-  screens with travel times in the line form (FEAT-WEB-06, #61). (Refs: NFR-MNT-01, NFR-TST-09)
+  screens with travel times in the line form (FEAT-WEB-06, #61), notification accepting `core.stop.*` and
+  `core.line.*` v2 before the relay publishes them (#86, #84). (Refs: NFR-MNT-01, NFR-TST-09)
 
 ## Workflow follow-up
 
@@ -232,4 +252,9 @@ none sleeps or reads the real clock. Concurrency tests reuse the `in_parallel` h
 - Note on #61 that the line form needs a travel time for each stop (`0` for the first, never decreasing, at most
   `1440`) and that
   web should ask staff to confirm before saving a sequence that repeats a stop.
+- Reply to the notification owner's review on #93 with the decision to publish `core.stop.*` and `core.line.*` v2
+  (TD-013) and what notification moves before FEAT-CORE-07 publishes network events: one validator per event type
+  and version in the #86 worker, and `line-v2` and `stop-v2` in the #84 contract.
+- Update the pull request body: the contracts section and the notification owner note say `event_version` stays 1;
+  replace that with the v2 schemas of TD-013.
 - Archive the change as the last commit of the implementation pull request, after a human asks.
