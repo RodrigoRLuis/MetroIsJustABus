@@ -41,10 +41,12 @@ Check `http://localhost:8000/health`, `http://localhost:8001/health`, and
 Run the foundation tests and checks:
 
 ```text
-python -m pytest
+EVENT_CONTRACT_BASE_REF=$(git merge-base origin/main HEAD) python -m pytest
 python -m ruff check shared core ticketing notification tests
 docker compose --env-file .env.example config
 ```
+
+Note: Plain `python -m pytest` also works locally without setting `EVENT_CONTRACT_BASE_REF`, as it automatically defaults to the `git merge-base` with `origin/main` (or `main`). In CI (`CI=true`), `EVENT_CONTRACT_BASE_REF` is required.
 
 To discard local database and broker state, stop the topology and remove its named volumes:
 
