@@ -153,6 +153,35 @@ merges #93's branch at `de17f8f` (`3ae2d80`).
 - Exit code: 0 for every command above
 - Verdict: PASS
 
+### Merges of `main` after #81, #84 and #86, before the archive (2026-12-08)
+
+- Claim: `main` with #81, #84 and #86 is merged here, and the change still passes every check. `main` now has
+  the `notifications` spec and the requirement this change modifies, so the change can be archived.
+- `main` was merged here three more times, without a rebase:
+  - with GitHub's "Update branch" (`ae73a45`), after #109: no conflict;
+  - after #81 merged (`49b0afb`): no file conflicted. This branch and `main` had two merge bases, which GitHub
+    reported as a conflict, and the merge leaves `main` as the only one;
+  - after #84 and #86 merged (`ce3bdcc`): one conflict in `docs/notification.md`. #86 had added a note that the
+    worker rejects v2 network events until this change. This change makes the worker accept them, so its own
+    text is kept and the note is dropped. `docs/notification.md` is the same as before the merge.
+- Command: `openspec validate accept-network-events-v2 --strict` (valid, with no INFO about the missing
+  `notifications` spec), then the full validation of 5.1 at `ce3bdcc`, against PostgreSQL 17 and RabbitMQ 4
+  with Management:
+  - `python -m ruff check shared core ticketing notification tests testsupport conftest.py infra`: exit 0;
+  - `CI=true python -m pytest --cov=shared --cov=core --cov=ticketing --cov=notification`, with
+    `EVENT_CONTRACT_BASE_REF=$(git rev-parse origin/main)`, the full SHA
+    `563f71aec8f8f116866efb82972b9ff807983733`: 1001 passed, 1 skipped (301 integration), exit 0. Line
+    coverage: `notification/events/contract.py` 100%;
+  - `openspec validate --all --strict`: 11 passed, exit 0;
+  - `docker compose --env-file .env.example config`: exit 0.
+- Before the archive, these match what was delivered, and no drift was found:
+  - `requirements.md` (the IDs in the proposal);
+  - `contracts/openapi/notification-v1.yaml` (the v2 line and stop branches) and `contracts/README.md`;
+  - `docs/notification.md` (the versions the worker handles and the v2 rows of the snapshot table).
+- The planning assumption that #81, #84 and #86 merge first is confirmed in `tasks.md`, and TD-004 records it.
+- Exit code: 0 for every command above
+- Verdict: PASS
+
 ### Deferred claims
 
 | Claim | Why deferred | Follow-up |
@@ -171,4 +200,5 @@ merges #93's branch at `de17f8f` (`3ae2d80`).
 | 5.1 Full validation | PASS |
 | 5.2 Review, merge of `main` after #93 | PASS |
 | 6.1 Review of `00ceb31` | PASS |
+| Merges of `main` after #81, #84 and #86 | PASS |
 | Event from core's outbox relay | DEFERRED (#54) |

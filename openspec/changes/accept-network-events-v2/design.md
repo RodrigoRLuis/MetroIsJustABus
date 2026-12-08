@@ -110,7 +110,8 @@ that change unarchived too, so the folder stays, and the merge of `main` (throug
 file.
 
 The MODIFIED requirement needs the `notifications` spec in `openspec/specs/`. It is created when #84 and #86
-archive, and both merge before this change.
+archive, and both merge before this change. Changed while applying: #84 and #86 merged and archived on
+2026-12-08, so `main` has the requirement this change modifies.
 
 - **Tasks inside #84 and #86.** Rejected by the notification owner: those PRs would carry #93's changes and
   could not merge before it.

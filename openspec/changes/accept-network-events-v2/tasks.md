@@ -5,7 +5,7 @@ Assumptions recorded while planning (confirm in review):
 - #93 (`add-network-management`) merges with `stop-v2`, `line-v2` and the six v2 network event contracts as
   they are on its branch at `de17f8f`. This branch merges #93's branch until then (TD-004).
 - #81, #84 and #86 merge before this change, so `notifications` exists in `openspec/specs/` when this change
-  archives.
+  archives. Confirmed: all three merged on 2026-12-08, archived, and `main` is merged here (`ce3bdcc`).
 - Integration tests use the existing harness: a real PostgreSQL 17 through `TEST_POSTGRES_URL` and a real
   RabbitMQ 4 with the Management API through `TEST_RABBITMQ_URL` and `RABBITMQ_MANAGEMENT_URL`.
 
