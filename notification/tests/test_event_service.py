@@ -2,6 +2,7 @@
 NFR-REL-06; TD-003, TD-004, TD-006, TD-008 of add-core-event-consumer)."""
 
 import uuid
+from dataclasses import replace
 
 import pytest
 
@@ -117,9 +118,7 @@ def test_fr_acc_05_account_deleted_deletes_account_data():
 
 def test_nfr_rel_06_only_core_resources_have_a_newest_change():
     consumed = event("core.trip.delayed")
-    other = type(consumed)(
-        consumed.event_id, "core.account.updated", consumed.occurred_at, "c", {"account_id": "x"}
-    )
+    other = replace(consumed, event_type="core.account.updated", data={"account_id": "x"})
 
     with pytest.raises(ValueError):
         resource_of(other)

@@ -16,12 +16,13 @@ from testsupport.contracts import CONTRACTS, load
 def core_event(
     event_type: str,
     *,
+    version: int = 1,
     event_id: uuid.UUID | None = None,
     occurred_at: datetime | str | None = None,
     data: dict[str, Any] | None = None,
     correlation_id: str = "event-test",
 ) -> dict[str, Any]:
-    document = load(CONTRACTS / "events" / f"{event_type}-v1.schema.json")
+    document = load(CONTRACTS / "events" / f"{event_type}-v{version}.schema.json")
     event = copy.deepcopy(document["examples"][0])
     event["event_id"] = str(event_id or uuid.uuid4())
     event["correlation_id"] = correlation_id
