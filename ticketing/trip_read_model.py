@@ -10,6 +10,8 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any
 
+from ticketing.backfill import DependencyUnavailable
+
 REQUIRED_FIELDS = (
     "trip_id", "line_id", "schedule_id", "service_day", "status", "capacity", "updated_at", "stops",
 )
@@ -43,3 +45,18 @@ def read_model_row(snapshot: dict[str, Any]) -> TripReadModelRow:
     if updated_at.tzinfo is None:
         raise InvalidTripSnapshot("updated_at has no time zone")
     return TripReadModelRow(trip_id, snapshot, updated_at.astimezone(timezone.utc))
+
+
+def resolve_trip(repository, backfill, trip_id, correlation_id):
+    trip = repository.trip(trip_id)
+    if trip is not None:
+        return trip
+    if backfill is None:
+        raise DependencyUnavailable("Core backfill is unavailable")
+    try:
+        snapshot = read_model_row(backfill.get_trip(str(trip_id), correlation_id))
+    except InvalidTripSnapshot as error:
+        raise DependencyUnavailable("Core returned an invalid trip snapshot") from error
+    if snapshot.trip_id != str(trip_id):
+        raise DependencyUnavailable("Core returned a different trip")
+    return repository.retain_trip(snapshot)
