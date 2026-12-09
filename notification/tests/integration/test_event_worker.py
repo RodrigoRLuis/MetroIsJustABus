@@ -9,7 +9,7 @@ import json
 import logging
 import threading
 import uuid
-from datetime import datetime, time, timezone
+from datetime import datetime, time, timedelta, timezone
 from functools import partial
 
 import pika
@@ -19,7 +19,7 @@ from pika.exceptions import StreamLostError
 
 from notification.events.repository import EventRepository
 from notification.events.service import EventService
-from notification.subscriptions.windows import TimeWindow
+from notification.subscriptions.windows import DAYS, LISBON, TimeWindow
 from notification.worker import Worker, broker_parameters, handle_event
 from platform_common import db
 from platform_common.runtime import JsonFormatter
@@ -558,6 +558,38 @@ def test_nfr_obs_01_accepted_change_logged_with_count_without_account_ids(
     ]
     for account in (ana, rui):
         assert str(account) not in caplog.text
+
+
+def test_nfr_obs_01_held_count_logged_without_account_ids(
+    broker, notification_db, tmp_path, caplog
+):
+    ana, rui, eva = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    sent = uncaused_trip_event("core.trip.delayed", correlation_id="corr-held")
+    for account in (ana, rui, eva):
+        subscribe(notification_db, account, "trip", sent["data"]["trip_id"])
+    # Ana's only window is two days from today in Lisbon, so the worker's own clock finds her
+    # outside it: the production wiring, with no injected clock.
+    later = DAYS[(datetime.now(LISBON).weekday() + 2) % 7]
+    with notification_db.connect_app(autocommit=True) as connection:
+        connection.execute(
+            "INSERT INTO notification_time_windows"
+            " (account_id, position, days, start_time, end_time)"
+            " VALUES (%s, 0, %s, '12:00', '12:30')",
+            (ana, [later]),
+        )
+    broker.publish(body(sent))
+
+    with caplog.at_level(logging.INFO, logger="notification.worker"):
+        assert worker(broker, notification_db.app_url, tmp_path).run() == 0
+
+    assert outcomes(caplog) == ["accepted, 3 notifications, 1 held"]
+    for account in (ana, rui, eva):
+        assert str(account) not in caplog.text
+    with notification_db.connect_owner() as connection:
+        held = connection.execute(
+            "SELECT delivered_at - now() FROM notifications WHERE account_id = %s", (ana,)
+        ).fetchone()[0]
+    assert timedelta(days=1) < held < timedelta(days=3)
 
 
 # --- Bounded retry through the real topology (add-event-delivery-retries TD-005, TD-006) ------

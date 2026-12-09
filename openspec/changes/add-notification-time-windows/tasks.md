@@ -98,7 +98,7 @@ Assumptions recorded while planning (confirm in review):
 - [x] 4.3 Delete the windows with the account: add `notification_time_windows` to the account's data, and extend
   the account deletion test to windows. Verify: the deletion tests pass, and no log line has the account id.
   (Refs: FR-ACC-05, NFR-DAT-01, NFR-SEC-06, TD-005)
-- [ ] 4.4 Log the held count: `accepted, N notifications, M held`, where the `, M held` part appears only when M is
+- [x] 4.4 Log the held count: `accepted, N notifications, M held`, where the `, M held` part appears only when M is
   above 0, without account ids. Verify: a worker test checks the line and the absence of account ids.
   (Refs: NFR-OBS-01, NFR-SEC-06, TD-006)
 
