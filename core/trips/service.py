@@ -6,6 +6,7 @@ import uuid
 from datetime import datetime
 from typing import Any, Protocol
 
+from core.audit.log import AuditRecorder
 from core.network.model import ACTIVE, Stop, StopNotFound
 from core.trips.model import Position, TripFilter
 from platform_common.auth import Clock
@@ -105,12 +106,15 @@ class TripService:
         clock: Clock | None = None,
         outbox: EventOutbox | None = None,
         stops: StopReader | None = None,
+        audit: AuditRecorder | None = None,
     ):
-        # The trip reads need neither clock nor outbox; only the departures read stops.
+        # The trip reads need neither clock nor outbox; only the departures read stops; only the
+        # capacity override records an audit entry (TD-005 of add-history-and-audit).
         self.store = store
         self.clock = clock
         self.outbox = outbox
         self.stops = stops
+        self.audit = audit
 
     def get_trip(self, trip_id: uuid.UUID) -> dict[str, Any]:
         trip = self.store.find_trip(trip_id)
@@ -147,8 +151,9 @@ class TripService:
         self, trip_id: uuid.UUID, capacity: int, correlation_id: str
     ) -> dict[str, Any]:
         """TD-009: only a scheduled trip that has not started (first stop's expected_at after
-        now, TD-004) takes a new capacity; the same capacity again changes nothing."""
-        assert self.clock is not None and self.outbox is not None
+        now, TD-004) takes a new capacity; the same capacity again changes nothing, and writes
+        neither an event nor an audit entry."""
+        assert self.clock is not None and self.outbox is not None and self.audit is not None
         trip = self.store.lock_trip(trip_id)
         if trip is None:
             raise TripNotFound(str(trip_id))
@@ -162,6 +167,9 @@ class TripService:
             self.outbox.append(
                 event_envelope("core.trip.updated", updated, correlation_id, "core",
                                occurred_at=now)
+            )
+            self.audit.record(
+                "trip", trip_id, "capacity_overridden", updated, now, correlation_id
             )
             return updated
         return self.get_trip(trip_id)

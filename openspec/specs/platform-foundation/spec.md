@@ -279,9 +279,10 @@ Implements: NFR-TST-01, NFR-TST-02, NFR-TST-04, NFR-TST-05, NFR-TST-06, NFR-TST-
 
 Core SHALL serve `GET /api/v1/trips/{trip_id}` and `GET /api/v1/trips` without requiring authentication,
 returning trips as snapshots that conform to the Trip schema. The list SHALL filter by `line_id`, a service-day
-range and `updated_since`, and SHALL return pages through an opaque cursor in a stable order.
+range, `updated_since` and `stop_id` (trips with a stop time at that stop), and SHALL return pages through an
+opaque cursor in a stable order.
 
-Implements: NFR-COM-01, NFR-COM-03
+Implements: NFR-COM-01, NFR-COM-03, FR-HIS-02
 
 #### Scenario: Trip found
 
@@ -299,14 +300,30 @@ Implements: NFR-COM-01, NFR-COM-03
 
 #### Scenario: Malformed request
 
-- **WHEN** a client sends a `trip_id` that is not a UUID, a service day that is not a date, or a cursor that
-  core did not issue
+- **WHEN** a client sends a `trip_id` or `stop_id` that is not a UUID, a service day that is not a date, or a
+  cursor that core did not issue
 - **THEN** core answers `400` with error code `VALIDATION_ERROR`.
 
 #### Scenario: Trips of a line and service-day range
 
 - **WHEN** a client requests `GET /api/v1/trips` with `line_id`, `service_day_from` and `service_day_to`
 - **THEN** core returns only trips of that line whose service day lies in that inclusive range.
+
+#### Scenario: Trips at a stop over a service-day range
+
+- **GIVEN** stop `Rato` is on line `3` and line `7`, and trips of both lines ran on `2026-12-07` and
+  `2026-12-08`
+- **WHEN** a client requests `GET /api/v1/trips` with `stop_id` `Rato`, `service_day_from` `2026-12-07` and
+  `service_day_to` `2026-12-07`
+- **THEN** core returns every trip of service day `2026-12-07` that has a stop time at `Rato`, of both lines and
+  in any status, including trips that did not serve `Rato` because of a diversion
+- **AND** no trip without a stop time at `Rato`.
+
+#### Scenario: Stop filter on an unknown or deactivated stop
+
+- **WHEN** a client requests `GET /api/v1/trips` with a well-formed `stop_id` that core does not hold, or of a
+  deactivated stop
+- **THEN** core answers `200` with the trips that have a stop time at it, which is none for an unknown stop.
 
 #### Scenario: Catching up after a gap
 

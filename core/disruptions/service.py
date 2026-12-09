@@ -7,6 +7,7 @@ from dataclasses import replace
 from datetime import date, datetime
 from typing import Any, Protocol
 
+from core.audit.log import AuditRecorder
 from core.disruptions import effects
 from core.disruptions.model import (
     ACTIVE,
@@ -210,7 +211,9 @@ def check_shape(draft: DisruptionInput) -> None:
 
 
 class DisruptionWriter:
-    """Registration, preview, update, resolution and withdrawal of disruptions."""
+    """Registration, preview, update, resolution and withdrawal of disruptions. Each committed
+    change writes its event and one audit entry; a replayed key, an unchanged update and the
+    preview write neither (TD-002 of add-history-and-audit)."""
 
     def __init__(
         self,
@@ -219,12 +222,14 @@ class DisruptionWriter:
         clock: Clock,
         planner: TripRebuild | None = None,
         outbox: EventOutbox | None = None,
+        audit: AuditRecorder | None = None,
     ):
         self.store = store
         self.trips = trips
         self.clock = clock
         self.planner = planner
         self.outbox = outbox
+        self.audit = audit
 
     def preview(self, draft: DisruptionInput) -> dict[str, Any]:
         """The scope a registration would have now, without a lock or a write (TD-006)."""
@@ -259,7 +264,7 @@ class DisruptionWriter:
         self.store.insert_scope(disruption_id, scope)
         self.planner.rebuild(scope.trip_ids, disruption_id, now, correlation_id)
         snapshot = self._snapshot(disruption_id, now)
-        self._event("core.disruption.registered", snapshot, now, correlation_id)
+        self._changed("registered", snapshot, now, correlation_id)
         return snapshot
 
     def _snapshot(self, disruption_id: uuid.UUID, now: datetime) -> dict[str, Any]:
@@ -267,14 +272,16 @@ class DisruptionWriter:
         assert found is not None
         return found.snapshot(derived_status(found, now))
 
-    def _event(self, event_type: str, snapshot: dict[str, Any], now: datetime, cid: str) -> None:
-        assert self.outbox is not None
+    def _changed(self, action: str, snapshot: dict[str, Any], now: datetime, cid: str) -> None:
+        """The committed change's event and its audit entry, with the same snapshot and instant."""
+        assert self.outbox is not None and self.audit is not None
         self.outbox.append(
             event_envelope(
-                event_type, snapshot, cid, "core", occurred_at=now,
+                f"core.disruption.{action}", snapshot, cid, "core", occurred_at=now,
                 event_version=DISRUPTION_EVENT_VERSION,
             )
         )
+        self.audit.record("disruption", snapshot["disruption_id"], action, snapshot, now, cid)
 
     def scope(self, draft: DisruptionInput, now: datetime, lock: bool = False) -> Scope:
         """Validate the scope and match the trips it covers now. One function for registration
@@ -383,21 +390,19 @@ class DisruptionWriter:
                 linked |= set(matched)
             self.planner.rebuild(sorted(linked), disruption_id, now, correlation_id)
         snapshot = self._snapshot(disruption_id, now)
-        self._event("core.disruption.updated", snapshot, now, correlation_id)
+        self._changed("updated", snapshot, now, correlation_id)
         return snapshot
 
     def resolve(self, disruption_id: uuid.UUID, correlation_id: str) -> dict[str, Any]:
         """resolved_at = now: the window closes now, and the disruption stays as history."""
-        return self._close(disruption_id, "resolved_at", "core.disruption.resolved",
-                           correlation_id)
+        return self._close(disruption_id, "resolved_at", "resolved", correlation_id)
 
     def withdraw(self, disruption_id: uuid.UUID, correlation_id: str) -> dict[str, Any]:
         """withdrawn_at = now: the effects on trips that have not passed are reverted."""
-        return self._close(disruption_id, "withdrawn_at", "core.disruption.withdrawn",
-                           correlation_id)
+        return self._close(disruption_id, "withdrawn_at", "withdrawn", correlation_id)
 
     def _close(
-        self, disruption_id: uuid.UUID, field: str, event_type: str, correlation_id: str
+        self, disruption_id: uuid.UUID, field: str, action: str, correlation_id: str
     ) -> dict[str, Any]:
         assert self.planner is not None
         disruption = self._lock_open(disruption_id)
@@ -405,7 +410,7 @@ class DisruptionWriter:
         self.store.update_disruption(disruption_id, {field: now}, now)
         self.planner.rebuild(disruption.trip_ids, disruption_id, now, correlation_id)
         snapshot = self._snapshot(disruption_id, now)
-        self._event(event_type, snapshot, now, correlation_id)
+        self._changed(action, snapshot, now, correlation_id)
         return snapshot
 
 

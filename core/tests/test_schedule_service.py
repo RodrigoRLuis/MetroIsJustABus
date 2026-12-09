@@ -10,6 +10,7 @@ from core.disruptions.model import Disruption
 from core.network.model import ACTIVE, DEACTIVATED, LineStop
 from core.schedules.model import (
     CANCELLED,
+    DRAFT,
     PUBLISHED,
     SCHEDULED,
     WITHDRAWN,
@@ -20,8 +21,10 @@ from core.schedules.model import (
     winning_schedule,
 )
 from core.schedules.planner import LineDays, TripPlanner, stop_rows
-from core.schedules.service import template_trips
+from core.schedules.service import ScheduleService, template_trips
 from core.trips.timing import stop_times
+from testsupport.audit import MemoryAudit
+from testsupport.clock import FixedClock
 
 NOW = datetime(2026, 12, 7, 10, 0, tzinfo=timezone.utc)
 CID = "3c0a6f9e-2b7d-4e51-8a3f-9d6c1b2e4f70"
@@ -556,3 +559,112 @@ def test_fr_dis_02_lifted_cancellation_on_deactivated_line_withdraws_trip():
 
     assert store.trips[trip_id].status == WITHDRAWN
     assert outbox.types()[-1] == "core.trip.withdrawn"
+
+
+# Audit entries (FR-HIS-03; TD-002, TD-005 of add-history-and-audit) -------------------------------
+
+
+class MemoryScheduleStore(MemoryPlannerStore):
+    """The schedule commands' store over the planner's in-memory one."""
+
+    def find_line_status(self, line_id):
+        return self.status
+
+    def lock_line(self, line_id):
+        return self.status
+
+    def insert_schedule(self, line_id, name, days_of_week, valid_from, valid_to, priority, trips,
+                        now):
+        schedule = Schedule(
+            uuid.uuid4(), line_id, name, DRAFT, tuple(days_of_week), valid_from, valid_to,
+            priority, now, tuple(TemplateTrip(uuid.uuid4(), *trip) for trip in trips),
+        )
+        self.schedules.append(schedule)
+        return schedule
+
+    def find_schedule(self, schedule_id):
+        return next((s for s in self.schedules if s.schedule_id == schedule_id), None)
+
+    lock_schedule = find_schedule
+
+    def set_status(self, schedule_id, status, now):
+        found = self.find_schedule(schedule_id)
+        changed = replace(found, status=status, updated_at=now)
+        self.schedules[self.schedules.index(found)] = changed
+        return changed
+
+
+class RecordingReconcile:
+    def __init__(self):
+        self.calls: list[tuple] = []
+
+    def lock_trips(self, line_id, first, last=None):
+        pass  # Locking is TD-007 of add-event-publishing; nothing to lock in memory.
+
+    def reconcile(self, line_id, first, last, now, correlation_id):
+        self.calls.append((line_id, first, last, now, correlation_id))
+
+
+def schedule_service():
+    store, outbox, audit = MemoryScheduleStore(), MemoryOutbox(), MemoryAudit()
+    clock = FixedClock(NOW)
+    service = ScheduleService(store, RecordingReconcile(), clock, outbox, audit=audit)
+    return service, outbox, audit, clock
+
+
+def draft(service, cid=CID) -> dict:
+    return service.create(
+        LINE, "Line 15E December", [1, 2, 3, 4, 5], date(2026, 12, 7), date(2026, 12, 31), 0,
+        [(minutes("07:15"), 80)], cid,
+    )
+
+
+def test_fr_his_03_schedule_commands_record_one_entry_each():
+    service, outbox, audit, clock = schedule_service()
+    created = draft(service, "cid-create")
+    schedule_id = uuid.UUID(created["schedule_id"])
+    clock.advance(60)
+    published = service.publish(schedule_id, "cid-publish")
+    clock.advance(60)
+    withdrawn = service.withdraw(schedule_id, "cid-withdraw")
+
+    assert audit.actions() == [
+        ("schedule", "created"), ("schedule", "published"), ("schedule", "withdrawn"),
+    ]
+    snapshots = [created, published.summary(), withdrawn.summary()]
+    cids = ["cid-create", "cid-publish", "cid-withdraw"]
+    for entry, snapshot, cid in zip(audit.entries, snapshots, cids, strict=True):
+        assert entry.entity_id == str(schedule_id)
+        assert entry.snapshot == snapshot
+        assert entry.correlation_id == cid
+        assert entry.occurred_at.isoformat() == snapshot["updated_at"].replace("Z", "+00:00")
+    # The draft's entry holds the ScheduleDetail that createSchedule answers, trips included.
+    assert audit.entries[0].snapshot["trips"][0]["departure"] == "07:15"
+    assert [event["data"] for event in outbox.events] == snapshots[1:]
+
+
+def test_fr_his_03_draft_create_and_discard_recorded_without_event():
+    service, outbox, audit, clock = schedule_service()
+    schedule_id = uuid.UUID(draft(service)["schedule_id"])
+    clock.advance(60)
+    service.withdraw(schedule_id, CID)
+
+    assert audit.actions() == [("schedule", "created"), ("schedule", "withdrawn")]
+    assert outbox.events == []
+    assert service.planner.calls == []
+
+
+def test_fr_his_03_repeated_publish_or_withdraw_records_nothing():
+    service, outbox, audit, clock = schedule_service()
+    schedule_id = uuid.UUID(draft(service)["schedule_id"])
+    service.publish(schedule_id, CID)
+    clock.advance(60)
+    service.publish(schedule_id, CID)
+    service.withdraw(schedule_id, CID)
+    clock.advance(60)
+    service.withdraw(schedule_id, CID)
+
+    assert audit.actions() == [
+        ("schedule", "created"), ("schedule", "published"), ("schedule", "withdrawn"),
+    ]
+    assert len(outbox.events) == 2

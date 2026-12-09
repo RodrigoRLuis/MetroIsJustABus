@@ -3,13 +3,15 @@ add-schedules-and-trips): no HTTP, no SQL.
 
 The lifecycle is draft -> published -> withdrawn (TD-006). Publication and withdrawal lock the line
 before the schedule (TD-007), write one schedule event and hand the days to the trip planner, which
-writes the trip events. Repeated requests and discarded drafts write nothing.
+writes the trip events. Repeated requests write nothing; discarded drafts write no event. Each
+command that changes a schedule also writes one audit entry (TD-002 of add-history-and-audit).
 """
 
 import uuid
 from datetime import date, datetime
 from typing import Any, Protocol
 
+from core.audit.log import AuditRecorder
 from core.network.model import ACTIVE, LineNotActive, LineNotFound, LineStop
 from core.schedules.model import (
     DRAFT,
@@ -124,13 +126,16 @@ class ScheduleService:
         clock: Clock,
         outbox: EventOutbox,
         notices: NoticeReader | None = None,
+        audit: AuditRecorder | None = None,
     ):
-        # Only the timetable reads notices.
+        # Only the timetable reads notices; only the writes need an audit (TD-005 of
+        # add-history-and-audit).
         self.store = store
         self.planner = planner
         self.clock = clock
         self.outbox = outbox
         self.notices = notices
+        self.audit = audit
 
     def create(
         self,
@@ -141,9 +146,11 @@ class ScheduleService:
         valid_to: date,
         priority: int,
         trips: list[tuple[int, int]],
+        correlation_id: str,
     ) -> dict[str, Any]:
         """A draft and its template trips ((departure_minutes, capacity)), with no trip and no
-        event: nothing exists for passengers until publication (TD-006)."""
+        event: nothing exists for passengers until publication (TD-006). It is still a staff
+        change, so it has its audit entry."""
         if valid_to < valid_from:
             raise InvalidSchedule("valid_to must not be before valid_from.")
         if (valid_to - valid_from).days >= MAX_WINDOW_DAYS:
@@ -153,10 +160,13 @@ class ScheduleService:
             raise LineNotFound()
         if status != ACTIVE:
             raise LineNotActive()
+        now = self.clock()
         schedule = self.store.insert_schedule(
-            line_id, name, days_of_week, valid_from, valid_to, priority, trips, self.clock()
+            line_id, name, days_of_week, valid_from, valid_to, priority, trips, now
         )
-        return detail(schedule, self.store.line_stops(line_id))
+        created = detail(schedule, self.store.line_stops(line_id))
+        self._record(schedule, "created", created, now, correlation_id)
+        return created
 
     def get(self, schedule_id: uuid.UUID) -> dict[str, Any]:
         schedule = self.store.find_schedule(schedule_id)
@@ -216,6 +226,7 @@ class ScheduleService:
             raise InvalidSchedule("The schedule's window lies entirely in the past.")
         published = self.store.set_status(schedule_id, PUBLISHED, now)
         self._event("core.schedule.published", published, now, correlation_id)
+        self._record(published, "published", published.summary(), now, correlation_id)
         self.planner.reconcile(
             published.line_id, published.valid_from, published.valid_to, now, correlation_id
         )
@@ -228,6 +239,7 @@ class ScheduleService:
         # A draft has no trips, so its withdrawal reconciles nothing and locks none.
         now = self._lock_trips(schedule) if schedule.status == PUBLISHED else self.clock()
         withdrawn = self.store.set_status(schedule_id, WITHDRAWN, now)
+        self._record(withdrawn, "withdrawn", withdrawn.summary(), now, correlation_id)
         if schedule.status == DRAFT:
             # Discarded: no passenger ever saw the draft, so there is nothing to tell (TD-006).
             return withdrawn
@@ -236,6 +248,12 @@ class ScheduleService:
             withdrawn.line_id, withdrawn.valid_from, withdrawn.valid_to, now, correlation_id
         )
         return withdrawn
+
+    def _record(
+        self, schedule: Schedule, action: str, snapshot: dict[str, Any], now: datetime, cid: str
+    ) -> None:
+        assert self.audit is not None
+        self.audit.record("schedule", schedule.schedule_id, action, snapshot, now, cid)
 
     def _lock_trips(self, schedule: Schedule) -> datetime:
         """Lock the trips reconcile may change, then read now (TD-007). The day read before the

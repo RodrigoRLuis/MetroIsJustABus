@@ -1045,3 +1045,71 @@ def test_fr_his_02_admin_disruption_list_filters_and_page():
     for rule in ("[from, until)", "counts as the instant starts_at", "status is derived",
                  "name no stops", "starts_at descending"):
         assert rule in operation["description"], rule
+
+
+# add-history-and-audit: the staff audit read and trips at a stop (TD-007, TD-009, TD-011) --------
+
+AUDIT_ENTRY_SCHEMA = contracts.CONTRACTS / "schemas" / "audit-entry-v1.schema.json"
+
+
+def test_fr_his_02_audit_read_staff_only_and_paged():
+    document = contracts.load(contracts.CORE_OPENAPI)
+    operation = admin_operation(document, "audit-entries", "get")
+    assert operation["operationId"] == "listAuditEntries"
+    assert operation["x-implemented"] is True
+    assert operation["x-feature"] == "FEAT-CORE-08"
+    assert operation["x-consumers"] == ["web"]
+    assert operation["security"] == [{"bearerAuth": ["staff"]}]
+    assert sorted(operation["responses"]) == ["200", "400", "401", "403", "503"]
+    assert error_code(document, operation, "400") == "VALIDATION_ERROR"
+    assert error_code(document, operation, "401") == "AUTHENTICATION_REQUIRED"
+    assert error_code(document, operation, "403") == "FORBIDDEN"
+    assert error_code(document, operation, "503") == "DEPENDENCY_UNAVAILABLE"
+
+    parameters = {p["name"]: p for p in operation["parameters"]}
+    assert list(parameters) == [
+        "from", "until", "entity_type", "entity_id", "actor_account_id", "cursor", "limit",
+    ]
+    assert all(p["in"] == "query" and not p.get("required") for p in parameters.values())
+    entry = contracts.load(AUDIT_ENTRY_SCHEMA)
+    assert parameters["entity_type"]["schema"]["enum"] == entry["properties"]["entity_type"]["enum"]
+    for name in ("from", "until"):
+        assert parameters[name]["schema"] == {"type": "string", "format": "date-time"}, name
+    assert parameters["limit"]["schema"] == {
+        "type": "integer", "minimum": 1, "maximum": 500, "default": 100,
+    }
+    for rule in ("occurred_at descending", "account id only", "from must be before until"):
+        assert rule in operation["description"], rule
+
+    schema = operation["responses"]["200"]["content"]["application/json"]["schema"]
+    assert schema == {"$ref": "#/components/schemas/AuditEntryPage"}
+    page = document["components"]["schemas"]["AuditEntryPage"]
+    assert page["required"] == ["items", "next_cursor"]
+    assert page["properties"]["items"]["items"] == {"$ref": "../schemas/audit-entry-v1.schema.json"}
+    assert page["properties"]["next_cursor"]["type"] == ["string", "null"]
+
+    # TD-002, TD-003, TD-008: eight actions over five entity types, an actor that may be null, and
+    # no field that could hold a name or email.
+    assert entry["x-consumers"] == ["web"]
+    assert set(entry["required"]) == set(entry["properties"])
+    assert len(entry["properties"]["action"]["enum"]) == 8
+    assert {"type": "null"} in entry["properties"]["actor_account_id"]["oneOf"]
+    assert {example["entity_type"] for example in entry["examples"]} == set(
+        entry["properties"]["entity_type"]["enum"]
+    )
+    assert any(example["actor_account_id"] is None for example in entry["examples"])
+    entry_uri = contracts.uri(AUDIT_ENTRY_SCHEMA)
+    mismatched = {**entry["examples"][0], "action": "published"}
+    assert contracts.errors(entry_uri, mismatched), "a stop is never published"
+
+
+def test_fr_his_02_list_trips_accepts_stop_id():
+    document = contracts.load(contracts.CORE_OPENAPI)
+    operation = document["paths"]["/api/v1/trips"]["get"]
+    assert "security" not in operation
+    parameters = {p["name"]: p for p in operation["parameters"]}
+    stop = parameters["stop_id"]
+    assert stop["in"] == "query" and not stop.get("required")
+    assert stop["schema"] == {"$ref": "../schemas/common-v1.schema.json#/$defs/uuid"}
+    assert "not served because of a diversion" in operation["description"]
+    assert error_code(document, operation, "400") == "VALIDATION_ERROR"

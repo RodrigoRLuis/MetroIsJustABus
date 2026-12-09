@@ -19,6 +19,7 @@ from typing import Protocol
 
 import pika
 
+from core.audit.anonymise import AuditAnonymisation
 from core.database import connect
 from core.messaging import EventPublisher
 from core.outbox_purge import OutboxPurge
@@ -169,8 +170,10 @@ def main(argv: list[str]) -> int:
         error_after=UNHEALTHY_AFTER_FAILURES,
     )
     purge = OutboxPurge(partial(connect, database_url), stopping=stop.is_set)
+    # Daily, clearing the actor of audit entries over two years old (add-history-and-audit TD-006).
+    anonymise = AuditAnonymisation(partial(connect, database_url), stopping=stop.is_set)
     # The order of each pass.
-    tasks: list[Task] = [relay, purge]
+    tasks: list[Task] = [relay, purge, anonymise]
     worker = Worker(
         tasks, utc_clock, stop=stop, wait=lambda seconds: relay.pause(seconds, stop.wait)
     )

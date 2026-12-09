@@ -1,8 +1,9 @@
 """Network management rules (FR-NET-01, FR-NET-02, FR-NET-05..07) and the public network reads
 (FR-INF-01..03, TD-002 of add-passenger-consultation): no HTTP, no SQL.
 
-Every committed change appends exactly one snapshot event to the outbox in the same transaction;
-updates that change nothing and repeated deactivations append none (TD-009).
+Every committed change appends exactly one snapshot event to the outbox and one audit entry in the
+same transaction; updates that change nothing and repeated deactivations append neither (TD-009;
+TD-002 of add-history-and-audit).
 """
 
 import uuid
@@ -10,6 +11,7 @@ from datetime import date, datetime
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any, Protocol
 
+from core.audit.log import AuditRecorder
 from core.network.model import (
     ACTIVE,
     InvalidNetworkData,
@@ -133,17 +135,28 @@ def sequence(stops: list[tuple[uuid.UUID, Any]]) -> tuple[LineStop, ...]:
 
 class NetworkService:
     def __init__(
-        self, store: NetworkStore, clock: Clock, outbox: EventOutbox, trips: TripRecompute
+        self,
+        store: NetworkStore,
+        clock: Clock,
+        outbox: EventOutbox,
+        trips: TripRecompute,
+        audit: AuditRecorder | None = None,
     ):
+        # Reads need no audit; every write asserts one (TD-005 of add-history-and-audit).
         self.store = store
         self.clock = clock
         self.outbox = outbox
         self.trips = trips
+        self.audit = audit
 
-    def _event(self, event_type: str, snapshot: dict[str, Any], at: datetime, cid: str) -> None:
+    def _changed(
+        self, entity: str, action: str, snapshot: dict[str, Any], at: datetime, cid: str
+    ) -> None:
+        """The committed change's event and its audit entry, with the same snapshot and instant."""
+        assert self.audit is not None
         self.outbox.append(
             event_envelope(
-                event_type,
+                f"core.{entity}.{action}",
                 snapshot,
                 cid,
                 "core",
@@ -151,6 +164,7 @@ class NetworkService:
                 event_version=NETWORK_EVENT_VERSION,
             )
         )
+        self.audit.record(entity, snapshot[f"{entity}_id"], action, snapshot, at, cid)
 
     # Stops -------------------------------------------------------------------------------------
 
@@ -161,7 +175,7 @@ class NetworkService:
         stop = self.store.insert_stop(
             trimmed("name", name, NAME_MAX), coordinate(latitude), coordinate(longitude), now
         )
-        self._event("core.stop.created", stop.snapshot(), now, correlation_id)
+        self._changed("stop", "created", stop.snapshot(), now, correlation_id)
         return stop
 
     def _locked_stop(self, stop_id: uuid.UUID) -> Stop:
@@ -187,7 +201,7 @@ class NetworkService:
             return current
         now = self.clock()
         stop = self.store.update_stop(stop_id, *new, now)
-        self._event("core.stop.updated", stop.snapshot(), now, correlation_id)
+        self._changed("stop", "updated", stop.snapshot(), now, correlation_id)
         return stop
 
     def deactivate_stop(self, stop_id: uuid.UUID, correlation_id: str) -> Stop:
@@ -201,7 +215,7 @@ class NetworkService:
         if self.store.stop_in_use(stop_id, now):
             raise StopInUse()
         stop = self.store.deactivate_stop(stop_id, now)
-        self._event("core.stop.deactivated", stop.snapshot(), now, correlation_id)
+        self._changed("stop", "deactivated", stop.snapshot(), now, correlation_id)
         return stop
 
     def list_stops(self, status: str | None) -> list[Stop]:
@@ -226,7 +240,7 @@ class NetworkService:
         line_id = self.store.insert_line(code, name, now)
         self.store.replace_line_stops(line_id, line_stops)
         line = self.store.find_line(line_id)
-        self._event("core.line.created", line.snapshot(), now, correlation_id)
+        self._changed("line", "created", line.snapshot(), now, correlation_id)
         return line
 
     def update_line(
@@ -261,7 +275,7 @@ class NetworkService:
             # add-schedules-and-trips).
             self.trips.recompute_line(line_id, now, correlation_id)
         line = self.store.find_line(line_id)
-        self._event("core.line.updated", line.snapshot(), now, correlation_id)
+        self._changed("line", "updated", line.snapshot(), now, correlation_id)
         return line
 
     def deactivate_line(self, line_id: uuid.UUID, correlation_id: str) -> Line:
@@ -277,7 +291,7 @@ class NetworkService:
             raise LineInUse()
         self.store.deactivate_line(line_id, now)
         line = self.store.find_line(line_id)
-        self._event("core.line.deactivated", line.snapshot(), now, correlation_id)
+        self._changed("line", "deactivated", line.snapshot(), now, correlation_id)
         return line
 
     def list_lines(self, status: str | None) -> list[Line]:
