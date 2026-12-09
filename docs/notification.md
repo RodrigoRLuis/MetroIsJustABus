@@ -8,9 +8,9 @@ tokens itself with core's public key (ADR-005).
 Status: subscriptions and preferences (FEAT-NOT-02, change `add-subscriptions-and-preferences`), the
 notification history API with its store (FEAT-NOT-06, change `add-notification-history`) and the consumption
 of core events (FEAT-NOT-03, change `add-core-event-consumer`), and matching and delivery (FEAT-NOT-04 and
-FEAT-NOT-05, change `add-notification-matching-and-delivery`) are implemented. Time windows (#46) follow. Core's
-outbox dispatcher publishes the changes core commits (`add-event-delivery-retries`), so a change made through
-core's API reaches the passengers it concerns.
+FEAT-NOT-05, change `add-notification-matching-and-delivery`) and time windows (FEAT-NOT-07, change
+`add-notification-time-windows`) are implemented. Core's outbox dispatcher publishes the changes core commits
+(`add-event-delivery-retries`), so a change made through core's API reaches the passengers it concerns.
 
 ## Passenger API
 
@@ -26,6 +26,8 @@ always the token's `sub`; a request never names an account.
 | `DELETE /api/v1/subscriptions/{subscription_id}` | `204` | 400, 401, 403, `SUBSCRIPTION_NOT_FOUND` 404, 503 |
 | `GET /api/v1/notification-preferences` | `200` with `{event_types}` | 401, 403, 503 |
 | `PUT /api/v1/notification-preferences` `{event_types}` | `200` with the stored `{event_types}` | 400, 401, 403, 503 |
+| `GET /api/v1/notification-preferences/time-windows` | `200` with `{time_windows}` | 401, 403, 503 |
+| `PUT /api/v1/notification-preferences/time-windows` `{time_windows}` | `200` with the stored `{time_windows}`, in the order sent | 400, 401, 403, 503 |
 | `GET /api/v1/notifications?limit=&cursor=` | `200` with one page `{items, next_cursor}` of the passenger's notifications, newest first | `VALIDATION_ERROR` 400, 401, 403, 503 |
 | `GET /api/v1/notifications/{notification_id}` | `200` with the notification | 400, 401, 403, `NOTIFICATION_NOT_FOUND` 404, 503 |
 
@@ -42,6 +44,8 @@ Rules that clients rely on:
   100 (default 20). Pass `next_cursor` as `cursor` to read the next page; it is `null` on the last page. The
   cursor is opaque: do not build or parse it. A notification delivered while the passenger pages shows up on
   a new first page, never on a later one, so the pages never repeat or skip a notification.
+- A notification held for the passenger's time windows is neither listed nor readable by id (`404
+  NOTIFICATION_NOT_FOUND`) until its `delivered_at` (see Time windows).
 - Every error body is `{"error": {"code", "message", "correlation_id"}}`. Branch on `code`, never on
   `message`.
 
@@ -65,6 +69,48 @@ runs, so it notifies nobody. A trip event that carries `cause_disruption_id` not
 notified). `core.line.created` and `core.stop.created` concern nothing anyone can be subscribed to yet.
 `core.trip.scheduled` does not reach notification (`contracts/README.md`): `core.schedule.published` already
 covers a schedule publish. `core.account.deleted` is cleanup, not a notification (ADR-007).
+
+## Time windows
+
+A passenger can keep a list of time windows: the times when they want to receive notifications (FR-SUB-04).
+Windows and event types are separate resources, replaced separately. A passenger who never set windows, or who
+stored an empty list, receives notifications at any time.
+
+```json
+{"time_windows": [
+  {"days": ["mon", "tue", "wed", "thu", "fri"], "start": "07:00", "end": "09:30"},
+  {"days": ["sat"], "start": "22:00", "end": "02:00"}
+]}
+```
+
+- `days` lists one to seven distinct days from `mon` to `sun`. `start` and `end` are `HH:MM` from `00:00` to
+  `23:59`.
+- Times are read on the `Europe/Lisbon` wall clock, the clock passengers live by, in summer and in winter.
+- A window runs from `start`, included, to `end`, not included.
+- A window whose `end` is before its `start` passes midnight and belongs to the day it starts: the `sat` window
+  above includes Sunday at 01:00, not Saturday at 01:00.
+- A window whose `start` equals its `end` lasts the whole day.
+- At most 10 windows. They may overlap; a moment inside any of them is inside.
+- `PUT` replaces the whole list under the passenger's lock, so a retried or concurrent `PUT` leaves one whole list.
+  A malformed list answers `400 VALIDATION_ERROR` with the field and rule in `message`, and the stored list does
+  not change.
+
+Held delivery: when a change reaches a passenger who has windows, the moment of delivery decides, not the
+change's `occurred_at`.
+
+- Inside a window, the notification is delivered at once.
+- Outside every window, the notification is stored in the same transaction but held: its `delivered_at` is the
+  next moment a window opens. For example, a change at 06:30 on a Tuesday, for the windows above, is delivered at
+  07:00, and one at 10:00 on a Friday is delivered on Monday at 07:00.
+- Daylight-saving changes follow the wall clock. On the night clocks go forward, a window that starts in the
+  skipped hour opens at the jump, if it is still open then. On the night clocks go back, a window that covers
+  the repeated hour includes it both times. A window wholly inside the skipped hour opens a week later.
+- Nothing runs when the time comes: the history shows a notification once `delivered_at <= now()` on the
+  database's clock. Until then it is not listed and its id answers `404 NOTIFICATION_NOT_FOUND`, as if it did not
+  exist yet. It then shows at the top of a new first page, like any new delivery.
+- Changing the windows applies to later deliveries only. A notification already held keeps its `delivered_at`.
+- A held `delivered_at` is never earlier than the database's `now()`, even if the worker's clock is behind it, so
+  it cannot appear below pages already read.
 
 ## Who is notified
 
@@ -93,9 +139,11 @@ core. A change reaches every passenger with an active subscription to one of its
   not passengers who follow only one of those trips.
 - A subscription to an id that core never names in an event never matches.
 
-Delivery is one statement in the transaction that records the event as processed (see Event worker), so a
-change is delivered once or retried whole. `occurred_at` is the event's, and `delivered_at` is the time of that
-transaction, in UTC. Changes consumed before delivery was deployed are not replayed.
+Delivery is in the transaction that records the event as processed (see Event worker), so a change is delivered
+once or retried whole. One statement reads the matched passengers with their time windows, and one stores every
+notification. `occurred_at` is the event's. `delivered_at` is the time of that transaction, in UTC, or, for a
+passenger outside their windows, the next opening (see Time windows). Changes consumed before delivery was
+deployed are not replayed.
 
 ## Notifications
 
@@ -111,7 +159,7 @@ new notification.
 | `change_type` | The core event that caused it (below) |
 | `event_version` | The version of that core event. With `change_type` it selects the snapshot's schema |
 | `occurred_at` | When the change happened in core: the event's `occurred_at` |
-| `delivered_at` | When notification delivered it. This is the delivery status: a passenger can only read delivered notifications |
+| `delivered_at` | When notification delivered it: when it stored the notification, or the opening of the passenger's next time window for a held one. This is the delivery status: a passenger can only read delivered notifications |
 | `snapshot` | The event's `data`, unchanged: the trip, disruption, schedule, line or stop as core published it with the change |
 
 A notification carries no text. Web builds the sentence from `event_type` and `change_type` with its translation
@@ -168,7 +216,7 @@ For each message, one at a time:
 
    | Event | Effect |
    |---|---|
-   | `core.account.deleted` | Deletes the account's subscriptions, preferences and notifications (ADR-007) |
+   | `core.account.deleted` | Deletes the account's subscriptions, preferences, time windows and notifications (ADR-007) |
    | Every other event type | Moves `latest_changes` forward for its line, stop, trip, schedule or disruption. An event older than the newest change of the same resource is `stale` and has no effect. Fresh events are `accepted` and delivered to the passengers they concern in the same transaction (see Who is notified) |
 
 3. **Acknowledge** only after the commit. If the worker stops between the commit and the acknowledgement, the
@@ -209,8 +257,10 @@ when it connects. A worker that is stuck in retries, or that restarts into the s
 unhealthy after two failed checks. Each restart resets the status to starting, so while the database is down
 `docker compose ps` alternates between starting and unhealthy, and the restart count grows. At start, the worker logs its version, commit and queue.
 Every outcome is one JSON line with the event's `correlation_id`, for example
-`core.trip.delayed 9a3e...: accepted, 2 notifications`, `core.trip.cancelled 1f0c...: stale` or
-`core.account.deleted 6edd...: account data deleted: 2 subscriptions, 1 notification_preferences, 5 notifications`.
+`core.trip.delayed 9a3e...: accepted, 2 notifications`, `core.trip.delayed 3b7d...: accepted, 3 notifications,
+1 held` (the `held` part appears only when a notification waits for a time window), `core.trip.cancelled 1f0c...:
+stale` or `core.account.deleted 6edd...: account data deleted: 2 subscriptions, 1 notification_preferences, 2
+notification_time_windows, 5 notifications`.
 
 ## Data, lifecycle and retention
 
@@ -222,10 +272,12 @@ are applied by the one-off `notification-migrate` step (ADR-004).
 | `processed_events` | Id of every consumed core event, for deduplication | Written by `notification-worker` in the transaction of the event's effect. Kept without a time limit, because a duplicate can arrive long after the original. A purge of old rows is the follow-up if it grows. No personal data. |
 | `subscriptions` | One row per passenger and target, with `active` | From subscribe until the passenger removes it (the row is deleted, not kept as history) or the account is deleted. Pausing keeps the row. A subscription to a trip that has run stays until removed. |
 | `notification_preferences` | One row per account that has set preferences | Until the account is deleted; replacing overwrites the row. No row means all four event types. |
-| `notifications` | One row per delivered notification: account, core event, event and change type, instants, snapshot. At most one per account and core event (unique constraint) | Written by `notification-worker` when it delivers a change, until the account is deleted. Never updated: the application role has no `UPDATE` right, so history cannot be rewritten. No time-based limit. |
+| `notification_time_windows` | One row per window: account, position in the list, days, start and end | Until the passenger replaces the list (the old rows are deleted) or the account is deleted. No rows means no restriction. |
+| `notifications` | One row per delivered or held notification: account, core event, event and change type, instants, snapshot. At most one per account and core event (unique constraint) | Written by `notification-worker` when it delivers a change, until the account is deleted. A held row has a future `delivered_at` and is hidden until then. Never updated: the application role has no `UPDATE` right, so history cannot be rewritten. No time-based limit. |
 | `latest_changes` | One row per line, stop, trip, schedule and disruption: the newest `occurred_at` consumed and its event | Updated in place by `notification-worker`. It is a consumer watermark, not history. Kept without a time limit. No personal data. |
 
-When an account is deleted, its subscriptions, preferences and notifications are deleted too (ADR-007).
+When an account is deleted, its subscriptions, preferences, time windows and notifications, held ones included,
+are deleted too (ADR-007).
 `notification-worker` does this in one transaction when it consumes `core.account.deleted`. Afterwards only the
 event id remains, in `processed_events`, and the log line gives counts, never the account id. Snapshots hold
 core's public network data; the only personal data in these tables is the account id. An access token stays
