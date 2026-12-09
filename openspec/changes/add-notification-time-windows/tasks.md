@@ -110,7 +110,7 @@ Assumptions recorded while planning (confirm in review):
 
 ## 6. Integration checks
 
-- [ ] 6.1 Run the full validation: CI's test command against real PostgreSQL 17 and RabbitMQ 4 with the
+- [x] 6.1 Run the full validation: CI's test command against real PostgreSQL 17 and RabbitMQ 4 with the
   definitions loaded, ruff, `openspec validate --all --strict` and `docker compose --env-file .env.example config`.
   Then run a compose smoke check:
   1. a passenger sets a window that opens in the next minutes;
@@ -121,7 +121,7 @@ Assumptions recorded while planning (confirm in review):
 - [ ] 6.2 With the notification owner's approval, open an issue for the web owner: a screen to read and replace
   the windows through the new endpoints. Record its number as the follow-up of the deferred web claim.
   (Refs: FR-SUB-04)
-- [ ] 6.3 Write `openspec/changes/add-notification-time-windows/review.md`. Give each claim its command, its exit
+- [x] 6.3 Write `openspec/changes/add-notification-time-windows/review.md`. Give each claim its command, its exit
   code and a PASS or DEFERRED verdict, including the mutation checks of 2.1. Mark the web screen DEFERRED, with the
   issue of 6.2 as its follow-up. Verify: `openspec validate add-notification-time-windows --strict` exits 0.
   (Refs: NFR-MNT-01, NFR-TST-07, NFR-TST-09)
