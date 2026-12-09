@@ -359,3 +359,97 @@ def test_fr_his_03_replayed_key_keeps_one_entry(client, owner, token, line_id, c
     assert [entry["action"] for entry in audit_entries(owner, first["disruption_id"])] == [
         "registered"
     ]
+
+
+# Failures and rejections (task 4.6) --------------------------------------------------------------
+
+
+def assert_error(response, status: int, code: str) -> None:
+    assert response.status_code == status, response.get_data(as_text=True)
+    assert response.json["error"]["code"] == code
+
+
+def network_state(owner) -> tuple:
+    """Everything a stop or line write can change, trips and their stop times included."""
+    return tuple(
+        owner.execute(f"SELECT * FROM {table} ORDER BY 1, 2").fetchall()
+        for table in ("stops", "lines", "line_stops", "trips", "trip_stop_times", "outbox_events")
+    )
+
+
+def test_fr_his_03_audit_write_failure_rolls_back_stop_creation(client, owner, staff):
+    owner.execute("REVOKE INSERT ON audit_entries FROM core_app")
+
+    response = client.post(STOPS, json={"name": "Rato", "latitude": 38.72, "longitude": -9.154},
+                           headers=staff)
+
+    assert_error(response, 503, "DEPENDENCY_UNAVAILABLE")
+    assert not contracts.validate_response(STOPS, "post", 503, response.json)
+    assert (count(owner, "stops"), count(owner, "audit_entries")) == (0, 0)
+    assert events(owner, "core.stop.created") == []
+
+
+def test_fr_his_03_audit_write_failure_rolls_back_line_recompute(client, owner, staff, line_id):
+    schedule_id = client.post(SCHEDULES, json=schedule_input(line_id), headers=staff).json[
+        "schedule_id"
+    ]
+    published = client.post(f"{SCHEDULES}/{schedule_id}/publication", headers=staff)
+    assert published.status_code == 200, published.json
+    stop_ids = [stop["stop_id"] for stop in client.get(f"/api/v1/lines/{line_id}").json["stops"]]
+    before, entries_before = network_state(owner), audit_entries(owner)
+    owner.execute("REVOKE INSERT ON audit_entries FROM core_app")
+
+    response = client.patch(f"{LINES}/{line_id}", json={"stops": timed(stop_ids, [0, 15, 30])},
+                            headers=staff)
+
+    assert_error(response, 503, "DEPENDENCY_UNAVAILABLE")
+    assert count(owner, "trips") > 0
+    assert network_state(owner) == before
+    assert audit_entries(owner) == entries_before
+
+
+def test_fr_his_03_rejected_requests_record_nothing(client, owner, staff, token, line_id):
+    stop_in_use = client.get(f"/api/v1/lines/{line_id}").json["stops"][0]["stop_id"]
+    first = client.post(DISRUPTIONS, json=cancellation(line_id),
+                        headers={**staff, "Idempotency-Key": "k1"})
+    assert first.status_code == 201, first.json
+    closed = f"{DISRUPTIONS}/{first.json['disruption_id']}"
+    assert client.post(f"{closed}/resolution", headers=staff).status_code == 200
+    entries = audit_entries(owner)
+
+    rejected = [
+        (client.post(STOPS, json={"name": "Rato"}, headers=token()), 400, "VALIDATION_ERROR"),
+        (client.patch(f"{STOPS}/{uuid.uuid4()}", json={"name": "Rato"}, headers=token()),
+         404, "STOP_NOT_FOUND"),
+        (client.post(DISRUPTIONS, json=cancellation(line_id, description="Another body."),
+                     headers={**token(), "Idempotency-Key": "k1"}),
+         409, "IDEMPOTENCY_CONFLICT"),
+        (client.post(f"{STOPS}/{stop_in_use}/deactivation", headers=token()),
+         422, "STOP_IN_USE"),
+        (client.post(f"{closed}/withdrawal", headers=token()), 422, "DISRUPTION_CLOSED"),
+    ]
+
+    for response, status, code in rejected:
+        assert_error(response, status, code)
+    assert audit_entries(owner) == entries
+
+
+def test_nfr_sec_01_passenger_or_anonymous_write_records_nothing(
+    client, owner, staff, token, line_id
+):
+    stop_id = client.get(f"/api/v1/lines/{line_id}").json["stops"][0]["stop_id"]
+    writes = [
+        lambda headers: client.post(
+            STOPS, json={"name": "Rato", "latitude": 38.72, "longitude": -9.154}, headers=headers
+        ),
+        lambda headers: client.patch(f"{STOPS}/{stop_id}", json={"name": "Rato"}, headers=headers),
+        lambda headers: client.post(f"{LINES}/{line_id}/deactivation", headers=headers),
+        lambda headers: client.post(SCHEDULES, json=schedule_input(line_id), headers=headers),
+        lambda headers: client.post(DISRUPTIONS, json=cancellation(line_id), headers=headers),
+    ]
+    entries = audit_entries(owner)
+
+    for write in writes:
+        assert_error(write(token("passenger")), 403, "FORBIDDEN")
+        assert_error(write({}), 401, "AUTHENTICATION_REQUIRED")
+    assert audit_entries(owner) == entries

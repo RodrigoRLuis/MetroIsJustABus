@@ -125,7 +125,7 @@ is checked against `audit-entry-v1.schema.json`. Unit tests run with `make test`
   - `test_fr_his_03_replayed_key_keeps_one_entry`.
 
   Verify with `make test` and `make test-integration`. (Refs: FR-HIS-03, NFR-COM-06, TD-002, TD-005)
-- [ ] 4.6 Add the failure and rejection tests to `test_audit_endpoints.py`:
+- [x] 4.6 Add the failure and rejection tests to `test_audit_endpoints.py`:
   - `test_fr_his_03_audit_write_failure_rolls_back_stop_creation`: `REVOKE INSERT ON audit_entries`; the request
     answers 503 `DEPENDENCY_UNAVAILABLE`, and no stop, no outbox row and no entry exists;
   - `test_fr_his_03_audit_write_failure_rolls_back_line_recompute`: the line, its trips and the outbox are
