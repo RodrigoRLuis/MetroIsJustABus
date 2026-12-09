@@ -1,0 +1,51 @@
+# Implementation Review
+
+Evidence from 2026-12-09 on `feat/add-web-staff-operations`, branched from `feat/add-web-network-administration` at `a77bc92`, which has `main` merged in at `907db93`. The web commands ran in `web/` with Node.js 26.14.0 on Windows; CI uses Node.js 20.
+
+`npm test` below is `npx vitest run`. Result: 20 files, 194 tests passed. 39 of them are new in this change:
+- 35 in `web/src/staff/operations.test.tsx`;
+- 2 in `web/src/api/ticketingAdmin.test.ts`;
+- 1 in `web/src/api/coreAdmin.test.ts`;
+- 1 in `web/src/format/time.test.ts`.
+
+| Claim | Command | Exit code | Verdict |
+|---|---|---:|---|
+| FR-DIS-01, FR-DIS-02, NFR-SEC-01: `CoreAdminClient` sends the staff token and the contract's method, path, query and body for the seven disruption operations; only registration carries the `Idempotency-Key` (`test_fr_dis_01_admin_client_sends_disruption_bodies_and_key`) | `npm test` | 0 | PASS |
+| FR-TKT-01, FR-TKT-10, FR-VAL-09, FR-OCC-04: `TicketingAdminClient` sends the staff token to the seven staff operations and none to the public reads; creation carries the key (`test_fr_tkt_10_ticketing_admin_client_sends_staff_token_and_filters`). A `404` or `405` without the envelope reads as "not served", a `404 NOT_FOUND` does not (`test_fr_tkt_10_route_not_served_yet_is_told_apart`) | `npm test` | 0 | PASS |
+| NFR-DAT-03: Lisbon wall times convert to UTC in winter and summer; `01:30` on 2027-03-28 does not exist; `01:30` on 2026-10-25 takes the first occurrence; a day range across the autumn change spans 25 hours (`test_nfr_dat_03_lisbon_local_time_to_utc`) | `npm test` | 0 | PASS |
+| FR-ACC-04: a passenger or a visitor opening any of the seven new routes sees the access notice, and no staff request reaches core or Ticketing; staff see the six new menu entries (`test_fr_acc_04_operation_screens_need_staff_role`) | `npm test` | 0 | PASS |
+| FR-DIS-02: the list shows every status with the staff token, filters by status, and loads the next page with its cursor (`test_fr_dis_02_staff_list_resolved_disruptions_with_paging`); core down shows the correlation id and a retry, and the menu stays (`test_fr_dis_02_disruption_list_down_offers_retry`) | `npm test` | 0 | PASS |
+| FR-DIS-01: a line cancellation is previewed, then registered with a trimmed description, UTC instants and a key; active lines only; the list reloads and the form empties (`test_fr_dis_01_staff_register_line_cancellation_after_preview`). A delay sends one trip, the stop sequence and minutes; a diversion sends lines and stops with an alternative (`test_fr_dis_01_form_asks_for_type_scope`) | `npm test` | 0 | PASS |
+| FR-DIS-01: the form names a missing description, start, end order and scope, and sends neither preview nor registration (`test_fr_dis_01_disruption_rules_checked_before_sending`); `INVALID_DISRUPTION_SCOPE` keeps the input and offers no resend (`test_fr_dis_01_invalid_scope_keeps_input`) | `npm test` | 0 | PASS |
+| NFR-DAT-03: `01:30` on the spring-forward day is refused before sending; `00:30` to `03:00` that day is sent as `00:30Z` to `02:00Z` (`test_nfr_dat_03_disruption_window_on_dst_day`) | `npm test` | 0 | PASS |
+| NFR-COM-05, NFR-COM-06: an unconfirmed registration says so, reloads the list and offers "Send again"; that resend and a new click with the unchanged draft reuse the key and body; a new draft gets a new key (`test_nfr_com_06_unconfirmed_registration_resent_with_same_key`) | `npm test` | 0 | PASS |
+| FR-DIS-02: an end change sends only `ends_at` as UTC; a resolution after confirming shows the disruption resolved and read-only (`test_fr_dis_02_staff_extend_and_resolve_disruption`); `DISRUPTION_CLOSED` reloads the disruption (`test_fr_dis_02_closed_disruption_reloads`) | `npm test` | 0 | PASS |
+| NFR-COM-06, NFR-SEC-01: `CONCURRENT_CHANGE` offers a resend with the same body (`test_nfr_com_06_disruption_concurrent_change_offers_retry`); a `401` on update ends the session (`test_nfr_sec_01_disruption_update_401_expires_session`); a `403` on registration shows the access notice (`test_nfr_sec_01_core_403_on_registration_shows_access_notice`) | `npm test` | 0 | PASS |
+| FR-TKT-01: a type is created with a trimmed name, `1,60` sent as `160` cents in `EUR`, a key and the staff token (`test_fr_tkt_01_staff_create_ticket_type_in_cents_with_key`); the form names each broken rule and sends nothing (`test_fr_tkt_01_ticket_type_rules_checked_before_sending`) | `npm test` | 0 | PASS |
+| FR-TKT-09: editing a type publishes its full terms as a new revision, and the screen says issued tickets keep theirs (`test_fr_tkt_09_new_revision_keeps_issued_tickets`) | `npm test` | 0 | PASS |
+| FR-TKT-10: the staff list shows an inactive type and one without published terms; reactivation and deactivation send the full terms with the new status (`test_fr_tkt_10_staff_reactivate_inactive_type`) | `npm test` | 0 | PASS |
+| NFR-COM-06: an unconfirmed creation reloads the list and a resend reuses the key (`test_nfr_com_06_unconfirmed_ticket_type_creation_resent_with_same_key`) | `npm test` | 0 | PASS |
+| NFR-AVL-03: when the staff list answers `405` without the envelope, the public catalogue is listed with a notice, and creation stays (`test_nfr_avl_03_staff_type_list_not_served_falls_back`) | `npm test` | 0 | PASS |
+| FR-TKT-10: a search by type and Lisbon dates sends the day bounds in UTC and lists owner and state (`test_fr_tkt_10_staff_search_tickets_in_period`); a lookup finds a ticket, says when none has the id, and refuses a malformed id (`test_fr_tkt_10_staff_look_up_ticket`) | `npm test` | 0 | PASS |
+| NFR-AVL-03, NFR-SEC-01: when the search is not served, the screen says so and offers no lookup (`test_nfr_avl_03_ticket_consultation_not_served`); a Ticketing `403` shows the access notice (`test_nfr_sec_01_ticketing_403_shows_access_notice`) | `npm test` | 0 | PASS |
+| FR-VAL-09: the first read covers today in Lisbon; totals, decisions, reasons and stop names are shown; filters by line, stop and trip are sent, and a malformed trip id sends nothing (`test_fr_val_09_staff_filter_validations_with_totals`); "Load more" sends the cursor with the same query and keeps the totals (`test_fr_val_09_load_more_keeps_filters`) | `npm test` | 0 | PASS |
+| NFR-COM-05, NFR-SEC-01: Ticketing down shows the correlation id and a retry (`test_nfr_com_05_validation_read_down_offers_retry`); a `401` ends the session (`test_nfr_sec_01_ticketing_401_expires_session`) | `npm test` | 0 | PASS |
+| FR-OCC-04: a chosen trip shows its current occupancy and its observations, read with the staff token; a trip without observations says so (`test_fr_occ_04_staff_consult_trip_occupancy`); Ticketing down shows both errors with retries and keeps the trip list (`test_nfr_avl_03_occupancy_down_keeps_trip_list`); a `403` shows the access notice (`test_nfr_sec_01_occupancy_403_shows_access_notice`) | `npm test` | 0 | PASS |
+| FR-HIS-02: a week on one line shows trip counts by status, the disruptions and the validation totals, from reads with the service days, the period's UTC bounds and `limit=1` (`test_fr_his_02_staff_consult_week_of_activity`) | `npm test` | 0 | PASS |
+| NFR-AVL-03: the validation section fails alone, and trips and disruptions stay shown (`test_nfr_avl_03_activity_validation_section_fails_alone`) | `npm test` | 0 | PASS |
+| FR-HIS-02: reversed and 37-day periods are refused without a request, and 31 days are accepted (`test_fr_his_02_period_rules_checked_before_sending`); after five pages the screen says the counts cover 2500 trips (`test_fr_his_02_trip_page_cap_noted`) | `npm test` | 0 | PASS |
+| NFR-USA-04: the `en` and `pt` dictionaries have the same keys (`test_nfr_usa_04_language_switching`) | `npm test` | 0 | PASS |
+| NFR-TST-05: type check and production build | `npm run lint`, `npm run build` | 0 | PASS |
+| NFR-TST-09: the new tests detect broken logic. 10 mutations, all killed: "not served" never detected, a new key on every send, a keyed create not resendable, an ambiguous time taking the later instant, a missing time accepted, a 31-day period refused, a full validation page read for totals, an unchanged end sent in an update, the lookup shown without the service, a wrong euro-to-cent conversion | one replacement per mutation, then `npx vitest run src/staff src/format src/api` | 0 | PASS |
+| The change and every spec are valid | `openspec validate add-web-staff-operations --strict`, `openspec validate --all --strict` (16 passed) | 0 | PASS |
+| The staff ticket type list, ticket search and ticket lookup work against Ticketing | — | — | DEFERRED: Ticketing does not serve them yet (`x-implemented: false`, #90 and #125). The screens are tested against the contract's shapes and say "not available yet" meanwhile. Follow-up: check them on the deployed system when #90 and #125 merge. |
+| The new screens work against the deployed core and Ticketing | — | — | DEFERRED: checked here against contract-shaped fetch doubles only. Follow-up: the end-to-end staff journeys on the deployed system in #62. |
+| Keyboard use and contrast of the new screens (NFR-USA-03) | — | — | DEFERRED: every field has a label, hints are linked with `aria-describedby`, choices are labelled groups and statuses are text, but no automated accessibility audit ran. Follow-up: the WCAG 2.1 AA pass in #62. |
+
+## AI-assisted rework
+
+- The first paging test read the list before the second page arrived. The list helper now waits for the item it looks for.
+- The ticket type rule test first clicked the submit button. jsdom stopped the click at the validity input's native `min` rule, so the screen's own check never ran. The test now submits the form, as slice 1's rule tests do. While investigating, the form's change handlers were changed to read the input value before queuing the state update. That was not the cause, but it is the safer pattern.
+- The first mutation run left "a new key on every send" alive: the test only used "Send again", which repeats the same request. The test now also clicks the form's button with the unchanged draft, and checks that a new draft gets a new key.
+- An active disruption first used the green "active" tag that stops and lines use. Disruption statuses now have their own tags: amber for planned, red for in effect.
+- Claude Code (Opus 5.5) drafted the artifacts, code and tests.
