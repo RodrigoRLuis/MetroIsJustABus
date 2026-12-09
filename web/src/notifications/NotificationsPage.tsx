@@ -10,7 +10,10 @@ import type { TranslationKey } from "../i18n/en";
 import { EVENT_TYPE_KEY, PassengerOnly } from "./SubscriptionsPage";
 import { NotificationError, useSubscriptions } from "./SubscriptionsContext";
 
-/** One sentence per core event type in the contract's ChangeType (TD-003). */
+/**
+ * One sentence per core event type in the contract's ChangeType (TD-003). `core.trip.updated` is no
+ * longer delivered since #129, but older notifications may carry it.
+ */
 const SENTENCE_KEY: Record<string, TranslationKey | undefined> = {
   "core.trip.delayed": "notify.change.trip.delayed",
   "core.trip.cancelled": "notify.change.trip.cancelled",
@@ -29,6 +32,19 @@ const SENTENCE_KEY: Record<string, TranslationKey | undefined> = {
   "core.stop.updated": "notify.change.stop.updated",
   "core.stop.deactivated": "notify.change.stop.deactivated",
 };
+
+/**
+ * A reinstated trip may still not run: notification marks one brought back inside an open
+ * cancellation as `cancellation`, and one that runs again as `schedule_change` (TD-001).
+ */
+function sentenceKey(notification: Notification): TranslationKey | undefined {
+  if (notification.change_type === "core.trip.reinstated") {
+    return notification.event_type === "cancellation"
+      ? "notify.change.trip.reinstatedCancelled"
+      : "notify.change.trip.reinstated";
+  }
+  return SENTENCE_KEY[notification.change_type];
+}
 
 const text = (value: unknown): string | null => (typeof value === "string" && value !== "" ? value : null);
 /** A date-time string that can be formatted; `Intl` throws on an invalid date (TD-003). */
@@ -120,7 +136,7 @@ function Details({ notification, lines }: { notification: Notification; lines: L
 
 function NotificationItem({ notification, lines }: { notification: Notification; lines: Line[] | null }) {
   const { t, locale } = useI18n();
-  const sentence = SENTENCE_KEY[notification.change_type];
+  const sentence = sentenceKey(notification);
   const eventKey = EVENT_TYPE_KEY[notification.event_type];
   return (
     <li data-testid="notification">

@@ -579,6 +579,25 @@ def disruption_rows(connection) -> list:
     ).fetchall()
 
 
+def test_fr_dis_04_migration_010_applies_over_stored_delay(core_db):
+    """A delay stored before 010 (a local stack seeded with disruptions) does not stop the
+    migration: it is marked trips_named before the check that requires it."""
+    rolled_back = core_db.rollback(revision="010_disruption_registration")
+    assert rolled_back.returncode == 0, rolled_back.stderr
+    with core_db.connect_owner(autocommit=True) as connection:
+        connection.execute(
+            "INSERT INTO disruptions (type, description, starts_at, delay_minutes,"
+            " delay_from_sequence) VALUES ('delay', 'Traffic', '2026-12-07T06:00:00Z', 10, 2)"
+        )
+
+    applied = core_db.migrate()
+    assert applied.returncode == 0, applied.stderr
+    with core_db.connect_owner() as connection:
+        assert connection.execute(
+            "SELECT type, trips_named FROM disruptions"
+        ).fetchall() == [("delay", True)]
+
+
 def test_nfr_com_06_migration_010_rollback_keeps_disruptions(core_db):
     with core_db.connect_owner(autocommit=True) as connection:
         insert_keyed_disruption(connection, "key-1", "hash-a")

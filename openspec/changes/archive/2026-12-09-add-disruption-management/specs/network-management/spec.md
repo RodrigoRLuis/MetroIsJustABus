@@ -1,51 +1,13 @@
 # Spec Delta
 
-## MODIFIED Requirements
+## ADDED Requirements
 
-### Requirement: Publishing a schedule generates its trips
+### Requirement: Generated trips carry the disruptions that cover them
 
-Core SHALL, on publication, generate one `scheduled` trip for each template trip on each day of the window that
-the schedule wins, with a random `trip_id`, the template's capacity and computed stop times. Core SHALL not
-generate trips for days before today in Lisbon, nor for runs that departed before now. Each generated trip
-SHALL carry the effects of the disruptions that cover it, so it may be generated `cancelled` or with stops not
-served.
+Core SHALL generate each trip with the effects of the disruptions that cover it, so a trip may be generated
+`cancelled` or with stops not served.
 
-Implements: FR-NET-03, FR-NET-04, FR-OCC-01, NFR-DAT-03, FR-DIS-04, FR-DIS-05
-
-#### Scenario: Staff publish a schedule
-
-- **GIVEN** at `2026-12-07T10:00:00Z` a draft for Monday to Friday from `2026-12-07` to `2026-12-18` with trips
-  departing at `07:15` and `23:30`, and no other schedule on the line
-- **WHEN** staff send `POST /api/v1/admin/schedules/{schedule_id}/publication`
-- **THEN** core answers `200` with status `published`
-- **AND** the line has 19 new `scheduled` trips: `23:30` on each of the 10 weekdays, and `07:15` on the 9
-  weekdays after today, because today's `07:15` run has already departed.
-
-#### Scenario: Window that started in the past
-
-- **WHEN** at `2026-12-07T10:00:00Z` staff publish a draft whose window runs from `2026-12-01` to `2026-12-18`
-- **THEN** core generates no trip for service days before `2026-12-07`.
-
-#### Scenario: Window entirely in the past
-
-- **WHEN** at `2026-12-07T10:00:00Z` staff publish a draft whose window ends on `2026-12-06`
-- **THEN** core answers `422` with error code `INVALID_SCHEDULE`
-- **AND** the schedule stays a draft and no trip or event is written.
-
-#### Scenario: Trip generated across a daylight-saving change
-
-- **WHEN** staff publish a schedule for Sundays that includes `2027-03-28`, with a trip departing at `00:30` on a
-  line with `travel_minutes` `0`, `45`, `120`
-- **THEN** the trip of `2027-03-28` has `scheduled_at` `2027-03-28T00:30:00Z`, `2027-03-28T01:00:00Z` and
-  `2027-03-28T01:30:00Z`
-- **AND** the trip of the following Sunday `2027-04-04` has `scheduled_at` `2027-04-03T23:30:00Z`,
-  `2027-04-04T00:15:00Z` and `2027-04-04T01:30:00Z`.
-
-#### Scenario: Passenger publishes a schedule
-
-- **WHEN** a passenger token or no token is sent to the publication endpoint
-- **THEN** core answers `403 FORBIDDEN` or `401 AUTHENTICATION_REQUIRED`
-- **AND** the schedule stays a draft and no trip is generated.
+Implements: FR-DIS-04, FR-DIS-05
 
 #### Scenario: Trip generated inside a registered cancellation
 
@@ -59,6 +21,19 @@ Implements: FR-NET-03, FR-NET-04, FR-OCC-01, NFR-DAT-03, FR-DIS-04, FR-DIS-05
 - **GIVEN** a diversion of line `3` with `Santos` not served and `Cais do Sodré` as alternative for a window
 - **WHEN** staff publish a schedule of line `3` whose trips are scheduled at `Santos` inside that window
 - **THEN** those trips are generated with `Santos` `not_served` and alternative `Cais do Sodré`.
+
+### Requirement: Trip events carry the effects of disruptions
+
+The event of a generated or recomputed trip SHALL carry the trip's snapshot with disruption effects applied.
+
+Implements: FR-DIS-06
+
+#### Scenario: Trip generated cancelled
+
+- **WHEN** staff publish a schedule that generates a trip inside a registered cancellation
+- **THEN** the outbox holds one `core.trip.scheduled` for that trip whose snapshot has status `cancelled`.
+
+## MODIFIED Requirements
 
 ### Requirement: Reinstated trips follow the current line
 
@@ -143,47 +118,3 @@ Implements: FR-NET-03, FR-NET-07, NFR-DAT-03, FR-DIS-03, FR-DIS-05
 - **WHEN** staff change the line's travel times
 - **THEN** the trip's `scheduled_at` follow the new travel times
 - **AND** its stops from sequence `2` are expected 10 minutes after their new `scheduled_at`.
-
-### Requirement: Each schedule and trip change writes its events
-
-Core SHALL write, in the change's transaction, one `core.schedule.published` or `core.schedule.withdrawn` per
-published or withdrawn schedule, and one trip snapshot event per changed trip: `core.trip.scheduled` when
-generated or recomputed, `core.trip.withdrawn`, `core.trip.reinstated`, or `core.trip.updated` for a capacity.
-A generated or recomputed trip's event SHALL carry its snapshot with disruption effects applied. Requests that
-change nothing SHALL write none.
-
-Implements: FR-NET-06, NFR-REL-02, FR-DIS-06
-
-#### Scenario: Publication events
-
-- **WHEN** staff publish a schedule that generates 19 trips
-- **THEN** the outbox holds one `core.schedule.published` and 19 `core.trip.scheduled` events, each validating
-  against its v1 schema, with the request's correlation id.
-
-#### Scenario: One line edit, one network event
-
-- **WHEN** staff change the travel times of a line with 12 trips that have not started
-- **THEN** the outbox holds one `core.line.updated` and 12 `core.trip.scheduled` events
-- **AND** each trip event carries the recomputed snapshot with a newer `updated_at` and the existing `trip_id`.
-
-#### Scenario: Override reinstates trips
-
-- **WHEN** staff withdraw an override that had replaced the base schedule's trips on one day
-- **THEN** the outbox holds one `core.schedule.withdrawn`, one `core.trip.withdrawn` per override trip that has
-  not started, and one `core.trip.reinstated` per base trip reinstated.
-
-#### Scenario: Outbox write fails during publication
-
-- **WHEN** writing an event fails while staff publish a schedule
-- **THEN** core answers `503` with error code `DEPENDENCY_UNAVAILABLE`
-- **AND** the schedule is still a draft, and no trip and no event exists.
-
-#### Scenario: Broker down
-
-- **WHEN** the message broker is unreachable while staff publish a schedule
-- **THEN** core answers `200` and the events wait in the outbox.
-
-#### Scenario: Trip generated cancelled
-
-- **WHEN** staff publish a schedule that generates a trip inside a registered cancellation
-- **THEN** the outbox holds one `core.trip.scheduled` for that trip whose snapshot has status `cancelled`.

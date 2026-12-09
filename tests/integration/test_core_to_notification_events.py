@@ -160,10 +160,10 @@ def test_fr_net_06_core_v2_network_events_reach_notification_worker(
         record.getMessage() for record in caplog.records if record.getMessage().startswith("core.")
     ]
     assert outcomes == [
-        f"core.stop.updated {stop_v1['event_id']}: accepted",
-        f"core.stop.updated {stop_v2['event_id']}: accepted",
+        f"core.stop.updated {stop_v1['event_id']}: accepted, 0 notifications",
+        f"core.stop.updated {stop_v2['event_id']}: accepted, 0 notifications",
         f"core.stop.updated {stop_v2['event_id']}: duplicate",
-        f"core.line.updated {line_v2['event_id']}: accepted",
+        f"core.line.updated {line_v2['event_id']}: accepted, 0 notifications",
     ]
     with database.connect_owner() as owner:
         processed = [str(row[0]) for row in owner.execute("SELECT event_id FROM processed_events")]
@@ -223,10 +223,10 @@ def test_fr_net_06_core_v2_schedule_events_reach_notification_worker(
         record.getMessage() for record in caplog.records if record.getMessage().startswith("core.")
     ]
     assert outcomes == [
-        f"core.schedule.withdrawn {withdrawn_v1['event_id']}: accepted",
-        f"core.schedule.published {published['event_id']}: accepted",
+        f"core.schedule.withdrawn {withdrawn_v1['event_id']}: accepted, 0 notifications",
+        f"core.schedule.published {published['event_id']}: accepted, 0 notifications",
         f"core.schedule.published {published['event_id']}: duplicate",
-        f"core.schedule.published {other['event_id']}: accepted",
+        f"core.schedule.published {other['event_id']}: accepted, 0 notifications",
     ]
     with database.connect_owner() as owner:
         processed = [str(row[0]) for row in owner.execute("SELECT event_id FROM processed_events")]
@@ -317,7 +317,9 @@ def test_nfr_rel_02_committed_event_reaches_notification_through_relay(
     with caplog.at_level(logging.INFO, logger="notification.worker"):
         assert worker_for(broker_url, notification_db, tmp_path / "alive").run() == 0
 
-    assert outcomes_of(caplog) == [f"core.trip.cancelled {cancelled['event_id']}: accepted"]
+    assert outcomes_of(caplog) == [
+        f"core.trip.cancelled {cancelled['event_id']}: accepted, 0 notifications"
+    ]
     # The worker's own last line: pika's records may follow it once a module raised the root
     # logger to INFO (core.app does at import), as in a full run.
     last = [record for record in caplog.records if record.name == "notification.worker"][-1]
@@ -348,7 +350,7 @@ def test_nfr_com_06_republished_outbox_event_applied_once(
         assert worker_for(broker_url, notification_db, tmp_path / "alive").run() == 0
 
     assert outcomes_of(caplog) == [
-        f"core.trip.delayed {delayed['event_id']}: accepted",
+        f"core.trip.delayed {delayed['event_id']}: accepted, 0 notifications",
         f"core.trip.delayed {delayed['event_id']}: duplicate",
     ]
     assert processed_ids(notification_db) == [delayed["event_id"]]
@@ -395,7 +397,7 @@ def test_nfr_rel_06_retried_event_behind_newer_change_recorded_stale(
     # The retry put the older change behind the newer one; the stale guard kept the newer one.
     assert attempts == [delayed["event_id"], cancelled["event_id"], delayed["event_id"]]
     assert outcomes_of(caplog) == [
-        f"core.trip.cancelled {cancelled['event_id']}: accepted",
+        f"core.trip.cancelled {cancelled['event_id']}: accepted, 0 notifications",
         f"core.trip.delayed {delayed['event_id']}: stale",
     ]
     with notification_db.connect_owner() as owner:
@@ -470,7 +472,8 @@ def test_fr_net_06_core_schedule_events_reach_notification_through_relay(
 
     # Every event core wrote for notification is accepted once: none is dead-lettered.
     assert sorted(outcomes_of(caplog)) == sorted(
-        f"{event['event_type']} {event['event_id']}: accepted" for event in delivered
+        f"{event['event_type']} {event['event_id']}: accepted, 0 notifications"
+        for event in delivered
     )
     assert sorted(processed_ids(notification_db)) == sorted(e["event_id"] for e in delivered)
     with notification_db.connect_owner() as owner:
