@@ -6,14 +6,20 @@ to TD-008 of add-history-and-audit. Every response is checked against core-v1.ya
 entry against audit-entry-v1 (by `core_api.audit_entries`).
 """
 
+import logging
 import time
 import uuid
-from datetime import datetime, timezone
+from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
+from functools import partial
 
 import pytest
 from psycopg.types.json import Jsonb
 
 from core.app import create_app
+from core.audit.anonymise import BATCH_SIZE, AuditAnonymisation
+from core.database import DependencyUnavailable, connect
+from core.worker import Worker
 from testsupport import contracts
 from testsupport.clock import FixedClock
 from testsupport.core_api import (
@@ -26,6 +32,7 @@ from testsupport.core_api import (
     new_stops,
     timed,
 )
+from testsupport.worker import drive
 
 pytestmark = pytest.mark.integration
 
@@ -684,3 +691,137 @@ def test_fr_his_02_audit_read_at_yearly_volume(client, owner, staff, capsys):
     with capsys.disabled():
         print("\nAudit read at 100,000 entries: "
               + ", ".join(f"{name} {ms:.1f} ms" for name, ms in timings.items()))
+
+
+# Anonymisation after two years (NFR-DAT-01, NFR-SEC-06, NFR-DAT-03; TD-006) ----------------------
+#
+# The task runs as core-worker runs it: on core_app's connection, so the column grant of migration
+# 012 is what lets it through.
+
+RUN_AT = utc("2026-12-09T03:00:00Z")
+
+
+def anonymisation(core_db, **kwargs) -> AuditAnonymisation:
+    return AuditAnonymisation(partial(connect, core_db.app_url), **kwargs)
+
+
+def stored(owner) -> dict[str, tuple]:
+    rows = owner.execute(
+        "SELECT audit_entry_id, occurred_at, actor_account_id, entity_type, entity_id, action,"
+        " correlation_id, snapshot FROM audit_entries"
+    )
+    return {str(row[0]): row[1:] for row in rows}
+
+
+def actors(owner) -> dict[str, str | None]:
+    return {entry_id: row[1] and str(row[1]) for entry_id, row in stored(owner).items()}
+
+
+def store_old_entries(owner, count_: int, before: datetime) -> None:
+    owner.execute(
+        "INSERT INTO audit_entries (occurred_at, actor_account_id, entity_type, entity_id, action,"
+        " correlation_id, snapshot)"
+        " SELECT %s::timestamptz - n * interval '1 second', %s, 'stop', gen_random_uuid(),"
+        "   'updated', 'cid-' || n, '{}'::jsonb"
+        " FROM generate_series(1, %s) AS n",
+        (before, ACTOR, count_),
+    )
+
+
+def test_nfr_dat_01_only_entries_older_than_two_years_anonymised(core_db, owner):
+    older = store_entry(owner, "2024-12-08T23:59:59Z")
+    exactly = store_entry(owner, "2024-12-09T03:00:00Z")
+    newer = store_entry(owner, "2024-12-09T03:00:01Z")
+    before = stored(owner)
+
+    anonymisation(core_db).run_once(RUN_AT)
+
+    assert actors(owner) == {older: None, exactly: ACTOR, newer: ACTOR}
+    after = stored(owner)
+    # Every other field of the anonymised entry is as it was: only the actor (index 1) changed.
+    assert after[older][:1] + after[older][2:] == before[older][:1] + before[older][2:]
+    assert after[exactly] == before[exactly] and after[newer] == before[newer]
+
+
+def test_nfr_dat_01_anonymise_twice_changes_nothing(core_db, owner, caplog):
+    store_entry(owner, "2024-12-08T23:59:59Z")
+    store_entry(owner, "2025-06-01T00:00:00Z")
+    task = anonymisation(core_db)
+    task.run_once(RUN_AT)
+    first = stored(owner)
+
+    with caplog.at_level(logging.INFO, logger="core.audit.anonymise"):
+        task.run_once(RUN_AT)
+
+    assert stored(owner) == first
+    assert caplog.records[-1].getMessage().startswith("Anonymised the actor of 0 audit entries")
+
+
+def test_nfr_dat_01_anonymise_2500_entries_in_batches(core_db, owner, capsys):
+    store_old_entries(owner, 2500, utc("2024-12-01T00:00:00Z"))
+    recent = store_entry(owner, "2026-12-08T09:00:00Z")
+    owner.execute("ANALYZE audit_entries")
+    durations: list[float] = []
+
+    @contextmanager
+    def timed_connect():
+        started = time.perf_counter()
+        with connect(core_db.app_url) as connection:
+            yield connection
+        durations.append(time.perf_counter() - started)
+
+    AuditAnonymisation(timed_connect).run_once(RUN_AT)
+
+    # 2,500 in five full batches of 500, then a short one that ends the run; each its own
+    # transaction under core's 150 ms statement timeout.
+    assert len(durations) == 2500 // BATCH_SIZE + 1
+    remaining = owner.execute(
+        "SELECT count(*) FROM audit_entries WHERE actor_account_id IS NOT NULL"
+    ).fetchone()[0]
+    assert remaining == 1 and actors(owner)[recent] == ACTOR
+    slowest = max(durations)
+    with capsys.disabled():
+        print(f"\nAnonymisation of 2500 entries: {len(durations)} batches,"
+              f" slowest {slowest * 1000:.1f} ms")
+    assert slowest < 0.150
+
+
+def test_nfr_dat_01_interrupted_run_keeps_committed_batches(core_db, owner, tmp_path):
+    store_old_entries(owner, 1200, utc("2024-12-01T00:00:00Z"))
+    opened: list[str] = []
+
+    @contextmanager
+    def down_after_first_batch():
+        # The first batch commits; then the database is unreachable (a refused port) until the
+        # worker's retry.
+        opened.append("connect")
+        url = UNREACHABLE if len(opened) == 2 else core_db.app_url
+        with connect(url) as connection:
+            yield connection
+
+    task = AuditAnonymisation(down_after_first_batch)
+    with pytest.raises(DependencyUnavailable):
+        task.run_once(RUN_AT)
+
+    # The committed batch stays anonymised, and no entry is half changed: an entry has its actor or
+    # has none, with every other field as stored.
+    values = actors(owner).values()
+    assert sum(actor is None for actor in values) == BATCH_SIZE
+    assert set(values) == {None, ACTOR}
+
+    # The next run, here in the worker, anonymises the rest.
+    worker = Worker([task], lambda: RUN_AT, heartbeat_file=tmp_path / "alive")
+    drive(worker, RUN_AT, RUN_AT + timedelta(seconds=1))
+
+    assert set(actors(owner).values()) == {None}
+
+
+def test_nfr_dat_03_entry_in_repeated_hour_compared_in_utc(core_db, owner):
+    # 01:30Z on 27 October 2024 is 01:30 in Lisbon the second time round: the clocks went back from
+    # 02:00 to 01:00 at 01:00Z. Two years and one second later, in UTC, it is due.
+    repeated_hour = store_entry(owner, "2024-10-27T01:30:00Z")
+    one_second_later = store_entry(owner, "2024-10-27T01:30:02Z")
+
+    anonymisation(core_db).run_once(utc("2026-10-27T01:30:01Z"))
+
+    assert actors(owner) == {repeated_hour: None, one_second_later: ACTOR}

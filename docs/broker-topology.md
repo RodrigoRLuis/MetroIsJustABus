@@ -80,6 +80,8 @@ An unroutable row blocks every row behind it. That is deliberate, because skippi
 
 **Outbox purge.** The worker's `outbox-purge` task deletes, every hour, the events published more than 7 days ago, in batches of 500, each in its own transaction. It never deletes a pending event, and it keeps running while publishing fails. Each run logs one `INFO` line, `Purged <n> outbox events published before <instant>.` The policy and its reasons are in [data-retention.md](data-retention.md).
 
+**Audit anonymisation.** The worker's `audit-anonymise` task runs once a day. On every audit entry older than two calendar years, in UTC, it sets `actor_account_id` to null, in batches of 500, each in its own transaction. The rest of the entry is kept. An unavailable database is retried on the task's own backoff, like the other tasks, and the next run continues where the last one stopped. Each run logs one `INFO` line, `Anonymised the actor of <n> audit entries before <instant>.` The policy is in [data-retention.md](data-retention.md).
+
 **Renamed service.** `core-worker` replaced `core-dispatcher`. The production deployment and its rollback run `up --remove-orphans`, which stops the old container. After a manual `up` without that flag, the old `core-dispatcher` keeps publishing next to `core-worker`. This is safe, because both claim rows with `SKIP LOCKED`, but it wastes a broker connection. Remove it with:
 
 ```powershell

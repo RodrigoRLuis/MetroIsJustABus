@@ -1,16 +1,21 @@
-"""The audit writer, without a database.
+"""The audit writer and the anonymisation, without a database.
 
-Requirements: FR-HIS-03; decisions TD-001, TD-004 and TD-005 of add-history-and-audit.
+Requirements: FR-HIS-03, NFR-DAT-01, NFR-SEC-06; decisions TD-001, TD-004, TD-005 and TD-006 of
+add-history-and-audit.
 """
 
+import logging
 import re
 import uuid
-from datetime import datetime, timezone
+from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from types import SimpleNamespace
 
 import psycopg
 import pytest
 
+from core.audit.anonymise import AuditAnonymisation, cutoff
 from core.audit.log import AuditLog
 from core.database import DependencyUnavailable
 
@@ -72,9 +77,113 @@ def test_fr_his_03_only_anonymisation_updates_audit_entries():
         if path.suffix in {".py", ".sql"} and "tests" not in path.relative_to(CORE).parts
         and UPDATE_AUDIT.search(path.read_text())
     }
-    assert set(found) <= {"audit/anonymise.py"}, found
-    if found:
-        assert found["audit/anonymise.py"] == 1
-        statement = ANONYMISATION.read_text()
-        assignment = re.search(r"UPDATE\s+audit_entries\s+SET\s+(.*?)\s+WHERE", statement, re.S)
-        assert assignment and assignment.group(1) == "actor_account_id = NULL"
+    assert found == {"audit/anonymise.py": 1}, found
+    statement = ANONYMISATION.read_text()
+    assignment = re.search(r"UPDATE\s+audit_entries\s+SET\s+(.*?)\s+WHERE", statement, re.S)
+    assert assignment and assignment.group(1) == "actor_account_id = NULL"
+
+
+# Anonymisation after two years (NFR-DAT-01, NFR-SEC-06; TD-006) ----------------------------------
+
+
+@pytest.mark.parametrize(
+    ("now", "expected"),
+    [
+        ("2026-12-09T03:00:00+00:00", "2024-12-09T03:00:00+00:00"),
+        # Leap day: 2026 has no 29 February, so two calendar years back is the 28th.
+        ("2028-02-29T12:00:00+00:00", "2026-02-28T12:00:00+00:00"),
+        # The day after the leap day maps to the same date.
+        ("2028-03-01T00:00:00+00:00", "2026-03-01T00:00:00+00:00"),
+        ("2030-02-28T23:00:00+00:00", "2028-02-28T23:00:00+00:00"),
+        # An instant with an offset is converted to UTC first: 00:30+01:00 on 1 January is
+        # 31 December 23:30Z, in the year before.
+        ("2027-01-01T00:30:00+01:00", "2024-12-31T23:30:00+00:00"),
+    ],
+)
+def test_nfr_dat_01_cutoff_two_calendar_years_utc(now, expected):
+    result = cutoff(datetime.fromisoformat(now))
+
+    assert result == datetime.fromisoformat(expected)
+    assert result.utcoffset() == timedelta(0)
+
+
+class FakeAuditTable:
+    """audit_entries as {id: (occurred_at, actor)}; each connection is a transaction that commits
+    on its own, and runs the batch statement's predicate."""
+
+    def __init__(self, rows):
+        self.rows = dict(rows)
+        self.batches: list[int] = []
+        self.fail_on_batch: int | None = None
+
+    @contextmanager
+    def connect(self):
+        yield self
+
+    def execute(self, statement, params):
+        if self.fail_on_batch == len(self.batches):
+            raise DependencyUnavailable("The core database did not answer in time.")
+        due = sorted(
+            (occurred_at, entry_id)
+            for entry_id, (occurred_at, actor) in self.rows.items()
+            if occurred_at < params["cutoff"] and actor is not None
+        )[: params["limit"]]
+        for occurred_at, entry_id in due:
+            self.rows[entry_id] = (occurred_at, None)
+        self.batches.append(len(due))
+        return SimpleNamespace(rowcount=len(due))
+
+
+def old_entries(count: int, now: datetime) -> dict:
+    two_years = cutoff(now)
+    return {index: (two_years - timedelta(minutes=index + 1), ACTOR) for index in range(count)}
+
+
+def test_nfr_dat_01_anonymise_batches_until_done(caplog):
+    now = datetime(2026, 12, 9, 3, 0, tzinfo=timezone.utc)
+    table = FakeAuditTable(old_entries(12, now))
+    table.rows["recent"] = (now - timedelta(days=1), ACTOR)
+
+    with caplog.at_level(logging.INFO, logger="core.audit.anonymise"):
+        more = AuditAnonymisation(table.connect, batch_size=5).run_once(now)
+
+    # One transaction per batch, until a short one; nothing left for another run.
+    assert table.batches == [5, 5, 2]
+    assert more is False
+    assert table.rows.pop("recent") == (now - timedelta(days=1), ACTOR)
+    assert {actor for _, actor in table.rows.values()} == {None}
+    [line] = caplog.records
+    assert line.getMessage() == (
+        "Anonymised the actor of 12 audit entries before 2024-12-09T03:00:00Z."
+    )
+
+    # A second run finds nothing: entries already null no longer match.
+    AuditAnonymisation(table.connect, batch_size=5).run_once(now)
+    assert table.batches[3:] == [0]
+
+
+def test_nfr_dat_01_anonymise_failure_keeps_committed_batches():
+    now = datetime(2026, 12, 9, 3, 0, tzinfo=timezone.utc)
+    table = FakeAuditTable(old_entries(12, now))
+    table.fail_on_batch = 1
+    task = AuditAnonymisation(table.connect, batch_size=5)
+
+    with pytest.raises(DependencyUnavailable):
+        task.run_once(now)
+    assert sum(actor is None for _, actor in table.rows.values()) == 5
+
+    table.fail_on_batch = None
+    task.run_once(now)
+    assert {actor for _, actor in table.rows.values()} == {None}
+
+
+def test_nfr_dat_01_anonymise_stops_between_batches():
+    now = datetime(2026, 12, 9, 3, 0, tzinfo=timezone.utc)
+    table = FakeAuditTable(old_entries(12, now))
+    stop_after_first = iter([False, True])
+
+    AuditAnonymisation(
+        table.connect, batch_size=5, stopping=lambda: next(stop_after_first)
+    ).run_once(now)
+
+    assert table.batches == [5]
