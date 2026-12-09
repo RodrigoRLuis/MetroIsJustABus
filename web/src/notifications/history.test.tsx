@@ -55,6 +55,30 @@ describe("Notification history screen", () => {
     expect(within(stop).getByRole("link")).toHaveTextContent("Alcântara");
   });
 
+  it("test_fr_not_06_reinstated_trip_text_by_event_type", async () => {
+    // #129 marks a trip brought back inside an open cancellation as `cancellation` and a trip that
+    // runs again as `schedule_change` (TD-003 of add-notification-matching-and-delivery).
+    const stillCancelled = notificationOf(6, "core.trip.reinstated", "cancellation", {
+      ...TRIPS[0],
+      status: "cancelled",
+    });
+    const runsAgain = notificationOf(7, "core.trip.reinstated", "schedule_change", { ...TRIPS[0] });
+    renderAt("/notifications", notificationFetch({ pages: onePage([stillCancelled, runsAgain]) }), passenger);
+
+    const [cancelled, again] = await screen.findAllByTestId("notification");
+    expect(cancelled).toHaveTextContent(
+      "Cancellation A trip you follow is back in the schedule but stays cancelled."
+    );
+    expect(again).toHaveTextContent("Schedule change A trip you follow runs again.");
+    // Both keep the trip's details.
+    await waitFor(() => expect(cancelled).toHaveTextContent("Line 3 · Trip 07:15 · 2026-12-07"));
+    expect(again).toHaveTextContent("Line 3 · Trip 07:15 · 2026-12-07");
+
+    fireEvent.click(screen.getByRole("button", { name: "PT" }));
+    expect(cancelled).toHaveTextContent("Uma viagem que segue voltou ao horário, mas continua cancelada.");
+    expect(again).toHaveTextContent("Uma viagem que segue volta a realizar-se.");
+  });
+
   it("test_nfr_dat_03_trip_notification_past_midnight", async () => {
     const lateTrip = {
       ...TRIPS[0],
