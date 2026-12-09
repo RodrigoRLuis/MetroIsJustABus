@@ -23,7 +23,7 @@ from testsupport import core_api
 from testsupport.clock import FixedClock, TickingClock
 from testsupport.contracts import validate_response
 from testsupport.core_api import CORRELATION_ID, LINES, new_line, new_stops, timed
-from testsupport.core_seed import instant, seed_trip
+from testsupport.core_seed import insert_line, insert_stop, instant, seed_trip
 
 pytestmark = pytest.mark.integration
 
@@ -414,6 +414,83 @@ def test_fr_net_07_line_edit_races_publication_trips_match_line(
         (schedule_id,),
     ).fetchone()[0]
     assert published == 1
+
+
+# FR-HIS-02: trips at a stop (TD-009 of add-history-and-audit) -----------------------------------
+
+
+def stop_day(day: date, minute: int) -> list[tuple]:
+    """Two stop times 7 minutes apart, from 07:<minute> on the day (Lisbon is UTC in December)."""
+    first = f"07:{minute:02d}"
+    second = f"07:{minute + 7:02d}"
+    return [(first, f"{day}T{first}:00Z"), (second, f"{day}T{second}:00Z")]
+
+
+@pytest.fixture
+def rato(seed) -> SimpleNamespace:
+    """Rato is on line 3 (first stop) and line 7 (last stop); line 9 does not serve it. On
+    2026-12-07 line 3 runs a scheduled and a cancelled trip, line 7 a trip diverted away from
+    Rato, line 9 a trip; on 2026-12-08 lines 3 and 7 run one trip each."""
+    rato_id, alfama, belem = (insert_stop(seed, name) for name in ("Rato", "Alfama", "Belém"))
+    line_3 = insert_line(seed, [rato_id, alfama], code="3")
+    line_7 = insert_line(seed, [belem, rato_id], code="7")
+    line_9 = insert_line(seed, [alfama, belem], code="9")
+    monday, tuesday = date(2026, 12, 7), date(2026, 12, 8)
+    diverted = stop_day(monday, 20)
+    diverted[1] = (*diverted[1], diverted[1][1], True, alfama)
+    trips = {
+        "3 scheduled": seed_trip(seed, service_day=monday, stop_times=stop_day(monday, 0),
+                                 line_id=line_3),
+        "3 cancelled": seed_trip(seed, service_day=monday, stop_times=stop_day(monday, 10),
+                                 line_id=line_3, status="cancelled"),
+        "7 diverted": seed_trip(seed, service_day=monday, stop_times=diverted, line_id=line_7),
+        "9": seed_trip(seed, service_day=monday, stop_times=stop_day(monday, 30), line_id=line_9),
+        "3 tuesday": seed_trip(seed, service_day=tuesday, stop_times=stop_day(tuesday, 0),
+                               line_id=line_3),
+        "7 tuesday": seed_trip(seed, service_day=tuesday, stop_times=stop_day(tuesday, 20),
+                               line_id=line_7),
+    }
+    return SimpleNamespace(stop_id=rato_id, trips={k: v.trip_id for k, v in trips.items()})
+
+
+def listed(client, query: dict) -> list[dict]:
+    response = client.get(LIST_PATH, query_string=query)
+    assert response.status_code == 200, response.json
+    assert validate_response(LIST_PATH, "get", 200, response.json) == []
+    return response.json["items"]
+
+
+def test_fr_his_02_trips_at_stop_over_service_days(client, rato):
+    items = listed(client, {"stop_id": rato.stop_id, "service_day_from": "2026-12-07",
+                            "service_day_to": "2026-12-07"})
+
+    expected = {rato.trips[name] for name in ("3 scheduled", "3 cancelled", "7 diverted")}
+    assert {item["trip_id"] for item in items} == expected
+    by_id = {item["trip_id"]: item for item in items}
+    assert by_id[rato.trips["3 cancelled"]]["status"] == "cancelled"
+    diverted_stop = by_id[rato.trips["7 diverted"]]["stops"][1]
+    assert (diverted_stop["stop_id"], diverted_stop["not_served"]) == (rato.stop_id, True)
+
+
+def test_fr_his_02_trips_at_unknown_stop_empty(client, rato):
+    assert listed(client, {"stop_id": str(uuid.uuid4())}) == []
+
+
+def test_fr_his_02_trips_stop_filter_pages_with_cursor(client, rato):
+    items = all_pages(client, {"stop_id": rato.stop_id, "limit": 1})
+
+    ids = [item["trip_id"] for item in items]
+    assert len(ids) == len(set(ids)) == 5
+    assert set(ids) == {trip_id for name, trip_id in rato.trips.items() if name != "9"}
+
+
+@pytest.mark.parametrize("stop_id", ["rato", "1234", "738985b6-f41c-4484-8e96-2bc80d79c5b"])
+def test_fr_his_02_trips_malformed_stop_id_400(client, stop_id):
+    response = client.get(LIST_PATH, query_string={"stop_id": stop_id})
+
+    assert response.status_code == 400
+    assert response.json["error"]["code"] == "VALIDATION_ERROR"
+    assert validate_response(LIST_PATH, "get", 400, response.json) == []
 
 
 def newest_trip_event(owner, trip_id: str) -> dict:

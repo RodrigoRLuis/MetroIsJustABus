@@ -149,6 +149,7 @@ def list_trips() -> Any:
         service_day_from=optional("service_day_from", parse_date),
         service_day_to=optional("service_day_to", parse_date),
         updated_since=optional("updated_since", parse_instant),
+        stop_id=optional("stop_id", parse_uuid),
     )
     if filters.service_day_from and filters.service_day_to:
         if filters.service_day_from > filters.service_day_to:

@@ -171,7 +171,7 @@ is checked against `audit-entry-v1.schema.json`. Unit tests run with `make test`
 
 ## 6. Trips at a stop
 
-- [ ] 6.1 Add the `stop_id` filter to `TripFilter`, to the handler of `GET /api/v1/trips` and to
+- [x] 6.1 Add the `stop_id` filter to `TripFilter`, to the handler of `GET /api/v1/trips` and to
   `TripRepository.find_trips` (TD-009). Endpoint tests in `test_trip_endpoints.py`:
   - `test_fr_his_02_trips_at_stop_over_service_days`: both lines, any status, a diverted `not_served` stop
     included, and no other trip;
