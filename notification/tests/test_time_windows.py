@@ -13,6 +13,7 @@ from notification.subscriptions.windows import (
     LISBON,
     TimeWindow,
     WindowInvalid,
+    first_with_offset,
     is_inside,
     next_opening,
     parse_windows,
@@ -129,6 +130,19 @@ def test_nfr_dat_03_window_in_the_skipped_hour_opens_a_week_later():
     window = TimeWindow(("sun",), time(1, 15), time(1, 45))
     # 22 March is a Sunday on UTC+0; on 29 March 01:15 to 01:45 never happens; 5 April is on UTC+1.
     assert next_opening([window], utc(2026, 3, 22, 1, 50)) == utc(2026, 4, 5, 0, 15)
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        (datetime(2026, 3, 29, 0, 30, tzinfo=UTC), datetime(2026, 3, 29, 1, 30, tzinfo=UTC)),
+        (datetime(2026, 10, 25, 0, 17, tzinfo=UTC), datetime(2026, 10, 25, 1, 0, 1, tzinfo=UTC)),
+    ],
+)
+def test_nfr_dat_03_clock_change_found_inside_an_interval(before, after):
+    # Lisbon's changes fall on whole UTC hours, which the hourly scan of next_opening meets exactly;
+    # an interval that does not start on the hour still finds the change at 01:00 UTC.
+    assert first_with_offset(before, after) == after.replace(hour=1, minute=0, second=0)
 
 
 SCAN_WINDOWS = {
