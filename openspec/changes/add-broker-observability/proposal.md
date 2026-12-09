@@ -6,7 +6,7 @@ Nobody can see what the broker is doing. The production deploy checks only the H
 
 The team decided (2026-12-08) to run the observability stack on the production VM itself rather than on an external service, and to send alerts by email. That resolves the open decision "production observability stack" in the project context, which this change records as ADR-014.
 
-Requirements: NFR-OBS-01 (Must), NFR-OBS-02 (Must), NFR-OBS-04 (Must), NFR-OBS-05 (Should), NFR-AVL-04 (Should), NFR-DEP-06 (Must), NFR-DAT-01 (Must), NFR-COM-06 (Must)
+Requirements: NFR-OBS-01 (Must), NFR-OBS-02 (Must), NFR-OBS-04 (Must), NFR-OBS-05 (Should), NFR-AVL-04 (Should), NFR-DEP-06 (Must), NFR-DAT-01 (Must), NFR-COM-06 (Must), NFR-COM-05 (Must), NFR-REL-02 (Must), NFR-SEC-02 (Must), NFR-AVL-02 (Must)
 
 ## What Changes
 
