@@ -15,7 +15,7 @@
 - [x] 2.5 Add the ticket screen with search and lookup. Verify with `test_fr_tkt_10_staff_search_tickets_in_period`, `test_fr_tkt_10_staff_look_up_ticket`, `test_nfr_avl_03_ticket_consultation_not_served` and `test_nfr_sec_01_ticketing_403_shows_access_notice`. (Refs: FR-TKT-10, NFR-DAT-03, NFR-AVL-03, TD-003, TD-004, TD-007)
 - [x] 2.6 Add the validation screen. Verify with `test_fr_val_09_staff_filter_validations_with_totals`, `test_fr_val_09_load_more_keeps_filters`, `test_nfr_com_05_validation_read_down_offers_retry` and `test_nfr_sec_01_ticketing_401_expires_session`. (Refs: FR-VAL-09, NFR-COM-05, NFR-DAT-03, TD-004, TD-007)
 - [x] 2.7 Add the occupancy screen. Verify with `test_fr_occ_04_staff_consult_trip_occupancy`, `test_nfr_avl_03_occupancy_down_keeps_trip_list` and `test_nfr_sec_01_occupancy_403_shows_access_notice`. (Refs: FR-OCC-04, NFR-AVL-03, NFR-DAT-03)
-- [x] 2.8 Add the past activity screen. Verify with `test_fr_his_02_staff_consult_week_of_activity`, `test_nfr_avl_03_activity_validation_section_fails_alone`, `test_fr_his_02_period_rules_checked_before_sending` and `test_fr_his_02_trip_page_cap_noted`. (Refs: FR-HIS-02, NFR-AVL-03, NFR-COM-05, TD-006)
+- [x] 2.8 Add the past activity screen. Verify with `test_fr_his_02_staff_consult_week_of_activity`, `test_nfr_dat_03_activity_period_across_clock_change`, `test_nfr_avl_03_activity_validation_section_fails_alone`, `test_fr_his_02_period_rules_checked_before_sending` and `test_fr_his_02_trip_page_cap_noted`. (Refs: FR-HIS-02, NFR-AVL-03, NFR-COM-05, NFR-DAT-03, TD-004, TD-006)
 
 ## 3. Verification and review evidence
 

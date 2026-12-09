@@ -26,7 +26,7 @@ See `proposal.md` for the motivation.
 - The screens that use a planned read work as soon as Ticketing serves it, with no Web release.
 
 **Non-Goals:**
-- The audit trail of staff changes (FR-HIS-03). No contract describes it.
+- The audit trail of staff changes (FR-HIS-03). Core serves it since #137, which merged after this change was planned; its staff screen is a separate change.
 - Filtering past activity by stop. `GET /api/v1/trips` has no `stop_id` filter yet (FEAT-CORE-08).
 - Cancelling or refunding a ticket. The contract has no such operation.
 - Changing a disruption's type or scope. The contract allows a withdrawal plus a new registration instead.

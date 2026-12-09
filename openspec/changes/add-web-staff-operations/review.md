@@ -2,8 +2,8 @@
 
 Evidence from 2026-12-09 on `feat/add-web-staff-operations`, branched from `feat/add-web-network-administration` at `a77bc92`, which has `main` merged in at `907db93`. The web commands ran in `web/` with Node.js 26.14.0 on Windows; CI uses Node.js 20.
 
-`npm test` below is `npx vitest run`. Result: 20 files, 194 tests passed. 39 of them are new in this change:
-- 35 in `web/src/staff/operations.test.tsx`;
+`npm test` below is `npx vitest run`. Result: 20 files, 195 tests passed. 40 of them are new in this change:
+- 36 in `web/src/staff/operations.test.tsx`;
 - 2 in `web/src/api/ticketingAdmin.test.ts`;
 - 1 in `web/src/api/coreAdmin.test.ts`;
 - 1 in `web/src/format/time.test.ts`.
@@ -32,11 +32,12 @@ Evidence from 2026-12-09 on `feat/add-web-staff-operations`, branched from `feat
 | NFR-COM-05, NFR-SEC-01: Ticketing down shows the correlation id and a retry (`test_nfr_com_05_validation_read_down_offers_retry`); a `401` ends the session (`test_nfr_sec_01_ticketing_401_expires_session`) | `npm test` | 0 | PASS |
 | FR-OCC-04: a chosen trip shows its current occupancy and its observations, read with the staff token; a trip without observations says so (`test_fr_occ_04_staff_consult_trip_occupancy`); Ticketing down shows both errors with retries and keeps the trip list (`test_nfr_avl_03_occupancy_down_keeps_trip_list`); a `403` shows the access notice (`test_nfr_sec_01_occupancy_403_shows_access_notice`) | `npm test` | 0 | PASS |
 | FR-HIS-02: a week on one line shows trip counts by status, the disruptions and the validation totals, from reads with the service days, the period's UTC bounds and `limit=1` (`test_fr_his_02_staff_consult_week_of_activity`) | `npm test` | 0 | PASS |
+| NFR-DAT-03: the period `2026-10-25` to `2026-10-25` reads disruptions and validations from `2026-10-24T23:00:00Z` to `2026-10-26T00:00:00Z`, 25 hours, and trips for the service day `2026-10-25` (`test_nfr_dat_03_activity_period_across_clock_change`) | `npm test` | 0 | PASS |
 | NFR-AVL-03: the validation section fails alone, and trips and disruptions stay shown (`test_nfr_avl_03_activity_validation_section_fails_alone`) | `npm test` | 0 | PASS |
 | FR-HIS-02: reversed and 37-day periods are refused without a request, and 31 days are accepted (`test_fr_his_02_period_rules_checked_before_sending`); after five pages the screen says the counts cover 2500 trips (`test_fr_his_02_trip_page_cap_noted`) | `npm test` | 0 | PASS |
 | NFR-USA-04: the `en` and `pt` dictionaries have the same keys (`test_nfr_usa_04_language_switching`) | `npm test` | 0 | PASS |
 | NFR-TST-05: type check and production build | `npm run lint`, `npm run build` | 0 | PASS |
-| NFR-TST-09: the new tests detect broken logic. 10 mutations, all killed: "not served" never detected, a new key on every send, a keyed create not resendable, an ambiguous time taking the later instant, a missing time accepted, a 31-day period refused, a full validation page read for totals, an unchanged end sent in an update, the lookup shown without the service, a wrong euro-to-cent conversion | one replacement per mutation, then `npx vitest run src/staff src/format src/api` | 0 | PASS |
+| NFR-TST-09: the new tests detect broken logic. 11 mutations, all killed: "not served" never detected, a new key on every send, a keyed create not resendable, an ambiguous time taking the later instant, a missing time accepted, a 31-day period refused, a full validation page read for totals, an unchanged end sent in an update, the lookup shown without the service, a wrong euro-to-cent conversion, past activity counting every Lisbon day as 24 hours | one replacement per mutation, then `npx vitest run src/staff src/format src/api` | 0 | PASS |
 | The change and every spec are valid | `openspec validate add-web-staff-operations --strict`, `openspec validate --all --strict` (16 passed) | 0 | PASS |
 | The staff ticket type list, ticket search and ticket lookup work against Ticketing | — | — | DEFERRED: Ticketing does not serve them yet (`x-implemented: false`, #90 and #125). The screens are tested against the contract's shapes and say "not available yet" meanwhile. Follow-up: check them on the deployed system when #90 and #125 merge. |
 | The new screens work against the deployed core and Ticketing | — | — | DEFERRED: checked here against contract-shaped fetch doubles only. Follow-up: the end-to-end staff journeys on the deployed system in #62. |
@@ -49,4 +50,8 @@ Evidence from 2026-12-09 on `feat/add-web-staff-operations`, branched from `feat
 - The first mutation run left "a new key on every send" alive: the test only used "Send again", which repeats the same request. The test now also clicks the form's button with the unchanged draft, and checks that a new draft gets a new key.
 - An active disruption first used the green "active" tag that stops and lines use. Disruption statuses now have their own tags: amber for planned, red for in effect.
 - CI failed `test_nfr_avl_03_occupancy_down_keeps_trip_list` on the PR: the test chose a line before the line list arrived, and jsdom drops a select value that has no option. Slowing the line, stop and ticket-type reads by 300 ms reproduced it, along with four more tests that relied on fast reads. A `choose` helper now waits for the option before selecting it, and the tests wait for names that arrive with a later read. All 59 staff tests pass with the delay, twice in a row. The screens did not change.
+- The PR review (#143) found three gaps:
+  - The past activity requirement had no clock-change scenario, as `openspec/config.yaml` asks of time-dependent requirements. The scenario and `test_nfr_dat_03_activity_period_across_clock_change` now cover it. Only `lisbonDayRange`'s own test covered it before; the week test did not catch a range of fixed 24-hour days, and the new test does.
+  - The unconfirmed-creation message promised a safe resend even after the form changed, which makes a new key. It now says an unchanged resend is safe.
+  - #137 merged `history-audit` into `openspec/specs/` while this PR was open, with core's audit trail (FR-HIS-03) and `GET /api/v1/admin/audit-entries`. The delta now modifies that capability, without its own Purpose, and the proposal and design no longer say FR-HIS-03 has no contract. Its staff screen is a separate change.
 - Claude Code (Opus 5.5) drafted the artifacts, code and tests.

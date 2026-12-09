@@ -1,7 +1,3 @@
-## Purpose
-
-Let staff consult past activity over a date range, from the records each component keeps for its own data.
-
 ## ADDED Requirements
 
 ### Requirement: Staff consult past activity over a date range in the web application
@@ -13,6 +9,11 @@ Implements: FR-HIS-02, FR-ACC-04, NFR-SEC-01, NFR-AVL-03, NFR-COM-05, NFR-DAT-03
 
 - **WHEN** staff choose a line and the period `2026-12-01` to `2026-12-07`
 - **THEN** core receives the trip read for those service days and the disruption read for the period's bounds in UTC, Ticketing receives the validation read for the same bounds, and the screen shows the trip counts by status, the disruptions and the validation totals
+
+#### Scenario: The period includes a clock change
+
+- **WHEN** staff choose the period `2026-10-25` to `2026-10-25`, the day Lisbon moves from UTC+1 to UTC+0
+- **THEN** the disruption and validation reads use the bounds `2026-10-24T23:00:00Z` to `2026-10-26T00:00:00Z`, a day of 25 hours, and the trip read uses the service day `2026-10-25`
 
 #### Scenario: Ticketing is down
 

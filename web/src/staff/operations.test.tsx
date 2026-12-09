@@ -816,6 +816,25 @@ describe("Staff operation screens", () => {
     expect(await item("activity-disruption", "Resolved")).toBeInTheDocument();
   });
 
+  it("test_nfr_dat_03_activity_period_across_clock_change", async () => {
+    const fetchMock = renderStaff("/staff/activity");
+    await screen.findByRole("button", { name: "Show activity" });
+    // Lisbon moves from UTC+1 to UTC+0 on 2026-10-25, so that day lasts 25 hours.
+    showActivity("2026-10-25", "2026-10-25");
+
+    await waitFor(() => expect(callsTo(fetchMock, "ticketing", "/api/v1/admin/validations")).toHaveLength(1));
+    for (const read of [
+      callsTo(fetchMock, "core", DISRUPTIONS_PATH).at(-1)!.url.searchParams,
+      callsTo(fetchMock, "ticketing", "/api/v1/admin/validations")[0].url.searchParams,
+    ]) {
+      expect(read.get("from")).toBe("2026-10-24T23:00:00Z");
+      expect(read.get("until")).toBe("2026-10-26T00:00:00Z");
+    }
+    const tripRead = callsTo(fetchMock, "core", "/api/v1/trips").at(-1)!.url.searchParams;
+    expect(tripRead.get("service_day_from")).toBe("2026-10-25");
+    expect(tripRead.get("service_day_to")).toBe("2026-10-25");
+  });
+
   it("test_fr_his_02_period_rules_checked_before_sending", async () => {
     const fetchMock = renderStaff("/staff/activity");
     await screen.findByRole("button", { name: "Show activity" });

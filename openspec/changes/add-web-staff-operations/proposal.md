@@ -18,7 +18,7 @@ Three Ticketing reads are in the contract but marked `x-implemented: false`:
 - the staff ticket search;
 - the staff ticket lookup (#125).
 
-The screens are built against the contract now. They say "not available yet" until Ticketing serves those reads, so Web does not wait on them. Past activity combines per-resource reads, as decided on #124. The audit trail of staff changes (FR-HIS-03) has no contract and stays out of scope.
+The screens are built against the contract now. They say "not available yet" until Ticketing serves those reads, so Web does not wait on them. Past activity combines per-resource reads, as decided on #124. The audit trail of staff changes (FR-HIS-03) stays out of scope: core serves it since #137 (`GET /api/v1/admin/audit-entries`), after this change was planned, and its staff screen is a separate change.
 
 Requirements: FR-DIS-01 (Must), FR-DIS-02 (Must), FR-TKT-01 (Must), FR-TKT-09 (Should), FR-TKT-10 (Should), FR-VAL-09 (Must), FR-OCC-04 (Must), FR-HIS-02 (Should), FR-ACC-04 (Must), NFR-SEC-01 (Must), NFR-COM-05 (Must), NFR-COM-06 (Must), NFR-AVL-03 (Should), NFR-DAT-03 (Must), NFR-USA-01 (Must), NFR-USA-03 (Could), NFR-USA-04 (Could), NFR-TST-01 (Must), NFR-TST-05 (Must), NFR-TST-06 (Must), NFR-TST-07 (Must), NFR-TST-09 (Must)
 
@@ -40,10 +40,11 @@ Requirements: FR-DIS-01 (Must), FR-DIS-02 (Must), FR-TKT-01 (Must), FR-TKT-09 (S
 
 ### New Capabilities
 
-- `history-audit`: the staff screen for past activity over a date range (FR-HIS-02).
+None.
 
 ### Modified Capabilities
 
+- `history-audit`: adds the staff screen for past activity over a date range (FR-HIS-02). #137 created this capability with core's history and audit trail.
 - `disruptions`: adds the staff screens to list, register, update, resolve and withdraw disruptions (FR-DIS-01, FR-DIS-02).
 - `ticketing`: adds the staff screens for ticket types and ticket information (FR-TKT-01, FR-TKT-09, FR-TKT-10).
 - `ticket-validation`: adds the staff screen for validation activity (FR-VAL-09).
