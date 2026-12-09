@@ -266,6 +266,12 @@ again after #98, #121 and #122 (`c9cd7de`).
   passed); `python -m pytest -q notification/tests -m "not integration"` (278 passed);
   `python -m ruff check shared core ticketing notification tests testsupport conftest.py infra` (passed);
   `openspec validate --all --strict` (11 passed).
+- Merge after #120: while these follow-ups were local, GitHub's branch update merged `main` with #120 into the
+  PR branch (`e3db0ee`). It is merged into them in `f5a93bf`, where #120's schedule event tests now expect
+  `accepted, 0 notifications`, since none of them has a subscriber. CI's command on `f5a93bf`, with
+  `EVENT_CONTRACT_BASE_REF` at `origin/main` (`58cd45e`) and private PostgreSQL 17 and RabbitMQ 4 containers
+  with the definitions loaded: 1302 passed, 1 skipped (466 integration tests collected), exit 0. Ruff, `openspec
+  validate --all --strict` (11 passed) and `docker compose --env-file .env.example config` also exit 0.
 - Exit code: 0
 - Verdict: PASS
 
