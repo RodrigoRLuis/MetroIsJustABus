@@ -1056,6 +1056,7 @@ def test_fr_his_02_audit_read_staff_only_and_paged():
     document = contracts.load(contracts.CORE_OPENAPI)
     operation = admin_operation(document, "audit-entries", "get")
     assert operation["operationId"] == "listAuditEntries"
+    assert operation["x-implemented"] is True
     assert operation["x-feature"] == "FEAT-CORE-08"
     assert operation["x-consumers"] == ["web"]
     assert operation["security"] == [{"bearerAuth": ["staff"]}]

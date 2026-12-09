@@ -6,10 +6,12 @@ to TD-008 of add-history-and-audit. Every response is checked against core-v1.ya
 entry against audit-entry-v1 (by `core_api.audit_entries`).
 """
 
+import time
 import uuid
 from datetime import datetime, timezone
 
 import pytest
+from psycopg.types.json import Jsonb
 
 from core.app import create_app
 from testsupport import contracts
@@ -30,6 +32,7 @@ pytestmark = pytest.mark.integration
 NOW = datetime(2026, 12, 7, 10, 0, tzinfo=timezone.utc)
 ACTOR = "0b7f3d52-6c1e-4f0a-9d8b-2e4c6a8f1b3d"
 SCHEDULES = "/api/v1/admin/schedules"
+UNREACHABLE = "postgresql://core_app:unused@127.0.0.1:1/core_db"
 
 
 @pytest.fixture
@@ -453,3 +456,231 @@ def test_nfr_sec_01_passenger_or_anonymous_write_records_nothing(
         assert_error(write(token("passenger")), 403, "FORBIDDEN")
         assert_error(write({}), 401, "AUTHENTICATION_REQUIRED")
     assert audit_entries(owner) == entries
+
+
+# The staff read (task 5.1) -----------------------------------------------------------------------
+
+AUDIT = "/api/v1/admin/audit-entries"
+OTHER_ACTOR = "7d2e4f60-8a1b-4c3d-9e5f-0a1b2c3d4e5f"
+
+
+def utc(value: str) -> datetime:
+    return datetime.fromisoformat(value.replace("Z", "+00:00"))
+
+
+def snapshot_of(entity_type: str, entity_id: str, occurred_at: str) -> dict:
+    """A snapshot that conforms to the entity's schema, as a command would have stored it."""
+    if entity_type == "line":
+        stops = [{"sequence": n, "stop_id": str(uuid.uuid4()), "travel_minutes": 5 * (n - 1)}
+                 for n in (1, 2)]
+        return {"line_id": entity_id, "code": "74", "name": "Rato - Amoreiras",
+                "status": "active", "stops": stops, "updated_at": occurred_at}
+    return {"stop_id": entity_id, "name": "Rato", "latitude": 38.72, "longitude": -9.154,
+            "status": "active", "updated_at": occurred_at}
+
+
+def store_entry(owner, occurred_at: str, actor: str | None = ACTOR, entity_type: str = "stop",
+                entity_id: str | None = None, action: str = "created") -> str:
+    """An entry as a staff command stores it; the owner role writes it, so a test can place it at
+    any instant without running the command."""
+    entity_id = entity_id or str(uuid.uuid4())
+    return str(owner.execute(
+        "INSERT INTO audit_entries (occurred_at, actor_account_id, entity_type, entity_id, action,"
+        " correlation_id, snapshot) VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING audit_entry_id",
+        (utc(occurred_at), actor, entity_type, entity_id, action, str(uuid.uuid4()),
+         Jsonb(snapshot_of(entity_type, entity_id, occurred_at))),
+    ).fetchone()[0])
+
+
+def read(client, headers, query: str = "") -> dict:
+    return checked(client.get(AUDIT + query, headers=headers), AUDIT, "get", 200)
+
+
+def read_all(client, headers, limit: int, cursor: str | None = None) -> list[list[str]]:
+    """The ids of every page from the cursor on, following next_cursor until it is null."""
+    pages = []
+    while True:
+        query = f"?limit={limit}" + (f"&cursor={cursor}" if cursor else "")
+        page = read(client, headers, query)
+        pages.append([item["audit_entry_id"] for item in page["items"]])
+        cursor = page["next_cursor"]
+        if cursor is None:
+            return pages
+        # A cursor that never runs out is a paging defect: fail instead of looping.
+        assert len(pages) < 50, "next_cursor never became null"
+
+
+def test_fr_his_02_audit_entries_newest_first(client, owner, staff):
+    ids = [store_entry(owner, f"2026-12-08T09:{minute}:00Z") for minute in ("00", "05", "10")]
+
+    page = read(client, staff)
+
+    assert [item["audit_entry_id"] for item in page["items"]] == ids[::-1]
+    assert [item["occurred_at"] for item in page["items"]] == [
+        "2026-12-08T09:10:00Z", "2026-12-08T09:05:00Z", "2026-12-08T09:00:00Z",
+    ]
+    assert page["next_cursor"] is None
+
+
+def test_fr_his_02_entity_history_over_date_range(client, owner, staff):
+    line_id = str(uuid.uuid4())
+    for day, action in (("01", "created"), ("03", "updated"), ("05", "deactivated")):
+        store_entry(owner, f"2026-12-{day}T10:00:00Z", entity_type="line", entity_id=line_id,
+                    action=action)
+    store_entry(owner, "2026-12-03T11:00:00Z", entity_type="line", action="updated")
+    store_entry(owner, "2026-12-03T12:00:00Z", entity_id=line_id)  # same id, other type
+
+    page = read(client, staff, f"?entity_type=line&entity_id={line_id}"
+                               "&from=2026-12-02T00:00:00Z&until=2026-12-05T00:00:00Z")
+
+    assert [(item["entity_id"], item["action"]) for item in page["items"]] == [
+        (line_id, "updated")
+    ]
+
+
+def test_fr_his_02_filter_by_actor(client, owner, staff):
+    mine = [store_entry(owner, f"2026-12-08T09:0{n}:00Z") for n in range(3)]
+    store_entry(owner, "2026-12-08T09:05:00Z", actor=OTHER_ACTOR)
+    store_entry(owner, "2026-12-08T09:06:00Z", actor=None)  # anonymised
+
+    page = read(client, staff, f"?actor_account_id={ACTOR}")
+
+    assert [item["audit_entry_id"] for item in page["items"]] == mine[::-1]
+    assert {item["actor_account_id"] for item in page["items"]} == {ACTOR}
+
+
+def test_nfr_dat_03_audit_bounds_with_offset_compared_in_utc(client, owner, staff):
+    store_entry(owner, "2026-10-25T00:30:00Z")
+    later = store_entry(owner, "2026-10-25T01:30:00Z")
+
+    # 03:00+01:00 is 02:00Z: the offsets are applied before comparing, on the day the clocks go
+    # back. "+" is encoded, or the query string would read it as a space.
+    page = read(
+        client, staff, "?from=2026-10-25T01:00:00%2B00:00&until=2026-10-25T03:00:00%2B01:00"
+    )
+
+    assert [item["audit_entry_id"] for item in page["items"]] == [later]
+
+
+def test_fr_his_02_paging_returns_each_entry_once(client, owner, staff):
+    # Two entries per second, so the id breaks every tie in the order.
+    owner.execute(
+        "INSERT INTO audit_entries (occurred_at, actor_account_id, entity_type, entity_id, action,"
+        " correlation_id, snapshot)"
+        " SELECT '2026-12-08T09:00:00Z'::timestamptz + (n / 2) * interval '1 second', %s, 'stop',"
+        "   gen_random_uuid(), 'created', 'cid-' || n, '{}'::jsonb"
+        " FROM generate_series(1, 250) AS n",
+        (ACTOR,),
+    )
+    expected = [str(row[0]) for row in owner.execute(
+        "SELECT audit_entry_id FROM audit_entries ORDER BY occurred_at DESC, audit_entry_id DESC"
+    )]
+    # The snapshots above are placeholders, so the pages are read without the schema check of
+    # the stop snapshot: only the order and the paging are under test here.
+    pages, query = [], "?limit=100"
+    while query is not None:
+        response = client.get(AUDIT + query, headers=staff)
+        assert response.status_code == 200, response.json
+        pages.append([item["audit_entry_id"] for item in response.json["items"]])
+        cursor = response.json["next_cursor"]
+        query = f"?limit=100&cursor={cursor}" if cursor else None
+        assert len(pages) < 10, "next_cursor never became null"
+
+    assert [len(page) for page in pages] == [100, 100, 50]
+    assert [entry_id for page in pages for entry_id in page] == expected
+
+
+def test_fr_his_02_new_entry_while_paging_skips_nothing(client, owner, staff):
+    existing = [store_entry(owner, f"2026-12-08T09:0{n}:00Z") for n in range(5)]
+    first = read(client, staff, "?limit=2")
+    store_entry(owner, "2026-12-08T10:00:00Z")
+
+    rest = read_all(client, staff, limit=2, cursor=first["next_cursor"])
+
+    seen = [item["audit_entry_id"] for item in first["items"]] + [i for p in rest for i in p]
+    assert seen == existing[::-1]
+
+
+def test_nfr_sec_06_audit_read_returns_no_name_or_email(client, owner, staff):
+    owner.execute(
+        "INSERT INTO accounts (id, email, password_hash, role, display_name)"
+        " VALUES (%s, 'ana.staff@example.org', 'hash', 'staff', 'Ana Staff')",
+        (ACTOR,),
+    )
+    store_entry(owner, "2026-12-08T09:00:00Z")
+    anonymised = store_entry(owner, "2024-11-30T09:00:00Z", actor=None, entity_type="line",
+                             action="updated")
+
+    response = client.get(AUDIT, headers=staff)
+    page = checked(response, AUDIT, "get", 200)
+
+    text = response.get_data(as_text=True)
+    assert "ana.staff@example.org" not in text and "Ana Staff" not in text
+    assert [item["actor_account_id"] for item in page["items"]] == [ACTOR, None]
+    old = page["items"][1]
+    assert old["audit_entry_id"] == anonymised
+    assert old["snapshot"]["stops"] and old["snapshot"]["code"] == "74"
+
+
+def test_nfr_com_05_audit_read_database_down_503(owner, clock, token):
+    # Built inside the test so that the token issuer is the down app's own.
+    down = create_app(database_url=UNREACHABLE, clock=clock).test_client()
+    value = down.application.extensions["core.token_issuer"].issue(uuid.UUID(ACTOR), "staff",
+                                                                   clock())
+    response = down.get(AUDIT, headers={"Authorization": f"Bearer {value}"})
+
+    assert_error(response, 503, "DEPENDENCY_UNAVAILABLE")
+    assert not contracts.validate_response(AUDIT, "get", 503, response.json)
+
+
+YEARLY_ENTRIES = 100_000
+RARE_ACTOR = "2f4a6c8e-1b3d-4f5a-8c7e-9d0b1a2c3e4f"
+
+
+def test_fr_his_02_audit_read_at_yearly_volume(client, owner, staff, capsys):
+    """TD-003 and Risks: a year of entries (a few hundred a day), five actors in turn, and a
+    rare one whose 10 entries are the year's oldest, so its filter scans the whole time index.
+    Every read must answer 200 inside the 150 ms statement timeout; the times go to review.md.
+    """
+    owner.execute(
+        "INSERT INTO audit_entries (occurred_at, actor_account_id, entity_type, entity_id, action,"
+        " correlation_id, snapshot)"
+        " SELECT '2025-12-08T00:00:00Z'::timestamptz + n * interval '315 seconds',"
+        "   (ARRAY[%s, %s, %s, %s, %s])[1 + n %% 5]::uuid, 'stop', gen_random_uuid(), 'updated',"
+        "   'cid-' || n, '{}'::jsonb"
+        " FROM generate_series(1, %s) AS n",
+        (ACTOR, OTHER_ACTOR, str(uuid.uuid4()), str(uuid.uuid4()), str(uuid.uuid4()),
+         YEARLY_ENTRIES - 10),
+    )
+    owner.execute(
+        "UPDATE audit_entries SET actor_account_id = %s WHERE audit_entry_id IN ("
+        " SELECT audit_entry_id FROM audit_entries ORDER BY occurred_at LIMIT 10)",
+        (RARE_ACTOR,),
+    )
+    owner.execute(
+        "INSERT INTO audit_entries (occurred_at, actor_account_id, entity_type, entity_id, action,"
+        " correlation_id, snapshot)"
+        " SELECT '2025-12-08T00:00:00Z'::timestamptz - n * interval '1 minute', %s, 'stop',"
+        "   gen_random_uuid(), 'updated', 'cid-rare-' || n, '{}'::jsonb"
+        " FROM generate_series(1, 10) AS n",
+        (RARE_ACTOR,),
+    )
+    owner.execute("ANALYZE audit_entries")
+    assert count(owner, "audit_entries") == YEARLY_ENTRIES
+
+    timings = {}
+    for name, query in (
+        ("unfiltered", "?limit=100"),
+        ("frequent actor", f"?actor_account_id={ACTOR}&limit=100"),
+        ("rare actor", f"?actor_account_id={RARE_ACTOR}&limit=100"),
+    ):
+        started = time.perf_counter()
+        response = client.get(AUDIT + query, headers=staff)
+        timings[name] = (time.perf_counter() - started) * 1000
+        assert response.status_code == 200, (name, response.json)
+        expected = 20 if name == "rare actor" else 100
+        assert len(response.json["items"]) == expected, name
+
+    with capsys.disabled():
+        print("\nAudit read at 100,000 entries: "
+              + ", ".join(f"{name} {ms:.1f} ms" for name, ms in timings.items()))

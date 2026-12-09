@@ -141,7 +141,7 @@ is checked against `audit-entry-v1.schema.json`. Unit tests run with `make test`
 
 ## 5. Audit read
 
-- [ ] 5.1 Generalise the cursor helpers of `core/trips/api.py` so that they take the key fields; the trip cursor
+- [x] 5.1 Generalise the cursor helpers of `core/trips/api.py` so that they take the key fields; the trip cursor
   stays byte-compatible, and the existing trip tests pass unchanged.
 
   Then add `GET /api/v1/admin/audit-entries`:
