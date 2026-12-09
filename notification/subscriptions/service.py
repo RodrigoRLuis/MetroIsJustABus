@@ -1,9 +1,11 @@
-"""Subscription and preference rules (TD-003, TD-004, TD-006, TD-007): no HTTP, no SQL."""
+"""Subscription and preference rules (TD-003, TD-004, TD-006, TD-007), and the passenger's time
+windows (add-notification-time-windows TD-001, TD-005): no HTTP, no SQL."""
 
 import uuid
 from typing import Any, Protocol
 
 from notification.api_support import utc
+from notification.subscriptions.windows import TimeWindow
 
 TARGET_TYPES = ("line", "stop", "trip")
 # Order of this tuple is the order in which event types are stored and returned.
@@ -48,6 +50,12 @@ class SubscriptionStore(Protocol):
 
     def save_preferences(self, account_id: uuid.UUID, event_types: list[str]) -> list[str]: ...
 
+    def find_time_windows(self, account_id: uuid.UUID) -> list[TimeWindow]: ...
+
+    def save_time_windows(
+        self, account_id: uuid.UUID, windows: list[TimeWindow]
+    ) -> list[TimeWindow]: ...
+
 
 def subscription(row: dict[str, Any]) -> dict[str, Any]:
     return {
@@ -62,6 +70,10 @@ def subscription(row: dict[str, Any]) -> dict[str, Any]:
 
 def preferences(event_types: list[str]) -> dict[str, Any]:
     return {"event_types": [kind for kind in EVENT_TYPES if kind in event_types]}
+
+
+def time_windows(windows: list[TimeWindow]) -> dict[str, Any]:
+    return {"time_windows": [window.to_json() for window in windows]}
 
 
 class SubscriptionService:
@@ -103,3 +115,15 @@ class SubscriptionService:
     def replace_preferences(self, account_id: uuid.UUID, event_types: list[str]) -> dict[str, Any]:
         canonical = preferences(event_types)["event_types"]
         return preferences(self.store.save_preferences(account_id, canonical))
+
+    def get_time_windows(self, account_id: uuid.UUID) -> dict[str, Any]:
+        # No rows: no restriction (add-notification-time-windows TD-002).
+        return time_windows(self.store.find_time_windows(account_id))
+
+    def replace_time_windows(
+        self, account_id: uuid.UUID, windows: list[TimeWindow]
+    ) -> dict[str, Any]:
+        # The lock serialises one account's replacements, so concurrent or retried ones leave
+        # exactly the last list (add-notification-time-windows TD-005).
+        self.store.lock_account(account_id)
+        return time_windows(self.store.save_time_windows(account_id, windows))

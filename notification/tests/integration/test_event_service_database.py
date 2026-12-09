@@ -1,6 +1,7 @@
 """Consumed core events against a real PostgreSQL: the processed record and the effect commit
 together, stale changes by instant, and account deletion (FR-ACC-05, NFR-COM-06, NFR-REL-06,
-NFR-DAT-03, NFR-SEC-06; TD-003, TD-004, TD-006 of add-core-event-consumer)."""
+NFR-DAT-03, NFR-SEC-06; TD-003, TD-004, TD-006 of add-core-event-consumer; TD-005 of
+add-notification-time-windows)."""
 
 import uuid
 from datetime import datetime, timezone
@@ -153,15 +154,24 @@ def add_account_data(database, account: uuid.UUID, notifications: int) -> None:
             " VALUES (%s, ARRAY['delay'])",
             (account,),
         )
+        for position, days in enumerate((["mon", "tue"], ["sat"])):
+            connection.execute(
+                "INSERT INTO notification_time_windows"
+                " (account_id, position, days, start_time, end_time)"
+                " VALUES (%s, %s, %s, '07:00', '09:30')",
+                (account, position, days),
+            )
         for _ in range(notifications):
             insert_notification(connection, account, DELIVERED)
 
 
-def account_rows(database, account: uuid.UUID) -> tuple[int, int, int]:
+def account_rows(database, account: uuid.UUID) -> tuple[int, int, int, int]:
+    """Rows of the account: subscriptions, preferences, time windows and notifications."""
     with database.connect_owner() as connection:
         return connection.execute(
             "SELECT (SELECT count(*) FROM subscriptions WHERE account_id = %(a)s),"
             " (SELECT count(*) FROM notification_preferences WHERE account_id = %(a)s),"
+            " (SELECT count(*) FROM notification_time_windows WHERE account_id = %(a)s),"
             " (SELECT count(*) FROM notifications WHERE account_id = %(a)s)",
             {"a": account},
         ).fetchone()
@@ -176,14 +186,19 @@ def test_fr_acc_05_account_deleted_removes_only_that_accounts_data(notification_
     result = handle(notification_db, deleted)
 
     assert result.outcome == Outcome.ACCOUNT_DATA_DELETED
-    assert result.deleted == {"subscriptions": 2, "notification_preferences": 1, "notifications": 3}
-    assert account_rows(notification_db, ana) == (0, 0, 0)
-    assert account_rows(notification_db, rui) == (2, 1, 2)
+    assert result.deleted == {
+        "subscriptions": 2,
+        "notification_preferences": 1,
+        "notification_time_windows": 2,
+        "notifications": 3,
+    }
+    assert account_rows(notification_db, ana) == (0, 0, 0, 0)
+    assert account_rows(notification_db, rui) == (2, 1, 2, 2)
     # Only the event id is kept: nothing in notification's database names the deleted account.
     assert scalar(notification_db, "SELECT count(*) FROM latest_changes") == 0
 
     assert handle(notification_db, deleted).outcome == Outcome.DUPLICATE
-    assert account_rows(notification_db, rui) == (2, 1, 2)
+    assert account_rows(notification_db, rui) == (2, 1, 2, 2)
 
 
 class FailingMidDeletion(EventRepository):
@@ -200,8 +215,8 @@ def test_fr_acc_05_failed_deletion_deletes_nothing(notification_db):
     with pytest.raises(db.DependencyUnavailable):
         handle(notification_db, deleted, FailingMidDeletion)
 
-    assert account_rows(notification_db, ana) == (2, 1, 1)
+    assert account_rows(notification_db, ana) == (2, 1, 2, 1)
     assert scalar(notification_db, "SELECT count(*) FROM processed_events") == 0
     # The redelivered event then deletes everything.
     assert handle(notification_db, deleted).outcome == Outcome.ACCOUNT_DATA_DELETED
-    assert account_rows(notification_db, ana) == (0, 0, 0)
+    assert account_rows(notification_db, ana) == (0, 0, 0, 0)

@@ -418,7 +418,7 @@ def test_nfr_sec_01_notification_endpoints_require_passenger_token():
         assert security == [{"bearerAuth": ["passenger"]}], where
         assert error_code(document, operation, "401") == "AUTHENTICATION_REQUIRED", where
         assert error_code(document, operation, "403") == "FORBIDDEN", where
-    assert checked == 8
+    assert checked == 10
 
 
 def error_codes(media: dict) -> list[str]:
