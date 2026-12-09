@@ -240,6 +240,7 @@ again after #98, #121 and #122 (`c9cd7de`).
      logs. Core's own log line `Account registered account_id=...` names it, which is core's design, not this
      change. `down -v` removed the project's containers and volumes, and the env file was deleted.
 - Exit code: 0 for every command above, after the merge.
+- Re-run on `f5a93bf`, after #105 and #120 came in through `main`: 1302 passed, 1 skipped (see 6.3).
 - Verdict: PASS
 
 ### 6.2 Review
@@ -297,5 +298,5 @@ again after #98, #121 and #122 (`c9cd7de`).
 
 | Claim | Why it could not run | Follow-up |
 |---|---|---|
-| A trip or disruption change committed in core reaches its passengers | Core's API can change a line, a stop, a schedule or a trip's capacity, and the smoke check followed a line change. Delays, cancellations and diversions come from disruptions (#116, #53), not merged. Schedule events are version 2 since #98, which notification accepts after #120. | After #116 and #120 merge, the same smoke check with a disruption registered through core's API. |
+| A trip or disruption change committed in core reaches its passengers | Core's API can change a line, a stop, a schedule or a trip's capacity, and the smoke check followed a line change. Delays, cancellations and diversions come from disruptions (#116, #53), not merged. Schedule events are version 2 since #98, which notification accepts since #120 merged on 2026-12-09. | After #116 merges, the same smoke check with a disruption registered through core's API. |
 | Web's text for the changed event types | Web's history screen (#118, which closed #60) shows "A cancelled trip you follow runs again." for every `core.trip.reinstated`. With TD-003, a reinstated trip with status `cancelled` is a `cancellation` (the trip still does not run), and one with status `scheduled` comes back from a withdrawal. Web is the web owner's code. | The web owner adjusts the sentence to use `event_type` for `core.trip.reinstated`. `core.trip.updated` is no longer delivered, so its sentence stays unused. |
