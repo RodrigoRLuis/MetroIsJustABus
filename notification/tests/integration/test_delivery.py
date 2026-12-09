@@ -1,16 +1,18 @@
 """Delivery of consumed core events against a real migrated PostgreSQL, through the application
 role as in the deployed topology (FR-NOT-01 to FR-NOT-04, FR-SUB-03, NFR-DAT-03, NFR-TST-02;
-ADR-011, TD-001, TD-003, TD-004 of add-notification-matching-and-delivery)."""
+ADR-011, TD-001, TD-003, TD-004 of add-notification-matching-and-delivery; FR-SUB-04, TD-003,
+TD-004, TD-006, TD-008 of add-notification-time-windows)."""
 
 import copy
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, time, timezone
 
 import pytest
 
 from notification.events.contract import parse
 from notification.events.repository import EventRepository
 from notification.events.service import EventService, Outcome, Result
+from notification.subscriptions.windows import LISBON, TimeWindow
 from platform_common import db
 from testsupport.core_events import body, core_event
 from testsupport.notifications import trip_past_midnight
@@ -325,3 +327,194 @@ def test_fr_not_04_delivery_keeps_occurred_at_and_records_delivered_at_utc(notif
     assert stored_utc == "2026-10-25 01:30:00"
     assert before <= delivered_at <= after
     assert snapshot == data
+
+
+# Held deliveries. The service's clock is injected with moments in 2036, after the database's own
+# clock, so GREATEST(time, now()) keeps the computed time (TD-006). 2036-12-02 is a Tuesday and
+# 2036-12-05 a Friday, when Lisbon is on UTC+0; Lisbon's clocks change on 2036-03-30 and
+# 2036-10-26 at 01:00 UTC.
+WEEKDAY_MORNINGS = TimeWindow(("mon", "tue", "wed", "thu", "fri"), time(7, 0), time(9, 30))
+FRIDAY_NIGHT = TimeWindow(("fri",), time(22, 0), time(2, 0))
+
+
+def lisbon(*fields: int) -> datetime:
+    return datetime(*fields, tzinfo=LISBON)
+
+
+def utc(*fields: int) -> datetime:
+    return datetime(*fields, tzinfo=timezone.utc)
+
+
+def handle_at(database, consumed, moment: datetime) -> Result:
+    """Delivers the change as if the service's clock read moment."""
+    with db.connect(database.app_url, "notification", statement_timeout_ms=2000) as connection:
+        return EventService(EventRepository(connection), clock=lambda: moment).handle(consumed)
+
+
+def set_windows(database, account: uuid.UUID, *windows: TimeWindow):
+    with database.connect_owner() as connection:
+        connection.execute(
+            "DELETE FROM notification_time_windows WHERE account_id = %s", (account,)
+        )
+        for position, window in enumerate(windows):
+            connection.execute(
+                "INSERT INTO notification_time_windows"
+                " (account_id, position, days, start_time, end_time) VALUES (%s, %s, %s, %s, %s)",
+                (account, position, list(window.days), window.start, window.end),
+            )
+
+
+def delivered_at(database, account: uuid.UUID, consumed) -> list[datetime]:
+    """The delivery times of one passenger's notifications of one change, in UTC."""
+    with database.connect_owner() as connection:
+        rows = connection.execute(
+            "SELECT delivered_at FROM notifications WHERE account_id = %s AND event_id = %s",
+            (account, consumed.event_id),
+        ).fetchall()
+    return [row[0].astimezone(timezone.utc) for row in rows]
+
+
+def followed_change(database, *followers: uuid.UUID):
+    """A new trip change that every follower is subscribed to."""
+    data = trip("core.trip.delayed")
+    for account in followers:
+        subscribe(database, account, "trip", data["trip_id"])
+    return event("core.trip.delayed", data)
+
+
+def test_fr_sub_04_change_inside_window_delivered_at_once(notification_db):
+    (ana,) = accounts(1)
+    set_windows(notification_db, ana, WEEKDAY_MORNINGS)
+    consumed = followed_change(notification_db, ana)
+
+    before = database_now(notification_db)
+    result = handle_at(notification_db, consumed, lisbon(2036, 12, 2, 8, 0))
+    after = database_now(notification_db)
+
+    assert result == Result(Outcome.ACCEPTED, delivered=1)
+    (stored,) = delivered_at(notification_db, ana, consumed)
+    assert before <= stored <= after
+
+
+def test_fr_sub_04_change_before_window_held_until_it_opens(notification_db):
+    (ana,) = accounts(1)
+    set_windows(notification_db, ana, WEEKDAY_MORNINGS)
+    consumed = followed_change(notification_db, ana)
+
+    result = handle_at(notification_db, consumed, lisbon(2036, 12, 2, 6, 30))
+
+    assert result == Result(Outcome.ACCEPTED, delivered=1, held=1)
+    assert result.describe() == "accepted, 1 notification, 1 held"
+    assert delivered_at(notification_db, ana, consumed) == [utc(2036, 12, 2, 7, 0)]
+
+
+def test_fr_sub_04_change_after_last_window_of_week_held_until_monday(notification_db):
+    (ana,) = accounts(1)
+    set_windows(notification_db, ana, WEEKDAY_MORNINGS)
+    consumed = followed_change(notification_db, ana)
+
+    handle_at(notification_db, consumed, lisbon(2036, 12, 5, 10, 0))
+
+    assert delivered_at(notification_db, ana, consumed) == [utc(2036, 12, 8, 7, 0)]
+
+
+def test_fr_sub_04_window_past_midnight_belongs_to_its_start_day(notification_db):
+    (rui,) = accounts(1)
+    set_windows(notification_db, rui, FRIDAY_NIGHT)
+    at_one = followed_change(notification_db, rui)
+    at_three = followed_change(notification_db, rui)
+
+    before = database_now(notification_db)
+    first = handle_at(notification_db, at_one, lisbon(2036, 12, 6, 1, 0))
+    after = database_now(notification_db)
+    second = handle_at(notification_db, at_three, lisbon(2036, 12, 6, 3, 0))
+
+    # Saturday 01:00 is still Friday's window; at 03:00 it has closed until the next Friday.
+    assert first == Result(Outcome.ACCEPTED, delivered=1)
+    (stored,) = delivered_at(notification_db, rui, at_one)
+    assert before <= stored <= after
+    assert second == Result(Outcome.ACCEPTED, delivered=1, held=1)
+    assert delivered_at(notification_db, rui, at_three) == [utc(2036, 12, 12, 22, 0)]
+
+
+def test_nfr_dat_03_spring_change_held_until_the_clocks_jump(notification_db):
+    (rui,) = accounts(1)
+    set_windows(notification_db, rui, TimeWindow(("sun",), time(1, 30), time(3, 0)))
+    consumed = followed_change(notification_db, rui)
+
+    # 00:45 in Lisbon; at 01:00 UTC the wall clock jumps from 01:00 to 02:00, inside the window.
+    handle_at(notification_db, consumed, lisbon(2036, 3, 30, 0, 45))
+
+    assert delivered_at(notification_db, rui, consumed) == [utc(2036, 3, 30, 1, 0)]
+
+
+def test_nfr_dat_03_autumn_change_held_until_the_repeated_hour(notification_db):
+    (rui,) = accounts(1)
+    set_windows(notification_db, rui, TimeWindow(("sun",), time(1, 15), time(1, 45)))
+    consumed = followed_change(notification_db, rui)
+
+    # 00:50 UTC is 01:50 in Lisbon the first time; the window opens again at 01:15 the second time.
+    handle_at(notification_db, consumed, utc(2036, 10, 26, 0, 50))
+
+    assert delivered_at(notification_db, rui, consumed) == [utc(2036, 10, 26, 1, 15)]
+
+
+def test_fr_sub_04_passenger_without_windows_delivered_at_once(notification_db):
+    ana, rui = accounts(2)
+    set_windows(notification_db, ana, WEEKDAY_MORNINGS)
+    consumed = followed_change(notification_db, ana, rui)
+
+    before = database_now(notification_db)
+    result = handle_at(notification_db, consumed, lisbon(2036, 12, 2, 6, 30))
+    after = database_now(notification_db)
+
+    # One statement stores both: Rui's at once, Ana's at her window.
+    assert result == Result(Outcome.ACCEPTED, delivered=2, held=1)
+    (stored,) = delivered_at(notification_db, rui, consumed)
+    assert before <= stored <= after
+    assert delivered_at(notification_db, ana, consumed) == [utc(2036, 12, 2, 7, 0)]
+
+
+def test_fr_sub_04_held_time_never_before_database_now(notification_db):
+    (ana,) = accounts(1)
+    set_windows(notification_db, ana, WEEKDAY_MORNINGS)
+    consumed = followed_change(notification_db, ana)
+
+    # A service clock far behind the database's: the computed time, 2020-12-01 07:00, has passed.
+    before = database_now(notification_db)
+    result = handle_at(notification_db, consumed, lisbon(2020, 12, 1, 6, 30))
+    after = database_now(notification_db)
+
+    assert result == Result(Outcome.ACCEPTED, delivered=1)
+    (stored,) = delivered_at(notification_db, ana, consumed)
+    assert before <= stored <= after
+
+
+def test_fr_not_03_redelivery_while_held_keeps_one_notification(notification_db):
+    (ana,) = accounts(1)
+    set_windows(notification_db, ana, WEEKDAY_MORNINGS)
+    consumed = followed_change(notification_db, ana)
+
+    assert handle_at(notification_db, consumed, lisbon(2036, 12, 2, 6, 30)).held == 1
+    again = handle_at(notification_db, consumed, lisbon(2036, 12, 2, 6, 40))
+
+    assert again.outcome == Outcome.DUPLICATE
+    assert delivered_at(notification_db, ana, consumed) == [utc(2036, 12, 2, 7, 0)]
+
+
+def test_fr_sub_04_windows_changed_while_held_apply_to_later_changes(notification_db):
+    (ana,) = accounts(1)
+    set_windows(notification_db, ana, WEEKDAY_MORNINGS)
+    held = followed_change(notification_db, ana)
+    handle_at(notification_db, held, lisbon(2036, 12, 2, 6, 30))
+
+    set_windows(notification_db, ana)
+    later = followed_change(notification_db, ana)
+    before = database_now(notification_db)
+    result = handle_at(notification_db, later, lisbon(2036, 12, 2, 6, 40))
+    after = database_now(notification_db)
+
+    assert delivered_at(notification_db, ana, held) == [utc(2036, 12, 2, 7, 0)]
+    assert result == Result(Outcome.ACCEPTED, delivered=1)
+    (stored,) = delivered_at(notification_db, ana, later)
+    assert before <= stored <= after

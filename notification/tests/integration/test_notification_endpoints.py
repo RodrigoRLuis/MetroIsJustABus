@@ -1,18 +1,21 @@
 """Acceptance tests of the notification history against a real, migrated notification database,
 reached with the application role as in the deployed topology (FR-NOT-06, FR-HIS-01, NFR-SEC-01,
 NFR-DAT-03, NFR-COM-03; TD-003, TD-004, TD-007, TD-008 of add-notification-history, TD-003 of
-accept-network-events-v2, TD-002 of accept-schedule-events-v2).
+accept-network-events-v2, TD-002 of accept-schedule-events-v2, TD-007 of
+add-notification-time-windows).
 
 Nothing in notification delivers notifications yet (#44), so the tests insert them through the
 application role, the role delivery will use. Core is not running: tokens are verified with the
 configured public key only."""
 
+import time
 import uuid
 from datetime import datetime, timedelta, timezone
 
 import pytest
 
 from notification.app import create_app
+from notification.notifications.service import Position, encode_cursor
 from testsupport import contracts
 from testsupport.notification_api import UNREACHABLE
 from testsupport.notifications import event_example, insert_notification, trip_past_midnight
@@ -81,6 +84,19 @@ def deliver(connection, passenger, minutes: int, **fields) -> str:
     ))
 
 
+def held(connection, passenger, seconds: float) -> tuple[str, datetime]:
+    """A notification held until a moment just ahead of the database's clock."""
+    until = connection.execute("SELECT now() + make_interval(secs => %s)", (seconds,)).fetchone()[0]
+    return str(insert_notification(connection, passenger.account_id, until)), until
+
+
+def wait_for_database_clock(connection, moment: datetime) -> None:
+    deadline = time.monotonic() + 10
+    while connection.execute("SELECT now()").fetchone()[0] < moment:
+        assert time.monotonic() < deadline, "the database clock did not reach the held time"
+        time.sleep(0.1)
+
+
 def test_fr_not_06_list_returns_only_own_notifications_newest_first(client, delivery):
     ana, rui = Passenger(client), Passenger(client)
     first = deliver(delivery, ana, 0)
@@ -134,6 +150,42 @@ def test_fr_not_06_notification_delivered_while_paging_is_not_repeated(client, d
     assert sorted(ids(first_page["items"]) + ids(remaining)) == sorted(older)
     assert newest not in ids(remaining)
     assert ids(ana.page(limit=20)["items"])[0] == newest
+
+
+def test_fr_not_06_held_notification_not_listed_until_delivered(client, delivery):
+    ana = Passenger(client)
+    older = deliver(delivery, ana, 0)
+    newer = deliver(delivery, ana, 1)
+    waiting, until = held(delivery, ana, 1.5)
+
+    # Neither the first page nor a page after a cursor shows it while it is held.
+    first = ana.page(limit=1)
+    assert ids(first["items"]) == [newer]
+    assert ids(ana.page(limit=1, cursor=first["next_cursor"])["items"]) == [older]
+    # Cursors are not signed: one made up with a later position does not show it either.
+    made_up = encode_cursor(Position(until + timedelta(days=1), uuid.UUID(int=0)))
+    assert ids(ana.page(cursor=made_up)["items"]) == [newer, older]
+
+    wait_for_database_clock(delivery, until)
+
+    # From its delivered_at it is the newest, at the top of a new first page.
+    assert ids(ana.page()["items"]) == [waiting, newer, older]
+
+
+def test_fr_not_06_held_notification_not_found_until_delivered(client, delivery):
+    ana = Passenger(client)
+    waiting, until = held(delivery, ana, 1.5)
+
+    response = ana.get(waiting)
+    assert response.status_code == 404
+    assert response.json["error"]["code"] == "NOTIFICATION_NOT_FOUND"
+
+    wait_for_database_clock(delivery, until)
+
+    response = ana.get(waiting)
+    assert response.status_code == 200
+    assert response.json["notification_id"] == waiting
+    assert datetime.fromisoformat(response.json["delivered_at"]) == until
 
 
 def test_fr_not_06_empty_history(client):

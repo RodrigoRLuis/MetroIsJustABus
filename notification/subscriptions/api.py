@@ -1,4 +1,5 @@
-"""HTTP handlers for subscriptions and notification preferences (TD-008, TD-010).
+"""HTTP handlers for subscriptions, notification preferences (TD-008, TD-010) and time windows
+(add-notification-time-windows TD-001).
 
 Every route verifies the passenger's token first, then validates every input, and only then opens
 the database, so an unauthenticated or malformed request never reaches the data. The account always
@@ -20,6 +21,7 @@ from notification.subscriptions.service import (
     SubscriptionNotFound,
     SubscriptionService,
 )
+from notification.subscriptions.windows import WindowInvalid, parse_windows
 from platform_common.auth import require_auth
 from platform_common.db import connect
 from platform_common.runtime import error_response
@@ -115,6 +117,26 @@ def replace_preferences() -> Any:
     event_types = parse_event_types(json_object({"event_types"})["event_types"])
     with connect(database_url(), "notification") as connection:
         stored = service(connection).replace_preferences(g.principal.account_id, event_types)
+    return jsonify(stored)
+
+
+@blueprint.get("/api/v1/notification-preferences/time-windows")
+@require_auth("passenger")
+def get_time_windows() -> Any:
+    with connect(database_url(), "notification") as connection:
+        stored = service(connection).get_time_windows(g.principal.account_id)
+    return jsonify(stored)
+
+
+@blueprint.put("/api/v1/notification-preferences/time-windows")
+@require_auth("passenger")
+def replace_time_windows() -> Any:
+    try:
+        windows = parse_windows(json_object({"time_windows"})["time_windows"])
+    except WindowInvalid as error:
+        raise RequestInvalid(str(error)) from None
+    with connect(database_url(), "notification") as connection:
+        stored = service(connection).replace_time_windows(g.principal.account_id, windows)
     return jsonify(stored)
 
 

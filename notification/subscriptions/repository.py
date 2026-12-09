@@ -7,8 +7,13 @@ import psycopg
 from psycopg.rows import dict_row
 
 from notification.subscriptions.service import SubscriptionAlreadyExists
+from notification.subscriptions.windows import TimeWindow
 
 COLUMNS = "id, target_type, target_id, active, created_at, updated_at"
+INSERT_WINDOW = (
+    "INSERT INTO notification_time_windows (account_id, position, days, start_time, end_time)"
+    " VALUES (%s, %s, %s::text[], %s, %s)"
+)
 
 
 class SubscriptionRepository:
@@ -93,3 +98,28 @@ class SubscriptionRepository:
             (account_id, event_types),
         ).fetchone()
         return row[0]
+
+    def find_time_windows(self, account_id: uuid.UUID) -> list[TimeWindow]:
+        rows = self.connection.execute(
+            "SELECT days, start_time, end_time FROM notification_time_windows"
+            " WHERE account_id = %s ORDER BY position",
+            (account_id,),
+        ).fetchall()
+        return [TimeWindow(tuple(days), start, end) for days, start, end in rows]
+
+    def save_time_windows(
+        self, account_id: uuid.UUID, windows: list[TimeWindow]
+    ) -> list[TimeWindow]:
+        # Replaced whole, in the caller's transaction, after the account's lock (TD-005).
+        self.connection.execute(
+            "DELETE FROM notification_time_windows WHERE account_id = %s", (account_id,)
+        )
+        with self.connection.cursor() as cursor:
+            cursor.executemany(
+                INSERT_WINDOW,
+                [
+                    (account_id, position, list(window.days), window.start, window.end)
+                    for position, window in enumerate(windows)
+                ],
+            )
+        return self.find_time_windows(account_id)

@@ -2,7 +2,7 @@ openapi: 3.1.0
 info:
   title: MetroIsJustABus Ticketing API
   version: 1.0.0
-  description: Ticket types, purchases, ticket lookup and occupancy reads are available. Validation and operations marked x-implemented false are planned.
+  description: Ticket types, purchases, ticket lookup, boarding validation, staff validation history and occupancy reads are available. Operations marked x-implemented false are planned.
 servers: [{url: 'http://ticketing:8001'}]
 paths:
   /health:
@@ -296,7 +296,18 @@ paths:
       summary: Validate a ticket owned by the verified subject
       security: [{bearerAuth: []}]
       x-role: passenger
-      description: An identical retry with the same account and key returns the original result. Reusing the key for different input returns 409. Every completed decision returns 200. A ticket-rule rejection is recorded with its reason_code and consumes no journey. A stop outside the trip returns 422 before a validation decision is recorded. Failed trip backfill returns 503 without consuming a journey.
+      description: >
+        An identical retry with the same account and key returns the original result.
+        Reusing the key for different input returns 409. Every completed decision returns 200
+        and carries the server's UTC decision time. Rejections consume no journey and include
+        TICKET_NOT_YET_VALID, TICKET_EXPIRED, TICKET_EXHAUSTED, TRIP_CANCELLED,
+        TRIP_WITHDRAWN or TRIP_OUTSIDE_BOARDING_WINDOW. The boarding window starts at the
+        first served stop's expected instant (inclusive) and ends at the last served stop's
+        expected instant (exclusive), including the expected time of any diversion alternative.
+        A stop must be served directly or as a diversion alternative, with another served
+        stop after it. The terminal position is arrival only.
+        An ineligible stop returns 422 STOP_OUTSIDE_TRIP before a decision is recorded.
+        Failed trip backfill or unavailable storage returns 503 without consuming a journey.
       parameters:
         - {$ref: '#/components/parameters/IdempotencyKey'}
       requestBody:
@@ -307,7 +318,7 @@ paths:
             example: {"ticket_id":"95b07318-6370-46eb-a53b-e8bd957c5295","trip_id":"95b07318-6370-46eb-a53b-e8bd957c5295","stop_id":"95b07318-6370-46eb-a53b-e8bd957c5295","validated_at":"2026-12-05T13:00:00Z"}
       responses:
         '200':
-          description: Validate a ticket owned by the verified subject
+          description: Accepted or rejected boarding decision
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Validation'}
@@ -324,24 +335,43 @@ paths:
       summary: Read validation history and totals for the selection
       security: [{bearerAuth: []}]
       x-role: staff
+      description: >
+        Combine the provided filters with AND. The period applies to the UTC decision time.
+        Return one page ordered by validated_at descending, then validation_id descending.
+        The accepted and rejected counts cover all matching validations at the time of the
+        request, independent of the page. An empty selection returns an empty list and zero
+        totals. Unknown, repeated or malformed filters, invalid or mismatched cursors, and
+        periods with until at or before from return 400 INVALID_INPUT.
       parameters:
         - {name: ticket_id, in: query, schema: {type: string, format: uuid}}
         - {name: ticket_type_id, in: query, schema: {type: string, format: uuid}}
         - {name: line_id, in: query, schema: {type: string, format: uuid}}
         - {name: trip_id, in: query, schema: {type: string, format: uuid}}
         - {name: stop_id, in: query, schema: {type: string, format: uuid}}
-        - {name: from, in: query, schema: {type: string, format: date-time}}
-        - {name: until, in: query, schema: {type: string, format: date-time}}
+        - name: from
+          in: query
+          description: Inclusive decision timestamp with an explicit UTC offset.
+          schema: {type: string, format: date-time}
+        - name: until
+          in: query
+          description: Exclusive decision timestamp with an explicit UTC offset.
+          schema: {type: string, format: date-time}
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 100, default: 50}}
+        - name: cursor
+          in: query
+          description: Opaque next_cursor from the previous page. Use the same filters and limit. Omit for the first page or when changing the query.
+          schema: {type: string, minLength: 1}
       responses:
         '200':
-          description: Read validation history and totals for the selection
+          description: A page of validations and totals for all matching records
           content:
             application/json:
               schema: {$ref: '#/components/schemas/History'}
-              example: {"validations":[{"validation_id":"95b07318-6370-46eb-a53b-e8bd957c5295","ticket_id":"95b07318-6370-46eb-a53b-e8bd957c5295","trip_id":"95b07318-6370-46eb-a53b-e8bd957c5295","stop_id":"95b07318-6370-46eb-a53b-e8bd957c5295","validated_at":"2026-12-05T13:00:00Z","decision":"accepted"}],"accepted_count":1,"rejected_count":0}
+              example: {"validations":[{"validation_id":"95b07318-6370-46eb-a53b-e8bd957c5295","ticket_id":"95b07318-6370-46eb-a53b-e8bd957c5295","trip_id":"95b07318-6370-46eb-a53b-e8bd957c5295","stop_id":"95b07318-6370-46eb-a53b-e8bd957c5295","validated_at":"2026-12-05T13:00:00Z","decision":"accepted"}],"next_cursor":null,"accepted_count":1,"rejected_count":0}
         '401': {$ref: '#/components/responses/AUTHENTICATION_REQUIRED'}
         '403': {$ref: '#/components/responses/FORBIDDEN'}
         '400': {$ref: '#/components/responses/INVALID_INPUT'}
+        '503': {$ref: '#/components/responses/DEPENDENCY_UNAVAILABLE'}
   /api/v1/trips/{trip_id}/occupancy:
     get:
       summary: Read current trip occupancy
@@ -546,7 +576,10 @@ components:
         ticket_id: {type: string, format: uuid}
         trip_id: {type: string, format: uuid}
         stop_id: {type: string, format: uuid}
-        validated_at: {type: string, format: date-time}
+        validated_at:
+          type: string
+          format: date-time
+          description: Client timestamp with an explicit UTC offset. Used in request identity, while the server clock determines ticket eligibility and decision time.
     Validation:
       type: object
       additionalProperties: false
@@ -556,7 +589,10 @@ components:
         ticket_id: {type: string, format: uuid}
         trip_id: {type: string, format: uuid}
         stop_id: {type: string, format: uuid}
-        validated_at: {type: string, format: date-time}
+        validated_at:
+          type: string
+          format: date-time
+          description: Server UTC decision time, preserved on retry.
         decision: {type: string, enum: [accepted, rejected]}
         reason_code: {type: string, pattern: '^[A-Z][A-Z0-9]*(_[A-Z0-9]+)*$'}
       if:
@@ -568,9 +604,13 @@ components:
     History:
       type: object
       additionalProperties: false
-      required: [validations, accepted_count, rejected_count]
+      required: [validations, next_cursor, accepted_count, rejected_count]
       properties:
         validations: {type: array, items: {$ref: '#/components/schemas/Validation'}}
+        next_cursor:
+          type: [string, "null"]
+          minLength: 1
+          description: Opaque cursor for the next page, or null when the current page is the last one.
         accepted_count: {type: integer, minimum: 0}
         rejected_count: {type: integer, minimum: 0}
     Occupancy:
