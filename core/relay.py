@@ -14,7 +14,7 @@ from datetime import datetime, timedelta
 from typing import Any
 
 import pika
-from pika.exceptions import AMQPError
+from pika.exceptions import AMQPConnectionError, AMQPError
 
 from core.database import DependencyUnavailable
 from core.messaging import EventPublisher
@@ -163,9 +163,17 @@ class OutboxRelay:
             self.disconnect()
             try:
                 self.connection = self.connect_broker()
-            except AMQPError:
-                log(self.failure_level(), "The broker is unreachable; the events stay pending.")
-                raise
+            except (AMQPError, OSError) as error:
+                name = type(error).__name__
+                log(
+                    self.failure_level(),
+                    f"The broker is unreachable ({name}); the events stay pending.",
+                )
+                if isinstance(error, AMQPError):
+                    raise
+                # pika lets socket errors through, such as the gaierror of a broker container
+                # whose name no longer resolves: the same outage, not a bug.
+                raise AMQPConnectionError(name) from error
             self.publisher = EventPublisher(self.connection)
         assert self.publisher is not None
         return self.publisher

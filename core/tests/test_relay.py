@@ -7,6 +7,7 @@ Requirements: NFR-REL-02, NFR-COM-05, NFR-COM-06, NFR-AVL-02.
 
 import json
 import logging
+import socket
 import uuid
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
@@ -320,6 +321,31 @@ def test_nfr_com_05_relay_keeps_retrying_with_event_pending(tmp_path, caplog):
         assert "core.trip.delayed" in line["message"]
         assert "NackError" in line["message"]
     assert "amqp://" not in caplog.text and "postgresql://" not in caplog.text
+
+
+def test_nfr_com_05_unresolvable_broker_is_an_outage(tmp_path, caplog):
+    # Found by the local stack check of task 5.3: with the broker's container stopped, its name
+    # no longer resolves and pika raises socket.gaierror, an OSError, not an AMQPError.
+    class UnresolvableBroker(FakeBroker):
+        def connect(self):
+            raise socket.gaierror(-3, "Temporary failure in name resolution")
+
+    database = FakeOutboxDatabase(event_at("2026-12-08T10:00:00Z"))
+    relay = make(database, UnresolvableBroker(database.calls))
+
+    with caplog.at_level(logging.INFO):
+        run_worker(relay, tmp_path, seconds=0)
+
+    [failure] = [
+        record for record in caplog.records if record.getMessage().startswith("Task outbox-relay")
+    ]
+    # Logged as an outage, a warning at first, not as a bug.
+    assert failure.levelno == logging.WARNING
+    assert "AMQPConnectionError" in failure.getMessage()
+    assert any(
+        "The broker is unreachable (gaierror)" in record.getMessage() for record in caplog.records
+    )
+    assert len(database.pending()) == 1
 
 
 def test_nfr_com_05_relay_success_resets_failure_level():
