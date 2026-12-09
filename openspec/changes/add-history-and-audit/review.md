@@ -117,3 +117,9 @@ No claim is DEFERRED.
   before opening the PR.
 - **Workflow.** Open the PR stacked on #127 and say so in its body; archive the change as the PR's last commit,
   after `add-disruption-management` and `add-event-publishing` are archived.
+
+## Refresh after #116 merged (2026-12-09)
+
+| Task | Claim | Command | Exit code | Verdict |
+|------|-------|---------|-----------|---------|
+| 1.1 (second refresh) | #116 was squash-merged into `main` (8664e99), and #127 now targets `main` and has merged it (9b4eca1), so its branch holds #116's final state, including the three commits the first refresh lacked. Merged `origin/feat/add-event-publishing` at 9b4eca1 into this branch (44e07e2): no conflict. `design.md` now names the core worker ADR by its new number, 013 (#127 renumbered it from 010, which #126 took). Migrations 010 to 012 still apply in order; every service write path still gets an `AuditLog`; the `audit_entries` row of `data-retention.md` and the `audit-anonymise` paragraph of `broker-topology.md` survived the merge; `README.md` was not changed by it, so the 9.1 walkthrough still holds. Timings in this run: audit read at 100,000 entries 9.8, 9.4 and 14.0 ms; anonymisation of 2,500 entries in 6 batches, slowest 13.0 ms. The follow-up "#116's newer commits" of the claims is closed. After #127 is squash-merged, `main` is merged here once more | `make test` (1042 passed); `make test-integration TEST_PG_CONTAINER=audit-full-pg TEST_MQ_CONTAINER=audit-full-mq TEST_PG_PORT=57632 TEST_MQ_PORT=57872 TEST_MQ_MANAGEMENT_PORT=57873` (593 passed, 1 skipped as before, 12 warnings all inside `pika`); `python -m pytest tests/test_contracts.py` (267 passed); `openspec validate add-history-and-audit --strict` (valid); `ruff check` | 0 | PASS |
