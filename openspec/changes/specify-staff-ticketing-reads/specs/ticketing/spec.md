@@ -2,7 +2,7 @@
 
 ### Requirement: Versioned contract for staff ticket consultation
 
-The repository SHALL define staff-only ticket list and detail operations in Ticketing v1. The list SHALL define filters for account UUID, ticket type UUID, effective state and purchase time, ordered by purchase time descending and ticket UUID descending, with an opaque cursor.
+The repository SHALL define staff-only ticket list and detail operations in Ticketing v1. The list SHALL define filters for account UUID, ticket type UUID, effective ticket state via `state` and purchase time, ordered by purchase time descending and ticket UUID descending, with an opaque cursor.
 Implements: FR-TKT-10, FR-ACC-04, NFR-SEC-01, NFR-COM-03, NFR-COM-05, NFR-DAT-03
 
 #### Scenario: Staff browse or look up tickets

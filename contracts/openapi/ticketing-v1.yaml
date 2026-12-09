@@ -205,8 +205,8 @@ paths:
       security: [{bearerAuth: []}]
       description: |
         Returns matching tickets ordered by purchased_at descending and ticket_id descending.
-        Filters combine using AND. Status is the effective ticket state at the time of the
-        request, not the purchase outcome. A cursor used with different filters or a
+        Filters combine using AND. The state filter uses the effective ticket state at the
+        time of the request. A cursor used with different filters or a
         different limit returns 400 INVALID_INPUT. The final page has a null next_cursor.
       parameters:
         - {name: ticket_type_id, in: query, schema: {type: string, format: uuid}}
@@ -214,9 +214,9 @@ paths:
           in: query
           description: UUID of the account that owns the ticket.
           schema: {type: string, format: uuid}
-        - name: status
+        - name: state
           in: query
-          description: Same effective state returned in the ticket's state field.
+          description: Effective ticket state, using the same values as the response.
           schema: {$ref: '#/components/schemas/Ticket/properties/state'}
         - name: from
           in: query

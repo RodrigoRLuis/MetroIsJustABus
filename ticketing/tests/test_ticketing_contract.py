@@ -83,8 +83,9 @@ def test_fr_tkt_10_staff_ticket_consultation_contract():
     assert set(listing["responses"]) == {"200", "400", "401", "403", "422", "503"}
     assert set(detail["responses"]) == {"200", "400", "401", "403", "404", "503"}
     filters = {item["name"]: item["schema"] for item in listing["parameters"]}
-    assert set(filters) == {"ticket_type_id", "account_id", "status", "from", "until", "limit",
+    assert set(filters) == {"ticket_type_id", "account_id", "state", "from", "until", "limit",
                             "cursor"}
+    assert filters["state"] == {"$ref": "#/components/schemas/Ticket/properties/state"}
     assert filters["limit"] == {"type": "integer", "minimum": 1, "maximum": 100, "default": 50}
     assert "purchased_at descending and ticket_id descending" in listing["description"]
     cursor = next(item for item in listing["parameters"] if item["name"] == "cursor")
