@@ -467,6 +467,20 @@ def test_nfr_sec_01_passenger_or_anonymous_write_records_nothing(
     assert audit_entries(owner) == entries
 
 
+def test_fr_his_03_concurrent_change_records_nothing(client, owner, core_db, staff, line_id):
+    entries = audit_entries(owner)
+
+    # The line lock is held before the request starts, so the registration waits for it past the
+    # lock timeout every time.
+    with core_db.connect_owner() as holder:
+        holder.execute("SELECT 1 FROM lines WHERE id = %s FOR UPDATE", (line_id,))
+        response = client.post(DISRUPTIONS, json=cancellation(line_id), headers=staff)
+        holder.rollback()
+
+    assert_error(response, 409, "CONCURRENT_CHANGE")
+    assert audit_entries(owner) == entries
+
+
 def test_fr_his_03_preview_reads_and_login_record_nothing(
     client, owner, core_db, clock, staff, line_id, trip_id
 ):
