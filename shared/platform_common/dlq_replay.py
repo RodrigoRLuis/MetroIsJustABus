@@ -2,18 +2,18 @@
 
 Run from the core image, which has pika and the broker URL:
 
-    docker compose run --rm core-dispatcher \\
+    docker compose run --rm core-worker \\
         python -m platform_common.dlq_replay --consumer notification
-    docker compose run --rm core-dispatcher \\
+    docker compose run --rm core-worker \\
         python -m platform_common.dlq_replay --consumer notification --replay [--event-id <id>]
 
 Without --replay it only lists, and the DLQ keeps every message in its order. A replayed event
 goes through the default exchange to `<consumer>.core-events.v1` only: through `core.events.v1`
 a trip event would reach the other consumer again. It keeps its body and identity but loses
-`expiration`, `retry_count` and the dead-letter history, so it does not expire back into the
-DLQ within 8 s and gets the consumer's full retry budget again. A DLQ message is acknowledged
-(removed) only after the broker confirms its replay. A replay confirmed just before a crash may
-be replayed twice, which the consumer absorbs by deduplicating on `event_id` (NFR-COM-06).
+`retry_count` and the dead-letter history (the broker already removed `expiration` when it
+dead-lettered the message), so it gets the consumer's full retry budget again. A DLQ message is
+acknowledged (removed) only after the broker confirms its replay. A replay confirmed just before a
+crash may be replayed twice, which the consumer absorbs by deduplicating on `event_id` (NFR-COM-06).
 """
 
 import argparse

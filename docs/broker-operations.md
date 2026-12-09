@@ -16,7 +16,8 @@ alias dc='docker compose --env-file .env'
 
 Open `http://<vm-address>:3000` (`GRAFANA_PORT`) and log in as `admin` with `GRAFANA_ADMIN_PASSWORD` from the
 VM's `.env`. That variable is required: without it every `docker compose` command fails, including a deploy
-and its rollback, because Grafana gets no default admin password. If port 3000 is not reachable from your network, tunnel it and open `http://localhost:3000`:
+and its rollback, because Grafana gets no default admin password. If port 3000 is not reachable from your
+network, tunnel it and open `http://localhost:3000`:
 
 ```sh
 ssh -L 3000:localhost:3000 <user>@dei-prod-vm
