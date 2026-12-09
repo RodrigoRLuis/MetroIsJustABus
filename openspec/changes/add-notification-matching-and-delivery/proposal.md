@@ -10,7 +10,7 @@ the passenger's account, which the same transaction that matches the change can 
 
 #43 requires an open decision of the project context to be settled with the core owner: how notification learns
 the line, stop and trip relations it needs for indirect matches, without calling core. This change proposes
-ADR-010: match only on the relations that core's events already carry. Trip events carry the trip's line and
+ADR-011: match only on the relations that core's events already carry. Trip events carry the trip's line and
 stops, disruption events carry their expanded `line_ids`, `stop_ids` and `trip_ids`, line events carry the stop
 sequence, and schedule events carry the line. No local copy of the network and no contract change are needed.
 The core owner agreed to it on #43 before implementation started.
@@ -61,7 +61,7 @@ None. `notifications` is created by `add-notification-history` (#84), which merg
   `INSERT ... SELECT` per change), the worker's outcome log, unit and integration tests. No new migration: the
   tables and the `(target_type, target_id)` index of #81 and #84 already serve the query.
 - **core**: no code change. The decision relies on what core's events carry (TD-012 of
-  `add-core-schema-and-contracts`). The core owner agreed to ADR-010 on #43 on 2026-12-08 and confirmed both
+  `add-core-schema-and-contracts`). The core owner agreed to ADR-011 on #43 on 2026-12-08 and confirmed both
   assumptions: a disruption's `trip_ids` hold every trip whose events carry its `cause_disruption_id`, and
   `core.trip.updated` is written only for a capacity change, so it notifies nobody.
 - **ticketing, web**: no change. Web's notification screen (#60) reads the history API of #84, which these
@@ -70,12 +70,13 @@ None. `notifications` is created by `add-notification-history` (#84), which merg
   core's data schema by `change_type` and `event_version` (#84, TD-010).
 - **Events**: consumes the same 19 event types as #86. Produces none.
 - **Migrations**: none.
-- **ADRs**: new `docs/adr/010-matching-from-event-relations.md`, Accepted on 2026-12-08 after the core owner
-  agreed on #43. ADR-009 is the simulated-payment ADR of #91, so 010 is the next number.
+- **ADRs**: new `docs/adr/011-matching-from-event-relations.md`, Accepted on 2026-12-08 after the core owner
+  agreed on #43. It was approved there as ADR-010, the next number after #91's ADR-009, and is ADR-011 since
+  #126 gave 010 to staff ticket consultation on `main` first (task 6.4).
 - **Tests**: unit tests for the matching rules; integration tests against a real PostgreSQL and RabbitMQ for
   direct, indirect and non-matching changes, preferences, paused subscriptions, duplicates, a stale change, a
   database outage and a restart; an end-to-end test from core's publisher to the passenger's history.
 - **Deployment configuration**: none.
-- **Project context**: `openspec/config.yaml` lists the matching decision (ADR-010) instead of the open
+- **Project context**: `openspec/config.yaml` lists the matching decision (ADR-011) instead of the open
   decision it settles.
-- **Documents**: `docs/notification.md` (matching rules, delivery, what a passenger receives) and ADR-010.
+- **Documents**: `docs/notification.md` (matching rules, delivery, what a passenger receives) and ADR-011.

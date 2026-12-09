@@ -69,7 +69,7 @@ covers a schedule publish. `core.account.deleted` is cleanup, not a notification
 ## Who is notified
 
 Notification finds the passengers a change concerns only from the lines, stops and trips that core's event
-names ([ADR-010](adr/010-matching-from-event-relations.md)). It keeps no copy of the network and never calls
+names ([ADR-011](adr/011-matching-from-event-relations.md)). It keeps no copy of the network and never calls
 core. A change reaches every passenger with an active subscription to one of its targets:
 
 | Core event | Targets |
@@ -87,7 +87,7 @@ core. A change reaches every passenger with an active subscription to one of its
   set preferences. Paused subscriptions never match.
 - A passenger gets at most one notification per change, even when several of their subscriptions match it.
 - Duplicate and stale changes (see Event worker) notify nobody.
-- Two limits are accepted (ADR-010). A stop event names no line, so it reaches only the stop's subscribers. A
+- Two limits are accepted (ADR-011). A stop event names no line, so it reaches only the stop's subscribers. A
   line edit that changes travel times recomputes the line's unstarted trips with `core.trip.scheduled`, which
   notification does not receive: the `core.line.updated` reaches the subscribers of the line and its stops, but
   not passengers who follow only one of those trips.

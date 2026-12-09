@@ -277,6 +277,27 @@ again after #98, #121 and #122 (`c9cd7de`).
 - Exit code: 0
 - Verdict: PASS
 
+### 6.4 Merge after #126 and the ADR number
+
+- Claim: #126 merged on 2026-12-09 with `docs/adr/010-staff-ticket-consultation.md`, while this branch's matching
+  ADR was also ADR-010. `main` is merged in `e691d75` without conflict. The matching ADR is now
+  `docs/adr/011-matching-from-event-relations.md`, titled ADR-011, with a line saying it was approved on #43 as
+  ADR-010. `docs/notification.md`, `notification/events/matching.py`, both matching test modules, line 71 of
+  `openspec/config.yaml` (the matching decision) and this change's design, proposal and tasks name ADR-011.
+  #126's files, including its ADR-010 reference at line 76 of `openspec/config.yaml`, are unchanged. The
+  evidence of 1.1, 1.2 and 5.1 above keeps ADR-010 and the old path, as the commands ran then.
+- Command: `git grep -c "ADR-010" -- . ':!openspec/changes/archive'` finds #126's ADR, its two change files and
+  `openspec/config.yaml` (1), the note in the new ADR (1), the notes in `design.md` (1) and `proposal.md` (1),
+  task 6.4 (3) and `review.md` (12: 7 in the evidence above, 5 in this entry); `git grep -c "ADR-011"`
+  finds the renamed references, among them `docs/notification.md` (2) and `openspec/config.yaml` (1). With `EVENT_CONTRACT_BASE_REF` at `origin/main`
+  (`2a5746e`): `python -m pytest -q -m "not integration"` (848 passed, 466 deselected), `python -m pytest -q
+  notification/tests -m "not integration"` (287 passed), `python -m ruff check shared core ticketing
+  notification tests testsupport conftest.py infra` (passed), `openspec validate --all --strict` (12 passed,
+  with #126's change). The integration tests were not re-run locally: only comments and docstrings changed in
+  them, and CI runs them on the head.
+- Exit code: 0
+- Verdict: PASS
+
 ## Summary
 
 | Claim | Verdict |
@@ -292,6 +313,7 @@ again after #98, #121 and #122 (`c9cd7de`).
 | Documentation (5.1) | PASS |
 | Full validation and compose smoke, including a change made through core's API (6.1) | PASS |
 | Review follow-ups: failure wording and the `ChangeType` description (6.3) | PASS |
+| Merge after #126, matching ADR renumbered to ADR-011 (6.4) | PASS |
 | A trip or disruption change committed in core reaches its passengers | DEFERRED |
 | Web's text for the changed event types | DEFERRED |
 

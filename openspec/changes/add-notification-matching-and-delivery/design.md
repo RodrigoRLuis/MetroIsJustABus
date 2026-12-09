@@ -28,8 +28,8 @@ See proposal.md (Why). The current state that shapes the approach:
   relevant change.
 - The project context lists as open how notification gets the relations it needs for indirect matching:
   carried in core events, a local copy fed by events, or entered in notification. It must be settled with the
-  team and recorded as an ADR. The core owner agreed to the first option on #43 on 2026-12-08, and ADR-010 is
-  Accepted.
+  team and recorded as an ADR. The core owner agreed to the first option on #43 on 2026-12-08, and ADR-011 is
+  Accepted (approved there as ADR-010, renumbered after #126, task 6.4).
 - Since #106, the worker accepts line and stop events at versions 1 and 2, and #120 does the same for schedule
   events. `line-v2` keeps `stops[].stop_id` and `schedule-summary-v2` keeps `line_id`, so matching reads the same
   fields at both versions.
@@ -50,14 +50,14 @@ See proposal.md (Why). The current state that shapes the approach:
 **Non-Goals:**
 
 - Time windows (FR-SUB-04, #46). They will filter the same delivery step later.
-- A local copy of lines, stops and trips (ADR-010 rejects it for now).
+- A local copy of lines, stops and trips (ADR-011 rejects it for now).
 - Push to the browser. Web polls the history API (ADR-007).
 - Notifications about changes notification consumed before this change was deployed. Those events are already
   processed and are not replayed.
 
 ## Decisions
 
-### TD-001: Match on the relations carried in core's events (ADR-010)
+### TD-001: Match on the relations carried in core's events (ADR-011)
 
 Serves: FR-NOT-01, NFR-ARC-04, NFR-COM-04.
 
@@ -73,7 +73,7 @@ A pure function `targets_of(event)` returns the `(target_type, target_id)` pairs
 | `core.stop.updated`, `core.stop.deactivated` | the stop |
 
 A passenger is affected when one of their active subscriptions has one of those targets. This is the first
-option of the open decision, recorded as ADR-010 and approved by the core owner. Notification keeps no copy of
+option of the open decision, recorded as ADR-011 and approved by the core owner. Notification keeps no copy of
 the network, adds no contract and no communication path, and never calls core.
 
 Two limits are accepted. A stop event names no line, so it reaches only the stop's subscribers. A line edit
@@ -81,7 +81,7 @@ that changes travel times recomputes the line's trips that have not started, and
 `core.trip.scheduled` for them, which only ticketing receives (TD-008 of `add-schedules-and-trips`); the edit
 reaches the subscribers of the line and its stops through `core.line.updated`, but not passengers subscribed
 only to one of those trips. The core owner asked for this second limit to be recorded. If line subscribers must
-hear about changes to their stops later, ADR-010 can be superseded by a local copy fed by line events.
+hear about changes to their stops later, ADR-011 can be superseded by a local copy fed by line events.
 
 - **A local copy of the network fed by core's events.** Rejected for now: notification would keep and order a
   second copy of lines, stops and trips, with gaps it cannot backfill, because it cannot call core. It would add
@@ -242,7 +242,7 @@ notification is kept until the account is deleted, and it is never updated. The 
 
 ## Migration Plan
 
-1. ADR-010 is approved by the core owner before implementation. Done on #43 on 2026-12-08.
+1. ADR-011 is approved by the core owner before implementation. Done on #43 on 2026-12-08.
 2. #81, #84 and #86 merge first. This branch starts from #86's branch and is updated from `main` after them.
 3. Deploy as usual. There is no migration, and the new image starts delivering on the next change it consumes.
 4. Rollback: redeploy the previous image. Changes are consumed again without delivery, and notifications

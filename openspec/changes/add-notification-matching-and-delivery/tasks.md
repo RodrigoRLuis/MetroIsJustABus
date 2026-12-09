@@ -2,7 +2,7 @@
 
 Assumptions recorded while planning (confirm in review):
 
-- The core owner approves ADR-010 before implementation starts, and confirms that a disruption's `trip_ids`
+- The core owner approves ADR-011 before implementation starts, and confirms that a disruption's `trip_ids`
   include every trip whose events carry its `cause_disruption_id`, and when `core.trip.updated` is published.
   If the decision changes, the design is updated with the notification owner's agreement before any code.
   Answered on 2026-12-08 by private message, then on #43: agreed, `trip_ids` only grow, and `core.trip.updated`
@@ -22,14 +22,14 @@ Assumptions recorded while planning (confirm in review):
 
 ## 1. Decision
 
-- [x] 1.1 Ask the core owner to approve `docs/adr/010-matching-from-event-relations.md` and to confirm the two
+- [x] 1.1 Ask the core owner to approve `docs/adr/011-matching-from-event-relations.md` and to confirm the two
   assumptions above. Record the answer and set the ADR's status to Accepted, or stop and revise the design.
   Verify: the ADR says Accepted and review.md links the approval. Changed while planning: the answer came first by
   private message on 2026-12-08, and the ADR, design and spec follow it; the core owner posted the same answer on
   #43 that day. (Refs: FR-NOT-01, NFR-COM-04, TD-001, TD-002)
 - [x] 1.2 Move the matching question out of the open decisions of `openspec/config.yaml` into a matching
-  decision that names ADR-010, as #91 did for the payment step and ADR-009. Keep the sentence that notification
-  needs no passenger contact data (ADR-007). Verify: `grep -n 'ADR-010' openspec/config.yaml` finds the new
+  decision that names ADR-011, as #91 did for the payment step and ADR-009. Keep the sentence that notification
+  needs no passenger contact data (ADR-007). Verify: `grep -n 'ADR-011' openspec/config.yaml` finds the new
   line, the open decisions no longer name indirect matching, and `openspec validate --all --strict` exits 0.
   Added while applying, with the notification owner's agreement on 2026-12-08. (Refs: FR-NOT-01, NFR-MNT-02,
   NFR-MNT-03)
@@ -94,7 +94,7 @@ Assumptions recorded while planning (confirm in review):
 - [x] 5.1 Update `docs/notification.md`: which passengers a change reaches (TD-001, TD-002), how preferences
   apply, with the event type table of #81 changed for `core.trip.updated` and `core.trip.reinstated` (TD-003),
   delivery and its failure behaviour, and the log line. Verify: each event family, `cause_disruption_id`,
-  `delivered_at` and ADR-010 are named in the document, and `core.trip.updated` is no longer in the table
+  `delivered_at` and ADR-011 are named in the document, and `core.trip.updated` is no longer in the table
   (`grep`). (Refs: NFR-MNT-03, TD-001 to TD-007)
 
 ## 6. Integration checks
@@ -121,10 +121,19 @@ Assumptions recorded while planning (confirm in review):
   integration"` and `openspec validate --all --strict` exit 0. Added while applying, with the notification
   owner's agreement on 2026-12-09. (Refs: FR-NOT-04, NFR-MNT-02, NFR-MNT-03, TD-005)
 
+- [x] 6.4 Merge `main` after #126, which gives ADR-010 to staff ticket consultation, and renumber the matching ADR
+  to ADR-011: `docs/adr/011-matching-from-event-relations.md`, its references in `docs/notification.md` and
+  `notification/`, the matching decision of `openspec/config.yaml`, and this change's design, proposal and
+  tasks. #126's files and its ADR-010 references stay as they are, and the evidence of 1.1 to 6.3 keeps the
+  number it had when it ran. Verify: `git grep -n "ADR-010"` finds only #126's references, the notes on the
+  former number and that evidence; `python -m pytest -q notification/tests -m "not integration"`, ruff and
+  `openspec validate --all --strict` exit 0. Added while applying, with the notification owner's agreement on
+  2026-12-09. (Refs: FR-NOT-01, NFR-MNT-02)
+
 ## Workflow follow-up
 
 - Branch `feat/add-notification-matching-and-delivery`. Commits `<type>(notification): ...`, the ADR and specs
   under `spec(spec)`, each with the footer `Refs: <IDs>, add-notification-matching-and-delivery/<task>`.
 - PR: stacked on #86 while #81, #84 and #86 are open, with the compare link to #86's branch. One approval from a
-  reviewer who is not the author, with green CI, and the core owner's approval of ADR-010. Closes #43 and #44.
+  reviewer who is not the author, with green CI, and the core owner's approval of ADR-011. Closes #43 and #44.
 - Archive the change as the last commit of the PR when a human asks.

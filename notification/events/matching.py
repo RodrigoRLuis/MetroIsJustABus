@@ -1,8 +1,8 @@
-"""Who a consumed core event concerns, and as which event type of interest (ADR-010; TD-001 to
+"""Who a consumed core event concerns, and as which event type of interest (ADR-011; TD-001 to
 TD-003 of add-notification-matching-and-delivery). Pure functions: no SQL and no broker.
 
 Matching reads only the line, stop and trip ids that the event's data names. Notification keeps no
-copy of the network and never calls core (ADR-010).
+copy of the network and never calls core (ADR-011).
 """
 
 import uuid

@@ -1,7 +1,9 @@
-# ADR-010: Notification Matches Subscribers on the Relations Carried in Core Events
+# ADR-011: Notification Matches Subscribers on the Relations Carried in Core Events
 
 - Status: Accepted
 - Date: 2026-12-07, updated and accepted on 2026-12-08 with the core owner's answers on #43
+- Number: approved on #43 as ADR-010; renumbered on 2026-12-09, when #126 gave 010 to staff ticket
+  consultation on `main`
 
 ## Context
 

@@ -1,6 +1,6 @@
 """Delivery of consumed core events against a real migrated PostgreSQL, through the application
 role as in the deployed topology (FR-NOT-01 to FR-NOT-04, FR-SUB-03, NFR-DAT-03, NFR-TST-02;
-ADR-010, TD-001, TD-003, TD-004 of add-notification-matching-and-delivery)."""
+ADR-011, TD-001, TD-003, TD-004 of add-notification-matching-and-delivery)."""
 
 import copy
 import uuid
@@ -165,7 +165,7 @@ def test_fr_not_01_schedule_line_and_stop_changes(notification_db):
     for consumed in (published, updated, deactivated):
         assert handle(notification_db, consumed).outcome == Outcome.ACCEPTED
 
-    # A schedule names its line; a line names its stops; a stop names only itself (ADR-010).
+    # A schedule names its line; a line names its stops; a stop names only itself (ADR-011).
     assert received(notification_db, published) == [
         (ana, "schedule_change", "core.schedule.published")
     ]

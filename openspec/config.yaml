@@ -68,7 +68,7 @@ context: |
 
   # Matching decision
   - Notification finds the passengers affected by a change only from the line, stop and trip ids that core's
-    events carry, and keeps no copy of the network (FR-NOT-01, ADR-010). Notification needs no passenger
+    events carry, and keeps no copy of the network (FR-NOT-01, ADR-011). Notification needs no passenger
     contact data, because delivery is in-app only and addressed by account id (ADR-007).
 
   # Invariants

@@ -1,5 +1,5 @@
 """Who each core event concerns and as which event type of interest, without a database
-(FR-NOT-01, FR-NOT-03, FR-SUB-03; ADR-010, TD-001 to TD-003 of
+(FR-NOT-01, FR-NOT-03, FR-SUB-03; ADR-011, TD-001 to TD-003 of
 add-notification-matching-and-delivery)."""
 
 import copy
