@@ -61,7 +61,7 @@ is checked against `audit-entry-v1.schema.json`. Unit tests run with `make test`
 
 ## 3. Migration
 
-- [ ] 3.1 Add `core/migrations/012_audit_entries.sql` and its rollback. It does the following:
+- [x] 3.1 Add `core/migrations/012_audit_entries.sql` and its rollback. It does the following:
   - creates the table of TD-003, with check constraints on `entity_type` and `action`;
   - creates the indexes on `occurred_at` and on `(entity_type, entity_id, occurred_at)`;
   - runs `REVOKE UPDATE, DELETE ON audit_entries FROM core_app`;
