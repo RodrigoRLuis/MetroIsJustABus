@@ -42,7 +42,7 @@ Assumptions recorded while planning (confirm in review):
 
 ## 3. Storage and endpoints
 
-- [ ] 3.1 Add `notification/migrations/006_time_windows.sql` and its rollback. Add schema tests in
+- [x] 3.1 Add `notification/migrations/006_time_windows.sql` and its rollback. Add schema tests in
   `notification/tests/integration/test_time_windows_schema.py`:
   - the checks reject an unknown day, a repeated day, no days, seconds and a position out of range;
   - the app role can read and write the table;

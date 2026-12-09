@@ -47,6 +47,7 @@ EXPECTED_TABLES = {
         "notification_preferences",
         "notifications",
         "latest_changes",
+        "notification_time_windows",
     },
 }
 
