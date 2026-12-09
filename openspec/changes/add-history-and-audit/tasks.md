@@ -21,7 +21,7 @@ is checked against `audit-entry-v1.schema.json`. Unit tests run with `make test`
 
 ## 1. Base branch
 
-- [ ] 1.1 Refresh the stack:
+- [x] 1.1 Refresh the stack:
   - merge the latest `feat/add-disruption-management` into `feat/add-event-publishing`, and that into this branch;
   - resolve conflicts on each branch.
 
@@ -183,7 +183,7 @@ is checked against `audit-entry-v1.schema.json`. Unit tests run with `make test`
 
 ## 7. Retention
 
-- [ ] 7.1 Add the anonymisation task `core/audit/anonymise.py` (TD-006): a cutoff of two calendar years before the
+- [x] 7.1 Add the anonymisation task `core/audit/anonymise.py` (TD-006): a cutoff of two calendar years before the
   injected now in UTC (29 February maps to 28 February), and batches of 500 in separate transactions. Register it
   in `core/worker.py` with a 24 h interval. Unit tests in `core/tests/test_audit.py`:
   - `test_nfr_dat_01_cutoff_two_calendar_years_utc`, including 29 February;
@@ -202,7 +202,7 @@ is checked against `audit-entry-v1.schema.json`. Unit tests run with `make test`
   file.
 
   Verify with `make test` and `make test-integration`. (Refs: NFR-DAT-01, NFR-SEC-06, FR-HIS-01, NFR-DAT-03, TD-006)
-- [ ] 7.2 Add the `audit_entries` row of TD-006 to `docs/data-retention.md`. Check that the rows for trips,
+- [x] 7.2 Add the `audit_entries` row of TD-006 to `docs/data-retention.md`. Check that the rows for trips,
   schedules, stops, lines and disruptions say "kept indefinitely", and report any drift instead of fixing another
   change's text silently. Verify by reading the table against design TD-006. (Refs: NFR-DAT-01, FR-HIS-01, TD-006)
 

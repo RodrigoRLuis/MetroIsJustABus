@@ -23,7 +23,7 @@ from testsupport import core_api
 from testsupport.clock import FixedClock, TickingClock
 from testsupport.contracts import validate_response
 from testsupport.core_api import CORRELATION_ID, LINES, new_line, new_stops, timed
-from testsupport.core_seed import insert_line, insert_stop, instant, seed_trip
+from testsupport.core_seed import deactivate, insert_line, insert_stop, instant, seed_trip
 
 pytestmark = pytest.mark.integration
 
@@ -476,6 +476,16 @@ def test_fr_his_02_trips_at_unknown_stop_empty(client, rato):
     assert listed(client, {"stop_id": str(uuid.uuid4())}) == []
 
 
+def test_fr_his_02_trips_at_deactivated_stop_still_listed(client, seed, rato):
+    deactivate(seed, "stops", rato.stop_id)
+
+    items = listed(client, {"stop_id": rato.stop_id})
+
+    assert {item["trip_id"] for item in items} == {
+        trip_id for name, trip_id in rato.trips.items() if name != "9"
+    }
+
+
 def test_fr_his_02_trips_stop_filter_pages_with_cursor(client, rato):
     items = all_pages(client, {"stop_id": rato.stop_id, "limit": 1})
 
@@ -491,7 +501,6 @@ def test_fr_his_02_trips_malformed_stop_id_400(client, stop_id):
     assert response.status_code == 400
     assert response.json["error"]["code"] == "VALIDATION_ERROR"
     assert validate_response(LIST_PATH, "get", 400, response.json) == []
-
 
 def newest_trip_event(owner, trip_id: str) -> dict:
     trip_events = [
