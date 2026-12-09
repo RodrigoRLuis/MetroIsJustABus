@@ -251,6 +251,24 @@ again after #98, #121 and #122 (`c9cd7de`).
 - Exit code: 0
 - Verdict: PASS
 
+### 6.3 Review follow-ups
+
+- Claim: after the review of `6d3e1a4` on #129, TD-005 says that a database outage is retried in the worker and
+  keeps the event queued, and that since #122 any other error while handling a valid event, delivery included,
+  goes through the retry queue to `notification.core-events.v1.dlq`, which the worker's code does
+  (`retry_on=(db.DependencyUnavailable,)`, then `retry_later` for any other exception). Its rejected alternative
+  now says why an outage must not reach the dead-letter queue. `docs/notification.md` says the same. The
+  `ChangeType` description of `notification-v1.yaml` says that `core.trip.updated` is no longer produced and
+  stays listed for compatibility; only the description changed.
+- Command: `grep` finds `Since #122 the worker retries` in `design.md`, `never through the retry queue` next to
+  the new sentence on other errors in `docs/notification.md`, and `no longer produced` in the contract;
+  `EVENT_CONTRACT_BASE_REF=$(git rev-parse origin/main) python -m pytest -q tests/test_contracts.py` (238
+  passed); `python -m pytest -q notification/tests -m "not integration"` (278 passed);
+  `python -m ruff check shared core ticketing notification tests testsupport conftest.py infra` (passed);
+  `openspec validate --all --strict` (11 passed).
+- Exit code: 0
+- Verdict: PASS
+
 ## Summary
 
 | Claim | Verdict |
@@ -265,6 +283,7 @@ again after #98, #121 and #122 (`c9cd7de`).
 | Core's publisher to the passenger's history within 60 s (4.1) | PASS |
 | Documentation (5.1) | PASS |
 | Full validation and compose smoke, including a change made through core's API (6.1) | PASS |
+| Review follow-ups: failure wording and the `ChangeType` description (6.3) | PASS |
 | A trip or disruption change committed in core reaches its passengers | DEFERRED |
 | Web's text for the changed event types | DEFERRED |
 

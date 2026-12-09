@@ -113,6 +113,14 @@ Assumptions recorded while planning (confirm in review):
   `openspec validate add-notification-matching-and-delivery --strict` exits 0. (Refs: NFR-MNT-01, NFR-TST-07,
   NFR-TST-09)
 
+- [x] 6.3 Apply the review of `6d3e1a4`. TD-005 and `docs/notification.md` say that only a database outage is
+  retried in the worker and keeps the event queued, and that any other error during delivery follows #122's
+  retry queue to the dead-letter queue. The `ChangeType` description of `notification-v1.yaml` says that
+  `core.trip.updated` is no longer produced. Verify: `grep` finds the new sentences, and
+  `python -m pytest -q tests/test_contracts.py -k notification`, `python -m pytest -q notification/tests -m "not
+  integration"` and `openspec validate --all --strict` exit 0. Added while applying, with the notification
+  owner's agreement on 2026-12-09. (Refs: FR-NOT-04, NFR-MNT-02, NFR-MNT-03, TD-005)
+
 ## Workflow follow-up
 
 - Branch `feat/add-notification-matching-and-delivery`. Commits `<type>(notification): ...`, the ADR and specs

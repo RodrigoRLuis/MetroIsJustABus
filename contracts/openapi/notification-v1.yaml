@@ -506,7 +506,9 @@ components:
     ChangeType:
       description: >-
         The core event type that caused a notification: one of the core event types that map to an event type
-        of interest (TD-003). Creations and core.account.deleted never notify anyone.
+        of interest (TD-003). Creations and core.account.deleted never notify anyone. core.trip.updated is no
+        longer produced, because core writes it only for a capacity change (TD-003 of
+        add-notification-matching-and-delivery); it stays listed so the contract remains compatible.
       type: string
       enum:
         - core.trip.delayed

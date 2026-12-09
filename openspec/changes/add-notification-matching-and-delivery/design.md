@@ -169,16 +169,24 @@ worker accepts only version 1, which #106 changed.
 
 Serves: FR-NOT-04, FR-NOT-05, NFR-COM-05.
 
-The only way delivery can fail is when notification's own database fails, and then the event's whole
-transaction fails with it. #86's worker already retries it after 1, 2, 4 and 8 s with 2 s per attempt, which
-is ADR-007's delivery policy. After the last attempt, it requeues the event and exits so that the container
-restarts. The change is delivered when the database is back, and never twice (TD-004). A notification is
-stored only once delivered, so its status is `delivered_at`. There is no "failed" row to store, because the
+Delivery is a write to notification's own database, so the failure it expects is a database outage, and then
+the event's whole transaction fails with it. #86's worker already retries it after 1, 2, 4 and 8 s with 2 s per
+attempt, which is ADR-007's delivery policy. After the last attempt, it requeues the event and exits so that the
+container restarts. The change is delivered when the database is back, and never twice (TD-004). A notification
+is stored only once delivered, so its status is `delivered_at`. There is no "failed" row to store, because the
 store that would hold it is the one that failed. Instead, the event stays in the queue and the worker turns
 unhealthy (#86's TD-007).
 
-- **Store a failed status after the limit.** Rejected: it cannot be written while the database is down, and
-  dropping the event to a dead-letter queue would lose the change (FR-NOT-05, Must).
+Any other error while the worker handles a valid event, delivery included, is specific to that event, such as a
+defect. Since #122 the worker retries such an event through the retry queue after 1, 2, 4 and 8 s, and after the
+fourth retry it rejects the event to `notification.core-events.v1.dlq` with an `ERROR` line (TD-006 of
+`add-event-delivery-retries`). There it waits for inspection; nothing replays it. Changed while applying: this
+decision said that delivery can fail only through the database, which #122 changed.
+
+- **Store a failed status after the limit.** Rejected: it cannot be written while the database is down. Dropping
+  the event to the dead-letter queue during an outage would lose the change for every passenger it concerns
+  (FR-NOT-05, Must), so an outage keeps the event in the queue, and only an error specific to one event reaches
+  the dead-letter queue.
 
 ### TD-006: Stale and duplicate changes notify nobody
 

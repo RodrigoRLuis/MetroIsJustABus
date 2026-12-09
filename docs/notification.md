@@ -187,10 +187,12 @@ this one event may use up this event's retries:
 | Broker unreachable at start or after a lost connection | The connection is retried. After the last attempt the worker exits with status 1. Five lost connections in a row without progress also end it |
 | SIGTERM (`docker compose stop`) | The current event is finished, then the worker closes the connection |
 
-Delivery fails only when notification's own database fails, and then the event's whole transaction fails with
-it: nothing is recorded, and the event is retried in the worker as the table says, never through the retry queue.
-Nothing is stored as failed, because the store that would hold it is the one that failed. The event stays in the
-queue, and it is delivered once when the database is back.
+Delivery is part of the event's transaction, so a failure during delivery records nothing of the event. When
+notification's own database fails, the event is retried in the worker, never through the retry queue, then stays
+in the queue as the table says, and it is delivered once when the database is back. Nothing is stored as failed,
+because the store that would hold it is the one that failed. Any other error during delivery is handled as any
+other error with a valid event: it follows the retry queue, and after the fourth retry the event waits in
+`notification.core-events.v1.dlq`.
 
 If the worker stops after the broker confirmed a retry copy and before it acknowledged the original, the event is
 delivered from both queues; the `processed_events` record applies it once (step 2). The same event may then also
