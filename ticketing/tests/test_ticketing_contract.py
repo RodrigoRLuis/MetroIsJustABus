@@ -1,3 +1,5 @@
+from datetime import datetime, timedelta, timezone
+
 from testsupport import contracts
 from ticketing.trip_read_model import read_model_row
 
@@ -72,6 +74,79 @@ def test_nfr_com_03_ticketing_retry():
         )
         assert "original result" in operation["description"]
         assert "409" in operation["responses"]
+
+
+def test_fr_tkt_10_staff_ticket_consultation_contract():
+    paths = DOC["paths"]
+    listing = paths[BASE + "admin/tickets"]["get"]
+    detail = paths[BASE + "admin/tickets/{ticket_id}"]["get"]
+    assert set(listing["responses"]) == {"200", "400", "401", "403", "503"}
+    assert set(detail["responses"]) == {"200", "400", "401", "403", "404", "503"}
+    filters = {item["name"]: item["schema"] for item in listing["parameters"]}
+    assert set(filters) == {"ticket_type_id", "account_id", "state", "from", "until", "limit",
+                            "cursor"}
+    assert filters["state"] == {"$ref": "#/components/schemas/Ticket/properties/state"}
+    assert filters["limit"] == {"type": "integer", "minimum": 1, "maximum": 100, "default": 50}
+    assert "purchased_at descending and ticket_id descending" in listing["description"]
+    cursor = next(item for item in listing["parameters"] if item["name"] == "cursor")
+    assert "400 INVALID_INPUT" in cursor["description"]
+    assert "until at or before from returns 400 INVALID_INPUT" in listing["description"]
+    _, invalid_period = contracts.response_object(DOC, listing["responses"]["400"])
+    assert invalid_period["content"]["application/json"]["example"]["error"]["code"] == (
+        "INVALID_INPUT"
+    )
+    media = "application/json"
+    page = listing["responses"]["200"]["content"][media]["example"]
+    ticket = detail["responses"]["200"]["content"][media]["example"]
+    assert page == {"items": [ticket], "next_cursor": None}
+    assert {"account_id", "purchased_at", "revision", "state"} <= ticket.keys()
+    schema = contracts.uri(API) + "#/components/schemas/StaffTicket"
+    assert contracts.errors(schema, {**ticket, "state": "unknown"})
+    assert contracts.errors(schema, {**ticket, "email": "not-in-the-contract@example.org"})
+
+
+def test_nfr_dat_03_staff_ticket_purchase_period_examples():
+    listing = DOC["paths"][BASE + "admin/tickets"]["get"]
+    params = {item["name"]: item for item in listing["parameters"]}
+    examples = (params["from"]["examples"], params["until"]["examples"])
+    expected = {
+        "lisbon_clock_change": (datetime(2026, 10, 25, 0, 30, tzinfo=timezone.utc), 60),
+        "lisbon_midnight": (datetime(2026, 12, 8, 23, 45, tzinfo=timezone.utc), 30),
+    }
+    for name, (expected_start, minutes) in expected.items():
+        start, end = (datetime.fromisoformat(bound[name]["value"]) for bound in examples)
+        assert start == expected_start
+        assert end - start == timedelta(minutes=minutes)
+    assert "Inclusive" in params["from"]["description"]
+    assert "Exclusive" in params["until"]["description"]
+
+
+def test_fr_tkt_10_staff_catalogue_includes_inactive_types():
+    paths = DOC["paths"]
+    staff = paths[BASE + "admin/ticket-types"]["get"]
+    public = paths[BASE + "ticket-types"]["get"]
+    assert staff["parameters"][0]["name"] == "active"
+    assert staff["parameters"][0]["schema"] == {"type": "boolean"}
+    assert set(staff["responses"]) == {"200", "400", "401", "403", "503"}
+    assert "active and inactive" in staff["description"]
+    media = "application/json"
+    examples = staff["responses"]["200"]["content"][media]["example"]
+    assert {row["active"] for row in examples} == {True, False}
+    assert any(row["revision"] is None for row in examples)
+    assert public["summary"] == "List available ticket types"
+    assert all(row["active"] for row in public["responses"]["200"]["content"][media]["example"])
+
+
+def test_fr_acc_04_staff_ticket_contract_rejects_passengers():
+    paths = DOC["paths"]
+    for path in ("admin/ticket-types", "admin/tickets", "admin/tickets/{ticket_id}"):
+        operation = paths[BASE + path]["get"]
+        assert operation["x-implemented"] is False
+        assert operation["x-role"] == "staff"
+        assert operation["security"] == [{"bearerAuth": []}]
+        for status, code in (("401", "AUTHENTICATION_REQUIRED"), ("403", "FORBIDDEN")):
+            _, response = contracts.response_object(DOC, operation["responses"][status])
+            assert response["content"]["application/json"]["example"]["error"]["code"] == code
 
 
 def test_nfr_com_03_backfill_failure_contract():

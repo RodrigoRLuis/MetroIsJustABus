@@ -1,5 +1,6 @@
 """What a consumed core event does in notification (add-core-event-consumer TD-003, TD-004, TD-006,
-TD-008). No SQL and no broker: the caller runs handle inside one database transaction."""
+TD-008; add-notification-matching-and-delivery TD-004, TD-006, TD-007). No SQL and no broker: the
+caller runs handle inside one database transaction."""
 
 import uuid
 from dataclasses import dataclass
@@ -8,6 +9,7 @@ from enum import StrEnum
 from typing import Protocol
 
 from notification.events.contract import Event
+from notification.events.matching import Target, interest_of, targets_of
 
 ACCOUNT_DELETED = "core.account.deleted"
 # The second part of a core event type names the resource it changed (core.<resource>.<verb>).
@@ -17,7 +19,7 @@ RESOURCE_TYPES = ("line", "stop", "trip", "schedule", "disruption")
 class Outcome(StrEnum):
     DUPLICATE = "duplicate"
     STALE = "stale"
-    # A fresh change. Matching (#43) starts here.
+    # A fresh change, delivered to the passengers it concerns.
     ACCEPTED = "accepted"
     ACCOUNT_DATA_DELETED = "account data deleted"
 
@@ -27,8 +29,13 @@ class Result:
     outcome: Outcome
     # Rows deleted per table, for account deletion only. Counts, never the account id (TD-006).
     deleted: dict[str, int] | None = None
+    # Notifications delivered, for an accepted change only. A count, never the accounts (TD-007).
+    delivered: int | None = None
 
     def describe(self) -> str:
+        if self.delivered is not None:
+            noun = "notification" if self.delivered == 1 else "notifications"
+            return f"{self.outcome}, {self.delivered} {noun}"
         if self.deleted is None:
             return str(self.outcome)
         counts = ", ".join(f"{count} {table}" for table, count in self.deleted.items())
@@ -47,6 +54,8 @@ class EventStore(Protocol):
     ) -> bool: ...
 
     def delete_account_data(self, account_id: uuid.UUID) -> dict[str, int]: ...
+
+    def deliver(self, event: Event, event_type: str, targets: tuple[Target, ...]) -> int: ...
 
 
 def resource_of(event: Event) -> tuple[str, uuid.UUID]:
@@ -73,4 +82,13 @@ class EventService:
             resource_type, resource_id, event.occurred_at, event.event_id
         ):
             return Result(Outcome.STALE)
-        return Result(Outcome.ACCEPTED)
+        return Result(Outcome.ACCEPTED, delivered=self.deliver(event))
+
+    def deliver(self, event: Event) -> int:
+        # In the transaction that recorded the event as processed, so a change is delivered once or
+        # retried whole (TD-004). Stale and duplicate changes never get here (TD-006).
+        event_type = interest_of(event)
+        targets = targets_of(event)
+        if event_type is None or not targets:
+            return 0
+        return self.store.deliver(event, event_type, targets)
