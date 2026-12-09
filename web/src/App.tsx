@@ -18,6 +18,7 @@ import { NotificationsPage } from "./notifications/NotificationsPage";
 import { SubscriptionsProvider } from "./notifications/SubscriptionsContext";
 import { SubscriptionsPage } from "./notifications/SubscriptionsPage";
 import { AccountPage } from "./pages/AccountPage";
+import { StaffArea } from "./staff/StaffArea";
 import { TicketsPage } from "./tickets/TicketsPage";
 import { matchRoute, NavLink, useRouter } from "./router";
 
@@ -55,6 +56,9 @@ function AppShell({ clients, nowSeconds }: { clients: ServiceClients; nowSeconds
     if (stop) {
       return <StopPage key={stop.stopId} stopId={stop.stopId} />;
     }
+    if (path === "/staff" || path.startsWith("/staff/")) {
+      return <StaffArea path={path} core={clients.core.http} navigate={navigate} />;
+    }
     const trip = matchRoute("/trips/:tripId", path);
     if (trip) {
       return <TripPage key={trip.tripId} tripId={trip.tripId} ticketing={ticketing} />;
@@ -80,31 +84,6 @@ function AppShell({ clients, nowSeconds }: { clients: ServiceClients; nowSeconds
         return <NotificationsPage />;
       case "/account":
         return <AccountPage />;
-      case "/staff":
-        if (!isStaff) {
-          return (
-            <section className="card" aria-labelledby="page-heading">
-              <h2 id="page-heading">{t("page.staff.deniedTitle")}</h2>
-              <p role="alert">{t("page.staff.deniedDescription")}</p>
-              {!claims && (
-                <button
-                  type="button"
-                  className="btn-primary"
-                  onClick={() => navigate("/account")}
-                >
-                  {t("page.staff.signInCta")}
-                </button>
-              )}
-            </section>
-          );
-        }
-        return (
-          <section className="card" aria-labelledby="page-heading">
-            <h2 id="page-heading">{t("page.staff.title")}</h2>
-            <p>{t("page.staff.description")}</p>
-            <p role="note">{t("page.staff.notice")}</p>
-          </section>
-        );
       default:
         return (
           <section className="card" aria-labelledby="page-heading">
