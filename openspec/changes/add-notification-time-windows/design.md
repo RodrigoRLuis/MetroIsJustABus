@@ -168,8 +168,10 @@ In the event's transaction:
    statement: an active subscription to one of the event's targets, and preferences that include the event type.
 2. The event service computes each passenger's delivery time with TD-003 and TD-004. The time is none for a
    passenger delivered at once.
-3. One `INSERT ... SELECT FROM unnest(...)` stores the notifications with `COALESCE(time, now())`, under
-   `ON CONFLICT (account_id, event_id) DO NOTHING`.
+3. One `INSERT ... SELECT FROM unnest(...)` stores the notifications with `GREATEST(time, now())`, under
+   `ON CONFLICT (account_id, event_id) DO NOTHING`. `GREATEST` ignores a missing time. It also never stores a
+   time before the database's `now()`, so a worker clock that is behind cannot put a notification under pages
+   already read (TD-007). `RETURNING delivered_at <> now()` says which stored rows are held.
 
 The result keeps the count of stored notifications and adds how many are held. The log line becomes
 `accepted, 3 notifications, 1 held`. The `, 1 held` part appears only when some notification is held, and the log

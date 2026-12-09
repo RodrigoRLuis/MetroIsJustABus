@@ -103,6 +103,14 @@ def is_inside(windows: Iterable[TimeWindow], moment: datetime) -> bool:
     return any(window.contains(local) for window in windows)
 
 
+def held_until(windows: Sequence[TimeWindow], moment: datetime) -> datetime | None:
+    """When a notification delivered at this moment becomes visible, or None for at once: no
+    windows, or a moment inside one (TD-003)."""
+    if not windows or is_inside(windows, moment):
+        return None
+    return next_opening(windows, moment)
+
+
 def next_opening(windows: Sequence[TimeWindow], moment: datetime) -> datetime | None:
     """The earliest moment after this one that is inside a window, in UTC (TD-004).
 

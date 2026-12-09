@@ -65,10 +65,10 @@ Assumptions recorded while planning (confirm in review):
 
 ## 4. Delivery and history
 
-- [ ] 4.1 Hold notifications on delivery:
+- [x] 4.1 Hold notifications on delivery:
   - the event service takes an injected clock and computes each passenger's time with `next_opening`;
   - the repository reads the matched passengers with their windows, then stores the notifications with
-    `COALESCE(time, now())`;
+    `GREATEST(time, now())`;
   - `Result` gains the held count.
 
   Tests:

@@ -2,13 +2,13 @@
 or restarting, none applied twice, stale and malformed events, account deletion, and delivery under
 failures (FR-NOT-03 to FR-NOT-05, FR-ACC-05, NFR-COM-06, NFR-REL-01, NFR-REL-06, NFR-SEC-08,
 NFR-OBS-01, NFR-TST-06; TD-003, TD-004, TD-005 of add-core-event-consumer; TD-002, TD-004, TD-005,
-TD-007 of add-notification-matching-and-delivery)."""
+TD-007 of add-notification-matching-and-delivery; TD-006 of add-notification-time-windows)."""
 
 import json
 import logging
 import threading
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, time, timezone
 from functools import partial
 
 import pika
@@ -18,6 +18,7 @@ from pika.exceptions import StreamLostError
 
 from notification.events.repository import EventRepository
 from notification.events.service import EventService
+from notification.subscriptions.windows import TimeWindow
 from notification.worker import Worker, broker_parameters, handle_event
 from platform_common import db
 from platform_common.runtime import JsonFormatter
@@ -382,6 +383,66 @@ def test_fr_not_04_database_down_change_delivered_once_after_recovery(
     assert worker(broker, notification_db.app_url, tmp_path).run() == 0
 
     assert notified(notification_db) == [(ana, "core.trip.cancelled", sent["event_id"])]
+    assert broker.depth() == 0
+
+
+class StoresThenLosesConnection(EventRepository):
+    """Reads the matched passengers and stores their notifications, then fails before the commit."""
+
+    def deliver(self, *args):
+        super().deliver(*args)
+        raise psycopg.OperationalError("connection lost")
+
+
+def test_nfr_rel_01_database_fails_before_commit_held_notification_stored_once(
+    broker, notification_db, tmp_path
+):
+    ana, rui = uuid.uuid4(), uuid.uuid4()
+    sent = uncaused_trip_event("core.trip.cancelled")
+    for account in (ana, rui):
+        subscribe(notification_db, account, "trip", sent["data"]["trip_id"])
+    with notification_db.connect_app(autocommit=True) as connection:
+        window = TimeWindow(("tue",), time(7, 0), time(9, 30))
+        connection.execute(
+            "INSERT INTO notification_time_windows"
+            " (account_id, position, days, start_time, end_time) VALUES (%s, 0, %s, %s, %s)",
+            (ana, list(window.days), window.start, window.end),
+        )
+    broker.publish(body(sent))
+    # Tuesday 2036-12-02 at 06:30 in Lisbon (UTC+0), after the database's clock: Ana's window
+    # opens at 07:00, and Rui has none.
+    moment = datetime(2036, 12, 2, 6, 30, tzinfo=timezone.utc)
+    waits: list[float] = []
+
+    def handle_with(repository):
+        def handle(event):
+            with db.connect(notification_db.app_url, "notification") as connection:
+                return EventService(repository(connection), clock=lambda: moment).handle(event)
+
+        return handle
+
+    failing = worker(broker, notification_db.app_url, tmp_path, sleep=waits.append)
+    failing.handle = handle_with(StoresThenLosesConnection)
+    assert failing.run() == 1
+
+    # The stored notifications rolled back with the processed record; the change waits in the queue.
+    assert waits == [1, 2, 4, 8]
+    assert broker.depth() == 1
+    assert processed(notification_db) == set()
+    assert notified(notification_db) == []
+
+    for _ in range(2):
+        recovered = worker(broker, notification_db.app_url, tmp_path)
+        recovered.handle = handle_with(EventRepository)
+        assert recovered.run() == 0
+
+    with notification_db.connect_owner() as connection:
+        stored = dict(
+            connection.execute("SELECT account_id, delivered_at FROM notifications").fetchall()
+        )
+    assert sorted(stored) == sorted([ana, rui])
+    assert stored[ana] == datetime(2036, 12, 2, 7, 0, tzinfo=timezone.utc)
+    assert stored[rui] < moment
     assert broker.depth() == 0
 
 
