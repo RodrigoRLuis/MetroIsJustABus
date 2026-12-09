@@ -1,0 +1,211 @@
+"""Schedule rules (FR-NET-03, FR-NET-04, FR-NET-05, FR-OCC-01; TD-001, TD-005 to TD-007 of
+add-schedules-and-trips): no HTTP, no SQL.
+
+The lifecycle is draft -> published -> withdrawn (TD-006). Publication and withdrawal lock the line
+before the schedule (TD-007), write one schedule event and hand the days to the trip planner, which
+writes the trip events. Repeated requests and discarded drafts write nothing.
+"""
+
+import uuid
+from datetime import date, datetime
+from typing import Any, Protocol
+
+from core.network.model import ACTIVE, LineNotActive, LineNotFound, LineStop
+from core.schedules.model import (
+    DRAFT,
+    PUBLISHED,
+    WITHDRAWN,
+    InvalidSchedule,
+    Schedule,
+    ScheduleNotFound,
+    ScheduleStateInvalid,
+)
+from core.trips.service import local_time
+from core.trips.timing import lisbon_date, stop_times
+from platform_common.auth import Clock
+from platform_common.events import event_envelope
+
+# The window holds at most 90 service days (TD-003 of add-core-schema-and-contracts).
+MAX_WINDOW_DAYS = 90
+# The Schedule summary dropped the required `outdated`, a breaking change to the v1 event schemas,
+# so both schedule events are written as version 2 (TD-012).
+SCHEDULE_EVENT_VERSION = 2
+
+
+class ScheduleStore(Protocol):
+    def find_line_status(self, line_id: uuid.UUID) -> str | None: ...
+
+    def lock_line(self, line_id: uuid.UUID) -> str | None: ...
+
+    def line_stops(self, line_id: uuid.UUID) -> list[LineStop]: ...
+
+    def insert_schedule(
+        self,
+        line_id: uuid.UUID,
+        name: str,
+        days_of_week: list[int],
+        valid_from: date,
+        valid_to: date,
+        priority: int,
+        trips: list[tuple[int, int]],
+        now: datetime,
+    ) -> Schedule: ...
+
+    def find_schedule(self, schedule_id: uuid.UUID) -> Schedule | None: ...
+
+    def lock_schedule(self, schedule_id: uuid.UUID) -> Schedule | None: ...
+
+    def list_schedules(self, line_id: uuid.UUID | None) -> list[Schedule]: ...
+
+    def set_status(self, schedule_id: uuid.UUID, status: str, now: datetime) -> Schedule: ...
+
+
+class TripReconcile(Protocol):
+    def lock_trips(self, line_id: uuid.UUID, first: date, last: date | None = None) -> None: ...
+
+    def reconcile(
+        self, line_id: uuid.UUID, first: date, last: date, now: datetime, correlation_id: str
+    ) -> None: ...
+
+
+class EventOutbox(Protocol):
+    def append(self, event: dict[str, Any]) -> None: ...
+
+
+def detail(schedule: Schedule, line_stops: list[LineStop]) -> dict[str, Any]:
+    """ScheduleDetail of core-v1.yaml: template stop times are computed from the line's current
+    stops and travel times (TD-001), never stored."""
+    return {
+        **schedule.summary(),
+        "trips": [
+            {
+                "schedule_trip_id": str(trip.schedule_trip_id),
+                "departure": local_time(trip.departure_minutes),
+                "capacity": trip.capacity,
+                "stop_times": [
+                    {
+                        "sequence": stop.sequence,
+                        "stop_id": str(stop.stop_id),
+                        "local_time": local_time(stop.local_minutes),
+                    }
+                    # Any day gives the same local times; only instants depend on it.
+                    for stop in stop_times(schedule.valid_from, trip.departure_minutes, line_stops)
+                ],
+            }
+            for trip in schedule.trips
+        ],
+    }
+
+
+class ScheduleService:
+    def __init__(
+        self, store: ScheduleStore, planner: TripReconcile, clock: Clock, outbox: EventOutbox
+    ):
+        self.store = store
+        self.planner = planner
+        self.clock = clock
+        self.outbox = outbox
+
+    def create(
+        self,
+        line_id: uuid.UUID,
+        name: str,
+        days_of_week: list[int],
+        valid_from: date,
+        valid_to: date,
+        priority: int,
+        trips: list[tuple[int, int]],
+    ) -> dict[str, Any]:
+        """A draft and its template trips ((departure_minutes, capacity)), with no trip and no
+        event: nothing exists for passengers until publication (TD-006)."""
+        if valid_to < valid_from:
+            raise InvalidSchedule("valid_to must not be before valid_from.")
+        if (valid_to - valid_from).days >= MAX_WINDOW_DAYS:
+            raise InvalidSchedule(f"The window spans at most {MAX_WINDOW_DAYS} service days.")
+        status = self.store.find_line_status(line_id)
+        if status is None:
+            raise LineNotFound()
+        if status != ACTIVE:
+            raise LineNotActive()
+        schedule = self.store.insert_schedule(
+            line_id, name, days_of_week, valid_from, valid_to, priority, trips, self.clock()
+        )
+        return detail(schedule, self.store.line_stops(line_id))
+
+    def get(self, schedule_id: uuid.UUID) -> dict[str, Any]:
+        schedule = self.store.find_schedule(schedule_id)
+        if schedule is None:
+            raise ScheduleNotFound()
+        return detail(schedule, self.store.line_stops(schedule.line_id))
+
+    def list_schedules(self, line_id: uuid.UUID | None) -> list[Schedule]:
+        return self.store.list_schedules(line_id)
+
+    def _lock(self, schedule_id: uuid.UUID) -> tuple[str, Schedule]:
+        """Line first, then schedule (TD-007). The line id is read before the lock; it never
+        changes."""
+        found = self.store.find_schedule(schedule_id)
+        if found is None:
+            raise ScheduleNotFound()
+        line_status = self.store.lock_line(found.line_id)
+        schedule = self.store.lock_schedule(schedule_id)
+        assert line_status is not None and schedule is not None
+        return line_status, schedule
+
+    def publish(self, schedule_id: uuid.UUID, correlation_id: str) -> Schedule:
+        line_status, schedule = self._lock(schedule_id)
+        # The lifecycle table before the checks of a draft, so a retry after the line was
+        # deactivated still answers 200 (TD-006).
+        if schedule.status == PUBLISHED:
+            return schedule
+        if schedule.status == WITHDRAWN:
+            raise ScheduleStateInvalid("A withdrawn schedule cannot be published.")
+        if line_status != ACTIVE:
+            raise LineNotActive()
+        now = self._lock_trips(schedule)
+        # A window that started in the past generates from today; one that ended cannot.
+        if schedule.valid_to < lisbon_date(now):
+            raise InvalidSchedule("The schedule's window lies entirely in the past.")
+        published = self.store.set_status(schedule_id, PUBLISHED, now)
+        self._event("core.schedule.published", published, now, correlation_id)
+        self.planner.reconcile(
+            published.line_id, published.valid_from, published.valid_to, now, correlation_id
+        )
+        return published
+
+    def withdraw(self, schedule_id: uuid.UUID, correlation_id: str) -> Schedule:
+        _, schedule = self._lock(schedule_id)
+        if schedule.status == WITHDRAWN:
+            return schedule
+        # A draft has no trips, so its withdrawal reconciles nothing and locks none.
+        now = self._lock_trips(schedule) if schedule.status == PUBLISHED else self.clock()
+        withdrawn = self.store.set_status(schedule_id, WITHDRAWN, now)
+        if schedule.status == DRAFT:
+            # Discarded: no passenger ever saw the draft, so there is nothing to tell (TD-006).
+            return withdrawn
+        self._event("core.schedule.withdrawn", withdrawn, now, correlation_id)
+        self.planner.reconcile(
+            withdrawn.line_id, withdrawn.valid_from, withdrawn.valid_to, now, correlation_id
+        )
+        return withdrawn
+
+    def _lock_trips(self, schedule: Schedule) -> datetime:
+        """Lock the trips reconcile may change, then read now (TD-007). The day read before the
+        lock is never later than now's, so every trip reconcile reads is locked."""
+        today = lisbon_date(self.clock())
+        self.planner.lock_trips(
+            schedule.line_id, max(schedule.valid_from, today), schedule.valid_to
+        )
+        return self.clock()
+
+    def _event(self, event_type: str, schedule: Schedule, now: datetime, cid: str) -> None:
+        self.outbox.append(
+            event_envelope(
+                event_type,
+                schedule.summary(),
+                cid,
+                "core",
+                occurred_at=now,
+                event_version=SCHEDULE_EVENT_VERSION,
+            )
+        )

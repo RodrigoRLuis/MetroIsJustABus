@@ -6,6 +6,7 @@ TD-007 of add-notification-matching-and-delivery)."""
 
 import json
 import logging
+import threading
 import uuid
 from datetime import datetime, timezone
 from functools import partial
@@ -487,3 +488,192 @@ def test_nfr_obs_01_accepted_change_logged_with_count_without_account_ids(
     ]
     for account in (ana, rui):
         assert str(account) not in caplog.text
+
+
+# --- Bounded retry through the real topology (add-event-delivery-retries TD-005, TD-006) ------
+# These tests use the declarative queues themselves: the retry policy returns an expired copy to
+# notification.core-events.v1 by name, so a private queue cannot stand in for it.
+
+TOPOLOGY_QUEUES = tuple(
+    f"{consumer}.core-events.v1{suffix}"
+    for consumer in ("ticketing", "notification")
+    for suffix in ("", ".retry", ".dlq")
+)
+NOTIFICATION_QUEUE = "notification.core-events.v1"
+# Milliseconds instead of 1, 2, 4 and 8 s: the cycle is the same, the test does not wait.
+FAST_RETRIES = (0.02, 0.02, 0.02, 0.02)
+# A worker that never reaches its stop condition fails the test instead of hanging it.
+GUARD_SECONDS = 20
+
+
+class Topology:
+    def __init__(self, url: str):
+        self.url = url
+
+    def connect(self) -> pika.BlockingConnection:
+        return pika.BlockingConnection(broker_parameters(self.url))
+
+    def purge(self) -> None:
+        connection = pika.BlockingConnection(pika.URLParameters(self.url))
+        channel = connection.channel()
+        for queue in TOPOLOGY_QUEUES:
+            channel.queue_purge(queue=queue)
+        connection.close()
+
+    def publish(self, message: bytes) -> None:
+        connection = pika.BlockingConnection(pika.URLParameters(self.url))
+        connection.channel().basic_publish(
+            exchange="",
+            routing_key=NOTIFICATION_QUEUE,
+            body=message,
+            properties=pika.BasicProperties(content_type="application/json", delivery_mode=2),
+        )
+        connection.close()
+
+    def depths(self) -> dict[str, int]:
+        connection = pika.BlockingConnection(pika.URLParameters(self.url))
+        channel = connection.channel()
+        depths = {
+            queue: channel.queue_declare(queue=queue, passive=True).method.message_count
+            for queue in TOPOLOGY_QUEUES
+        }
+        connection.close()
+        return depths
+
+    def dead_lettered(self) -> list[tuple]:
+        connection = pika.BlockingConnection(pika.URLParameters(self.url))
+        channel = connection.channel()
+        messages = []
+        while True:
+            method, properties, message = channel.basic_get(
+                queue=f"{NOTIFICATION_QUEUE}.dlq", auto_ack=True
+            )
+            if method is None:
+                break
+            messages.append((properties, message))
+        connection.close()
+        return messages
+
+
+@pytest.fixture
+def topology(rabbitmq_url):
+    topology = Topology(rabbitmq_url)
+    topology.purge()
+    yield topology
+    topology.purge()
+
+
+def retrying_worker(topology: Topology, handle, tmp_path, connect=None) -> Worker:
+    """A worker on notification's real queue that stops when the test says so, or at the guard."""
+    retrying = Worker(
+        connect or topology.connect,
+        handle,
+        heartbeat=tmp_path / "alive",
+        idle_tick=0.05,
+        retry_delays=FAST_RETRIES,
+    )
+    guard = threading.Timer(GUARD_SECONDS, retrying.stop.set)
+    guard.daemon = True
+    guard.start()
+    retrying.guard = guard
+    return retrying
+
+
+def run_until_stopped(retrying: Worker) -> int:
+    status = retrying.run()
+    assert retrying.guard.is_alive(), "the worker only stopped at the guard"
+    retrying.guard.cancel()
+    return status
+
+
+def test_nfr_com_05_event_fails_once_then_processed_once(
+    topology, notification_db, tmp_path, caplog
+):
+    sent = core_event("core.trip.delayed")
+    topology.publish(body(sent))
+    calls = []
+
+    def fails_once(event):
+        calls.append(event.event_id)
+        if len(calls) == 1:
+            raise RuntimeError("bug on the first attempt")
+        result = handle_event(notification_db.app_url, event)
+        retrying.stop.set()
+        return result
+
+    retrying = retrying_worker(topology, fails_once, tmp_path)
+    with caplog.at_level(logging.INFO, logger="notification.worker"):
+        assert run_until_stopped(retrying) == 0
+
+    # Back from the retry queue with its count: the second attempt applied it, once.
+    assert len(calls) == 2
+    assert outcomes(caplog) == ["accepted, 0 notifications"]
+    assert processed(notification_db) == {sent["event_id"]}
+    assert set(topology.depths().values()) == {0}
+
+
+def test_nfr_com_05_failing_event_reaches_notification_dlq_only(
+    topology, notification_db, tmp_path, caplog
+):
+    sent = core_event("core.trip.cancelled")
+    topology.publish(body(sent))
+    attempts = []
+
+    def always_fails(event):
+        attempts.append(event.event_id)
+        if len(attempts) == 1 + len(FAST_RETRIES):
+            # The last attempt: the worker rejects the event, then sees the stop.
+            retrying.stop.set()
+        raise RuntimeError("bug")
+
+    retrying = retrying_worker(topology, always_fails, tmp_path)
+    with caplog.at_level(logging.INFO, logger="notification.worker"):
+        assert run_until_stopped(retrying) == 0
+
+    assert len(attempts) == 5
+    [(properties, message)] = topology.dead_lettered()
+    assert message == body(sent)
+    assert properties.headers["retry_count"] == 4
+    # Only notification's DLQ: ticketing's queues never saw a copy of the retries.
+    assert set(topology.depths().values()) == {0}
+    assert processed(notification_db) == set()
+    # The worker's lines only: pika logs at ERROR on its own when a connection drops.
+    errors = [
+        record
+        for record in caplog.records
+        if record.name == "notification.worker" and record.levelno == logging.ERROR
+    ]
+    assert len(errors) == 1 and "all 5 attempts" in errors[0].getMessage()
+
+
+def test_nfr_com_06_stop_after_retry_copy_applies_once(
+    topology, notification_db, tmp_path, caplog
+):
+    sent = core_event("core.trip.delayed")
+    topology.publish(body(sent))
+    state = {"lost": False}
+    calls = []
+
+    def fails_once(event):
+        calls.append(event.event_id)
+        if len(calls) == 1:
+            raise RuntimeError("bug on the first attempt")
+        result = handle_event(notification_db.app_url, event)
+        if len(calls) == 3:
+            retrying.stop.set()
+        return result
+
+    def connect():
+        # The acknowledgement after the confirmed copy finds the connection gone.
+        return AckLosesConnection(topology.connect(), state)
+
+    retrying = retrying_worker(topology, fails_once, tmp_path, connect=connect)
+    with caplog.at_level(logging.INFO, logger="notification.worker"):
+        assert run_until_stopped(retrying) == 0
+
+    assert state["lost"]
+    # The requeued original and the returned copy were both delivered; one effect.
+    assert len(calls) == 3
+    assert outcomes(caplog) == ["accepted, 0 notifications", "duplicate"]
+    assert processed(notification_db) == {sent["event_id"]}
+    assert set(topology.depths().values()) == {0}

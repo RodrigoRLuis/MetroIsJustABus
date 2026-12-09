@@ -115,6 +115,30 @@
         "dead-letter-exchange": "notification.dead-letter"
       },
       "priority": 0
+    },
+    {
+      "vhost": "/",
+      "name": "ticketing-retry",
+      "pattern": "^ticketing\\.core-events\\.v1\\.retry$",
+      "apply-to": "queues",
+      "definition": {
+        "message-ttl": 8000,
+        "dead-letter-exchange": "",
+        "dead-letter-routing-key": "ticketing.core-events.v1"
+      },
+      "priority": 0
+    },
+    {
+      "vhost": "/",
+      "name": "notification-retry",
+      "pattern": "^notification\\.core-events\\.v1\\.retry$",
+      "apply-to": "queues",
+      "definition": {
+        "message-ttl": 8000,
+        "dead-letter-exchange": "",
+        "dead-letter-routing-key": "notification.core-events.v1"
+      },
+      "priority": 0
     }
   ],
   "bindings": [

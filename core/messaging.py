@@ -1,5 +1,6 @@
-import os
 from typing import Any
+
+import pika
 
 from platform_common.events import serialize_event
 
@@ -26,19 +27,14 @@ class EventPublisher:
             exchange=self.exchange,
             routing_key=event["event_type"],
             body=body,
-            properties=self._properties(),
+            properties=pika.BasicProperties(
+                content_type="application/json",
+                # Persistent: the message survives a broker restart once confirmed.
+                delivery_mode=2,
+                # The broker-side identity, for inspection and tracing; consumers still deduplicate
+                # on the event_id of the body, which the contract defines (TD-004).
+                message_id=str(event["event_id"]),
+                correlation_id=event["correlation_id"],
+            ),
             mandatory=True,
         )
-
-    @staticmethod
-    def _properties() -> Any:
-        try:
-            import pika
-
-            return pika.BasicProperties(
-                content_type="application/json",
-                delivery_mode=2,
-                message_id=os.getenv("PUBLISHER_MESSAGE_ID"),
-            )
-        except ImportError:
-            return None

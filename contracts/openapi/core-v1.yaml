@@ -629,7 +629,7 @@ paths:
       tags: [admin]
       operationId: listSchedules
       summary: List schedules of every status
-      x-implemented: false
+      x-implemented: true
       x-feature: FEAT-CORE-04
       security: [{bearerAuth: [staff]}]
       parameters:
@@ -651,10 +651,12 @@ paths:
       operationId: createSchedule
       summary: Create a draft schedule
       description: >-
-        Creates a draft with its template trips. The line's current stop sequence is copied into the
-        schedule (TD-005); stop times refer to that copy by sequence. valid_to is required and the window is
-        at most 90 days (TD-003).
-      x-implemented: false
+        Creates a draft with its template trips. A template trip is a departure from 00:00 to 23:59 of the
+        service day and a capacity; two template trips may share a departure (a double run). Its stop times
+        are not stored: they are computed as the departure plus each stop's travel_minutes on the line, so
+        they follow every later edit of the line. valid_to is required and the window is at most 90 days
+        (TD-003). No trip is generated and no event is written until the schedule is published.
+      x-implemented: true
       x-feature: FEAT-CORE-04
       security: [{bearerAuth: [staff]}]
       requestBody:
@@ -670,10 +672,8 @@ paths:
               valid_to: "2026-12-31"
               priority: 0
               trips:
-                - capacity: 80
-                  stop_times:
-                    - {sequence: 1, local_time: "07:15"}
-                    - {sequence: 2, local_time: "07:22"}
+                - {departure: "07:15", capacity: 80}
+                - {departure: "23:30", capacity: 40}
       responses:
         "201":
           description: Draft schedule created
@@ -684,21 +684,32 @@ paths:
         "401": {$ref: "#/components/responses/AuthenticationRequired"}
         "403": {$ref: "#/components/responses/Forbidden"}
         "404": {$ref: "#/components/responses/LineNotFound"}
-        "422": {$ref: "#/components/responses/InvalidSchedule"}
+        "422":
+          description: >-
+            INVALID_SCHEDULE when valid_to is before valid_from or the window spans more than 90 days;
+            LINE_NOT_ACTIVE when the line is deactivated
+          content:
+            application/json:
+              schema: {$ref: "../schemas/error-v1.schema.json"}
+              examples:
+                invalidSchedule:
+                  value: {error: {code: INVALID_SCHEDULE, message: valid_to must not be before valid_from., correlation_id: 6f1d0c2a-6a4e-4a43-9d1e-3c8f6b0a9e21}}
+                lineNotActive:
+                  value: {error: {code: LINE_NOT_ACTIVE, message: A deactivated line cannot be changed., correlation_id: 6f1d0c2a-6a4e-4a43-9d1e-3c8f6b0a9e21}}
         "503": {$ref: "#/components/responses/DependencyUnavailable"}
 
   /api/v1/admin/schedules/{schedule_id}:
     get:
       tags: [admin]
       operationId: getSchedule
-      x-implemented: false
+      x-implemented: true
       x-feature: FEAT-CORE-04
       security: [{bearerAuth: [staff]}]
       parameters:
         - $ref: "#/components/parameters/ScheduleId"
       responses:
         "200":
-          description: The schedule with its stops and template trips
+          description: The schedule with its template trips and their computed stop times
           content:
             application/json:
               schema: {$ref: "#/components/schemas/ScheduleDetail"}
@@ -713,26 +724,46 @@ paths:
       tags: [admin]
       operationId: publishSchedule
       description: >-
-        Publishes a draft and generates its trips for the whole window (TD-003). Future, unstarted trips of
-        schedules that lose a day to it are withdrawn (TD-004). Rejected with SCHEDULE_CONFLICT when a
-        published schedule of the same line with the same priority shares a day.
-      x-implemented: false
+        Publishes a draft of an active line and generates its trips for the window, from today in Lisbon to
+        valid_to; a window that started in the past generates from today. No trip is generated for a run
+        whose first stop is at or before now. Each day of the window is then reconciled: the published
+        schedule of the line with the highest priority wins it, trips of other schedules that have not
+        started are withdrawn (core.trip.withdrawn), withdrawn trips of the winner that have not started
+        are reinstated with their trip_id (core.trip.reinstated) and its missing trips are generated
+        (core.trip.scheduled). A trip has started once its first stop's expected_at is at or before now;
+        started trips are never changed. Writes one core.schedule.published. Repeating the publication of a
+        published schedule answers 200 with its current state and writes nothing. Rejected with
+        SCHEDULE_CONFLICT when a published schedule of the same line with the same priority shares a day.
+      x-implemented: true
       x-feature: FEAT-CORE-04
       security: [{bearerAuth: [staff]}]
       parameters:
         - $ref: "#/components/parameters/ScheduleId"
       responses:
         "200":
-          description: Schedule published
+          description: Schedule published, or the current state when it already was
           content:
             application/json:
-              schema: {$ref: "../schemas/schedule-summary-v1.schema.json"}
+              schema: {$ref: "../schemas/schedule-summary-v2.schema.json"}
         "400": {$ref: "#/components/responses/ValidationError"}
         "401": {$ref: "#/components/responses/AuthenticationRequired"}
         "403": {$ref: "#/components/responses/Forbidden"}
         "404": {$ref: "#/components/responses/ScheduleNotFound"}
         "409": {$ref: "#/components/responses/ScheduleConflict"}
-        "422": {$ref: "#/components/responses/ScheduleStateInvalid"}
+        "422":
+          description: >-
+            SCHEDULE_STATE_INVALID when the schedule is withdrawn; INVALID_SCHEDULE when its window lies
+            entirely before today in Lisbon; LINE_NOT_ACTIVE when its line is deactivated
+          content:
+            application/json:
+              schema: {$ref: "../schemas/error-v1.schema.json"}
+              examples:
+                scheduleStateInvalid:
+                  value: {error: {code: SCHEDULE_STATE_INVALID, message: A withdrawn schedule cannot be published., correlation_id: 6f1d0c2a-6a4e-4a43-9d1e-3c8f6b0a9e21}}
+                invalidSchedule:
+                  value: {error: {code: INVALID_SCHEDULE, message: The schedule's window lies entirely in the past., correlation_id: 6f1d0c2a-6a4e-4a43-9d1e-3c8f6b0a9e21}}
+                lineNotActive:
+                  value: {error: {code: LINE_NOT_ACTIVE, message: A deactivated line cannot be changed., correlation_id: 6f1d0c2a-6a4e-4a43-9d1e-3c8f6b0a9e21}}
         "503": {$ref: "#/components/responses/DependencyUnavailable"}
 
   /api/v1/admin/schedules/{schedule_id}/withdrawal:
@@ -740,32 +771,40 @@ paths:
       tags: [admin]
       operationId: withdrawSchedule
       description: >-
-        Withdraws a published schedule. Its future, unstarted trips are withdrawn, and trips of the schedules
-        it had overridden are reinstated with their original trip_id (TD-004).
-      x-implemented: false
+        Withdraws a schedule; a withdrawn schedule is never published again. Withdrawing a draft discards
+        it: it becomes withdrawn, no trip changes and no event is written. Withdrawing a published schedule
+        writes one core.schedule.withdrawn and reconciles the rest of its window from today: its trips that
+        have not started are withdrawn, and the trips of the schedule that wins each day instead are
+        reinstated with their original trip_id, their stop times recomputed from the line's current stops
+        and travel times, or generated when missing. Trips that have started are unchanged. Repeating the
+        withdrawal answers 200 with the current state and writes nothing.
+      x-implemented: true
       x-feature: FEAT-CORE-04
       security: [{bearerAuth: [staff]}]
       parameters:
         - $ref: "#/components/parameters/ScheduleId"
       responses:
         "200":
-          description: Schedule withdrawn
+          description: Schedule withdrawn, or the current state when it already was
           content:
             application/json:
-              schema: {$ref: "../schemas/schedule-summary-v1.schema.json"}
+              schema: {$ref: "../schemas/schedule-summary-v2.schema.json"}
         "400": {$ref: "#/components/responses/ValidationError"}
         "401": {$ref: "#/components/responses/AuthenticationRequired"}
         "403": {$ref: "#/components/responses/Forbidden"}
         "404": {$ref: "#/components/responses/ScheduleNotFound"}
-        "422": {$ref: "#/components/responses/ScheduleStateInvalid"}
         "503": {$ref: "#/components/responses/DependencyUnavailable"}
 
   /api/v1/admin/trips/{trip_id}/capacity:
     put:
       tags: [admin]
       operationId: overrideTripCapacity
-      description: Overrides the planned capacity of one trip (TD-009) and publishes core.trip.updated.
-      x-implemented: false
+      description: >-
+        Overrides the capacity of one scheduled trip that has not started, that is whose first stop's
+        expected_at is after now (TD-009), and writes core.trip.updated. The template trip and the other
+        trips keep their capacity, and a later recompute of the trip keeps the override. Sending the
+        current capacity again answers 200 with the unchanged snapshot and writes no event.
+      x-implemented: true
       x-feature: FEAT-CORE-04
       security: [{bearerAuth: [staff]}]
       parameters:
@@ -778,7 +817,7 @@ paths:
             example: {capacity: 100}
       responses:
         "200":
-          description: The trip with its new capacity
+          description: The trip with its new capacity, or unchanged when the capacity was the same
           content:
             application/json:
               schema: {$ref: "../schemas/trip-v1.schema.json"}
@@ -786,6 +825,7 @@ paths:
         "401": {$ref: "#/components/responses/AuthenticationRequired"}
         "403": {$ref: "#/components/responses/Forbidden"}
         "404": {$ref: "#/components/responses/TripNotFound"}
+        "422": {$ref: "#/components/responses/TripStateInvalid"}
         "503": {$ref: "#/components/responses/DependencyUnavailable"}
 
   /api/v1/admin/disruptions:
@@ -1073,17 +1113,25 @@ components:
           schema: {$ref: "../schemas/error-v1.schema.json"}
           example: {error: {code: STOP_NOT_ACTIVE, message: Every stop of a line must exist and be active., correlation_id: 6f1d0c2a-6a4e-4a43-9d1e-3c8f6b0a9e21}}
     InvalidSchedule:
-      description: The schedule breaks a consistency rule (for example stop times that decrease along a trip)
+      description: >-
+        The schedule's window breaks a rule: valid_to before valid_from, more than 90 days, or (at
+        publication) entirely before today
       content:
         application/json:
           schema: {$ref: "../schemas/error-v1.schema.json"}
-          example: {error: {code: INVALID_SCHEDULE, message: Stop times must not decrease along a trip., correlation_id: 6f1d0c2a-6a4e-4a43-9d1e-3c8f6b0a9e21}}
+          example: {error: {code: INVALID_SCHEDULE, message: valid_to must not be before valid_from., correlation_id: 6f1d0c2a-6a4e-4a43-9d1e-3c8f6b0a9e21}}
     ScheduleStateInvalid:
       description: The schedule is not in a status that allows this transition
       content:
         application/json:
           schema: {$ref: "../schemas/error-v1.schema.json"}
           example: {error: {code: SCHEDULE_STATE_INVALID, message: Only a draft schedule can be published., correlation_id: 6f1d0c2a-6a4e-4a43-9d1e-3c8f6b0a9e21}}
+    TripStateInvalid:
+      description: The trip is withdrawn or cancelled, or has started, so it is no longer changed
+      content:
+        application/json:
+          schema: {$ref: "../schemas/error-v1.schema.json"}
+          example: {error: {code: TRIP_STATE_INVALID, message: Only a scheduled trip that has not started can be changed., correlation_id: 6f1d0c2a-6a4e-4a43-9d1e-3c8f6b0a9e21}}
     InvalidDisruptionScope:
       description: The scope does not fit the disruption type (TD-008)
       content:
@@ -1234,17 +1282,29 @@ components:
           type: array
           items: {$ref: "../schemas/line-v2.schema.json"}
 
+    DepartureTime:
+      description: >-
+        Departure of a template trip from its first stop, as a local time of the service day in
+        Europe/Lisbon from 00:00 to 23:59. Stop times after midnight follow from the travel times (TD-001).
+      type: string
+      pattern: "^([01][0-9]|2[0-3]):[0-5][0-9]$"
+      examples: ["07:15", "23:30"]
     TemplateStopTime:
+      description: >-
+        A computed stop time of a template trip: its departure plus the stop's travel_minutes on the line's
+        current stop sequence, so up to 47:59.
       type: object
-      required: [sequence, local_time]
+      required: [sequence, stop_id, local_time]
       properties:
         sequence: {type: integer, minimum: 1}
+        stop_id: {$ref: "../schemas/common-v1.schema.json#/$defs/uuid"}
         local_time: {$ref: "../schemas/common-v1.schema.json#/$defs/local_time"}
     TemplateTrip:
       type: object
-      required: [schedule_trip_id, capacity, stop_times]
+      required: [schedule_trip_id, departure, capacity, stop_times]
       properties:
         schedule_trip_id: {$ref: "../schemas/common-v1.schema.json#/$defs/uuid"}
+        departure: {$ref: "#/components/schemas/DepartureTime"}
         capacity: {type: integer, minimum: 1}
         stop_times:
           type: array
@@ -1262,42 +1322,57 @@ components:
         valid_to: {$ref: "../schemas/common-v1.schema.json#/$defs/date"}
         priority: {type: integer, minimum: 0}
         trips:
+          description: Template trips; two of them may share a departure (a double run).
           type: array
           minItems: 1
           items:
             type: object
-            required: [capacity, stop_times]
+            required: [departure, capacity]
             additionalProperties: false
             properties:
+              departure: {$ref: "#/components/schemas/DepartureTime"}
               capacity: {type: integer, minimum: 1}
-              stop_times:
-                type: array
-                minItems: 1
-                items: {$ref: "#/components/schemas/TemplateStopTime"}
     ScheduleDetail:
-      description: A schedule with its copied stop sequence and template trips.
+      description: >-
+        A schedule with its template trips. Their stop times are computed from each departure and the
+        line's current stops and travel times.
       allOf:
-        - $ref: "../schemas/schedule-summary-v1.schema.json"
-      required: [stops, trips]
+        - $ref: "../schemas/schedule-summary-v2.schema.json"
+      required: [trips]
       properties:
-        stops:
-          type: array
-          items:
-            type: object
-            required: [sequence, stop_id]
-            properties:
-              sequence: {type: integer, minimum: 1}
-              stop_id: {$ref: "../schemas/common-v1.schema.json#/$defs/uuid"}
         trips:
           type: array
           items: {$ref: "#/components/schemas/TemplateTrip"}
+      examples:
+        - schedule_id: b9be73fe-1927-4c26-b743-56d3b00fa720
+          line_id: a5b13220-b950-4065-9009-2f59b6881e59
+          name: Line 3 weekdays, December
+          status: draft
+          days_of_week: [1, 2, 3, 4, 5]
+          valid_from: "2026-12-01"
+          valid_to: "2026-12-31"
+          priority: 0
+          updated_at: "2026-11-20T14:00:00Z"
+          trips:
+            - schedule_trip_id: be9cf72e-1232-464f-aa8c-d252ae80e51b
+              departure: "07:15"
+              capacity: 80
+              stop_times:
+                - {sequence: 1, stop_id: 738985b6-f41c-4484-8e96-2bc80d79c5bf, local_time: "07:15"}
+                - {sequence: 2, stop_id: ac755c98-3dba-4d79-ac7a-3a286d0e8c24, local_time: "07:19"}
+            - schedule_trip_id: 0f0b5e0c-7d4a-4f8e-9a51-2c3e6b1d9a47
+              departure: "23:30"
+              capacity: 40
+              stop_times:
+                - {sequence: 1, stop_id: 738985b6-f41c-4484-8e96-2bc80d79c5bf, local_time: "23:30"}
+                - {sequence: 2, stop_id: ac755c98-3dba-4d79-ac7a-3a286d0e8c24, local_time: "23:34"}
     ScheduleList:
       type: object
       required: [items]
       properties:
         items:
           type: array
-          items: {$ref: "../schemas/schedule-summary-v1.schema.json"}
+          items: {$ref: "../schemas/schedule-summary-v2.schema.json"}
     Timetable:
       type: object
       required: [line_id, date, schedule_id, trips, notices]
@@ -1321,10 +1396,11 @@ components:
           schedule_id: b9be73fe-1927-4c26-b743-56d3b00fa720
           trips:
             - schedule_trip_id: be9cf72e-1232-464f-aa8c-d252ae80e51b
+              departure: "07:15"
               capacity: 80
               stop_times:
-                - {sequence: 1, local_time: "07:15"}
-                - {sequence: 2, local_time: "07:22"}
+                - {sequence: 1, stop_id: 738985b6-f41c-4484-8e96-2bc80d79c5bf, local_time: "07:15"}
+                - {sequence: 2, stop_id: ac755c98-3dba-4d79-ac7a-3a286d0e8c24, local_time: "07:19"}
           notices: []
 
     Departure:

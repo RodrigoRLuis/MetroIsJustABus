@@ -1,0 +1,257 @@
+"""Schedule and trip planner rules without a database (FR-NET-03, FR-NET-04, FR-NET-06, FR-NET-07;
+TD-003 to TD-006 and TD-008 of add-schedules-and-trips). The stores are in-memory stand-ins; SQL and
+locks are covered by core/tests/integration/test_schedule_endpoints.py."""
+
+import uuid
+from dataclasses import replace
+from datetime import date, datetime, timezone
+
+from core.network.model import ACTIVE, DEACTIVATED, LineStop
+from core.schedules.model import (
+    CANCELLED,
+    PUBLISHED,
+    SCHEDULED,
+    WITHDRAWN,
+    PlannedTrip,
+    Schedule,
+    TemplateTrip,
+)
+from core.schedules.planner import TripPlanner, stop_rows
+from core.trips.timing import stop_times
+
+NOW = datetime(2026, 12, 7, 10, 0, tzinfo=timezone.utc)
+CID = "3c0a6f9e-2b7d-4e51-8a3f-9d6c1b2e4f70"
+LINE = uuid.UUID(int=1)
+A, B, C, D = (uuid.UUID(int=index) for index in range(10, 14))
+WEEKDAYS = (1, 2, 3, 4, 5)
+
+
+def minutes(local_time: str) -> int:
+    hours, mins = local_time.split(":")
+    return int(hours) * 60 + int(mins)
+
+
+class MemoryPlannerStore:
+    def __init__(self, stops=((A, 0), (B, 40), (C, 75))):
+        self.status = ACTIVE
+        self.stops = [LineStop(*stop) for stop in stops]
+        self.schedules: list[Schedule] = []
+        self.trips: dict[uuid.UUID, PlannedTrip] = {}
+        self.times: dict[uuid.UUID, list[dict]] = {}
+        self.updated: dict[uuid.UUID, datetime] = {}
+
+    def line_status(self, line_id):
+        return self.status
+
+    def line_stops(self, line_id):
+        return list(self.stops)
+
+    def published_schedules(self, line_id, first, last):
+        return [
+            schedule for schedule in self.schedules
+            if schedule.status == PUBLISHED and schedule.valid_from <= last
+            and schedule.valid_to >= first
+        ]
+
+    def lock_trips(self, line_id, first, last):
+        pass
+
+    def trips_on_days(self, line_id, first, last):
+        return [trip for trip in self.trips.values() if first <= trip.service_day <= last]
+
+    def unstarted_trips(self, line_id, now, first):
+        return [
+            trip for trip in self.trips.values()
+            if trip.status == SCHEDULED and trip.service_day >= first
+            and trip.first_expected_at > now
+        ]
+
+    def stop_times_of(self, trip_ids):
+        return {trip_id: self.times[trip_id] for trip_id in trip_ids}
+
+    def _store(self, trip, times, now):
+        self.trips[trip.trip_id] = replace(trip, first_expected_at=times[0]["expected_at"])
+        self.times[trip.trip_id] = times
+        self.updated[trip.trip_id] = now
+
+    def insert_trips(self, trips, now):
+        for trip, times in trips:
+            self._store(trip, stop_rows(times), now)
+
+    def set_trip_status(self, trip_ids, status, now):
+        for trip_id in trip_ids:
+            self.trips[trip_id] = replace(self.trips[trip_id], status=status)
+            self.updated[trip_id] = now
+
+    def replace_stop_times(self, trips, now):
+        for trip_id, times in trips.items():
+            self._store(self.trips[trip_id], stop_rows(times), now)
+
+    # Test helpers ------------------------------------------------------------------------------
+
+    def publish(self, priority, valid_from, valid_to, departures=("07:15", "23:30"),
+                days_of_week=WEEKDAYS) -> Schedule:
+        schedule = Schedule(
+            uuid.uuid4(), LINE, f"Priority {priority}", PUBLISHED, days_of_week, valid_from,
+            valid_to, priority, NOW,
+            tuple(TemplateTrip(uuid.uuid4(), minutes(d), 80) for d in departures),
+        )
+        self.schedules.append(schedule)
+        return schedule
+
+    def seed(self, schedule, day, status=SCHEDULED, template=0, line_stops=None) -> uuid.UUID:
+        """A trip of the template on the day, with the times of the given (or current) line."""
+        template_trip = schedule.trips[template]
+        times = stop_times(day, template_trip.departure_minutes, line_stops or self.stops)
+        trip = PlannedTrip(
+            uuid.uuid4(), LINE, schedule.schedule_id, template_trip.schedule_trip_id, day, status,
+            template_trip.capacity, template_trip.departure_minutes, None,
+        )
+        self._store(trip, stop_rows(times), datetime(2026, 12, 1, tzinfo=timezone.utc))
+        return trip.trip_id
+
+    def on(self, day, status=None) -> dict[uuid.UUID, list[str]]:
+        """Schedule id -> sorted statuses of its trips on the day."""
+        found: dict = {}
+        for trip in self.trips.values():
+            if trip.service_day == day and status in (None, trip.status):
+                found.setdefault(trip.schedule_id, []).append(trip.status)
+        return {key: sorted(value) for key, value in found.items()}
+
+
+class MemoryOutbox:
+    def __init__(self):
+        self.events: list[dict] = []
+
+    def append(self, event):
+        self.events.append(event)
+
+    def types(self) -> list[str]:
+        return [event["event_type"] for event in self.events]
+
+
+def planner(store):
+    outbox = MemoryOutbox()
+    return TripPlanner(store, outbox), outbox
+
+
+def test_fr_net_04_highest_priority_schedule_wins_each_day():
+    store = MemoryPlannerStore()
+    base = store.publish(0, date(2026, 12, 21), date(2026, 12, 31))
+    holiday = store.publish(1, date(2026, 12, 24), date(2026, 12, 24), departures=("09:00",))
+    special = store.publish(2, date(2026, 12, 24), date(2026, 12, 25), departures=("10:00",),
+                            days_of_week=(4,))
+    trip_planner, outbox = planner(store)
+
+    trip_planner.reconcile(LINE, date(2026, 12, 21), date(2026, 12, 25), NOW, CID)
+
+    assert store.on(date(2026, 12, 21)) == {base.schedule_id: [SCHEDULED, SCHEDULED]}
+    assert store.on(date(2026, 12, 23)) == {base.schedule_id: [SCHEDULED, SCHEDULED]}
+    # Thursday: the special event (2) beats the holiday (1) and the base (0).
+    assert store.on(date(2026, 12, 24)) == {special.schedule_id: [SCHEDULED]}
+    assert holiday.schedule_id not in {trip.schedule_id for trip in store.trips.values()}
+    # Friday: the special schedule covers the date but not the weekday.
+    assert store.on(date(2026, 12, 25)) == {base.schedule_id: [SCHEDULED, SCHEDULED]}
+    assert outbox.types() == ["core.trip.scheduled"] * 9
+    for event in outbox.events:
+        trip_id = uuid.UUID(event["data"]["trip_id"])
+        assert event["occurred_at"] == "2026-12-07T10:00:00+00:00"
+        assert event["data"]["updated_at"] == "2026-12-07T10:00:00Z"
+        assert event["correlation_id"] == CID
+        assert store.trips[trip_id].capacity == event["data"]["capacity"] == 80
+
+
+def test_fr_net_04_departed_runs_and_past_days_not_generated():
+    store = MemoryPlannerStore()
+    schedule = store.publish(0, date(2026, 12, 1), date(2026, 12, 9))
+    trip_planner, outbox = planner(store)
+
+    trip_planner.generate(schedule, date(2026, 12, 1), date(2026, 12, 9), NOW, CID)
+
+    generated = sorted(
+        (trip.service_day, trip.departure_minutes) for trip in store.trips.values()
+    )
+    # 10:00Z on Monday 2026-12-07: today's 07:15 run has departed, earlier days are past.
+    assert generated == [
+        (date(2026, 12, 7), minutes("23:30")),
+        (date(2026, 12, 8), minutes("07:15")),
+        (date(2026, 12, 8), minutes("23:30")),
+        (date(2026, 12, 9), minutes("07:15")),
+        (date(2026, 12, 9), minutes("23:30")),
+    ]
+    assert len(outbox.events) == 5
+
+    # Generating again is a no-op: every template trip has its trip.
+    trip_planner.generate(schedule, date(2026, 12, 1), date(2026, 12, 9), NOW, CID)
+    assert len(store.trips) == 5 and len(outbox.events) == 5
+
+
+def test_fr_net_04_cancelled_trips_untouched_by_reconcile():
+    store = MemoryPlannerStore()
+    day = date(2026, 12, 24)
+    base = store.publish(0, date(2026, 12, 21), date(2026, 12, 31))
+    early = store.seed(base, day, template=0)
+    cancelled = store.seed(base, day, status=CANCELLED, template=1)
+    holiday = store.publish(1, day, day, departures=("09:00",))
+    trip_planner, outbox = planner(store)
+
+    trip_planner.reconcile(LINE, day, day, NOW, CID)
+
+    assert store.trips[early].status == WITHDRAWN
+    assert store.trips[cancelled].status == CANCELLED
+    assert cancelled not in {uuid.UUID(e["data"]["trip_id"]) for e in outbox.events}
+    assert sorted(outbox.types()) == ["core.trip.scheduled", "core.trip.withdrawn"]
+    assert store.on(day, SCHEDULED) == {holiday.schedule_id: [SCHEDULED]}
+
+    # Withdrawing the holiday: the withdrawn base trip comes back, the cancelled one stays.
+    store.schedules.remove(holiday)
+    trip_planner.reconcile(LINE, day, day, NOW, CID)
+    assert store.trips[early].status == SCHEDULED
+    assert store.trips[cancelled].status == CANCELLED
+    assert outbox.types()[-2:] == ["core.trip.withdrawn", "core.trip.reinstated"]
+
+
+def test_fr_net_07_deactivated_line_reconcile_only_withdraws():
+    store = MemoryPlannerStore()
+    day = date(2026, 12, 24)
+    base = store.publish(0, date(2026, 12, 21), date(2026, 12, 31))
+    holiday = store.publish(1, day, day, departures=("09:00",))
+    holiday_trip = store.seed(holiday, day)
+    withdrawn_base = store.seed(base, day, status=WITHDRAWN)
+    store.status = DEACTIVATED
+    # Staff withdraw the holiday; the base schedule wins the day again.
+    store.schedules.remove(holiday)
+    trip_planner, outbox = planner(store)
+
+    trip_planner.reconcile(LINE, day, day, NOW, CID)
+
+    assert store.trips[holiday_trip].status == WITHDRAWN
+    assert store.trips[withdrawn_base].status == WITHDRAWN
+    assert len(store.trips) == 2
+    assert outbox.types() == ["core.trip.withdrawn"]
+    trip_planner.generate(base, day, day, NOW, CID)
+    assert len(store.trips) == 2
+
+
+def test_fr_net_07_recompute_skips_trips_with_unchanged_stop_times():
+    store = MemoryPlannerStore()
+    base = store.publish(0, date(2026, 12, 7), date(2026, 12, 11))
+    old_line = [LineStop(A, 0), LineStop(B, 30), LineStop(C, 75)]
+    stale = store.seed(base, date(2026, 12, 8), line_stops=old_line)
+    current = store.seed(base, date(2026, 12, 9))
+    # Started at 07:15 today: frozen whatever the line says (TD-004).
+    running = store.seed(base, date(2026, 12, 7), line_stops=old_line)
+    before = {trip_id: list(store.times[trip_id]) for trip_id in (current, running)}
+    trip_planner, outbox = planner(store)
+
+    trip_planner.recompute_line(LINE, NOW, CID)
+
+    assert [stop["local_minutes"] for stop in store.times[stale]] == [435, 475, 510]
+    assert store.updated[stale] == NOW
+    assert {trip_id: store.times[trip_id] for trip_id in before} == before
+    assert store.updated[current] != NOW and store.updated[running] != NOW
+    [event] = outbox.events
+    assert event["event_type"] == "core.trip.scheduled"
+    assert event["data"]["trip_id"] == str(stale)
+    assert [stop["local_time"] for stop in event["data"]["stops"]] == ["07:15", "07:55", "08:30"]
+    assert event["data"]["capacity"] == 80 and event["data"]["status"] == SCHEDULED

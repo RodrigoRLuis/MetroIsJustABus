@@ -5,7 +5,7 @@ updates that change nothing and repeated deactivations append none (TD-009).
 """
 
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any, Protocol
 
@@ -22,6 +22,7 @@ from core.network.model import (
     StopNotActive,
     StopNotFound,
 )
+from core.trips.timing import lisbon_date
 from platform_common.auth import Clock
 from platform_common.events import event_envelope
 
@@ -78,6 +79,15 @@ class EventOutbox(Protocol):
     def append(self, event: dict[str, Any]) -> None: ...
 
 
+class TripRecompute(Protocol):
+    """The trip planner of core/schedules, as the network service needs it (TD-003 of
+    add-schedules-and-trips)."""
+
+    def lock_trips(self, line_id: uuid.UUID, first: date, last: date | None = None) -> None: ...
+
+    def recompute_line(self, line_id: uuid.UUID, now: datetime, correlation_id: str) -> None: ...
+
+
 def trimmed(field: str, value: str, maximum: int) -> str:
     text = value.strip()
     if not text:
@@ -113,10 +123,13 @@ def sequence(stops: list[tuple[uuid.UUID, Any]]) -> tuple[LineStop, ...]:
 
 
 class NetworkService:
-    def __init__(self, store: NetworkStore, clock: Clock, outbox: EventOutbox):
+    def __init__(
+        self, store: NetworkStore, clock: Clock, outbox: EventOutbox, trips: TripRecompute
+    ):
         self.store = store
         self.clock = clock
         self.outbox = outbox
+        self.trips = trips
 
     def _event(self, event_type: str, snapshot: dict[str, Any], at: datetime, cid: str) -> None:
         self.outbox.append(
@@ -227,11 +240,17 @@ class NetworkService:
             return current
         if stops_changed:
             self._require_active_stops(stops)
+            # The trips the recompute may change are locked before now is read (TD-007 of
+            # add-schedules-and-trips); the day read first is never later than now's.
+            self.trips.lock_trips(line_id, lisbon_date(self.clock()))
         now = self.clock()
         self.store.update_line(line_id, name, now)
         if stops_changed:
-            # No schedule or trip is written: FEAT-CORE-04 recomputes future trips (TD-008).
             self.store.replace_line_stops(line_id, stops)
+            # Under the line's lock and in its transaction, so every trip that has not started
+            # matches the committed line; a rename recomputes nothing (TD-003, TD-004 of
+            # add-schedules-and-trips).
+            self.trips.recompute_line(line_id, now, correlation_id)
         line = self.store.find_line(line_id)
         self._event("core.line.updated", line.snapshot(), now, correlation_id)
         return line
