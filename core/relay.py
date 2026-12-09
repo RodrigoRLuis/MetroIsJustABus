@@ -10,7 +10,7 @@ its backoff (core/worker.py).
 import logging
 from collections.abc import Callable
 from contextlib import AbstractContextManager
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 import pika
@@ -26,6 +26,11 @@ BLOCKED_CONNECTION_TIMEOUT_SECONDS = 30
 # Bounds how long the other tasks wait during a backlog: one open-ended cancellation writes 4,520
 # events, and the purge must still get its turn among them (TD-002).
 RUN_LIMIT = 100
+# NFR-PRF-03's whole budget: an event still pending after it has already missed the notification
+# target. A 4,520-event burst drains well inside it, so the warning means a fault (TD-005).
+LAG_WARNING = timedelta(seconds=60)
+# Checking once a minute both rate-limits the warning and keeps the query cheap.
+LAG_CHECK_INTERVAL = timedelta(seconds=60)
 
 logger = logging.getLogger("core.relay")
 
@@ -77,6 +82,7 @@ class OutboxRelay:
         # worker's threshold for an unhealthy task, passed in by the worker.
         self.error_after = error_after
         self.failures = 0
+        self.lag_checked_at: datetime | None = None
         self.connection: Any = None
         self.publisher: EventPublisher | None = None
 
@@ -85,6 +91,9 @@ class OutboxRelay:
         publish fails. True when the limit was reached, so more may be waiting."""
         published = 0
         try:
+            # Before publishing, so it runs even when the publish then fails: an outage is when
+            # lag matters.
+            self.check_lag(now)
             while published < RUN_LIMIT and self.publish_next():
                 published += 1
         except Exception:
@@ -92,6 +101,25 @@ class OutboxRelay:
             raise
         self.failures = 0
         return published == RUN_LIMIT
+
+    def check_lag(self, now: datetime) -> None:
+        """At most once per LAG_CHECK_INTERVAL, warn when the oldest pending event is older than
+        LAG_WARNING, naming it by its ids only: its data never reaches the log (TD-005)."""
+        if self.lag_checked_at is not None and now - self.lag_checked_at < LAG_CHECK_INTERVAL:
+            return
+        with self.connect_database() as connection:
+            oldest = Outbox(connection).oldest_pending()
+        self.lag_checked_at = now
+        if oldest is None:
+            return
+        age = now - oldest["occurred_at"]
+        if age > LAG_WARNING:
+            log(
+                logging.WARNING,
+                f"Publishing lags: event {oldest['event_id']} has been pending for"
+                f" {int(age.total_seconds())} s.",
+                oldest["correlation_id"],
+            )
 
     def publish_next(self) -> bool:
         """Publish the oldest pending event in its own transaction. False when none is pending.

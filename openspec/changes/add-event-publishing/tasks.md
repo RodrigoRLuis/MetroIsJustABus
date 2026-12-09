@@ -73,7 +73,7 @@ Unit tests run with `make test`, integration tests with `make test-integration`.
 - [x] 3.2 In `core/messaging.py`, add `type=event["event_type"]` to the message properties, and nothing else.
   Verify with the unit test `test_fr_net_06_message_type_is_event_type`, which passes, and with an extension of the
   integration test of the delivered message's identity that asserts its `type`. (Refs: FR-NET-06, FR-DIS-06, TD-003)
-- [ ] 3.3 Add the lag check to the relay.
+- [x] 3.3 Add the lag check to the relay.
   - At most once every 60 s, and before publishing, query the oldest pending row's `event_id`, `correlation_id`
     and `occurred_at` (a new `Outbox.oldest_pending()`).
   - Log a `WARNING` with the ids and the age when the row is older than 60 s.

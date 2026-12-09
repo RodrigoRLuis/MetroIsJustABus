@@ -65,7 +65,8 @@ class FakeTransaction:
         if sql.lstrip().startswith("SELECT"):
             pending = self.database.pending()
             row = self.database.rows[pending[0]] if pending else None
-            return FakeCursor(row)
+            # The claim locks its row; the lag check reads the oldest row's identity only.
+            return FakeCursor(row, claim="FOR UPDATE" in sql)
         if self.database.fail_on_mark is not None:
             raise self.database.fail_on_mark
         at, event_id = params
@@ -75,18 +76,22 @@ class FakeTransaction:
 
 
 class FakeCursor:
-    def __init__(self, row: dict | None):
+    def __init__(self, row: dict | None, claim: bool = True):
         self.row = row
+        self.claim = claim
 
     def fetchone(self):
         if self.row is None:
             return None
         row = self.row
+        occurred_at = datetime.fromisoformat(row["occurred_at"].replace("Z", "+00:00"))
+        if not self.claim:
+            return (uuid.UUID(row["event_id"]), row["correlation_id"], occurred_at)
         return (
             uuid.UUID(row["event_id"]),
             row["event_type"],
             row["event_version"],
-            datetime.fromisoformat(row["occurred_at"].replace("Z", "+00:00")),
+            occurred_at,
             row["producer"],
             row["correlation_id"],
             row["data"],
@@ -171,9 +176,10 @@ def run_worker(relay: OutboxRelay, tmp_path, seconds: float) -> list[float]:
     return [(run - NOW).total_seconds() for run in runs]
 
 
-def attempt(relay: OutboxRelay) -> bool | Exception:
+def attempt(relay: OutboxRelay, seconds: float = 0) -> bool | Exception:
+    """A run at NOW + seconds: its answer, or the error it raised to the worker."""
     try:
-        return relay.run_once(NOW)
+        return relay.run_once(NOW + timedelta(seconds=seconds))
     except Exception as error:
         return error
 
@@ -185,7 +191,10 @@ def test_nfr_rel_02_event_marked_published_only_after_confirm():
 
     assert make(database, broker).run_once(NOW) is False
 
-    assert [call for call in database.calls if call[0] in ("publish", "mark", "commit")][:3] == [
+    calls = [call for call in database.calls if call[0] in ("publish", "mark", "commit")]
+    # From the publish on: the lag check's read transaction commits before it.
+    start = calls.index(("publish", event["event_id"]))
+    assert calls[start:start + 3] == [
         ("publish", event["event_id"]),
         ("mark", event["event_id"]),
         ("commit",),
@@ -300,7 +309,7 @@ def test_nfr_com_05_relay_keeps_retrying_with_event_pending(tmp_path, caplog):
     lines = [
         json.loads(JsonFormatter().format(record))
         for record in caplog.records
-        if record.name == "core.relay"
+        if record.name == "core.relay" and record.getMessage().startswith("Publishing core.")
     ]
     # Every failure names the event; a warning at first, an error from the 5th in a row.
     assert [line["level"] for line in lines] == ["WARNING"] * 4 + ["ERROR"] * 6
@@ -343,3 +352,75 @@ def test_nfr_avl_02_relay_run_publishes_at_most_100():
         event["event_id"] for event in events
     ]
     assert database.pending() == []
+
+
+def lag_warnings(caplog) -> list[dict]:
+    return [
+        json.loads(JsonFormatter().format(record))
+        for record in caplog.records
+        if record.getMessage().startswith("Publishing lags")
+    ]
+
+
+def test_nfr_obs_01_lag_warning_after_60_s_once_a_minute(caplog):
+    event = event_at((NOW - timedelta(seconds=61)).isoformat())
+    database = FakeOutboxDatabase(event)
+    relay = make(database, FakeBroker(database.calls, connect_errors=100))
+
+    with caplog.at_level(logging.INFO, logger="core.relay"):
+        # The check runs before the publish, which then fails: an outage is when lag matters.
+        assert isinstance(attempt(relay), AMQPConnectionError)
+        [warning] = lag_warnings(caplog)
+        assert warning["level"] == "WARNING"
+        assert warning["correlation_id"] == event["correlation_id"]
+        assert event["event_id"] in warning["message"]
+        assert "61 s" in warning["message"]
+
+        # Not repeated within the minute, then again, with the new age.
+        for seconds in (1, 3, 30, 59):
+            attempt(relay, seconds)
+        assert len(lag_warnings(caplog)) == 1
+        attempt(relay, 60)
+
+    later = lag_warnings(caplog)
+    assert len(later) == 2
+    assert "121 s" in later[1]["message"]
+    assert database.pending() == [event["event_id"]]
+
+
+def test_nfr_obs_01_no_lag_warning_under_60_s(caplog):
+    event = event_at((NOW - timedelta(seconds=59)).isoformat())
+    database = FakeOutboxDatabase(event)
+    broker = FakeBroker(database.calls)
+
+    with caplog.at_level(logging.INFO, logger="core.relay"):
+        assert make(database, broker).run_once(NOW) is False
+
+    assert lag_warnings(caplog) == []
+    assert database.pending() == []
+
+
+def test_nfr_obs_01_publish_log_has_no_event_data(caplog):
+    event = core_event(
+        "core.account.deleted",
+        occurred_at=(NOW - timedelta(minutes=5)).isoformat(),
+        correlation_id="corr-account",
+    )
+    account_id = event["data"]["account_id"]
+    database = FakeOutboxDatabase(event)
+    # The lag warning, a failed publish, then the published line: every line naming an event.
+    broker = FakeBroker(database.calls, publish_errors=[NackError([])])
+    relay = make(database, broker)
+
+    with caplog.at_level(logging.INFO):
+        assert isinstance(attempt(relay), PublishFailed)
+        assert attempt(relay, 1) is False
+
+    lines = [json.loads(JsonFormatter().format(record)) for record in caplog.records]
+    event_lines = [line for line in lines if event["event_id"] in line["message"]]
+    assert len(event_lines) == 3
+    for line in event_lines:
+        assert set(line) == {"timestamp", "level", "component", "correlation_id", "message"}
+        assert line["correlation_id"] == "corr-account"
+    assert event_lines[-1]["message"] == f"core.account.deleted {event['event_id']}: published."
+    assert account_id not in caplog.text

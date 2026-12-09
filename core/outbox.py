@@ -70,6 +70,27 @@ class Outbox:
             "data": data,
         }
 
+    def oldest_pending(self) -> dict[str, Any] | None:
+        """The identity and age of the oldest unpublished event, without locking it, for the
+        relay's lag check (add-event-publishing TD-005). Served by the 009 partial index."""
+        row = self.connection.execute(
+            """
+            SELECT event_id, correlation_id, occurred_at
+            FROM outbox_events
+            WHERE published_at IS NULL
+            ORDER BY occurred_at, event_id
+            LIMIT 1
+            """
+        ).fetchone()
+        if row is None:
+            return None
+        event_id, correlation_id, occurred_at = row
+        return {
+            "event_id": str(event_id),
+            "correlation_id": correlation_id,
+            "occurred_at": occurred_at,
+        }
+
     def mark_published(self, event_id: str, at: datetime) -> None:
         self.connection.execute(
             "UPDATE outbox_events SET published_at = %s WHERE event_id = %s", (at, event_id)
