@@ -48,6 +48,7 @@ def provision(database, token):
 @pytest.fixture
 def ready(app, database, token):
     app.config["VALIDATION_CLOCK"] = lambda: datetime.fromisoformat(INSTANT)
+    app.config["OCCUPANCY_CLOCK"] = app.config["VALIDATION_CLOCK"]
     app.config["VALIDATION_BACKFILL"] = None
     return provision(database, token)
 

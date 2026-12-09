@@ -23,11 +23,23 @@ START = datetime(2026, 12, 8, 12, tzinfo=timezone.utc)
 
 
 def snapshot(capacity=4, trip_id=None, updated_at=START):
+    template = contracts.load(TRIP_SCHEMA)["examples"][0]
+    stops = [
+        {
+            **stop,
+            "local_time": time,
+            "scheduled_at": f"2026-12-08T{time}:00Z",
+            "expected_at": f"2026-12-08T{time}:00Z",
+        }
+        for stop, time in zip(template["stops"], ("11:55", "12:20"), strict=True)
+    ]
     return {
-        **contracts.load(TRIP_SCHEMA)["examples"][0],
+        **template,
         "trip_id": str(trip_id or uuid4()),
         "capacity": capacity,
         "updated_at": updated_at.isoformat(),
+        "service_day": "2026-12-08",
+        "stops": stops,
     }
 
 

@@ -375,7 +375,11 @@ paths:
   /api/v1/trips/{trip_id}/occupancy:
     get:
       summary: Read current trip occupancy
-      description: Returns an estimate based on committed boardings processed by Ticketing. Available capacity is capacity minus occupancy. A known trip without projected boardings starts at zero and observed_at is the trip snapshot timestamp. A missing local snapshot may require a Core backfill that takes longer than a cached read.
+      description: >
+        Returns an estimate based on committed boardings processed by Ticketing. Available capacity
+        is capacity minus occupancy. On a scheduled trip the estimate goes to zero at the last
+        served stop's expected arrival, including a diversion alternative. A known trip without
+        projected boardings starts at zero. A missing local snapshot may require a Core backfill.
       parameters:
         - {name: trip_id, in: path, required: true, schema: {type: string, format: uuid}}
       responses:
@@ -390,7 +394,11 @@ paths:
   /api/v1/admin/trips/{trip_id}/occupancy:
     get:
       summary: Read trip occupancy observations in time order
-      description: Staff can filter recorded observations by an inclusive from and exclusive until. Each observation retains its original capacity. A known trip with no matching observations returns an empty list.
+      description: >
+        Staff can filter recorded observations by an inclusive from and exclusive until.
+        Each observation retains its original capacity. The terminal estimate adds a final
+        zero-occupancy observation and preserves earlier entries. A known trip with no matching
+        observations returns an empty list.
       security: [{bearerAuth: []}]
       x-role: staff
       parameters:
