@@ -15,6 +15,8 @@ The public catalogue lists available types. Staff can already update a type if t
 
 FR-TKT-10, FR-ACC-04, NFR-SEC-01, NFR-COM-03, NFR-COM-05, NFR-DAT-03. Specify GET collection and detail paths under `/api/v1/admin/tickets`, with a locally verified Core staff bearer token. Invariant 1 scopes cross-account staff permission to these two read-only paths. Passenger routes enforce ownership. The response exposes the owner UUID and purchased revision alongside the existing ticket fields.
 
+Keeping all reads scoped to the caller would prevent staff consultation under FR-TKT-10. Adding a staff override on passenger routes would introduce role-dependent ownership rules on those routes. Dedicated staff routes keep the permission explicit and independently testable. [ADR-010](../../../docs/adr/010-staff-ticket-consultation.md) records the project-wide decision for review.
+
 Use the same opaque cursor pattern as Core trip reads. Sort by `purchased_at DESC, ticket_id DESC`. A cursor only applies to its original filters and limit. A mismatch returns 400 INVALID_INPUT, and Web omits the cursor when changing the query. Return null on the last page. Apply `from` and `until` to purchase time as inclusive and exclusive UTC instants. Lisbon's repeated 01:30 at the October clock change can represent two distinct valid bounds. The `state` filter matches the response field and its effective lifecycle values. A malformed filter or `until <= from` returns 400 INVALID_INPUT. This follows the input validation convention and the existing occupancy history contract. An unknown detail is 404.
 
 ### TD-002 Staff catalogue discovery
