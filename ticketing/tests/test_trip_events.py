@@ -8,6 +8,7 @@ from uuid import UUID, uuid4
 import pika
 import pytest
 
+from core.audit.log import AuditLog
 from core.messaging import EventPublisher
 from core.outbox import Outbox
 from core.trips.repository import TripRepository
@@ -15,7 +16,7 @@ from core.trips.service import TripService
 from platform_common.db import DependencyUnavailable
 from platform_common.runtime import utc_instant
 from testsupport.clock import FixedClock
-from testsupport.core_api import events
+from testsupport.core_api import TEST_ACTOR, events
 from testsupport.core_events import core_event
 from testsupport.core_seed import seed_trip
 from testsupport.worker import outbox_relay, publish_pending
@@ -151,7 +152,10 @@ def test_fr_occ_03_core_capacity_update_reaches_occupancy(
     now = START + timedelta(seconds=1)
     clock = FixedClock(now)
     with core_db.connect_app() as connection:
-        trips = TripService(TripRepository(connection), clock, Outbox(connection))
+        trips = TripService(
+            TripRepository(connection), clock, Outbox(connection),
+            audit=AuditLog(connection, TEST_ACTOR),
+        )
         old_snapshot = trips.get_trip(trip_id)
         trips.override_capacity(trip_id, 1, "ticketing-capacity-test")
 
