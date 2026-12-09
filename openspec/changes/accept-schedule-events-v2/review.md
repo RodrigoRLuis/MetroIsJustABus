@@ -184,8 +184,16 @@ queues and `notification-retry` policy) were loaded again before the runs.
   and PostgreSQL (7 passed), including
   `test_fr_net_06_core_schedule_events_reach_notification_through_dispatcher` (`c46a54f`).
 - Rework: the first run failed at the outcome assertion with no outcomes at all. `create_app` configures the
-  process's logging and clears the root handlers, `caplog`'s included. The test adds the handler back after
-  creating the app; the code under test is unchanged.
+  process's logging and clears the root handlers, `caplog`'s included. In `c46a54f` the test added the handler
+  back after creating the app; the code under test is unchanged.
+- Rework after the review of `33171c3`: the handler added back stayed on the root logger after the test, and
+  pytest's own handlers were gone (checked with a throwaway test that lists the root handlers after it). The
+  test now replaces `platform_common.runtime.configure_logging` with `monkeypatch` while it creates the app, so
+  `caplog` is never removed and monkeypatch restores the function. Checked again with the throwaway test: the
+  root handlers after the test are the same as when the module is only imported. The JSON `StreamHandler`
+  among them comes from `core/app.py`'s module-level `create_app()` at import, not from the test. Then
+  `CI=true python -m pytest -q tests/integration/test_core_to_notification_events.py`: 7 passed, and the
+  mutation below fails as before (1 failed).
 - Independent check (mutation): with `notification/events/contract.py` taken from `main` (schedule events at
   version 1 only), the test failed at the outcome assertion: both schedule events were missing from the
   accepted ones. Restored, and `git diff HEAD -- notification/events/contract.py` is empty.
