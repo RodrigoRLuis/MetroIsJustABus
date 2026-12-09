@@ -408,7 +408,7 @@ export const pt: TranslationDictionary = {
   "staff.menu.activity": "Atividade passada",
   "staff.menu.activityDescription": "Consulte viagens, perturbações e validações num intervalo de datas.",
   "staff.error.notServedYet": "Esta funcionalidade ainda não está disponível: o serviço ainda não a oferece.",
-  "staff.error.unconfirmedKeyedCreate": "A criação não foi confirmada: o serviço não respondeu. A lista foi recarregada. Pode enviá-la de novo em segurança: não será criada duas vezes.",
+  "staff.error.unconfirmedKeyedCreate": "A criação não foi confirmada: o serviço não respondeu. A lista foi recarregada. Pode enviá-la de novo sem alterações em segurança: não será criada duas vezes. Um formulário alterado é uma nova criação.",
   "staff.error.invalidDisruptionScope": "O âmbito não corresponde a este tipo de perturbação. Verifique as linhas, viagens e paragens.",
   "staff.error.disruptionClosed": "Esta perturbação já foi resolvida ou retirada. Foi recarregada.",
   "staff.error.idempotencyConflict": "Este pedido já foi enviado com outros valores. Recarregue a página e tente de novo.",

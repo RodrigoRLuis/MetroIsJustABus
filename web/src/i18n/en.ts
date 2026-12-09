@@ -406,7 +406,7 @@ export const en = {
   "staff.menu.activity": "Past activity",
   "staff.menu.activityDescription": "Consult trips, disruptions and validations over a date range.",
   "staff.error.notServedYet": "This feature is not available yet: the service does not offer it.",
-  "staff.error.unconfirmedKeyedCreate": "The creation was not confirmed: the service did not answer. The list was reloaded. Sending it again is safe: it will not be created twice.",
+  "staff.error.unconfirmedKeyedCreate": "The creation was not confirmed: the service did not answer. The list was reloaded. Sending it again unchanged is safe: it will not be created twice. A changed form is a new creation.",
   "staff.error.invalidDisruptionScope": "The scope does not fit this type of disruption. Check the lines, trips and stops.",
   "staff.error.disruptionClosed": "This disruption is already resolved or withdrawn. It was reloaded.",
   "staff.error.idempotencyConflict": "This request was already sent with other values. Reload the page and try again.",
