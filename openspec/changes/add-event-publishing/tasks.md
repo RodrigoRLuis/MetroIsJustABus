@@ -106,7 +106,7 @@ Unit tests run with `make test`, integration tests with `make test-integration`.
   rollback (`DROP INDEX IF EXISTS outbox_events_published`). Extend `core/tests/integration/test_core_schema.py` with
   a test that the index exists, and with an apply, rollback and reapply check. Verify with
   `make test-integration`. (Refs: NFR-DAT-01, NFR-DEP-08, TD-006)
-- [ ] 4.2 Add `Outbox.purge_published(cutoff, limit)` and `core/outbox_purge.py` as the `outbox-purge` task
+- [x] 4.2 Add `Outbox.purge_published(cutoff, limit)` and `core/outbox_purge.py` as the `outbox-purge` task
   (interval 1 h): cutoff = `clock() - 7 days`, batches of 500 in their own transactions until a batch is short or
   the worker stops, and one `INFO` line with the count. Register it in `core/worker.py`. Verify with
   `test_nfr_dat_03_retention_counts_elapsed_time_across_clock_change`, which passes (published

@@ -21,6 +21,7 @@ import pika
 
 from core.database import connect
 from core.messaging import EventPublisher
+from core.outbox_purge import OutboxPurge
 from core.relay import OutboxRelay, broker_parameters
 from platform_common import heartbeat
 from platform_common.heartbeat import healthy
@@ -167,8 +168,9 @@ def main(argv: list[str]) -> int:
         utc_clock,
         error_after=UNHEALTHY_AFTER_FAILURES,
     )
+    purge = OutboxPurge(partial(connect, database_url), stopping=stop.is_set)
     # The order of each pass.
-    tasks: list[Task] = [relay]
+    tasks: list[Task] = [relay, purge]
     worker = Worker(
         tasks, utc_clock, stop=stop, wait=lambda seconds: relay.pause(seconds, stop.wait)
     )

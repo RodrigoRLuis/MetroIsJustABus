@@ -91,6 +91,25 @@ class Outbox:
             "occurred_at": occurred_at,
         }
 
+    def purge_published(self, cutoff: datetime, limit: int) -> int:
+        """Delete at most `limit` events published before `cutoff`, oldest first; the number
+        deleted (add-event-publishing TD-004).
+
+        A pending event is never deleted: its published_at is NULL, and NULL < cutoff is never
+        true. Nor does the purge wait on the relay, which locks only pending rows. The 011 index
+        serves the range.
+        """
+        return self.connection.execute(
+            """
+            DELETE FROM outbox_events WHERE event_id IN (
+              SELECT event_id FROM outbox_events
+              WHERE published_at < %s
+              ORDER BY published_at
+              LIMIT %s)
+            """,
+            (cutoff, limit),
+        ).rowcount
+
     def mark_published(self, event_id: str, at: datetime) -> None:
         self.connection.execute(
             "UPDATE outbox_events SET published_at = %s WHERE event_id = %s", (at, event_id)
