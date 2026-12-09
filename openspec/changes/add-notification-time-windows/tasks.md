@@ -24,7 +24,7 @@ Assumptions recorded while planning (confirm in review):
 
 ## 2. Window rules
 
-- [ ] 2.1 Write `notification/subscriptions/windows.py`, with no I/O and no clock:
+- [x] 2.1 Write `notification/subscriptions/windows.py`, with no I/O and no clock:
   - parsing, which gives a field-level reason for each malformed window;
   - `is_inside(windows, moment)`;
   - `next_opening(windows, moment)`.
