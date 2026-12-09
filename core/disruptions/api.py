@@ -14,6 +14,7 @@ from flask import Blueprint, current_app, g, jsonify, request
 
 from core.accounts.api import RequestInvalid as BodyInvalid
 from core.accounts.api import body
+from core.audit.log import AuditLog
 from core.database import connect
 from core.disruptions.model import (
     ACTIVE,
@@ -69,11 +70,14 @@ def service(connection: Any) -> DisruptionService:
     return DisruptionService(DisruptionRepository(connection), current_app.extensions["core.clock"])
 
 
-def writer(connection: Any) -> DisruptionWriter:
+def writer(connection: Any, actor: uuid.UUID | None = None) -> DisruptionWriter:
+    """Staff writes pass the signed-in account as actor of their audit entry (TD-005 of
+    add-history-and-audit); the preview passes none, so it cannot record."""
     trips, outbox = ScheduleRepository(connection), Outbox(connection)
     return DisruptionWriter(
         DisruptionRepository(connection), trips, current_app.extensions["core.clock"],
         TripPlanner(trips, outbox), outbox,
+        AuditLog(connection, actor) if actor is not None else None,
     )
 
 
@@ -256,7 +260,8 @@ def register_disruption() -> Any:
     digest = request_hash(draft) if key is not None else None
     # A lock wait that runs out in any repository of this transaction answers 409 (TD-008).
     with connect(database_url()) as connection, lock_wait_is_conflict():
-        snapshot = writer(connection).register(draft, key, digest, g.correlation_id)
+        staff = writer(connection, g.principal.account_id)
+        snapshot = staff.register(draft, key, digest, g.correlation_id)
     log(f"Disruption {snapshot['disruption_id']} registered.")
     return jsonify(snapshot), 201
 
@@ -287,7 +292,9 @@ def update_disruption(disruption_id: str) -> Any:
     target = disruption_id_of(disruption_id)
     changes = body(UPDATE_FIELDS, required=set())
     with connect(database_url()) as connection, lock_wait_is_conflict():
-        snapshot = writer(connection).update(target, changes, g.correlation_id)
+        snapshot = writer(connection, g.principal.account_id).update(
+            target, changes, g.correlation_id
+        )
     log(f"Disruption {target} updated.")
     return jsonify(snapshot)
 
@@ -297,7 +304,7 @@ def update_disruption(disruption_id: str) -> Any:
 def resolve_disruption(disruption_id: str) -> Any:
     target = disruption_id_of(disruption_id)
     with connect(database_url()) as connection, lock_wait_is_conflict():
-        snapshot = writer(connection).resolve(target, g.correlation_id)
+        snapshot = writer(connection, g.principal.account_id).resolve(target, g.correlation_id)
     log(f"Disruption {target} resolved.")
     return jsonify(snapshot)
 
@@ -307,7 +314,7 @@ def resolve_disruption(disruption_id: str) -> Any:
 def withdraw_disruption(disruption_id: str) -> Any:
     target = disruption_id_of(disruption_id)
     with connect(database_url()) as connection, lock_wait_is_conflict():
-        snapshot = writer(connection).withdraw(target, g.correlation_id)
+        snapshot = writer(connection, g.principal.account_id).withdraw(target, g.correlation_id)
     log(f"Disruption {target} withdrawn.")
     return jsonify(snapshot)
 

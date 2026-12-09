@@ -5,12 +5,14 @@ contracts/openapi/core-v1.yaml."""
 
 import logging
 import re
+import uuid
 from datetime import date
 from typing import Any
 
 from flask import Blueprint, current_app, g, jsonify, request
 
 from core.accounts.api import RequestInvalid, body
+from core.audit.log import AuditLog
 from core.database import connect
 from core.disruptions.repository import DisruptionRepository
 from core.disruptions.service import DisruptionService
@@ -46,11 +48,16 @@ def database_url() -> str:
     return current_app.config.get("CORE_DATABASE_URL") or required_env("CORE_DATABASE_URL")
 
 
-def service(connection: Any) -> ScheduleService:
+def service(connection: Any, actor: uuid.UUID | None = None) -> ScheduleService:
+    """Staff writes pass the signed-in account as actor of their audit entry (TD-005 of
+    add-history-and-audit); reads pass none."""
     repository, outbox = ScheduleRepository(connection), Outbox(connection)
     clock = current_app.extensions["core.clock"]
     notices = DisruptionService(DisruptionRepository(connection), clock)
-    return ScheduleService(repository, TripPlanner(repository, outbox), clock, outbox, notices)
+    audit = AuditLog(connection, actor) if actor is not None else None
+    return ScheduleService(
+        repository, TripPlanner(repository, outbox), clock, outbox, notices, audit
+    )
 
 
 def log(message: str) -> None:
@@ -138,7 +145,8 @@ def list_schedules() -> Any:
 def create_schedule() -> Any:
     fields = body(SCHEDULE_FIELDS, required=set(SCHEDULE_FIELDS))
     with connect(database_url()) as connection:
-        schedule = service(connection).create(**fields)
+        staff = service(connection, g.principal.account_id)
+        schedule = staff.create(**fields, correlation_id=g.correlation_id)
     log(f"Schedule created schedule_id={schedule['schedule_id']}")
     return jsonify(schedule), 201
 
@@ -157,7 +165,8 @@ def get_schedule(schedule_id: str) -> Any:
 def publish_schedule(schedule_id: str) -> Any:
     schedule_uuid = parse_uuid("schedule_id", schedule_id)
     with connect(database_url()) as connection:
-        schedule = service(connection).publish(schedule_uuid, g.correlation_id)
+        staff = service(connection, g.principal.account_id)
+        schedule = staff.publish(schedule_uuid, g.correlation_id)
     log(f"Schedule publication handled schedule_id={schedule.schedule_id}")
     return jsonify(schedule.summary())
 
@@ -167,7 +176,8 @@ def publish_schedule(schedule_id: str) -> Any:
 def withdraw_schedule(schedule_id: str) -> Any:
     schedule_uuid = parse_uuid("schedule_id", schedule_id)
     with connect(database_url()) as connection:
-        schedule = service(connection).withdraw(schedule_uuid, g.correlation_id)
+        staff = service(connection, g.principal.account_id)
+        schedule = staff.withdraw(schedule_uuid, g.correlation_id)
     log(f"Schedule withdrawal handled schedule_id={schedule.schedule_id}")
     return jsonify(schedule.summary())
 
