@@ -167,7 +167,7 @@ row against its event schema. Unit tests run with `make test`, endpoint tests wi
   `LIST_DISRUPTIONS`, the period predicate of TD-013, and the keyset `(starts_at, id)` descending, reading `limit + 1`
   rows. Reuse `find` for the single read. Verify `make test` and `make test-integration` still pass, the public list
   tests included. (Refs: FR-DIS-02, FR-HIS-02, NFR-DAT-03, TD-012, TD-013, TD-014)
-- [ ] 8.3 In `core/disruptions/service.py`, add `list_for_staff(filters, after, limit)` and
+- [x] 8.3 In `core/disruptions/service.py`, add `list_for_staff(filters, after, limit)` and
   `get_for_staff(disruption_id)`: `now` from the injected clock, each item's status from `derived_status`, the next
   position from the last item only when more rows exist, `DISRUPTION_NOT_FOUND` when the id is unknown. Unit tests in
   `core/tests/test_disruption_service.py` with a fake store: `test_fr_dis_02_staff_list_status_from_derived_status`,

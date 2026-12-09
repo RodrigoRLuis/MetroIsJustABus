@@ -22,7 +22,9 @@ from core.disruptions.model import (
     DisruptionNotFound,
     IdempotencyConflict,
     InvalidScope,
+    Position,
     Scope,
+    StaffFilter,
     WindowInvalid,
 )
 from core.network.model import ACTIVE as LINE_ACTIVE
@@ -43,6 +45,12 @@ class DisruptionStore(Protocol):
     def timetable_notices(
         self, line_id: uuid.UUID, day: date, day_start: datetime, day_end: datetime
     ) -> list[Disruption]: ...
+
+    def staff_disruptions(
+        self, filters: StaffFilter, now: datetime, after: Position | None, limit: int
+    ) -> list[Disruption]: ...
+
+    def find(self, disruption_id: uuid.UUID) -> Disruption | None: ...
 
 
 def derived_status(disruption: Disruption, now: datetime) -> str:
@@ -82,6 +90,25 @@ class DisruptionService:
         return self._snapshots(
             self.store.timetable_notices(line_id, day, day_start, day_end), now
         )
+
+    def list_for_staff(
+        self, filters: StaffFilter, after: Position | None, limit: int
+    ) -> tuple[list[dict[str, Any]], Position | None]:
+        """One page of disruptions in any status (TD-012 to TD-014), and the position after it,
+        or None on the last page. One row more than the page tells whether another page exists."""
+        now = self.clock()
+        rows = self.store.staff_disruptions(filters, now, after, limit + 1)
+        page = rows[:limit]
+        last = page[-1] if len(rows) > limit else None
+        position = Position(last.starts_at, last.disruption_id) if last else None
+        return self._snapshots(page, now), position
+
+    def get_for_staff(self, disruption_id: uuid.UUID) -> dict[str, Any]:
+        """One disruption in any status, with every trip it ever affected."""
+        found = self.store.find(disruption_id)
+        if found is None:
+            raise DisruptionNotFound()
+        return found.snapshot(derived_status(found, self.clock()))
 
 
 # Staff writes (add-disruption-management) -------------------------------------------------------
