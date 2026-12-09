@@ -216,8 +216,10 @@ def test_nfr_com_03_core_event_contract_rejects_invalid_outbox_event():
 
 
 def test_consumers_ignore_duplicate_event():
-    # Notification's worker records each event in processed_events; its integration tests check
-    # duplicates against the database (#86).
+    # Notification's worker records each event in processed_events, and its own tests check
+    # duplicates: test_nfr_com_06_duplicate_event_has_no_effect in
+    # notification/tests/test_event_service.py, and test_nfr_com_06_duplicate_event_applied_once,
+    # against the database, in notification/tests/integration/test_event_worker.py (#86).
     event = _event_example("core.trip.cancelled")
     processed: list[str] = []
 
