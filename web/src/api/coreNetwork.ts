@@ -122,7 +122,7 @@ interface TripPage extends ItemList<Trip> {
 const TRIP_PAGE_LIMIT = 500;
 const MAX_TRIP_PAGES = 5;
 
-function withQuery(path: string, query: Record<string, string | number | undefined>): string {
+export function withQuery(path: string, query: Record<string, string | number | undefined>): string {
   const params = new URLSearchParams();
   for (const [name, value] of Object.entries(query)) {
     if (value !== undefined && value !== "") {
@@ -184,14 +184,28 @@ export class CoreNetworkClient {
   }
 
   async listTripsForDay(lineId: string, serviceDay: string): Promise<Trip[]> {
+    const { trips } = await this.listTripsInRange({ lineId, from: serviceDay, to: serviceDay });
+    // Ordered by departure from the first stop, not by updated_at as the endpoint returns them.
+    return trips.sort((a, b) => instant(a.stops[0].scheduled_at) - instant(b.stops[0].scheduled_at));
+  }
+
+  /**
+   * Trips of the service days from `from` to `to`, inclusive, optionally of one line. Reads at most
+   * MAX_TRIP_PAGES pages; `truncated` says more remained (TD-006 of add-web-staff-operations).
+   */
+  async listTripsInRange(range: {
+    lineId?: string;
+    from: string;
+    to: string;
+  }): Promise<{ trips: Trip[]; truncated: boolean }> {
     const trips: Trip[] = [];
     let cursor: string | undefined;
     for (let page = 0; page < MAX_TRIP_PAGES; page += 1) {
       const result = await this.client.get<TripPage>(
         withQuery("/api/v1/trips", {
-          line_id: lineId,
-          service_day_from: serviceDay,
-          service_day_to: serviceDay,
+          line_id: range.lineId,
+          service_day_from: range.from,
+          service_day_to: range.to,
           limit: TRIP_PAGE_LIMIT,
           cursor,
         })
@@ -207,11 +221,10 @@ export class CoreNetworkClient {
         }
       }
       if (!result.next_cursor) {
-        break;
+        return { trips, truncated: false };
       }
       cursor = result.next_cursor;
     }
-    // Ordered by departure from the first stop, not by updated_at as the endpoint returns them.
-    return trips.sort((a, b) => instant(a.stops[0].scheduled_at) - instant(b.stops[0].scheduled_at));
+    return { trips, truncated: true };
   }
 }

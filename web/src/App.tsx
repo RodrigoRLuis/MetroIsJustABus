@@ -57,7 +57,14 @@ function AppShell({ clients, nowSeconds }: { clients: ServiceClients; nowSeconds
       return <StopPage key={stop.stopId} stopId={stop.stopId} />;
     }
     if (path === "/staff" || path.startsWith("/staff/")) {
-      return <StaffArea path={path} core={clients.core.http} navigate={navigate} />;
+      return (
+        <StaffArea
+          path={path}
+          core={clients.core.http}
+          ticketing={clients.ticketing.http}
+          navigate={navigate}
+        />
+      );
     }
     const trip = matchRoute("/trips/:tripId", path);
     if (trip) {

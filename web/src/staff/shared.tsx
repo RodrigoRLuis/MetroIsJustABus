@@ -4,11 +4,13 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
-import { type ApiError, toApiError } from "../api/client";
+import { type ApiError, generateCorrelationId, toApiError } from "../api/client";
 import type { CoreAdminClient } from "../api/coreAdmin";
+import { isNotServedYet, type TicketingAdminClient } from "../api/ticketingAdmin";
 import { type Resource, useResource } from "../api/useResource";
 import { useAuth } from "../auth/AuthContext";
 import { isUnavailable } from "../consultation/shared";
@@ -17,6 +19,7 @@ import type { TranslationKey } from "../i18n/en";
 
 interface StaffContextValue {
   admin: CoreAdminClient;
+  ticketing: TicketingAdminClient;
   token: string;
   /** Core answered 403: the screen falls back to the access notice (TD-001). */
   deny: () => void;
@@ -37,7 +40,7 @@ export function useStaff(): StaffContextValue {
 }
 
 /** Core's answer on the token decides, not the role the browser read from it (TD-001). */
-function useAuthorityOf(error: ApiError | null) {
+export function useAuthorityOf(error: ApiError | null) {
   const { expireSession } = useAuth();
   const { deny } = useStaff();
   useEffect(() => {
@@ -57,6 +60,82 @@ export function useStaffResource<T>(load: ((token: string) => Promise<T>) | null
   return resource;
 }
 
+/** One page of a staff list: its items and the cursor of the next page, null on the last. */
+export interface Paged<T> {
+  items: T[];
+  next: string | null;
+}
+
+/**
+ * A paged staff list: the first page loads with the query, and "Load more" sends the next cursor of the
+ * same query. A new query (a new `loadPage`) starts again from its first page (TD-007).
+ */
+export function useStaffPages<T, P extends Paged<T> = Paged<T>>(
+  loadPage: ((token: string, cursor?: string) => Promise<P>) | null
+) {
+  const { token } = useStaff();
+  const first = useStaffResource(
+    useMemo(() => (loadPage ? (tk: string) => loadPage(tk) : null), [loadPage])
+  );
+  // Later pages belong to the first page they followed; a reload or a new query drops them.
+  const [extra, setExtra] = useState<{ base: P; items: T[]; next: string | null } | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [moreError, setMoreError] = useState<ApiError | null>(null);
+  useAuthorityOf(moreError);
+
+  const current = extra && extra.base === first.data ? extra : null;
+  const items = first.data ? [...first.data.items, ...(current?.items ?? [])] : [];
+  const next = current ? current.next : (first.data?.next ?? null);
+
+  const loadMore = useCallback(async () => {
+    if (!loadPage || !first.data || !next) {
+      return;
+    }
+    const base = first.data;
+    setLoadingMore(true);
+    setMoreError(null);
+    try {
+      const page = await loadPage(token, next);
+      setExtra((prev) => ({
+        base,
+        items: [...(prev && prev.base === base ? prev.items : []), ...page.items],
+        next: page.next,
+      }));
+    } catch (reason) {
+      setMoreError(toApiError(reason));
+    } finally {
+      setLoadingMore(false);
+    }
+  }, [loadPage, first.data, next, token]);
+
+  return { first, items, next, loadMore, loadingMore, moreError };
+}
+
+/** "Load more" while the list has a next page, with the error of the last attempt. */
+export function LoadMore({
+  next,
+  loading,
+  error,
+  onLoad,
+}: {
+  next: string | null;
+  loading: boolean;
+  error: ApiError | null;
+  onLoad: () => void;
+}) {
+  const { t } = useI18n();
+  return (
+    <>
+      {error && <StaffReadError error={error} onRetry={onLoad} />}
+      {next && !error && (
+        <button type="button" className="btn-secondary" disabled={loading} onClick={onLoad}>
+          {loading ? t("staff.loading") : t("staff.loadMore")}
+        </button>
+      )}
+    </>
+  );
+}
+
 /** A failed staff read: a translated message, the correlation id and a retry. */
 export function StaffReadError({ error, onRetry }: { error: ApiError; onRetry: () => void }) {
   const { t } = useI18n();
@@ -66,7 +145,9 @@ export function StaffReadError({ error, onRetry }: { error: ApiError; onRetry: (
   return (
     <div className="feedback-error" role="alert">
       <p>
-        {isUnavailable(error) || error.status === 503
+        {isNotServedYet(error)
+          ? t("staff.error.notServedYet")
+          : isUnavailable(error) || error.status === 503
           ? t("staff.error.readUnavailable")
           : `${t("staff.error.readFailed")} (${error.code})`}
         {error.correlationId ? ` (${t("status.correlationId")}: ${error.correlationId})` : ""}
@@ -80,8 +161,11 @@ export function StaffReadError({ error, onRetry }: { error: ApiError; onRetry: (
 
 // ---- Writes (TD-002) ----
 
-/** A create is never resent by itself; a change is safe to send again (TD-002). */
-export type WriteKind = "create" | "change";
+/**
+ * A create is never resent by itself; a change, and a create sent with the draft's idempotency key,
+ * are safe to send again (TD-002 of both staff changes).
+ */
+export type WriteKind = "create" | "keyed-create" | "change";
 
 /** No definitive answer: the write may or may not have been committed. */
 export function isUnconfirmed(error: ApiError): boolean {
@@ -105,6 +189,12 @@ const CODE_KEY: Record<string, TranslationKey> = {
   LINE_NOT_FOUND: "staff.error.notFound",
   SCHEDULE_NOT_FOUND: "staff.error.notFound",
   TRIP_NOT_FOUND: "staff.error.notFound",
+  DISRUPTION_NOT_FOUND: "staff.error.notFound",
+  NOT_FOUND: "staff.error.notFound",
+  INVALID_DISRUPTION_SCOPE: "staff.error.invalidDisruptionScope",
+  DISRUPTION_CLOSED: "staff.error.disruptionClosed",
+  IDEMPOTENCY_CONFLICT: "staff.error.idempotencyConflict",
+  INVALID_INPUT: "staff.error.validation",
 };
 
 export type Feedback =
@@ -159,7 +249,7 @@ export function useStaffWrite() {
         // A conflict changed nothing, so even a create is safe to send again; an unconfirmed create
         // may have been committed, so staff check the reloaded list instead.
         const resend =
-          error.code === "CONCURRENT_CHANGE" || (unconfirmed && options.write === "change");
+          error.code === "CONCURRENT_CHANGE" || (unconfirmed && options.write !== "create");
         setFeedback({
           kind: "failed",
           error,
@@ -177,6 +267,31 @@ export function useStaffWrite() {
   return { busy, feedback, run, clear: useCallback(() => setFeedback(null), []) };
 }
 
+/**
+ * One idempotency key per draft: the same body gets the same key until `reset` after a success, and
+ * any change to the body gets a new one, so a key never meets another body (TD-002).
+ */
+export function useDraftKey() {
+  const draft = useRef<{ body: string; key: string } | null>(null);
+  const keyFor = useCallback((body: unknown) => {
+    const text = JSON.stringify(body);
+    if (draft.current?.body !== text) {
+      draft.current = { body: text, key: generateCorrelationId() };
+    }
+    return draft.current.key;
+  }, []);
+  const reset = useCallback(() => {
+    draft.current = null;
+  }, []);
+  return { keyFor, reset };
+}
+
+const UNCONFIRMED_KEY: Record<WriteKind, TranslationKey> = {
+  create: "staff.error.unconfirmedCreate",
+  "keyed-create": "staff.error.unconfirmedKeyedCreate",
+  change: "staff.error.unconfirmedChange",
+};
+
 export function WriteFeedback({ feedback }: { feedback: Feedback | null }) {
   const { t } = useI18n();
   if (!feedback) {
@@ -192,7 +307,7 @@ export function WriteFeedback({ feedback }: { feedback: Feedback | null }) {
   const { error, write, retry } = feedback;
   const known = CODE_KEY[error.code];
   const message = isUnconfirmed(error)
-    ? t(write === "create" ? "staff.error.unconfirmedCreate" : "staff.error.unconfirmedChange")
+    ? t(UNCONFIRMED_KEY[write])
     : known
       ? t(known)
       : `${t("staff.error.failed")} (${error.code})`;

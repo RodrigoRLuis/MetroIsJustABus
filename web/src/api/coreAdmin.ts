@@ -1,5 +1,5 @@
 import type { BackendClient } from "./client";
-import type { TemplateTrip, Trip } from "./coreNetwork";
+import { type Disruption, type DisruptionStatus, type TemplateTrip, type Trip, withQuery } from "./coreNetwork";
 
 // Shapes of the staff operations in contracts/openapi/core-v1.yaml and of stop-v2, line-v2 and
 // schedule-summary-v2 in contracts/schemas/.
@@ -72,6 +72,45 @@ export interface ScheduleInput {
   valid_to: string;
   priority: number;
   trips: Array<{ departure: string; capacity: number }>;
+}
+
+export interface DiversionStop {
+  stop_id: string;
+  alternative_stop_id: string | null;
+}
+
+/** `DisruptionInput` of core-v1.yaml: the scope a type allows (TD-005 of add-web-staff-operations). */
+export interface DisruptionInput {
+  type: Disruption["type"];
+  description: string;
+  starts_at: string;
+  ends_at: string | null;
+  line_ids?: string[];
+  trip_ids?: string[];
+  stops?: DiversionStop[];
+  delay_minutes?: number;
+  delay_from_sequence?: number;
+}
+
+export type DisruptionUpdate = Partial<Pick<DisruptionInput, "description" | "ends_at" | "delay_minutes">>;
+
+export interface DisruptionPreview {
+  line_ids: string[];
+  stop_ids: string[];
+  trip_ids: string[];
+}
+
+export interface DisruptionFilter {
+  status?: DisruptionStatus;
+  lineId?: string;
+  from?: string;
+  until?: string;
+  limit?: number;
+}
+
+export interface Page<T> {
+  items: T[];
+  next_cursor: string | null;
 }
 
 /**
@@ -151,6 +190,48 @@ export class CoreAdminClient {
 
   withdrawSchedule(token: string, scheduleId: string): Promise<ScheduleSummary> {
     return this.write("post", `/api/v1/admin/schedules/${id(scheduleId)}/withdrawal`, token, {});
+  }
+
+  listDisruptions(token: string, filter: DisruptionFilter, cursor?: string): Promise<Page<Disruption>> {
+    const path = withQuery("/api/v1/admin/disruptions", {
+      status: filter.status,
+      line_id: filter.lineId,
+      from: filter.from,
+      until: filter.until,
+      limit: filter.limit,
+      cursor,
+    });
+    return this.client.get<Page<Disruption>>(path, { token });
+  }
+
+  getDisruption(token: string, disruptionId: string): Promise<Disruption> {
+    return this.client.get<Disruption>(`/api/v1/admin/disruptions/${id(disruptionId)}`, { token });
+  }
+
+  /** No side effects in core, but it computes like a registration, so it gets the write timeout. */
+  previewDisruption(token: string, input: DisruptionInput): Promise<DisruptionPreview> {
+    return this.write("post", "/api/v1/admin/disruptions/preview", token, input);
+  }
+
+  /** The key is kept for the unchanged draft, so sending it again registers once (TD-002). */
+  registerDisruption(token: string, input: DisruptionInput, idempotencyKey: string): Promise<Disruption> {
+    return this.client.post<Disruption>("/api/v1/admin/disruptions", input, {
+      token,
+      idempotencyKey,
+      timeoutMs: STAFF_WRITE_TIMEOUT_MS,
+    });
+  }
+
+  updateDisruption(token: string, disruptionId: string, input: DisruptionUpdate): Promise<Disruption> {
+    return this.write("patch", `/api/v1/admin/disruptions/${id(disruptionId)}`, token, input);
+  }
+
+  resolveDisruption(token: string, disruptionId: string): Promise<Disruption> {
+    return this.write("post", `/api/v1/admin/disruptions/${id(disruptionId)}/resolution`, token, {});
+  }
+
+  withdrawDisruption(token: string, disruptionId: string): Promise<Disruption> {
+    return this.write("post", `/api/v1/admin/disruptions/${id(disruptionId)}/withdrawal`, token, {});
   }
 
   overrideCapacity(token: string, tripId: string, capacity: number): Promise<Trip> {

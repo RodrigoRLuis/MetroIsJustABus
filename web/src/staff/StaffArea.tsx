@@ -1,16 +1,24 @@
 import { useCallback, useMemo, useState } from "react";
 import { CoreAdminClient } from "../api/coreAdmin";
+import { TicketingAdminClient } from "../api/ticketingAdmin";
 import type { BackendClient } from "../api/client";
 import { useAuth } from "../auth/AuthContext";
 import { useI18n } from "../i18n";
 import type { TranslationKey } from "../i18n/en";
 import { matchRoute, NavLink } from "../router";
+import { ActivityPage } from "./ActivityPage";
+import { DisruptionPage } from "./DisruptionPage";
+import { DisruptionsPage } from "./DisruptionsPage";
 import { LinesPage } from "./LinesPage";
+import { OccupancyPage } from "./OccupancyPage";
 import { SchedulePage } from "./SchedulePage";
 import { SchedulesPage } from "./SchedulesPage";
 import { StaffProvider } from "./shared";
 import { StopsPage } from "./StopsPage";
+import { TicketsPage } from "./TicketsPage";
+import { TicketTypesPage } from "./TicketTypesPage";
 import { TripsPage } from "./TripsPage";
+import { ValidationsPage } from "./ValidationsPage";
 
 const SECTIONS: Array<{ to: string; label: TranslationKey; description: TranslationKey }> = [
   { to: "/staff/stops", label: "staff.menu.stops", description: "staff.menu.stopsDescription" },
@@ -21,6 +29,32 @@ const SECTIONS: Array<{ to: string; label: TranslationKey; description: Translat
     description: "staff.menu.schedulesDescription",
   },
   { to: "/staff/trips", label: "staff.menu.trips", description: "staff.menu.tripsDescription" },
+  {
+    to: "/staff/disruptions",
+    label: "staff.menu.disruptions",
+    description: "staff.menu.disruptionsDescription",
+  },
+  {
+    to: "/staff/ticket-types",
+    label: "staff.menu.ticketTypes",
+    description: "staff.menu.ticketTypesDescription",
+  },
+  { to: "/staff/tickets", label: "staff.menu.tickets", description: "staff.menu.ticketsDescription" },
+  {
+    to: "/staff/validations",
+    label: "staff.menu.validations",
+    description: "staff.menu.validationsDescription",
+  },
+  {
+    to: "/staff/occupancy",
+    label: "staff.menu.occupancy",
+    description: "staff.menu.occupancyDescription",
+  },
+  {
+    to: "/staff/activity",
+    label: "staff.menu.activity",
+    description: "staff.menu.activityDescription",
+  },
 ];
 
 function AccessNotice({ onSignIn }: { onSignIn?: () => void }) {
@@ -47,15 +81,18 @@ function AccessNotice({ onSignIn }: { onSignIn?: () => void }) {
 export function StaffArea({
   path,
   core,
+  ticketing,
   navigate,
 }: {
   path: string;
   core: BackendClient;
+  ticketing: BackendClient;
   navigate: (to: string) => void;
 }) {
   const { t } = useI18n();
   const { token, claims } = useAuth();
   const admin = useMemo(() => new CoreAdminClient(core), [core]);
+  const ticketingAdmin = useMemo(() => new TicketingAdminClient(ticketing), [ticketing]);
   // Keyed by token: signing in again as staff clears an earlier refusal.
   const [deniedToken, setDeniedToken] = useState<string | null>(null);
   const deny = useCallback(() => setDeniedToken(token), [token]);
@@ -69,6 +106,10 @@ export function StaffArea({
     if (schedule) {
       return <SchedulePage key={schedule.scheduleId} scheduleId={schedule.scheduleId} />;
     }
+    const disruption = matchRoute("/staff/disruptions/:disruptionId", path);
+    if (disruption) {
+      return <DisruptionPage key={disruption.disruptionId} disruptionId={disruption.disruptionId} />;
+    }
     switch (path) {
       case "/staff/stops":
         return <StopsPage />;
@@ -78,6 +119,18 @@ export function StaffArea({
         return <SchedulesPage />;
       case "/staff/trips":
         return <TripsPage />;
+      case "/staff/disruptions":
+        return <DisruptionsPage />;
+      case "/staff/ticket-types":
+        return <TicketTypesPage />;
+      case "/staff/tickets":
+        return <TicketsPage />;
+      case "/staff/validations":
+        return <ValidationsPage />;
+      case "/staff/occupancy":
+        return <OccupancyPage />;
+      case "/staff/activity":
+        return <ActivityPage />;
       default:
         return (
           <section className="card" aria-labelledby="page-heading">
@@ -99,7 +152,7 @@ export function StaffArea({
   };
 
   return (
-    <StaffProvider admin={admin} token={token} deny={deny}>
+    <StaffProvider admin={admin} ticketing={ticketingAdmin} token={token} deny={deny}>
       <nav className="staff-nav" aria-label={t("staff.menu.label")}>
         {SECTIONS.map((section) => (
           <NavLink

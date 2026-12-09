@@ -107,4 +107,50 @@ describe("CoreAdminClient", () => {
     await vi.advanceTimersByTimeAsync(10_000);
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
+
+  it("test_fr_dis_01_admin_client_sends_disruption_bodies_and_key", async () => {
+    const fetchMock = vi.fn(
+      async (_url: RequestInfo | URL, _init?: RequestInit) =>
+        new Response(JSON.stringify({ items: [], next_cursor: null }), { status: 200 })
+    );
+    const admin = clientWith(fetchMock);
+    const DISRUPTION_ID = "734f6f30-64e5-4813-9e6e-2484779f4963";
+    const input = {
+      type: "cancellation" as const,
+      description: "Line 3 cancelled",
+      starts_at: "2026-12-08T06:00:00Z",
+      ends_at: null,
+      line_ids: [LINE_ID],
+    };
+
+    await admin.listDisruptions("jwt-staff", { status: "resolved", lineId: LINE_ID }, "cursor-2");
+    await admin.getDisruption("jwt-staff", DISRUPTION_ID);
+    await admin.previewDisruption("jwt-staff", input);
+    await admin.registerDisruption("jwt-staff", input, "key-1");
+    await admin.updateDisruption("jwt-staff", DISRUPTION_ID, { ends_at: "2026-12-08T22:00:00Z" });
+    await admin.resolveDisruption("jwt-staff", DISRUPTION_ID);
+    await admin.withdrawDisruption("jwt-staff", DISRUPTION_ID);
+
+    const calls = fetchMock.mock.calls.map(([url, init]) => ({
+      request: `${init?.method} ${String(url)}`,
+      headers: init?.headers as Record<string, string>,
+      body: typeof init?.body === "string" ? JSON.parse(init.body) : undefined,
+    }));
+    expect(calls.map((c) => c.request)).toEqual([
+      `GET http://core/api/v1/admin/disruptions?status=resolved&line_id=${LINE_ID}&cursor=cursor-2`,
+      `GET http://core/api/v1/admin/disruptions/${DISRUPTION_ID}`,
+      "POST http://core/api/v1/admin/disruptions/preview",
+      "POST http://core/api/v1/admin/disruptions",
+      `PATCH http://core/api/v1/admin/disruptions/${DISRUPTION_ID}`,
+      `POST http://core/api/v1/admin/disruptions/${DISRUPTION_ID}/resolution`,
+      `POST http://core/api/v1/admin/disruptions/${DISRUPTION_ID}/withdrawal`,
+    ]);
+    expect(calls.every((c) => c.headers.Authorization === "Bearer jwt-staff")).toBe(true);
+    expect(calls[2].body).toEqual(input);
+    expect(calls[3].body).toEqual(input);
+    // TD-002: the registration carries the draft's key, so sending it again registers once.
+    expect(calls[3].headers["Idempotency-Key"]).toBe("key-1");
+    expect(calls[2].headers["Idempotency-Key"]).toBeUndefined();
+    expect(calls[4].body).toEqual({ ends_at: "2026-12-08T22:00:00Z" });
+  });
 });

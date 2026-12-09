@@ -19,6 +19,13 @@ export const STAFF_ROUTES = [
   "/staff/schedules",
   "/staff/schedules/:scheduleId",
   "/staff/trips",
+  "/staff/disruptions",
+  "/staff/disruptions/:disruptionId",
+  "/staff/ticket-types",
+  "/staff/tickets",
+  "/staff/validations",
+  "/staff/occupancy",
+  "/staff/activity",
 ] as const;
 
 export type KnownRoute =
