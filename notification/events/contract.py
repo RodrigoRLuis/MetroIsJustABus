@@ -1,5 +1,6 @@
 """Core events as notification consumes them, checked against contracts/events/
-(add-core-event-consumer TD-002; accept-network-events-v2 TD-001).
+(add-core-event-consumer TD-002; accept-network-events-v2 TD-001;
+accept-schedule-events-v2 TD-001).
 
 The event types and the queue come from the contracts' x-consumers and x-queues, the same source
 core binds the queue from. Validation is a tolerant reader: top-level keys outside the envelope are
@@ -48,7 +49,15 @@ NETWORK_EVENT_TYPES = (
     "core.line.updated",
     "core.line.deactivated",
 )
-HANDLED_EVENT_VERSIONS = {event_type: (1, 2) for event_type in NETWORK_EVENT_TYPES}
+# Core writes schedule events as version 2 since #98, whose summary drops `outdated`
+# (add-schedules-and-trips TD-012, accept-schedule-events-v2 TD-001).
+SCHEDULE_EVENT_TYPES = (
+    "core.schedule.published",
+    "core.schedule.withdrawn",
+)
+HANDLED_EVENT_VERSIONS = {
+    event_type: (1, 2) for event_type in NETWORK_EVENT_TYPES + SCHEDULE_EVENT_TYPES
+}
 
 
 def handled_versions(event_type: str) -> tuple[int, ...]:
