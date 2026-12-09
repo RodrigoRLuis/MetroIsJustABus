@@ -105,14 +105,15 @@ CREATE TEMP TABLE nominal_disruptions ON COMMIT DROP AS
            END AT TIME ZONE 'Europe/Lisbon' AS starts_at
     FROM generate_series(0, {disruptions} - 1) AS i;
 INSERT INTO disruptions (id, type, description, starts_at, ends_at, resolved_at, withdrawn_at,
-                         delay_minutes, delay_from_sequence)
+                         delay_minutes, delay_from_sequence, trips_named)
     SELECT id, type, format('Nominal %s %s', type, i), starts_at,
            CASE WHEN i % 4 = 0 THEN starts_at + INTERVAL '14 hours' END,
            CASE WHEN i % 4 = 2 THEN starts_at + INTERVAL '1 day' END,
            CASE WHEN i % 4 = 3 THEN ((DATE '{start}' - 1) + TIME '00:00')
                                     AT TIME ZONE 'Europe/Lisbon' END,
            CASE WHEN type = 'delay' THEN 5 + i END,
-           CASE WHEN type = 'delay' THEN 1 + i % {stops_per_line} END
+           CASE WHEN type = 'delay' THEN 1 + i % {stops_per_line} END,
+           type = 'delay'
     FROM nominal_disruptions;
 INSERT INTO disruption_lines (disruption_id, line_id)
     SELECT d.id, l.id FROM nominal_disruptions d JOIN nominal_lines l ON l.n = d.n;

@@ -200,20 +200,25 @@ def insert_disruption(
     line_ids: Iterable[str] = (),
     stops: Iterable[tuple[str, str | None]] = (),
     trip_ids: Iterable[str] = (),
+    trips_named: bool | None = None,
 ) -> str:
-    """Insert a disruption and its declared scope, as FEAT-CORE-06 will store it. Instants are UTC
+    """Insert a disruption and its declared scope, as FEAT-CORE-06 stores it. Instants are UTC
     strings; stops are (stop_id, alternative_stop_id or None). A delay gets 5 minutes from the first
-    stop, because the schema requires the delay fields for that type only."""
+    stop, because the schema requires the delay fields for that type only. trips_named defaults to
+    true for a delay only (TD-011 of add-disruption-management)."""
     delay = (5, 1) if type == "delay" else (None, None)
+    named = type == "delay" if trips_named is None else trips_named
     row = connection.execute(
         "INSERT INTO disruptions (type, description, starts_at, ends_at, resolved_at, withdrawn_at,"
-        " delay_minutes, delay_from_sequence) VALUES (%s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
+        " delay_minutes, delay_from_sequence, trips_named)"
+        " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
         (
             type,
             description,
             instant(starts_at),
             *(instant(value) if value else None for value in (ends_at, resolved_at, withdrawn_at)),
             *delay,
+            named,
         ),
     ).fetchone()
     disruption_id = str(row[0])
