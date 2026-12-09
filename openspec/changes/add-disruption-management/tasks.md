@@ -162,7 +162,7 @@ row against its event schema. Unit tests run with `make test`, endpoint tests wi
   `status` enum equal to the `status` enum of `disruption-v1`, `DisruptionPage` items referencing `disruption-v1`).
   Verify `python -m pytest tests/test_contracts.py` passes, including the event compatibility gate.
   (Refs: FR-DIS-02, FR-HIS-02, FR-ACC-04, NFR-SEC-01, TD-012, TD-015)
-- [ ] 8.2 In `core/disruptions/repository.py`, add the staff list query: the `status` predicate mirroring
+- [x] 8.2 In `core/disruptions/repository.py`, add the staff list query: the `status` predicate mirroring
   `derived_status` (TD-014), the `line_id` and `stop_id` predicate moved into one fragment shared with
   `LIST_DISRUPTIONS`, the period predicate of TD-013, and the keyset `(starts_at, id)` descending, reading `limit + 1`
   rows. Reuse `find` for the single read. Verify `make test` and `make test-integration` still pass, the public list

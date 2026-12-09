@@ -120,6 +120,26 @@ class Scope:
         }
 
 
+@dataclass(frozen=True)
+class StaffFilter:
+    """Filters of the staff list (TD-012 to TD-014); None leaves a filter out. The period is
+    [period_from, period_until)."""
+
+    status: str | None = None
+    line_id: uuid.UUID | None = None
+    stop_id: uuid.UUID | None = None
+    period_from: datetime | None = None
+    period_until: datetime | None = None
+
+
+@dataclass(frozen=True)
+class Position:
+    """Keyset position in the staff list's order (starts_at, disruption_id), both descending."""
+
+    starts_at: datetime
+    disruption_id: uuid.UUID
+
+
 class WindowInvalid(ValueError):
     """ends_at is at or before starts_at (400 VALIDATION_ERROR on registration)."""
 
