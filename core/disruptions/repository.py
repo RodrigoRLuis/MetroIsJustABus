@@ -13,6 +13,7 @@ import psycopg
 from psycopg.rows import dict_row
 
 from core.disruptions.model import Disruption, DisruptionInput, Position, Scope, StaffFilter
+from core.disruptions.sql import OPEN
 from core.network.repository import LOCK_TIMEOUT_MS, NetworkRepository, lock_wait_is_conflict
 
 # The declared scope is aggregated per disruption, sorted, through the join tables' primary keys.
@@ -28,13 +29,6 @@ DISRUPTION = """
     FROM disruptions d
 """
 
-# Active or planned: neither resolved nor withdrawn, and the window has not ended. The one
-# definition of "open" (TD-005): core/network's stop_in_use builds its disruption check from it,
-# so queries using it alias disruptions as `d` and pass `now`.
-OPEN = (
-    "d.withdrawn_at IS NULL AND d.resolved_at IS NULL"
-    " AND (d.ends_at IS NULL OR d.ends_at > %(now)s)"
-)
 
 # TD-006: the line filter matches the declared lines. The stop filter matches the declared stops,
 # or, for a disruption that names no stops, an active line serving the stop. Shared by the public

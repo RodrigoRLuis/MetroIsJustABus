@@ -52,7 +52,7 @@ class PlannerStore(Protocol):
         self, line_id: uuid.UUID, now: datetime, first: date
     ) -> list[PlannedTrip]: ...
 
-    def lock_trips(self, trip_ids: Sequence[uuid.UUID]) -> list[PlannedTrip]: ...
+    def lock_trips_by_id(self, trip_ids: Sequence[uuid.UUID]) -> list[PlannedTrip]: ...
 
     def stop_times_of(
         self, trip_ids: list[uuid.UUID]
@@ -218,7 +218,9 @@ class TripPlanner:
         comes back takes the times its line gives now, as reinstatement does, unless its schedule
         no longer wins its day or its line is deactivated: then it is withdrawn instead.
         """
-        locked = [trip for trip in self.store.lock_trips(trip_ids) if trip.status != WITHDRAWN]
+        locked = [
+            trip for trip in self.store.lock_trips_by_id(trip_ids) if trip.status != WITHDRAWN
+        ]
         stored = self.store.stop_times_of([trip.trip_id for trip in locked])
         # A trip stored without stop times is never touched (as in `started`).
         trips = [trip for trip in locked if stored.get(trip.trip_id)]
