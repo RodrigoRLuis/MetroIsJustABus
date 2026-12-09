@@ -120,7 +120,7 @@ Unit tests run with `make test`, integration tests with `make test-integration`.
 
   Verify that `make test-integration` passes and that the slowest batch stays under the 150 ms statement timeout.
   If it does not, lower the batch size and record the measurement in `review.md`. (Refs: NFR-DAT-01, TD-004)
-- [ ] 4.4 Write `docs/data-retention.md` with core's table (TD-008). For each row, check what ends the data's
+- [x] 4.4 Write `docs/data-retention.md` with core's table (TD-008). For each row, check what ends the data's
   active life and what enforces it against the code and migrations, and correct the planned row where it differs.
   Leave the audit row to FEAT-CORE-08. Add `test_nfr_dat_01_every_core_table_has_retention_policy` in
   `tests/test_data_retention.py`: every `CREATE TABLE` name in `core/migrations/*.sql`, excluding rollbacks,
