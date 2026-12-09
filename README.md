@@ -499,6 +499,63 @@ curl -s localhost:8000/api/v1/admin/disruptions/$DISRUPTION -H "$AUTH" \
   | jq -c '[.status, (.trip_ids | length)]'   # ["withdrawn",1]
 ```
 
+## Audit trail
+
+Core records every staff change it commits, so staff can answer "who changed this, when, and to
+what?". Entries are written in the same transaction as the change: a change is never stored without
+its entry. If the entry cannot be written, the request answers `503 DEPENDENCY_UNAVAILABLE` and
+nothing is stored.
+
+**What is recorded:** one entry for each of these 14 staff operations, when it changes something:
+
+- stops and lines: create, update, deactivate;
+- schedules: create (a draft too), publish, withdraw (a discarded draft too);
+- trips: capacity override;
+- disruptions: register, update, resolve, withdraw.
+
+A command that recomputes thousands of trips still writes one entry. Its `correlation_id` is the one
+on every event the command wrote, trip events included, so the two can be joined.
+
+**What is not recorded:** requests that change nothing (an unchanged update, a repeated deactivation,
+publication or withdrawal, the same capacity again, a retry with the same `Idempotency-Key`), rejected
+requests, previews, reads, logins and passenger actions.
+
+Each entry holds the acting staff account's id, the entity type and id, the action, the request's
+`correlation_id`, the instant in UTC and, as `snapshot`, the body the request answered. The difference
+between two consecutive entries of one entity is what changed. Entries are never edited or deleted:
+the database refuses any `UPDATE` or `DELETE` from core's application account, except the
+anonymisation below.
+
+**The actor is an account id only**, never a name or email. To mark your own entries, compare
+`actor_account_id` with the `sub` of your access token.
+
+**Anonymisation after two years.** Two calendar years after an entry, its `actor_account_id` is set to
+`null`; the rest of the entry is kept indefinitely, as history (`docs/data-retention.md`).
+
+Staff read the trail with `GET /api/v1/admin/audit-entries`, newest first, in pages linked by
+`next_cursor`. Every filter is optional and they combine:
+
+| Query parameter    | Keeps                                                                |
+|--------------------|----------------------------------------------------------------------|
+| `from`, `until`    | entries at or after `from` and before `until`, instants with a zone  |
+| `entity_type`      | `stop`, `line`, `schedule`, `trip` or `disruption`                   |
+| `entity_id`        | one entity's history                                                 |
+| `actor_account_id` | one staff account's changes (anonymised entries never match)         |
+| `cursor`, `limit`  | the next page; 1 to 500 entries per page, 100 by default             |
+
+A malformed filter, or a `from` that is not before `until`, answers `400 VALIDATION_ERROR`. Write `+`
+in an offset as `%2B` in a URL, or it is read as a space. Past trips at a stop, for the same kind of
+question, come from the public `GET /api/v1/trips?stop_id=`, with its service-day filters.
+
+In the same shell as the disruption example above (it uses `AUTH` and `DISRUPTION`), read that
+disruption's history:
+
+```text
+curl -s "localhost:8000/api/v1/admin/audit-entries?entity_type=disruption&entity_id=$DISRUPTION" \
+  -H "$AUTH" | jq -c '[.items[] | [.action, .snapshot.status]]'
+# [["withdrawn","withdrawn"],["registered","planned"]]: the retry left no entry
+```
+
 ## Passenger consultation
 
 Passengers read the network without an account. These seven reads need no token, and an

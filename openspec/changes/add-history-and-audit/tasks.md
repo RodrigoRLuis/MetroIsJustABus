@@ -224,7 +224,7 @@ is checked against `audit-entry-v1.schema.json`. Unit tests run with `make test`
 
 ## 9. Documentation and review
 
-- [ ] 9.1 Add an "Audit trail" section to `README.md`, after "Disruptions as staff". It covers:
+- [x] 9.1 Add an "Audit trail" section to `README.md`, after "Disruptions as staff". It covers:
   - what is recorded and what is not;
   - the read with a `curl` example;
   - anonymisation after two years;
