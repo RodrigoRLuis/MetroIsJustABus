@@ -523,6 +523,30 @@ def test_fr_net_04_publish_on_deactivated_line_rejected(client, owner, staff, li
     assert trips(owner) == [] and schedule_events(owner) == []
 
 
+def test_fr_net_04_repeated_publication_on_deactivated_line_answers_200(
+    client, owner, token, staff, line, clock
+):
+    line_id, _ = line
+    schedule_id = new_schedule(
+        client, staff, line_id, days_of_week=[1], valid_from="2026-12-07", valid_to="2026-12-07",
+        trips=[{"departure": "12:00", "capacity": 80}],
+    )["schedule_id"]
+    first = publish(client, staff, schedule_id).json
+    # A line can be deactivated once its last trip has run (TD-003 of add-network-management).
+    clock.now = datetime(2026, 12, 8, 12, 0, tzinfo=timezone.utc)
+    later = token("staff")
+    deactivation = client.post(f"{LINES}/{line_id}/deactivation", headers=later)
+    assert deactivation.status_code == 200, deactivation.json
+    before = (trips(owner), events(owner))
+
+    # A retry of a publication that succeeded is answered by the lifecycle table (TD-006).
+    again = publish(client, later, schedule_id)
+
+    assert again.status_code == 200
+    assert again.json == first
+    assert (trips(owner), events(owner)) == before
+
+
 def test_fr_net_05_same_priority_shared_day_conflict(client, owner, staff, line):
     line_id, _ = line
     published(client, staff, line_id)

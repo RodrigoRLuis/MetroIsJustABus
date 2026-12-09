@@ -59,6 +59,9 @@ class MemoryPlannerStore:
             and schedule.valid_to >= first
         ]
 
+    def lock_trips(self, line_id, first, last):
+        pass
+
     def trips_on_days(self, line_id, first, last):
         return [trip for trip in self.trips.values() if first <= trip.service_day <= last]
 
@@ -72,7 +75,7 @@ class MemoryPlannerStore:
     def stop_times_of(self, trip_ids):
         return {trip_id: self.times[trip_id] for trip_id in trip_ids}
 
-    def lock_trips(self, trip_ids):
+    def lock_trips_by_id(self, trip_ids):
         return [self.trips[trip_id] for trip_id in sorted(set(trip_ids)) if trip_id in self.trips]
 
     def _store(self, trip, times, now):

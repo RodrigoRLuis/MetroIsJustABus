@@ -27,9 +27,14 @@ class TripReadModelRow:
 
 
 def read_model_row(snapshot: dict[str, Any]) -> TripReadModelRow:
+    if not isinstance(snapshot, dict):
+        raise InvalidTripSnapshot("trip snapshot must be an object")
     missing = [field for field in REQUIRED_FIELDS if field not in snapshot]
     if missing:
         raise InvalidTripSnapshot(f"trip snapshot lacks {', '.join(missing)}")
+    capacity = snapshot["capacity"]
+    if type(capacity) is not int or capacity < 1:
+        raise InvalidTripSnapshot("trip capacity must be a positive integer")
     try:
         trip_id = str(uuid.UUID(snapshot["trip_id"]))
         updated_at = datetime.fromisoformat(snapshot["updated_at"].replace("Z", "+00:00"))

@@ -16,7 +16,7 @@ Unit tests run with `make test`, integration tests with `make test-integration`.
 
 ## 1. Base branch
 
-- [ ] 1.1 Merge `origin/main` into `feat/add-event-publishing`.
+- [x] 1.1 Merge `origin/main` into `feat/add-event-publishing`.
   - Resolve conflicts in favour of `main` for `core/messaging.py`, `core/outbox.py`, `docker-compose.yml`,
     `openspec/specs/platform-foundation/spec.md` and the broker files.
   - Keep this branch's disruption and consultation work.

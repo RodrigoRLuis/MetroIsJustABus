@@ -1,6 +1,6 @@
 # Ticketing data and interfaces
 
-The [Ticketing v1 contract](../contracts/openapi/ticketing-v1.yaml) describes the live catalogue and purchase operations, plus the planned ticket lookup, validation and occupancy operations.
+The [Ticketing v1 contract](../contracts/openapi/ticketing-v1.yaml) describes the catalogue, purchase, ticket lookup and occupancy reads. Boarding validation and validation history are tracked in #37.
 
 ## Ticket type catalogue
 
@@ -19,6 +19,24 @@ A passenger sends `POST /api/v1/purchases` with a Core bearer token, an `Idempot
 Ticketing simulates payment locally as specified in ADR-009. Set `TICKETING_PAYMENT_MODE=approve` (default) or `decline` in the Compose environment and recreate the Ticketing service to change the demo mode. A decline returns 422 `PAYMENT_DECLINED` and records a failed purchase. Web can offer a new attempt with a fresh key after the passenger explicitly chooses to buy again.
 
 Web must use a 4 s per-attempt timeout for purchases and must not retry automatically. After a timeout, lost response or 503, the passenger can retry manually with the same type, account and key. This replays a committed approval or decline even after a restart or price change. Another type under that key returns 409. Unknown types return 404 and unavailable types return 422 `TICKET_TYPE_UNAVAILABLE`. Purchase statements have a 200 ms timeout, including lock waits, and the connection timeout is two seconds. A failed transaction leaves no partial issuance. On application rollback, retain the purchases and tickets in the existing migration 003 tables.
+
+## Passenger tickets
+
+Use a passenger bearer token to call `GET /api/v1/tickets` or `GET /api/v1/tickets/{ticket_id}`. The list includes expired and exhausted tickets and returns an empty array when the account holds none. Both endpoints expose the purchased type and revision, remaining journeys, and the original UTC validity window. Detail returns the same 404 for an unknown ticket or one held by another passenger.
+
+A ticket is usable from `valid_from` through the instant before `valid_until` while it is issued and has journeys remaining. A ticket without journeys is exhausted. An issued ticket with journeys becomes expired at `valid_until`. Ticket reads derive the effective state without modifying stored history.
+
+Ticketing returns 503 when its database is unavailable or the read times out. Web uses the consultation profile of 200 ms per attempt and one retry after 50 ms for retryable failures.
+
+## Trip occupancy
+
+`GET /api/v1/trips/{trip_id}/occupancy` returns the estimate, planned capacity and available capacity. A known trip starts with zero projected boardings. Ticketing reuses a stored trip snapshot and backfills a missing one from Core. An unknown trip returns 404. Unavailable storage or exhausted backfill returns 503. A cold read can exceed the Web consultation timeout while Ticketing fills its local cache.
+
+Staff can call `GET /api/v1/admin/trips/{trip_id}/occupancy` with optional UTC `from` (inclusive) and `until` (exclusive) bounds. The endpoint returns observations in chronological order with the capacity recorded at the time, or an empty list for a known trip without matching observations.
+
+The first release fills the local trip cache on an HTTP miss. Broker-driven updates to cached capacity are tracked in #38.
+
+The Ticketing process polls for committed accepted validations and records one observation per validation. Rejected validations do not contribute. The published estimate is bounded by the current capacity. If projection of a validation fails, the worker logs the failure, continues with other validations and retries the failed work after reaching the end of the pending list. Roll back by redeploying the previous Ticketing image and retaining validations and observations. Live boardings depend on the accepted validation path in #37. The terminal alighting estimate is pending agreement.
 
 ## Core boundary
 

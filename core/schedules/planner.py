@@ -44,13 +44,15 @@ class PlannerStore(Protocol):
         self, line_id: uuid.UUID, first: date, last: date
     ) -> list[Schedule]: ...
 
+    def lock_trips(self, line_id: uuid.UUID, first: date, last: date | None) -> None: ...
+
     def trips_on_days(self, line_id: uuid.UUID, first: date, last: date) -> list[PlannedTrip]: ...
 
     def unstarted_trips(
         self, line_id: uuid.UUID, now: datetime, first: date
     ) -> list[PlannedTrip]: ...
 
-    def lock_trips(self, trip_ids: Sequence[uuid.UUID]) -> list[PlannedTrip]: ...
+    def lock_trips_by_id(self, trip_ids: Sequence[uuid.UUID]) -> list[PlannedTrip]: ...
 
     def stop_times_of(
         self, trip_ids: list[uuid.UUID]
@@ -113,6 +115,13 @@ class TripPlanner:
         self.outbox = outbox
 
     # Operations --------------------------------------------------------------------------------
+
+    def lock_trips(self, line_id: uuid.UUID, first: date, last: date | None = None) -> None:
+        """TD-007: lock the line's trips from `first` before the request reads its now. A capacity
+        override waiting for one of them then reads the row this request commits, and a request
+        waiting for one reads a later now than the one that held it, so each trip's newest event
+        carries the row core holds."""
+        self.store.lock_trips(line_id, first, last)
 
     def generate(
         self, schedule: Schedule, first: date, last: date, now: datetime, correlation_id: str
@@ -209,7 +218,9 @@ class TripPlanner:
         comes back takes the times its line gives now, as reinstatement does, unless its schedule
         no longer wins its day or its line is deactivated: then it is withdrawn instead.
         """
-        locked = [trip for trip in self.store.lock_trips(trip_ids) if trip.status != WITHDRAWN]
+        locked = [
+            trip for trip in self.store.lock_trips_by_id(trip_ids) if trip.status != WITHDRAWN
+        ]
         stored = self.store.stop_times_of([trip.trip_id for trip in locked])
         # A trip stored without stop times is never touched (as in `started`).
         trips = [trip for trip in locked if stored.get(trip.trip_id)]

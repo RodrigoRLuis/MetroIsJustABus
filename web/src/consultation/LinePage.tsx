@@ -23,6 +23,7 @@ import {
 } from "./shared";
 import { DisruptionSummary, isCurrent } from "./DisruptionsPage";
 import { TripStatus } from "./TripPage";
+import { FollowControl } from "../notifications/FollowControl";
 
 /** A line's stop sequence, its timetable for a date and the trips running that day (FR-INF-02, 04, 05, 07). */
 export function LinePage({ lineId }: { lineId: string }) {
@@ -71,6 +72,7 @@ export function LinePage({ lineId }: { lineId: string }) {
           <span className="line-code">{data.code}</span> {data.name}
         </h2>
         <DisruptionBadge disruptions={affecting(disruptions.data, "line", data.line_id)} />
+        <FollowControl targetType="line" targetId={data.line_id} />
         {disruptions.error && <DisruptionsUnavailable onRetry={disruptions.reload} />}
         {stops.error && <ErrorNotice error={stops.error} onRetry={stops.reload} />}
 
@@ -103,7 +105,6 @@ export function LinePage({ lineId }: { lineId: string }) {
           <Loading />
         ) : (
           <TimetableView
-            line={data}
             timetable={timetable.data}
             stopName={stopName}
             disruptions={disruptions.data}
@@ -140,12 +141,10 @@ function firstDeparture(trip: TemplateTrip): number {
 }
 
 function TimetableView({
-  line,
   timetable,
   stopName,
   disruptions,
 }: {
-  line: Line;
   timetable: Timetable;
   stopName: (stopId: string) => string;
   disruptions: Disruption[] | null;
@@ -155,11 +154,16 @@ function TimetableView({
   const templateTrips = [...timetable.trips].sort((a, b) => firstDeparture(a) - firstDeparture(b));
   // Notices cover the line and date whatever their status; resolved and withdrawn ones no longer apply.
   const notices = timetable.notices.filter(isCurrent);
-  // Template stop times carry only a sequence; the line's current sequence names the stops.
-  const stopAt = new Map(line.stops.map((s) => [s.sequence, s.stop_id]));
-  const sequences = [
-    ...new Set(templateTrips.flatMap((trip) => trip.stop_times.map((st) => st.sequence))),
-  ].sort((a, b) => a - b);
+  // Each template stop time names its stop, so the rows do not depend on the line read agreeing with
+  // the timetable (TD-001). Core computes every template trip from one line sequence, so the first
+  // stop time found for a sequence names its row; a stop visited twice gets a row per sequence.
+  const stopAt = new Map<number, string>();
+  for (const stopTime of templateTrips.flatMap((trip) => trip.stop_times)) {
+    if (!stopAt.has(stopTime.sequence)) {
+      stopAt.set(stopTime.sequence, stopTime.stop_id);
+    }
+  }
+  const rows = [...stopAt].sort(([a], [b]) => a - b);
 
   return (
     <>
@@ -188,18 +192,12 @@ function TimetableView({
               </tr>
             </thead>
             <tbody>
-              {sequences.map((sequence) => {
-                const stopId = stopAt.get(sequence);
+              {rows.map(([sequence, stopId]) => {
                 return (
                   <tr key={sequence}>
                     <th scope="row">
-                      {stopId ? stopName(stopId) : `#${sequence}`}
-                      {stopId && (
-                        <>
-                          {" "}
-                          <DisruptionBadge disruptions={affecting(disruptions, "stop", stopId)} />
-                        </>
-                      )}
+                      {stopName(stopId)}{" "}
+                      <DisruptionBadge disruptions={affecting(disruptions, "stop", stopId)} />
                     </th>
                     {templateTrips.map((trip) => {
                       const stopTime = trip.stop_times.find((st) => st.sequence === sequence);

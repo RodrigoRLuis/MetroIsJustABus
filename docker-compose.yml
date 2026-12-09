@@ -24,20 +24,46 @@ services:
       GIT_COMMIT: ${GIT_COMMIT}
       PORT: 8000
       CORE_DATABASE_URL: ${CORE_DATABASE_URL}
-      RABBITMQ_URL: ${RABBITMQ_URL}
-      RABBITMQ_MANAGEMENT_URL: ${RABBITMQ_MANAGEMENT_URL:?set RABBITMQ_MANAGEMENT_URL in the env file}
       JWT_PRIVATE_KEY: ${JWT_PRIVATE_KEY}
     ports: ["8000:8000"]
     networks: [app]
     restart: unless-stopped
+    # The API only writes events to its outbox; core-dispatcher publishes them. A broker outage must
+    # not keep the API from starting (add-event-delivery-retries TD-001, NFR-AVL-02).
     depends_on:
       core-migrate: {condition: service_completed_successfully}
-      rabbitmq: {condition: service_healthy}
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
       interval: 5s
       timeout: 3s
       retries: 10
+  # Publishes core's committed outbox events to the broker (add-event-delivery-retries). Same image
+  # as the API. It exits when its retries run out, and the restart policy starts it again; the
+  # events wait in the outbox meanwhile.
+  core-dispatcher:
+    image: metroisjustabus/core:${GIT_COMMIT:-local}
+    build:
+      context: .
+      dockerfile: core/Dockerfile
+    command: ["python", "-m", "core.dispatcher"]
+    environment:
+      APP_VERSION: ${APP_VERSION}
+      GIT_COMMIT: ${GIT_COMMIT}
+      CORE_DATABASE_URL: ${CORE_DATABASE_URL}
+      RABBITMQ_URL: ${RABBITMQ_URL}
+    networks: [app]
+    restart: unless-stopped
+    depends_on:
+      core-migrate: {condition: service_completed_successfully}
+      rabbitmq-definitions: {condition: service_completed_successfully}
+    # Healthy only while it makes progress: its heartbeat file changed in the last 15 s, touched on
+    # every poll. Same timing as notification-worker, so a run that cannot reach the broker or the
+    # database is marked unhealthy within that run.
+    healthcheck:
+      test: ["CMD", "python", "-m", "core.dispatcher", "--healthcheck"]
+      interval: 5s
+      timeout: 3s
+      retries: 2
   ticketing:
     image: metroisjustabus/ticketing:${GIT_COMMIT:-local}
     build:
@@ -72,19 +98,46 @@ services:
       GIT_COMMIT: ${GIT_COMMIT}
       PORT: 8002
       NOTIFICATION_DATABASE_URL: ${NOTIFICATION_DATABASE_URL}
-      RABBITMQ_URL: ${RABBITMQ_URL}
       JWT_PUBLIC_KEY: ${JWT_PUBLIC_KEY}
     ports: ["8002:8002"]
     networks: [app]
     restart: unless-stopped
+    # The passenger API never uses the broker, so a broker outage must not keep it from starting
+    # (NFR-AVL-01). Core events go to notification-worker.
     depends_on:
       notification-migrate: {condition: service_completed_successfully}
-      rabbitmq: {condition: service_healthy}
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8002/health')"]
       interval: 5s
       timeout: 3s
       retries: 10
+  # Consumes core events from notification's queue (add-core-event-consumer). Same image as the API.
+  # It exits when its retries run out, and the restart policy starts it again; the events wait in the
+  # durable queue meanwhile.
+  notification-worker:
+    image: metroisjustabus/notification:${GIT_COMMIT:-local}
+    build:
+      context: .
+      dockerfile: notification/Dockerfile
+    command: ["python", "-m", "notification.worker"]
+    environment:
+      APP_VERSION: ${APP_VERSION}
+      GIT_COMMIT: ${GIT_COMMIT}
+      NOTIFICATION_DATABASE_URL: ${NOTIFICATION_DATABASE_URL}
+      RABBITMQ_URL: ${RABBITMQ_URL}
+    networks: [app]
+    restart: unless-stopped
+    depends_on:
+      notification-migrate: {condition: service_completed_successfully}
+      rabbitmq-definitions: {condition: service_completed_successfully}
+    # Healthy only while it consumes: its heartbeat file changed in the last 15 s. Each restart resets
+    # the health status, and a run that cannot reach its database ends after about 15 s, so two failed
+    # checks, and no start period, mark it unhealthy within one run.
+    healthcheck:
+      test: ["CMD", "python", "-m", "notification.worker", "--healthcheck"]
+      interval: 5s
+      timeout: 3s
+      retries: 2
   # One-off migration steps (ADR-004): each runs its backend's migrations as the migration user and exits.
   # The backend starts only when its step exited with code 0.
   core-migrate:
@@ -176,6 +229,21 @@ services:
       interval: 5s
       timeout: 10s
       retries: 10
+  # One-off step (TD-001): loads the declarative topology once the broker is healthy and exits. The broker is not
+  # given the definitions at boot, because RabbitMQ then skips creating the user from the environment.
+  rabbitmq-definitions:
+    image: rabbitmq:4-management-alpine
+    entrypoint: ["sh", "/usr/local/bin/load-definitions.sh"]
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_DEFAULT_USER:?set RABBITMQ_DEFAULT_USER in the env file}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?set RABBITMQ_PASSWORD in the env file}
+      RABBITMQ_MANAGEMENT_URL: ${RABBITMQ_MANAGEMENT_URL:-http://rabbitmq:15672/api}
+    volumes:
+      - ./infra/rabbitmq/load-definitions.sh:/usr/local/bin/load-definitions.sh:ro
+      - ./infra/rabbitmq/definitions.json:/etc/rabbitmq/definitions.json:ro
+    networks: [app]
+    depends_on:
+      rabbitmq: {condition: service_healthy}
 
 networks:
   app:

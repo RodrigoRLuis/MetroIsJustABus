@@ -11,6 +11,7 @@ import pytest
 from jsonschema import Draft202012Validator
 from openapi_spec_validator import validate as validate_openapi
 
+from notification.events.contract import handled_versions
 from testsupport import contracts
 from testsupport.event_compatibility import (
     check_event_contract_compatibility,
@@ -359,8 +360,16 @@ def test_nfr_com_08_event_compatibility_gate_fails_without_base_history():
 
 
 def test_nfr_com_03_errors_use_shared_shape():
-    document = contracts.load(contracts.CORE_OPENAPI)
-    base = contracts.uri(contracts.CORE_OPENAPI)
+    assert_errors_use_shared_shape(contracts.CORE_OPENAPI)
+
+
+def test_nfr_com_03_notification_errors_use_shared_shape():
+    assert_errors_use_shared_shape(contracts.NOTIFICATION_OPENAPI)
+
+
+def assert_errors_use_shared_shape(openapi) -> None:
+    document = contracts.load(openapi)
+    base = contracts.uri(openapi)
     for path, method, operation in contracts.operations(document):
         for status, response in operation["responses"].items():
             if int(status) < 400:
@@ -395,6 +404,23 @@ def test_nfr_sec_01_protected_endpoints_declare_unauthorized_cases():
     assert checked > 0
 
 
+def test_nfr_sec_01_notification_endpoints_require_passenger_token():
+    document = contracts.load(contracts.NOTIFICATION_OPENAPI)
+    checked = 0
+    for path, method, operation in contracts.operations(document):
+        where = f"{method.upper()} {path}"
+        security = operation.get("security", document.get("security", []))
+        if not path.startswith("/api/v1/"):
+            assert security == [], f"{where} is a runtime endpoint and must not require a token"
+            continue
+
+        checked += 1
+        assert security == [{"bearerAuth": ["passenger"]}], where
+        assert error_code(document, operation, "401") == "AUTHENTICATION_REQUIRED", where
+        assert error_code(document, operation, "403") == "FORBIDDEN", where
+    assert checked == 8
+
+
 def error_codes(media: dict) -> list[str]:
     """Error codes of a media type's `example`, or of each of its named `examples`."""
     if "example" in media:
@@ -414,6 +440,85 @@ def error_code(document: dict, operation: dict, status: str) -> str | None:
     codes = response_codes(document, operation, status)
     assert len(codes) <= 1, codes
     return codes[0] if codes else None
+
+
+def notification_examples(node) -> list[dict]:
+    """Every stored notification shown in an example, wherever it sits (single, page item)."""
+    if isinstance(node, dict):
+        if {"change_type", "snapshot"} <= set(node):
+            return [node]
+        return [found for value in node.values() for found in notification_examples(value)]
+    if isinstance(node, list):
+        return [found for item in node for found in notification_examples(item)]
+    return []
+
+
+# Each Notification names the event_version of its snapshot (add-notification-history TD-010).
+# Its branches follow the versions notification's worker handles: v1 for every change type, and
+# v2 for line and stop changes (accept-network-events-v2 TD-001, TD-003). event_schemas() is keyed
+# by type and version (#102). Every event type routed to notification has a BASE_EVENT_VERSION.
+BASE_EVENT_VERSION = 1
+
+
+def event_data_schema_uri(event_type: str, version: int = BASE_EVENT_VERSION) -> str:
+    path, document = event_schemas()[(event_type, version)]
+    return contracts.resolve(document["properties"]["data"]["$ref"], contracts.uri(path))[0]
+
+
+def test_nfr_com_03_notification_example_snapshots_match_core_schemas():
+    # Checked against the event contracts themselves, not against the mapping inside Notification.
+    path = contracts.NOTIFICATION_OPENAPI
+    found = [
+        notification
+        for _, _, instance in contracts.examples(path)
+        for notification in notification_examples(instance)
+    ]
+    assert len(found) >= 3
+    for notification in found:
+        schema_uri = event_data_schema_uri(
+            notification["change_type"], notification["event_version"]
+        )
+        problems = contracts.errors(schema_uri, notification["snapshot"])
+        assert not problems, f"{notification['notification_id']}: {problems}"
+
+
+def test_nfr_com_03_notification_snapshot_schema_follows_event_contracts():
+    document = contracts.load(contracts.NOTIFICATION_OPENAPI)
+    base = contracts.uri(contracts.NOTIFICATION_OPENAPI)
+    schemas = document["components"]["schemas"]
+    change_types = schemas["ChangeType"]["enum"]
+    mapped = []
+    for branch in schemas["Notification"]["oneOf"]:
+        snapshot_uri = contracts.resolve(branch["properties"]["snapshot"]["$ref"], base)[0]
+        version = branch["properties"]["event_version"]["const"]
+        for change_type in branch["properties"]["change_type"]["enum"]:
+            pair = (change_type, version)
+            mapped.append(pair)
+            assert snapshot_uri == event_data_schema_uri(*pair), pair
+            _, event = event_schemas()[pair]
+            assert "notification" in event["x-consumers"], pair
+    # One branch per change type and version the worker handles, and no other.
+    handled = [(kind, v) for kind in change_types for v in handled_versions(kind)]
+    assert sorted(mapped) == sorted(handled)
+    assert {v for _, v in mapped} == {1, 2}
+    # Creations and account deletion reach notification but never notify a passenger (TD-003).
+    routed = {
+        event_type
+        for (event_type, version), (_, event) in event_schemas().items()
+        if version == BASE_EVENT_VERSION and "notification" in event["x-consumers"]
+    }
+    assert routed - set(change_types) == {
+        "core.stop.created",
+        "core.line.created",
+        "core.account.deleted",
+    }
+
+
+def test_nfr_mnt_02_notification_change_types_match_database():
+    document = contracts.load(contracts.NOTIFICATION_OPENAPI)
+    migration = contracts.REPO_ROOT / "notification" / "migrations" / "004_notifications.sql"
+    in_database = set(re.findall(r"'(core\.[a-z_]+\.[a-z_]+)'", migration.read_text()))
+    assert in_database == set(document["components"]["schemas"]["ChangeType"]["enum"])
 
 
 def test_nfr_com_03_login_declares_invalid_credentials():

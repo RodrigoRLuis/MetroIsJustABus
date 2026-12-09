@@ -15,6 +15,7 @@ import {
   useConsultation,
   useStopName,
 } from "./shared";
+import { FollowControl } from "../notifications/FollowControl";
 import { DisruptionSummary } from "./DisruptionsPage";
 
 /** A stop, the lines serving it and its next departures across all lines (FR-INF-03, FR-INF-06). */
@@ -61,6 +62,7 @@ export function StopPage({ stopId }: { stopId: string }) {
           <Link to="/lines">{t("consult.backToLines")}</Link>
         </p>
         <h2 id="page-heading">{data.name}</h2>
+        <FollowControl targetType="stop" targetId={data.stop_id} />
         {disruptions.error && <DisruptionsUnavailable onRetry={disruptions.reload} />}
         {affecting(disruptions.data, "stop", data.stop_id).map((d) => (
           <DisruptionSummary key={d.disruption_id} disruption={d} />
