@@ -36,7 +36,7 @@ is checked against `audit-entry-v1.schema.json`. Unit tests run with `make test`
 
 ## 2. Contracts
 
-- [ ] 2.1 Add `contracts/schemas/audit-entry-v1.schema.json` with these fields:
+- [x] 2.1 Add `contracts/schemas/audit-entry-v1.schema.json` with these fields:
   - `audit_entry_id`, `occurred_at` (`utc_instant`), `actor_account_id` (uuid or null) and `correlation_id`;
   - `entity_type`: the five types; `entity_id`;
   - `action`: the eight actions;
@@ -44,7 +44,7 @@ is checked against `audit-entry-v1.schema.json`. Unit tests run with `make test`
 
   Give it an example of each entity type, one of them anonymised, and `x-consumers: [web]`.
   (Refs: FR-HIS-03, NFR-SEC-06, TD-003, TD-008, TD-011)
-- [ ] 2.2 In `contracts/openapi/core-v1.yaml`:
+- [x] 2.2 In `contracts/openapi/core-v1.yaml`:
   - add `GET /api/v1/admin/audit-entries` (`listAuditEntries`, `x-feature: FEAT-CORE-08`, staff security) with:
     - the filters, order and cursor of TD-007;
     - responses `200 AuditEntryPage`, `400`, `401`, `403` and `503`;
