@@ -118,7 +118,7 @@ Assumptions recorded while planning (confirm in review):
   3. the change is not listed before the window opens, and is listed from then on.
 
   (Refs: NFR-TST-07, FR-SUB-04)
-- [ ] 6.2 With the notification owner's approval, open an issue for the web owner: a screen to read and replace
+- [x] 6.2 With the notification owner's approval, open an issue for the web owner: a screen to read and replace
   the windows through the new endpoints. Record its number as the follow-up of the deferred web claim.
   (Refs: FR-SUB-04)
 - [x] 6.3 Write `openspec/changes/add-notification-time-windows/review.md`. Give each claim its command, its exit

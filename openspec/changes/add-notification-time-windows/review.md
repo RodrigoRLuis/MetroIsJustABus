@@ -232,9 +232,14 @@ at the same time, so this change was applied in a separate git worktree. The bra
 
 ### 6.2 Issue for the web screen
 
-- Claim: not done yet. The issue for the web owner, a screen to read and replace the windows through the new
-  endpoints, waits for the notification owner's approval, as `tasks.md` says.
-- Verdict: DEFERRED (see Deferred)
+- Claim: with the notification owner's approval, #134 ("Passenger Web App: Set notification time windows") was
+  opened on 2026-12-09 for the web owner, with the label `component:frontend`. It describes both endpoints, the
+  shape and meaning of a window, and that the history screen needs no change, and asks for a screen to read,
+  add, change and remove windows. It is the follow-up of the deferred web claim below.
+- Command: `gh issue view 134 --json number,title,labels,assignees` (134, the title above, `component:frontend`,
+  assigned to the web owner).
+- Exit code: 0
+- Verdict: PASS
 
 ### 6.3 Review
 
@@ -259,10 +264,11 @@ at the same time, so this change was applied in a separate git worktree. The bra
 | Held count in the log, no account ids (4.4) | PASS |
 | Documentation (5.1) | PASS |
 | Full validation and compose smoke of a held change (6.1) | PASS |
-| Web screen for the windows (6.2) | DEFERRED |
+| Issue for the web screen opened (6.2) | PASS |
+| Web screen for the windows | DEFERRED |
 
 ## Deferred
 
 | Claim | Why it could not run | Follow-up |
 |---|---|---|
-| Web screen for the windows | Web is the web owner's code, and this change only adds the API. Until a screen exists, a passenger can set windows only through the API. | The issue that task 6.2 opens for the web owner, once the notification owner approves it. Its number goes here. |
+| Web screen for the windows | Web is the web owner's code, and this change only adds the API. Until a screen exists, a passenger can set windows only through the API. | #134, assigned to the web owner (6.2). |
