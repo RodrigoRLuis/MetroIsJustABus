@@ -741,9 +741,9 @@ Implements: FR-NET-04, FR-NET-07, NFR-COM-06, NFR-SEC-01
 ### Requirement: Reinstated trips follow the current line
 
 Core SHALL recompute the stop times of a withdrawn trip from its departure and the line's current stops and
-travel times when it reinstates the trip, keeping its `trip_id` and capacity.
+travel times when it reinstates the trip, keeping its `trip_id` and capacity, and SHALL apply the disruptions that cover it.
 
-Implements: FR-NET-03, FR-NET-07
+Implements: FR-NET-03, FR-NET-07, FR-DIS-04, FR-DIS-05
 
 #### Scenario: Line edited while a trip was withdrawn
 
@@ -753,13 +753,20 @@ Implements: FR-NET-03, FR-NET-07
 - **THEN** the base trip is `scheduled` again with the same `trip_id` and capacity, and serves `D` at the time the
   line's travel times give.
 
+#### Scenario: Reinstated trip inside a diversion
+
+- **GIVEN** a base trip withdrawn by a holiday override, and a diversion registered meanwhile that covers it
+- **WHEN** staff withdraw the holiday override
+- **THEN** the base trip is `scheduled` again with the diversion's stops `not_served`.
+
 ### Requirement: A line edit recomputes the trips that have not started
 
 Core SHALL, when staff change a line's stops or travel times, recompute in the same transaction every `scheduled`
 trip of the line whose first stop's `expected_at` is after now, keeping its `trip_id` and capacity. Trips that
-have started or ended, and withdrawn or cancelled trips, SHALL be unchanged.
+have started or ended, and withdrawn or cancelled trips, SHALL be unchanged. Each recomputed trip SHALL keep the
+effects of the disruptions that cover it.
 
-Implements: FR-NET-03, FR-NET-07, NFR-DAT-03
+Implements: FR-NET-03, FR-NET-07, NFR-DAT-03, FR-DIS-03, FR-DIS-05
 
 #### Scenario: Stop added to a line
 
@@ -807,6 +814,13 @@ Implements: FR-NET-03, FR-NET-07, NFR-DAT-03
 - **THEN** both answer `200`
 - **AND** afterwards every trip of the line that has not started has the stop times the line's committed travel
   times give.
+
+#### Scenario: Delay survives a line edit
+
+- **GIVEN** a trip that has not departed, delayed by 10 minutes from sequence `2`
+- **WHEN** staff change the line's travel times
+- **THEN** the trip's `scheduled_at` follow the new travel times
+- **AND** its stops from sequence `2` are expected 10 minutes after their new `scheduled_at`.
 
 ### Requirement: Staff override the capacity of a trip
 
@@ -919,3 +933,34 @@ Implements: FR-NET-05, NFR-ARC-04
 
 - **WHEN** the schedule migration's rollback runs on a database holding a template trip
 - **THEN** the rollback fails and changes nothing, and the departures are kept.
+
+### Requirement: Generated trips carry the disruptions that cover them
+
+Core SHALL generate each trip with the effects of the disruptions that cover it, so a trip may be generated
+`cancelled` or with stops not served.
+
+Implements: FR-DIS-04, FR-DIS-05
+
+#### Scenario: Trip generated inside a registered cancellation
+
+- **GIVEN** a cancellation of line `3` from `2026-12-10T14:00:00Z` to `2026-12-10T16:00:00Z`, registered before
+  any trip of that day existed
+- **WHEN** staff publish a schedule of line `3` with a trip departing at `14:20` on `2026-12-10`
+- **THEN** that trip is generated `cancelled`, and the cancellation's `trip_ids` include it.
+
+#### Scenario: Trip generated inside a registered diversion
+
+- **GIVEN** a diversion of line `3` with `Santos` not served and `Cais do Sodré` as alternative for a window
+- **WHEN** staff publish a schedule of line `3` whose trips are scheduled at `Santos` inside that window
+- **THEN** those trips are generated with `Santos` `not_served` and alternative `Cais do Sodré`.
+
+### Requirement: Trip events carry the effects of disruptions
+
+The event of a generated or recomputed trip SHALL carry the trip's snapshot with disruption effects applied.
+
+Implements: FR-DIS-06
+
+#### Scenario: Trip generated cancelled
+
+- **WHEN** staff publish a schedule that generates a trip inside a registered cancellation
+- **THEN** the outbox holds one `core.trip.scheduled` for that trip whose snapshot has status `cancelled`.
