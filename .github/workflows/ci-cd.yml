@@ -12,9 +12,49 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # Decides whether the backend suite has to run. On a pull request it is skipped only when every changed file is
+  # in an area no backend test reads (the web app, OpenSpec artifacts, top-level docs and the AI review files).
+  # docs/ stays out of that list because backend tests read docs/data-retention.md and docs/adr/. Pushes to main
+  # always run the full pipeline, so production deploys never rely on this check.
+  changes:
+    name: Detect Changed Areas
+    runs-on: ubuntu-latest
+    outputs:
+      backend: ${{ steps.detect.outputs.backend }}
+    steps:
+      - name: Checkout code
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - name: Detect backend-relevant changes
+        id: detect
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_EVENT_NAME" != "pull_request" ]; then
+            echo "Not a pull request: the backend suite runs."
+            echo "backend=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # A pull_request checkout is the merge commit, whose first parent is the base branch tip.
+          changed=$(git diff --name-only HEAD^1 HEAD)
+          echo "Changed files:"
+          printf '%s\n' "$changed"
+          safe='^(web/|openspec/)|^(README|requirements|features|AGENTS|CLAUDE)\.md$|^\.github/(pull_request_template\.md|review-prompt\.md|ai-reviewers\.json|workflows/ai-pr-review\.yml)$'
+          if printf '%s\n' "$changed" | grep -qvE "$safe"; then
+            echo "Backend-relevant files changed: the backend suite runs."
+            echo "backend=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Only web, OpenSpec or documentation files changed: the backend suite is skipped."
+            echo "backend=false" >> "$GITHUB_OUTPUT"
+          fi
+
   backend-quality-and-tests:
     name: Backend Quality & Tests
     runs-on: ubuntu-latest
+    needs: [changes]
+    if: needs.changes.outputs.backend == 'true'
     # Real PostgreSQL and RabbitMQ for the integration tests; with CI=true a missing URL fails the run.
     services:
       postgres:
@@ -129,7 +169,14 @@ jobs:
   container-build-and-deploy-check:
     name: Container Build & Development Deployment
     runs-on: ubuntu-latest
-    needs: [backend-quality-and-tests, frontend-build, openspec-validation]
+    needs: [changes, backend-quality-and-tests, frontend-build, openspec-validation]
+    # Runs when the backend suite passed or was skipped by the changes job; any failure or cancellation still stops it.
+    if: >-
+      ${{ !cancelled()
+      && needs.changes.result == 'success'
+      && needs.frontend-build.result == 'success'
+      && needs.openspec-validation.result == 'success'
+      && contains(fromJSON('["success","skipped"]'), needs.backend-quality-and-tests.result) }}
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
