@@ -42,9 +42,9 @@ Every schema carries `examples`, and `tests/test_contracts.py` validates every d
 - Breaking HTTP changes use a new `/api/v2/` path and `core-v2.yaml`; breaking token changes use a
   new `access-token-v2.schema.json`. Keep each old version until its consumers have moved.
 - `contracts/openapi/notification-v1.yaml` returns stored snapshots of `trip-event-data-v1`,
-  `disruption-v1`, `schedule-summary-v1`, `line-v1`, `line-v2`, `stop-v1` and `stop-v2` in its notification
-  history, and never rewrites them. Before a breaking change to one of these, coordinate with the notification
-  owner.
+  `disruption-v1`, `schedule-summary-v1`, `schedule-summary-v2`, `line-v1`, `line-v2`, `stop-v1` and `stop-v2`
+  in its notification history, and never rewrites them. Before a breaking change to one of these, coordinate
+  with the notification owner.
 - Delivery is at-least-once and possibly out of order. Consumers deduplicate on `event_id` and replace
   their copy only when the snapshot's `updated_at` is newer.
 
