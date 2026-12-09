@@ -173,7 +173,7 @@ row against its event schema. Unit tests run with `make test`, endpoint tests wi
   `core/tests/test_disruption_service.py` with a fake store: `test_fr_dis_02_staff_list_status_from_derived_status`,
   `test_fr_dis_02_staff_list_next_cursor_only_when_more`, `test_fr_dis_02_staff_read_unknown_not_found`. Verify
   with `make test`. (Refs: FR-DIS-02, FR-HIS-02, TD-012, TD-014)
-- [ ] 8.4 In `core/disruptions/api.py`, add the two staff handlers: role `staff` checked before parsing; filters
+- [x] 8.4 In `core/disruptions/api.py`, add the two staff handlers: role `staff` checked before parsing; filters
   parsed with the parsers of `core/trips/api.py`; `status` one of the four; `from` before `until`; the cursor format
   of `core/trips/api.py` shared, holding `starts_at` and `disruption_id`. Handler unit tests in
   `core/tests/test_disruption_api.py`, without a database: `test_nfr_sec_01_anonymous_cannot_list_disruptions` (401),

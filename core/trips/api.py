@@ -81,28 +81,35 @@ def parse_limit(
     raise RequestInvalid(f"limit must be an integer from 1 to {maximum}.")
 
 
-def encode_cursor(position: Position) -> str:
-    payload = {
-        "v": CURSOR_VERSION,
-        "u": position.updated_at.isoformat(),
-        "t": str(position.trip_id),
-    }
+def encode_keyset(instant: datetime, item_id: uuid.UUID) -> str:
+    """The opaque cursor of every keyset page in core: an instant and an id. Shared by the trip
+    list and the staff list of disruptions (TD-012 of add-disruption-management); the keys keep
+    the names of the trip list's first version, so cursors already issued stay valid."""
+    payload = {"v": CURSOR_VERSION, "u": instant.isoformat(), "t": str(item_id)}
     raw = json.dumps(payload, separators=(",", ":")).encode("utf-8")
     return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
 
 
-def decode_cursor(value: str) -> Position:
+def decode_keyset(value: str) -> tuple[datetime, uuid.UUID]:
     try:
         raw = base64.urlsafe_b64decode(value + "=" * (-len(value) % 4))
         payload = json.loads(raw)
         if not isinstance(payload, dict) or payload.get("v") != CURSOR_VERSION:
             raise ValueError("unknown cursor version")
-        updated_at = datetime.fromisoformat(payload["u"])
-        if updated_at.tzinfo is None:
+        instant = datetime.fromisoformat(payload["u"])
+        if instant.tzinfo is None:
             raise ValueError("cursor instant without time zone")
-        return Position(updated_at, parse_uuid("cursor", payload["t"]))
+        return instant, parse_uuid("cursor", payload["t"])
     except (binascii.Error, UnicodeDecodeError, ValueError, KeyError, TypeError) as error:
         raise RequestInvalid("cursor was not issued by core.") from error
+
+
+def encode_cursor(position: Position) -> str:
+    return encode_keyset(position.updated_at, position.trip_id)
+
+
+def decode_cursor(value: str) -> Position:
+    return Position(*decode_keyset(value))
 
 
 def optional(name: str, parse: Any) -> Any:

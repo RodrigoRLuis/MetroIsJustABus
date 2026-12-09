@@ -1,6 +1,7 @@
 """HTTP handlers for GET /api/v1/disruptions, which is public (FR-INF-08, FR-INF-09), and for the
-staff writes under /api/v1/admin/disruptions (FR-DIS-01 to FR-DIS-07, NFR-SEC-01): validate input,
-call the service, map results and errors. Bodies follow contracts/openapi/core-v1.yaml."""
+staff list, read and writes under /api/v1/admin/disruptions (FR-DIS-01 to FR-DIS-07, FR-HIS-02,
+NFR-SEC-01): validate input, call the service, map results and errors. Bodies follow
+contracts/openapi/core-v1.yaml."""
 
 import hashlib
 import json
@@ -15,14 +16,20 @@ from core.accounts.api import RequestInvalid as BodyInvalid
 from core.accounts.api import body
 from core.database import connect
 from core.disruptions.model import (
+    ACTIVE,
     CANCELLATION,
     DELAY,
     DIVERSION,
+    PLANNED,
+    RESOLVED,
+    WITHDRAWN,
     DisruptionClosed,
     DisruptionInput,
     DisruptionNotFound,
     IdempotencyConflict,
     InvalidScope,
+    Position,
+    StaffFilter,
     WindowInvalid,
 )
 from core.disruptions.repository import DisruptionRepository
@@ -33,7 +40,16 @@ from core.outbox import Outbox
 from core.schedules.api import integer
 from core.schedules.planner import TripPlanner
 from core.schedules.repository import ScheduleRepository
-from core.trips.api import RequestInvalid, database_url, optional, parse_instant, parse_uuid
+from core.trips.api import (
+    RequestInvalid,
+    database_url,
+    decode_keyset,
+    encode_keyset,
+    optional,
+    parse_instant,
+    parse_limit,
+    parse_uuid,
+)
 from platform_common.auth import require_auth
 from platform_common.runtime import error_response
 
@@ -42,6 +58,7 @@ DISRUPTIONS = "/api/v1/admin/disruptions"
 DESCRIPTION_MAX = 2000
 KEY_MAX = 200
 TYPES = (DELAY, CANCELLATION, DIVERSION)
+STATUSES = (PLANNED, ACTIVE, RESOLVED, WITHDRAWN)
 STOP_KEYS = {"stop_id", "alternative_stop_id"}
 
 blueprint = Blueprint("disruptions", __name__)
@@ -71,6 +88,52 @@ def list_disruptions() -> Any:
     with connect(database_url()) as connection:
         items = service(connection).list_open(line_id, stop_id)
     return jsonify({"items": items})
+
+
+# Staff reads (TD-012 to TD-015) ------------------------------------------------------------------
+
+
+def status_param(name: str, value: str) -> str:
+    if value not in STATUSES:
+        raise RequestInvalid(f"{name} must be one of {', '.join(STATUSES)}.")
+    return value
+
+
+def staff_filter() -> StaffFilter:
+    filters = StaffFilter(
+        status=optional("status", status_param),
+        line_id=optional("line_id", parse_uuid),
+        stop_id=optional("stop_id", parse_uuid),
+        period_from=optional("from", parse_instant),
+        period_until=optional("until", parse_instant),
+    )
+    start, end = filters.period_from, filters.period_until
+    # An empty [t, t) would list what covers the instant t, so it is malformed too (TD-013).
+    if start is not None and end is not None and start >= end:
+        raise RequestInvalid("from must be before until.")
+    return filters
+
+
+@blueprint.get(DISRUPTIONS)
+@require_auth(role=STAFF)
+def list_admin_disruptions() -> Any:
+    filters = staff_filter()
+    cursor = request.args.get("cursor")
+    after = Position(*decode_keyset(cursor)) if cursor is not None else None
+    limit = parse_limit(request.args.get("limit"))
+    with connect(database_url()) as connection:
+        items, position = service(connection).list_for_staff(filters, after, limit)
+    next_cursor = encode_keyset(position.starts_at, position.disruption_id) if position else None
+    return jsonify({"items": items, "next_cursor": next_cursor})
+
+
+@blueprint.get(f"{DISRUPTIONS}/<disruption_id>")
+@require_auth(role=STAFF)
+def get_admin_disruption(disruption_id: str) -> Any:
+    target = disruption_id_of(disruption_id)
+    with connect(database_url()) as connection:
+        snapshot = service(connection).get_for_staff(target)
+    return jsonify(snapshot)
 
 
 # Body fields -------------------------------------------------------------------------------------
