@@ -4,8 +4,13 @@ Evidence log written during apply. Each entry records the claim, the command tha
 implementing session, its exit code and a verdict. DEFERRED entries name why the check could not run and the
 follow-up that closes it.
 
-Session environment (2026-12-08): macOS, Python 3.11.15 in the venv used for the earlier notification changes.
-The branch starts from #86's branch and merges `main` after #81, #84, #86 and #106 merged (`3d4ad5b`).
+Session environment (2026-12-08 and 2026-12-09): macOS, Python 3.11.15 in the venv used for the earlier
+notification changes. Docker 29.8.2 with Compose 5.5.0 (OrbStack). Integration tests ran against
+`postgres:17-alpine` and `rabbitmq:4-management-alpine` started by hand, with the broker's definitions loaded by
+`infra/rabbitmq/load-definitions.sh`: on ports 55432 and 55672 for 1.1 to 5.1, then on a private pair (56432 and
+56672) for 6.1, because another session ran its own tests against the first pair at the same time. The branch
+starts from #86's branch, merges `main` after #81, #84, #86 and #106 merged (`3d4ad5b`), and merges `main`
+again after #98, #121 and #122 (`c9cd7de`).
 
 ## Evidence
 
@@ -187,3 +192,85 @@ The branch starts from #86's branch and merges `main` after #81, #84, #86 and #1
   because the history contract still allows that change type; nothing writes it any more.
 - Exit code: 0
 - Verdict: PASS
+
+### 6.1 Full validation and compose smoke check
+
+- Claim: CI's checks pass on the branch after the merge of `main` with #98, #121 and #122 (`c9cd7de`). In the
+  compose topology a passenger registered and logged in through core, subscribed to a line through notification,
+  and listed in `GET /api/v1/notifications` both a `core.trip.delayed` for a trip of that line published to the
+  broker and a `core.line.updated` that core's own outbox dispatcher published after staff renamed the line
+  through core's API, each well within 60 s of its `occurred_at`.
+- Commands and results:
+  - The first run of the full suite, on `ee36d06` before the merge, had 3 failures, and a second run had 4. The
+    network event test expected the bare `accepted` that 3.1 changed (fixed in the merge). The compatibility
+    gate failed because `origin/main` had moved to #98, whose schedule v2 contracts the branch did not have yet
+    (fixed by the merge). Two tests that use the shared `notification.core-events.v1` queue failed only in full
+    runs and passed alone, in their files together, with coverage and with every conftest. Another session's
+    worktree (`feat/accept-schedule-events-v2`) was testing against the same containers at that time, so the
+    validation below ran on a private pair.
+  - Merge of `origin/main` (`c9cd7de`): conflicts in `docs/notification.md` (both paragraphs kept) and at the
+    end of `notification/tests/integration/test_event_worker.py` (both blocks kept). The accepted outcomes
+    expected by #122's worker tests and by `tests/integration/test_core_to_notification_events.py` now carry
+    `, 0 notifications`, since none of those tests has a subscriber.
+  - `python -m ruff check shared core ticketing notification tests testsupport conftest.py infra`: exit 0.
+  - `openspec validate --all --strict`: 11 passed, exit 0.
+  - `docker compose --env-file .env.example config`: exit 0.
+  - `CI=true python -m pytest --cov=shared --cov=core --cov=ticketing --cov=notification` with
+    `EVENT_CONTRACT_BASE_REF` at `origin/main` (`71260e1`) and the private containers: 1223 passed, 1 skipped
+    (417 integration tests collected), exit 0. Line coverage: `notification/events/matching.py`,
+    `repository.py` and `service.py` 100%, `notification/worker.py` 98%.
+- Compose smoke (`zsh smoke-mnd.zsh`, a separate project `-p metro-smoke-mnd`, an env file from
+  `infra/dev_keys.py` in the session scratchpad and the local RabbitMQ cookie override), on `c9cd7de`:
+  1. The first `up` failed: `core-migrate` and `notification-migrate` both exited 1 just after their databases
+     turned healthy on new volumes. `notification-migrate` alone then exited 0, and the next `up` started
+     everything; the failure did not repeat. This looks like a start-up race outside this change and is noted
+     only.
+  2. `notification-worker` and `core-dispatcher` were healthy. A staff account came from
+     `core.accounts.bootstrap_staff`; staff created two stops and a line through `/api/v1/admin/*`. A passenger
+     registered (201), logged in and subscribed to the line through notification (201).
+  3. `core.trip.delayed` for a trip of that line, built from the contract's example without a cause and
+     published with core's `EventPublisher` from the dispatcher's container: listed as `delay`,
+     `core.trip.delayed`, `event_version` 1, `delivered_at` 0.39 s after `occurred_at`.
+  4. Staff renamed the line (`PATCH /api/v1/admin/lines/{id}`, 200). Core's outbox dispatcher published
+     `core.line.updated`, listed as `schedule_change`, `event_version` 2, 0.16 s after `occurred_at`.
+  5. A second passenger's list was empty. The worker logged `accepted, 1 notification` for both changes and
+     `accepted, 0 notifications` for the two stop and one line creations, each with its `correlation_id`.
+  6. No access token, password, or URL with a password appeared in the 49 log lines of core, core-dispatcher,
+     notification and notification-worker, and the passenger's account id did not appear in notification's
+     logs. Core's own log line `Account registered account_id=...` names it, which is core's design, not this
+     change. `down -v` removed the project's containers and volumes, and the env file was deleted.
+- Exit code: 0 for every command above, after the merge.
+- Verdict: PASS
+
+### 6.2 Review
+
+- Claim: this file has one entry per task with the command run, its exit code and a verdict, and mutation checks
+  of the matching rules (2.1), the delivery decision (3.1), the delivery statement (3.2), the caused-trip rule
+  and the log count (3.3, 3.4).
+- Command: `openspec validate add-notification-matching-and-delivery --strict`.
+- Exit code: 0
+- Verdict: PASS
+
+## Summary
+
+| Claim | Verdict |
+|---|---|
+| ADR-010 approved by the core owner on #43, Accepted (1.1) | PASS |
+| Project context lists the matching decision (1.2) | PASS |
+| Targets and event types of every core event (2.1) | PASS |
+| Delivery in the event's transaction, with the count (3.1) | PASS |
+| Acceptance against a real database through the application role (3.2) | PASS |
+| Delivery under database failure, redelivery, restart and caused trip events (3.3) | PASS |
+| Count in the log, no account ids (3.4) | PASS |
+| Core's publisher to the passenger's history within 60 s (4.1) | PASS |
+| Documentation (5.1) | PASS |
+| Full validation and compose smoke, including a change made through core's API (6.1) | PASS |
+| A trip or disruption change committed in core reaches its passengers | DEFERRED |
+| Web's text for the changed event types | DEFERRED |
+
+## Deferred
+
+| Claim | Why it could not run | Follow-up |
+|---|---|---|
+| A trip or disruption change committed in core reaches its passengers | Core's API can change a line, a stop, a schedule or a trip's capacity, and the smoke check followed a line change. Delays, cancellations and diversions come from disruptions (#116, #53), not merged. Schedule events are version 2 since #98, which notification accepts after #120. | After #116 and #120 merge, the same smoke check with a disruption registered through core's API. |
+| Web's text for the changed event types | Web's history screen (#118, which closed #60) shows "A cancelled trip you follow runs again." for every `core.trip.reinstated`. With TD-003, a reinstated trip with status `cancelled` is a `cancellation` (the trip still does not run), and one with status `scheduled` comes back from a withdrawal. Web is the web owner's code. | The web owner adjusts the sentence to use `event_type` for `core.trip.reinstated`. `core.trip.updated` is no longer delivered, so its sentence stays unused. |

@@ -14,7 +14,9 @@ Assumptions recorded while planning (confirm in review):
 - No contract and no migration change: delivery fills the existing `notifications` table, and the history API of
   #84 reads it.
 - Core does not relay its outbox to the broker yet (FEAT-CORE-07). Tests and the smoke check publish events to
-  the broker themselves, and the end-to-end test publishes through core's `EventPublisher`.
+  the broker themselves, and the end-to-end test publishes through core's `EventPublisher`. Changed while
+  applying: #122 added core's outbox dispatcher, merged here in `c9cd7de`, so the smoke check of 6.1 also
+  follows a line change made through core's API.
 - Integration tests use the existing harness: a real PostgreSQL 17 through `TEST_POSTGRES_URL` with
   `database_factory`, and a real RabbitMQ through `TEST_RABBITMQ_URL`, as in #86.
 
@@ -97,14 +99,14 @@ Assumptions recorded while planning (confirm in review):
 
 ## 6. Integration checks
 
-- [ ] 6.1 Run the full validation as CI does, plus a compose smoke check. Verify: `python -m ruff check shared
+- [x] 6.1 Run the full validation as CI does, plus a compose smoke check. Verify: `python -m ruff check shared
   core ticketing notification tests testsupport conftest.py infra`, `CI=true python -m pytest --cov=shared
   --cov=core --cov=ticketing --cov=notification`, `openspec validate --all --strict` and `docker compose
   --env-file .env.example config` exit 0. With the compose topology up, a passenger registered and logged in
   through core subscribes to a line, a `core.trip.delayed` for a trip of that line is published to the broker,
   and the passenger's `GET /api/v1/notifications` lists it within 60 s of its `occurred_at`. No account id or
   token appears in the logs. (Refs: NFR-CI-01, NFR-TST-02, NFR-TST-03, NFR-PRF-03, FR-NOT-02)
-- [ ] 6.2 Write `openspec/changes/add-notification-matching-and-delivery/review.md`: one entry per claim with the
+- [x] 6.2 Write `openspec/changes/add-notification-matching-and-delivery/review.md`: one entry per claim with the
   command, exit code and a PASS or DEFERRED verdict, including a mutation check of the matching rules and of the
   delivery statement (NFR-TST-09). Mark DEFERRED, with follow-ups: the end-to-end check from a change committed
   in core (FEAT-CORE-07, the outbox relay) and the notification screen in the web app (#60). Verify:
