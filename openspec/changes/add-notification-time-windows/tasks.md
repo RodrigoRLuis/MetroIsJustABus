@@ -104,7 +104,7 @@ Assumptions recorded while planning (confirm in review):
 
 ## 5. Documentation
 
-- [ ] 5.1 Update `docs/notification.md`: the windows endpoints, what a window means, held delivery, the history
+- [x] 5.1 Update `docs/notification.md`: the windows endpoints, what a window means, held delivery, the history
   filter and the data table. Verify: `grep` finds `time-windows`, `held` and `Europe/Lisbon` in the document.
   (Refs: FR-SUB-04, NFR-MNT-01)
 
