@@ -168,7 +168,7 @@ Unit tests run with `make test`, integration tests with `make test-integration`.
     staff request answers `201` and the event stays pending)
 
   Verify that `make test-integration` passes. (Refs: FR-NET-06, FR-DIS-06, NFR-REL-02, NFR-AVL-02, TD-009)
-- [ ] 6.2 Write `openspec/changes/add-event-publishing/review.md`:
+- [x] 6.2 Write `openspec/changes/add-event-publishing/review.md`:
   - a PASS or DEFERRED verdict with evidence (command, exit code) for each requirement and scenario of the delta
     spec;
   - the two rewritten #122 tests (3.1) and the purge batch measurement (4.3);

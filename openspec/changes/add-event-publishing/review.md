@@ -27,3 +27,91 @@ script `it.sh`, on containers `events-test-pg` and `events-test-mq` (ports 58432
 | 5.2 | `docs/broker-topology.md`'s section is now "Core worker and outbox relay": the service and module names and the `ps` and `logs` commands; 100 events per run; retries after 1, 2, 4 and 8 s and then every 8 s, with no exit; `WARNING` for four failures, `ERROR` from the fifth; unhealthy within 15 s and healthy again after a success; the API's independence; the `Publishing lags` warning; the purge; the renamed service and removing an orphan `core-dispatcher` with `up -d --remove-orphans`; the first-deployment note now names `add-event-delivery-retries`. The topology text (exchange, queues, bindings, policies) is unchanged. **Deviation from the task's check:** `git diff origin/main -- docs/broker-topology.md` also touches 4 places outside the section, each only replacing the removed service, module or test names (the source-of-truth paragraph, which also gains the message type of 3.2; the delivery diagram; two rows of the duplicates table; the test files of the guarantees table), because they would otherwise name things that no longer exist. Every command the section shows ran against the local stack (project `metro-events`, see 5.3) in bash, because PowerShell is not installed here; only the `$project = ...` assignment differs (`project=metro-events`) | `git diff origin/main -- docs/broker-topology.md` (5 hunks: the section and 4 name-only); `ps core-worker` (Up, healthy); `logs --tail 50 core-worker`; the `psql` pending count (0, no oldest); `run --rm rabbitmq-definitions` (`RabbitMQ definitions loaded`); `up -d --remove-orphans` after starting a stand-in `core-dispatcher` container that only sleeps (stopped and removed: `dispatcher containers left: 0`); the first-deployment `UPDATE` (`UPDATE 0`) | 0 | PASS |
 | 5.3 | The stack ran with `docker compose --env-file .env -p metro-events up --build -d --remove-orphans`: a separate project, so the user's own stack and volumes were untouched; `.env` from `make dev-keys`; a throwaway staff password for this check only, because `.env` keeps the `.env.example` placeholder, which `bootstrap_staff` refuses. Script `/tmp/claude-1000/s/901282779104/scratchpad/live_check.sh`, output in `live_check.log` beside it. **1.** `core-worker` healthy; `POST /api/v1/admin/stops` answers `201`; the worker logs `core.stop.created 96eeda79-…: published.` with the request's correlation id; `/health` answers `{"component":"core","status":"ready"}`. **2.** After `stop rabbitmq`, `POST` a stop answers `201` and `/health` is ready; `core-worker` turned unhealthy after 38 s while `/health` stayed ready; the log shows `Task outbox-relay failed (AMQPConnectionError), 4 in a row; next run in 8 s.` at `WARNING`, then `ERROR` from the fifth, each after `The broker is unreachable (gaierror); the events stay pending.`, and `Publishing lags: event 32d6cc9a-… has been pending for 119 s.` at `WARNING` with its correlation id; 1 event pending. **3.** After `start rabbitmq`, the broker was healthy after 7 s and `core-worker` 1 s later; the log shows `core.stop.created 32d6cc9a-…: published.` and `Task outbox-relay succeeded after 18 failed runs.`; 0 pending. **Found and fixed:** the first run of the check logged `Task outbox-relay failed with an unexpected error (gaierror)` at `ERROR` from the first failure. With the broker's container stopped its name no longer resolves, and pika lets `socket.gaierror` through, which is not an `AMQPError`. `ensure_publisher` now treats an `OSError` from the connection as the same outage (`AMQPConnectionError`), tested by `test_nfr_com_05_unresolvable_broker_is_an_outage` (commit `043a887`); the run above is after the fix. **Observed, not changed:** pika's own loggers still write 3 `ERROR` lines (component `unknown`, no credentials) for each failed connection, because `core.worker` sets pika to `WARNING`, as #122's dispatcher did | `bash live_check.sh` (every step as described); `python -m pytest core/tests/test_relay.py` (14 passed); `make test` (895 passed) | 0 | PASS |
 | 6.1 | `core/tests/integration/test_event_publishing_acceptance.py`: each test goes through core's real API (`create_app` with a fixed clock, a staff token from its issuer), one `Worker.run_once` with the relay as `main` builds it, and the real broker, read with `consume(inactivity_timeout=1)` and a 5 s deadline, never a sleep. `test_fr_net_06_stop_created_event_reaches_notification_queue` (delivered to `notification.core-events.v1` with the stop's id and the request's correlation id, nothing in `ticketing.core-events.v1`, the row marked); `test_fr_dis_06_disruption_registered_event_reaches_notification_queue` (two stops, a line and a line cancellation through `/api/v1/admin/disruptions`: the four events delivered, the disruption's with its id, all marked); `test_nfr_avl_02_staff_change_accepted_while_broker_down` (the worker runs against a closed port: the stop answers `201`, `/health` is ready, the event stays pending, and two failed relay runs leave the worker healthy). The fixed clock gives the four events of the disruption test one `occurred_at`, so that test checks them as a set; their order is covered by `test_outbox_relay.py` | `bash it.sh core/tests/integration/test_event_publishing_acceptance.py` (3 passed); `make test-integration` at `0be0cb9` (499 passed, 1 skipped) | 0 | PASS |
+| 6.2 | This file: the task evidence above, a verdict and its tests for each requirement and scenario of the delta spec, the two rewritten #122 tests and the purge measurement, the three delivery claims earlier changes deferred (two closed by tests, one still waiting on #120), and the claims this change defers with their follow-ups (#55, #100, #66). Writing it found that no test checked the requirement's own bounds (2 s per connection attempt, 30 s blocked); `test_nfr_com_05_broker_connection_attempt_and_block_bounded` now does (`ee3718c`) | `openspec validate add-event-publishing --strict` (`Change 'add-event-publishing' is valid`); `make test` (896 passed); `make test-integration` at `043a887` (500 passed, 1 skipped); `ruff check` (all passed) | 0 | PASS |
+
+## Requirement evidence
+
+Each scenario of the delta spec (`specs/platform-foundation/spec.md`), with the tests that prove it. Unit:
+`core/tests/test_worker.py`, `test_relay.py`, `test_outbox_purge.py`, `test_messaging.py`,
+`tests/test_data_retention.py`. Integration: `core/tests/integration/test_outbox_relay.py`, `test_outbox_purge.py`,
+`test_event_publishing_acceptance.py`, `test_event_routing.py`, `tests/integration/test_core_to_notification_events.py`.
+All from the 6.2 runs: `make test` (896 passed, exit 0) and `make test-integration` at `043a887`
+(500 passed, 1 skipped, exit 0; the later commits change only `review.md`, `tasks.md` and a unit test). "5.3" is the
+local stack check recorded above.
+
+| Requirement | Scenario | Tests | Verdict |
+|-------------|----------|-------|---------|
+| Core background tasks run independently | Publishing fails while the purge is due | `test_nfr_avl_02_purge_runs_while_publishing_fails` (the purge runs on time, every hour, while every publish fails, and the event stays pending); `test_nfr_dat_01_purge_keeps_pending_and_recent_events` (the purge deletes the event published 8 days ago) | PASS |
+| | Unexpected error in one task | `test_nfr_avl_04_task_error_does_not_stop_other_tasks` (an `ERROR` line names `outbox-purge` and the exception class, not its message; the relay still publishes; the purge runs again after 1 s) | PASS |
+| | Background process restarted | `test_nfr_rel_02_backlog_published_at_first_start`, `test_nfr_rel_02_restart_after_confirm_republishes_same_event_id` (a new worker publishes what was pending, with no manual step) | PASS |
+| Core background process health | Publishing keeps failing | `test_nfr_obs_04_worker_unhealthy_after_5_failed_runs`, `test_nfr_obs_04_worker_healthcheck_reports_stale_heartbeat` (15 s), `test_nfr_rel_02_unroutable_event_stays_pending`, `test_nfr_com_05_relay_keeps_retrying_with_event_pending`; 5.3 step 2 (`core-worker` unhealthy, still retrying, `/health` ready). Docker shows `unhealthy` only after its own 2 retries of the 5 s check, 38 s after the broker stopped | PASS |
+| | Publishing recovers | `test_nfr_obs_04_worker_healthy_again_after_success`; 5.3 step 3 (healthy 1 s after the broker) | PASS |
+| | Missing configuration | `test_nfr_avl_04_worker_needs_its_configuration` (exit 1, the variable's name logged, never a value) | PASS |
+| Outbox retention | Purge keeps unpublished and recent events | `test_nfr_dat_01_purge_keeps_pending_and_recent_events` (real PostgreSQL), `test_nfr_dat_01_purge_keeps_events_inside_retention`, `test_nfr_dat_01_pending_event_never_in_delete_predicate` | PASS |
+| | Large number of expired events | `test_nfr_dat_01_purge_deletes_2500_expired_events_in_batches` (6 batches, slowest 4.3 ms; an event committed meanwhile is published and marked), `test_nfr_dat_01_purge_deletes_in_batches_until_short` | PASS |
+| | Seven days counted in elapsed time across the change of clocks | `test_nfr_dat_03_retention_counts_elapsed_time_across_clock_change` | PASS |
+| | Database unavailable during the purge | `test_nfr_dat_01_purge_with_database_down_deletes_nothing`, `test_nfr_dat_01_purge_failure_keeps_committed_batches` | PASS |
+| Core data retention policy | Every core table has a policy | `test_nfr_dat_01_every_core_table_has_retention_policy` (fails when a table's row is missing, checked in 4.4) | PASS |
+| Outbox publishing is observable | Publishing lags | `test_nfr_obs_01_lag_warning_after_60_s_once_a_minute`; 5.3 step 2 (`Publishing lags: event 32d6cc9a-… has been pending for 119 s.`, once) | PASS |
+| | Publishing keeps up | `test_nfr_obs_01_no_lag_warning_under_60_s` | PASS |
+| | Event data stays out of the logs | `test_nfr_obs_01_publish_log_has_no_event_data` (`core.account.deleted`: `event_id`, `event_type`, `correlation_id`, and no value of its `data`) | PASS |
+| Publish committed events from the outbox | Committed change reaches the broker | `test_fr_dis_06_disruption_registered_event_reaches_notification_queue` (through the API), `test_fr_dis_06_committed_disruption_published_and_marked` | PASS |
+| | Network change reaches its consumer | `test_fr_net_06_stop_created_event_reaches_notification_queue` (not in `ticketing.core-events.v1`) | PASS |
+| | Message carries the event type | `test_fr_net_06_message_type_is_event_type` (`core.trip.cancelled`); the delivered message's `type` checked in `test_event_routing.py` and `test_fr_dis_06_committed_disruption_published_and_marked` | PASS |
+| | Rolled-back change publishes nothing | `test_nfr_rel_02_rolled_back_change_not_published` | PASS |
+| | Broker unavailable | `test_nfr_com_05_relay_retries_with_backoff_then_publishes`, `test_nfr_avl_02_staff_change_accepted_while_broker_down`; 5.3 steps 2 and 3 | PASS |
+| | Broker returns the event as unroutable | `test_nfr_rel_02_unroutable_event_stays_pending` (real broker: pending; `WARNING` for the first four runs, then `ERROR` with the `event_id` from the fifth, 15 s later, as the team decided for TD-001 on 2026-12-09), `test_nfr_rel_02_broker_return_leaves_event_pending` | PASS |
+| | Failed event holds back later events | `test_nfr_rel_02_failed_event_holds_back_later_events`, `test_nfr_rel_02_pass_stops_at_first_failure` | PASS |
+| | Restart after the confirm and before the event is marked published | `test_nfr_rel_02_restart_after_confirm_republishes_same_event_id`, `test_nfr_com_06_restart_after_confirm_republishes_same_event_id`; applied once: `test_nfr_com_06_republished_outbox_event_applied_once` (notification, the only consumer today) | PASS |
+| | Two publishing processes at once | `test_nfr_com_06_two_workers_publish_each_event_once` | PASS |
+| | Backlog pending since before publishing started | `test_nfr_rel_02_backlog_published_at_first_start` | PASS |
+| | Events published in occurred_at order across the change of clocks | `test_nfr_dat_03_outbox_claimed_in_instant_order_across_clock_change` | PASS |
+| Bounded retries when publishing the outbox | (requirement bounds) | `test_nfr_com_05_broker_connection_attempt_and_block_bounded` (2 s per attempt, 30 s blocked, one attempt per run) | PASS |
+| | Broker recovers during the backoff | `test_nfr_com_05_relay_retries_with_backoff_then_publishes` | PASS |
+| | Broker stays unavailable | `test_nfr_com_05_relay_keeps_retrying_with_event_pending`, `test_nfr_com_05_relay_retries_every_8_s_after_backoff`, `test_nfr_com_05_unresolvable_broker_is_an_outage`; 5.3 step 2 | PASS |
+| | Broker blocks publishing or drops the connection before the confirm | `test_nfr_com_05_blocked_or_lost_connection_before_confirm_retried` | PASS |
+
+**Rewritten #122 tests.** Two tests of `add-event-delivery-retries` asserted that the dispatcher exits, which this
+change replaces (TD-001): `test_nfr_com_05_dispatcher_exits_after_last_attempt_with_event_pending` became
+`test_nfr_com_05_relay_keeps_retrying_with_event_pending`, and
+`test_nfr_com_05_dispatcher_exits_when_broker_stays_unreachable` is replaced by
+`test_nfr_obs_04_worker_unhealthy_after_5_failed_runs`. The others keep their names and assertions or were renamed
+only for the new module (rows 3.1 and 3.4).
+
+**Purge batch measurement.** 2,500 expired events, 6 batches of at most 500, the slowest 4.3 ms against core's
+150 ms statement timeout (row 4.3); the batch size stays 500.
+
+## Deferred claims closed by this change
+
+| Claim | Change | Verdict | Test that now covers it |
+|-------|--------|---------|-------------------------|
+| Network events reach notification through the broker | `add-network-management` | PASS | `test_fr_net_06_stop_created_event_reaches_notification_queue` (through the API, the worker and the broker); `test_nfr_rel_02_committed_event_reaches_notification_through_relay` (on to notification's worker) |
+| Schedule and trip events reach RabbitMQ | `add-schedules-and-trips` | PASS | `test_fr_net_06_schedule_published_events_reach_their_queues` (a published schedule: `core.schedule.published` in notification's queue, both `core.trip.scheduled` in ticketing's and not in notification's, all marked) |
+| Notification and v2 schedule events | `add-disruption-management` (follow-ups) | DEFERRED | Core now publishes `core.schedule.*` with `event_version` 2 to `notification.core-events.v1` (test above), and the v2 schemas list notification as consumer. Notification accepts them only with #120 (`feat(notification): accept version 2 of core's schedule events`), still open; until then notification would retry and dead-letter them. Close it with #120's tests, and deploy this change only after #120 is merged |
+
+## Deferred
+
+| Claim | Verdict | Reason | Follow-up |
+|-------|---------|--------|-----------|
+| Audit records are anonymised by the worker | DEFERRED | The audit trail does not exist yet; the worker's task list is where its anonymisation runs (ADR-010) | FEAT-CORE-08, #55 |
+| Trips beyond the first window are generated by a rolling job | DEFERRED | Out of scope (proposal); it becomes another task of `core-worker` (ADR-010) | #100 |
+| Outbox lag and worker failures are metrics, on a dashboard, with alerts | DEFERRED | The production observability stack is an open decision (design, non-goals); this change gives logs (`Publishing lags`, `WARNING`/`ERROR` per failure) and the container's health | NFR-OBS-02, NFR-OBS-05, #66 |
+
+## Notes for the reviewer
+
+- **Log levels (TD-001, ADR-010).** The spec said "logged at error level" while the design asked for warnings
+  during short outages. The team chose on 2026-12-09, during apply, to split by error kind: an expected outage
+  error (`PublishFailed`, `DependencyUnavailable`, `AMQPError`) logs `WARNING` below 5 consecutive failures and
+  `ERROR` from the 5th, when the worker also turns unhealthy; any other exception logs `ERROR` at once.
+- **Unresolvable broker (5.3).** The stack check found that a stopped broker container raises `socket.gaierror`
+  in pika, which the first version logged as an unexpected error. `043a887` treats it as the outage it is.
+- **pika's own `ERROR` lines.** pika logs 3 `ERROR` lines (component `unknown`) for each failed connection,
+  next to the relay's `WARNING`. This was already so with #122's dispatcher. Raising pika's logger to `CRITICAL`
+  in `core.worker.main` would leave only the relay's lines; it is left for the team to decide, because it hides
+  pika's own diagnostics.
+- **Deviations from two task checks.** 3.4's `git grep -n "core.dispatcher"` cannot match only archived changes,
+  because this change's own design and tasks, and ADR-010, name the module. 5.2's diff touches 4 places outside
+  its section, each a name-only fix. Both are explained in their rows.
+- **Shared image tag.** `docker-compose.yml` names the core image `metroisjustabus/core:local`, so building the
+  `metro-events` stack for 5.3 also retagged the image of any other local stack; rebuild it with `up --build`.
+- **Prerequisites.** #116 (`feat/add-disruption-management`, the PR's base) and #120 are open.
