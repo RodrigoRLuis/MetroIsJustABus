@@ -22,13 +22,13 @@ def test_nfr_dep_03_declarative_topology_configuration():
     )
     env = _env_example()
     rabbitmq = compose["services"]["rabbitmq"]
-    dispatcher_environment = compose["services"]["core-dispatcher"]["environment"]
+    worker_environment = compose["services"]["core-worker"]["environment"]
 
     assert env["RABBITMQ_PASSWORD"]
     assert env["RABBITMQ_URL"].endswith("@rabbitmq:5672/")
     assert urlsplit(env["RABBITMQ_URL"]).password == env["RABBITMQ_PASSWORD"]
-    assert dispatcher_environment["RABBITMQ_URL"] == "${RABBITMQ_URL}"
-    assert "RABBITMQ_MANAGEMENT_URL" not in dispatcher_environment
+    assert worker_environment["RABBITMQ_URL"] == "${RABBITMQ_URL}"
+    assert "RABBITMQ_MANAGEMENT_URL" not in worker_environment
     assert rabbitmq["environment"]["RABBITMQ_DEFAULT_PASS"] == (
         "${RABBITMQ_PASSWORD:?set RABBITMQ_PASSWORD in the env file}"
     )
@@ -48,7 +48,7 @@ def test_nfr_dep_03_declarative_topology_configuration():
     assert (
         "./infra/rabbitmq/definitions.json:/etc/rabbitmq/definitions.json:ro" in loader["volumes"]
     )
-    for consumer in ("core-dispatcher", "notification-worker"):
+    for consumer in ("core-worker", "notification-worker"):
         assert compose["services"][consumer]["depends_on"]["rabbitmq-definitions"] == {
             "condition": "service_completed_successfully"
         }

@@ -128,7 +128,7 @@ Unit tests run with `make test`, integration tests with `make test-integration`.
 
 ## 5. Deployment and operations
 
-- [ ] 5.1 In `docker-compose.yml`, rename `core-dispatcher` to `core-worker`:
+- [x] 5.1 In `docker-compose.yml`, rename `core-dispatcher` to `core-worker`:
   - command `["python", "-m", "core.worker"]`;
   - healthcheck `python -m core.worker --healthcheck`, with the same 5 s interval, 3 s timeout and 2 retries;
   - environment and dependencies unchanged;
