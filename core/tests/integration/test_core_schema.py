@@ -415,6 +415,39 @@ def test_nfr_rel_02_unpublished_outbox_index_exists(core_db):
         assert unpublished_index(connection) == definition
 
 
+def published_index(connection) -> str | None:
+    row = connection.execute(
+        "SELECT indexdef FROM pg_indexes WHERE indexname = 'outbox_events_published'"
+    ).fetchone()
+    return row[0] if row else None
+
+
+def test_nfr_dat_01_published_outbox_index_exists(core_db):
+    # The purge (add-event-publishing TD-004, TD-006) deletes by published_at: a range scan over
+    # the published rows only, never the pending ones.
+    with core_db.connect_owner() as connection:
+        definition = published_index(connection)
+        schema_before = schema_snapshot(connection)
+    assert definition is not None
+    assert "(published_at)" in definition
+    assert "WHERE (published_at IS NOT NULL)" in definition
+
+    rolled_back = core_db.rollback(revision="011_outbox_retention")
+    assert rolled_back.returncode == 0, rolled_back.stderr
+    with core_db.connect_owner() as connection:
+        assert published_index(connection) is None
+        assert "011_outbox_retention" not in applied_ids(connection)
+        assert "010_disruption_registration" in applied_ids(connection)
+        # The 009 index of the claim stays.
+        assert unpublished_index(connection) is not None
+
+    reapplied = core_db.migrate()
+    assert reapplied.returncode == 0, reapplied.stderr
+    with core_db.connect_owner() as connection:
+        assert published_index(connection) == definition
+        assert schema_snapshot(connection) == schema_before
+
+
 def test_fr_net_05_migration_008_rollback_refused_while_lines_have_stops(core_db):
     with core_db.connect_owner(autocommit=True) as connection:
         stops = [insert_stop(connection, f"Stop {index}") for index in range(3)]
