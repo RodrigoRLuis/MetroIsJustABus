@@ -449,7 +449,7 @@ Implements: FR-NOT-06, NFR-COM-03, NFR-COM-08, NFR-SEC-01
 
 ### Requirement: Passenger web screen for the notification history
 
-The web application SHALL show the signed-in passenger's notifications, newest first, in pages of 20 linked by `next_cursor`, each as a translated sentence chosen by its `change_type` with details from its snapshot, when the change occurred and when it was delivered, in `Europe/Lisbon` time.
+The web application SHALL show the signed-in passenger's notifications, newest first, in pages of 20 linked by `next_cursor`, each as a translated sentence chosen by its `change_type`, and for `core.trip.reinstated` also by its `event_type`, with details from its snapshot, when the change occurred and when it was delivered, in `Europe/Lisbon` time.
 Implements: FR-NOT-02, FR-NOT-06, NFR-SEC-01, NFR-DAT-03, NFR-USA-04
 
 #### Scenario: Passenger consults the history
@@ -471,6 +471,16 @@ Implements: FR-NOT-02, FR-NOT-06, NFR-SEC-01, NFR-DAT-03, NFR-USA-04
 
 - **WHEN** a notification happened or was delivered on the day Lisbon changes its clocks
 - **THEN** its times are shown in the Lisbon time that applied at that instant
+
+#### Scenario: Reinstated trip that stays cancelled
+
+- **WHEN** a notification has `change_type` `core.trip.reinstated` and `event_type` `cancellation`
+- **THEN** its sentence says the trip is back in the schedule but stays cancelled
+
+#### Scenario: Reinstated trip that runs again
+
+- **WHEN** a notification has `change_type` `core.trip.reinstated` and `event_type` `schedule_change`
+- **THEN** its sentence says the trip runs again
 
 #### Scenario: Unknown change type
 
