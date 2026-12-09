@@ -1,0 +1,197 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Audit entry v1",
+  "description": "One committed staff change in core (FR-HIS-03; TD-002, TD-003 of add-history-and-audit). Item of the staff audit read. The snapshot is the response body of the request that made the change: a stop, line, schedule summary (a schedule detail, with its template trips, for action created), trip or disruption. actor_account_id is the staff account's id only, never a name or email, and is null once anonymised two years after occurred_at (TD-006, TD-008). Entries are never changed otherwise.",
+  "x-consumers": ["web"],
+  "type": "object",
+  "required": [
+    "audit_entry_id", "occurred_at", "actor_account_id", "entity_type", "entity_id", "action", "correlation_id",
+    "snapshot"
+  ],
+  "properties": {
+    "audit_entry_id": {"$ref": "common-v1.schema.json#/$defs/uuid"},
+    "occurred_at": {"$ref": "common-v1.schema.json#/$defs/utc_instant"},
+    "actor_account_id": {
+      "description": "The acting staff account; null once anonymised.",
+      "oneOf": [{"$ref": "common-v1.schema.json#/$defs/uuid"}, {"type": "null"}]
+    },
+    "entity_type": {"enum": ["stop", "line", "schedule", "trip", "disruption"]},
+    "entity_id": {"$ref": "common-v1.schema.json#/$defs/uuid"},
+    "action": {
+      "enum": [
+        "created", "updated", "deactivated", "published", "withdrawn", "capacity_overridden", "registered", "resolved"
+      ]
+    },
+    "correlation_id": {
+      "description": "The request's correlation id; the events the same command wrote carry it too.",
+      "type": "string",
+      "minLength": 1
+    },
+    "snapshot": {"type": "object"}
+  },
+  "allOf": [
+    {
+      "if": {"properties": {"entity_type": {"const": "stop"}}},
+      "then": {
+        "properties": {
+          "action": {"enum": ["created", "updated", "deactivated"]},
+          "snapshot": {"$ref": "stop-v2.schema.json"}
+        }
+      }
+    },
+    {
+      "if": {"properties": {"entity_type": {"const": "line"}}},
+      "then": {
+        "properties": {
+          "action": {"enum": ["created", "updated", "deactivated"]},
+          "snapshot": {"$ref": "line-v2.schema.json"}
+        }
+      }
+    },
+    {
+      "if": {"properties": {"entity_type": {"const": "schedule"}}},
+      "then": {
+        "properties": {
+          "action": {"enum": ["created", "published", "withdrawn"]},
+          "snapshot": {"$ref": "schedule-summary-v2.schema.json"}
+        }
+      }
+    },
+    {
+      "if": {"properties": {"entity_type": {"const": "schedule"}, "action": {"const": "created"}}},
+      "then": {"properties": {"snapshot": {"required": ["trips"], "properties": {"trips": {"type": "array"}}}}}
+    },
+    {
+      "if": {"properties": {"entity_type": {"const": "trip"}}},
+      "then": {
+        "properties": {
+          "action": {"const": "capacity_overridden"},
+          "snapshot": {"$ref": "trip-v1.schema.json"}
+        }
+      }
+    },
+    {
+      "if": {"properties": {"entity_type": {"const": "disruption"}}},
+      "then": {
+        "properties": {
+          "action": {"enum": ["registered", "updated", "resolved", "withdrawn"]},
+          "snapshot": {"$ref": "disruption-v1.schema.json"}
+        }
+      }
+    }
+  ],
+  "examples": [
+    {
+      "audit_entry_id": "5d0c5f7e-8f5b-4d37-9a59-1d2f3c4b5a61",
+      "occurred_at": "2026-12-08T09:10:00Z",
+      "actor_account_id": "0b7f3d52-6c1e-4f0a-9d8b-2e4c6a8f1b3d",
+      "entity_type": "stop",
+      "entity_id": "738985b6-f41c-4484-8e96-2bc80d79c5bf",
+      "action": "deactivated",
+      "correlation_id": "6f1d0c2a-6a4e-4a43-9d1e-3c8f6b0a9e21",
+      "snapshot": {
+        "stop_id": "738985b6-f41c-4484-8e96-2bc80d79c5bf",
+        "name": "Praça do Comércio",
+        "latitude": 38.707751,
+        "longitude": -9.136592,
+        "status": "deactivated",
+        "updated_at": "2026-12-08T09:10:00Z"
+      }
+    },
+    {
+      "audit_entry_id": "9a3e4c1b-2d6f-4b8a-8c0e-7f1a2b3c4d5e",
+      "occurred_at": "2026-12-03T14:00:00Z",
+      "actor_account_id": "0b7f3d52-6c1e-4f0a-9d8b-2e4c6a8f1b3d",
+      "entity_type": "line",
+      "entity_id": "a5b13220-b950-4065-9009-2f59b6881e59",
+      "action": "updated",
+      "correlation_id": "2c8e5b0a-1f4d-4e7a-b3c6-9d0e1f2a3b4c",
+      "snapshot": {
+        "line_id": "a5b13220-b950-4065-9009-2f59b6881e59",
+        "code": "3",
+        "name": "Praça do Comércio - Alcântara",
+        "status": "active",
+        "stops": [
+          {"sequence": 1, "stop_id": "738985b6-f41c-4484-8e96-2bc80d79c5bf", "travel_minutes": 0},
+          {"sequence": 2, "stop_id": "ac755c98-3dba-4d79-ac7a-3a286d0e8c24", "travel_minutes": 5}
+        ],
+        "updated_at": "2026-12-03T14:00:00Z"
+      }
+    },
+    {
+      "audit_entry_id": "c4f2a6d8-3b1e-4c9a-a7d5-0e8f2b4c6a1d",
+      "occurred_at": "2026-11-20T14:00:00Z",
+      "actor_account_id": "0b7f3d52-6c1e-4f0a-9d8b-2e4c6a8f1b3d",
+      "entity_type": "schedule",
+      "entity_id": "b9be73fe-1927-4c26-b743-56d3b00fa720",
+      "action": "published",
+      "correlation_id": "8b1d4f6a-0c3e-4a5b-9d7f-1e2a3b4c5d6e",
+      "snapshot": {
+        "schedule_id": "b9be73fe-1927-4c26-b743-56d3b00fa720",
+        "line_id": "a5b13220-b950-4065-9009-2f59b6881e59",
+        "name": "Line 3 weekdays, December",
+        "status": "published",
+        "days_of_week": [1, 2, 3, 4, 5],
+        "valid_from": "2026-12-01",
+        "valid_to": "2026-12-31",
+        "priority": 0,
+        "updated_at": "2026-11-20T14:00:00Z"
+      }
+    },
+    {
+      "audit_entry_id": "e7a9c1d3-5f2b-4e8c-b6a0-3d5f7a9c1e2b",
+      "occurred_at": "2026-10-01T09:00:00Z",
+      "actor_account_id": "0b7f3d52-6c1e-4f0a-9d8b-2e4c6a8f1b3d",
+      "entity_type": "trip",
+      "entity_id": "efbbde42-c229-4670-9171-afb49d8643ef",
+      "action": "capacity_overridden",
+      "correlation_id": "4e6a8c0b-2d4f-4a6c-8e0b-5d7f9a1c3e5a",
+      "snapshot": {
+        "trip_id": "efbbde42-c229-4670-9171-afb49d8643ef",
+        "line_id": "e332e556-582d-463d-96ec-ade42bb2fb14",
+        "schedule_id": "1931fc6b-1260-485d-a024-960d5ad12efe",
+        "service_day": "2026-10-24",
+        "status": "scheduled",
+        "capacity": 80,
+        "updated_at": "2026-10-01T09:00:00Z",
+        "stops": [
+          {
+            "sequence": 1, "stop_id": "738985b6-f41c-4484-8e96-2bc80d79c5bf", "local_time": "23:50",
+            "scheduled_at": "2026-10-24T22:50:00Z", "expected_at": "2026-10-24T22:50:00Z", "not_served": false,
+            "alternative_stop_id": null
+          },
+          {
+            "sequence": 2, "stop_id": "ac755c98-3dba-4d79-ac7a-3a286d0e8c24", "local_time": "24:35",
+            "scheduled_at": "2026-10-24T23:35:00Z", "expected_at": "2026-10-24T23:35:00Z", "not_served": false,
+            "alternative_stop_id": null
+          }
+        ]
+      }
+    },
+    {
+      "audit_entry_id": "1b3d5f7a-9c2e-4d6b-a8f0-2c4e6a8b0d1f",
+      "occurred_at": "2024-11-30T09:30:00Z",
+      "actor_account_id": null,
+      "entity_type": "disruption",
+      "entity_id": "a5cd96de-1052-4648-aa35-89cd0a0574b5",
+      "action": "registered",
+      "correlation_id": "7c9e1a3b-5d7f-4b9d-8f1a-3c5e7a9b1d2f",
+      "snapshot": {
+        "disruption_id": "a5cd96de-1052-4648-aa35-89cd0a0574b5",
+        "type": "diversion",
+        "status": "planned",
+        "description": "Santos is not served because of road works; use Cais do Sodré.",
+        "starts_at": "2024-12-07T06:00:00Z",
+        "ends_at": "2024-12-07T20:00:00Z",
+        "resolved_at": null,
+        "withdrawn_at": null,
+        "delay_minutes": null,
+        "delay_from_sequence": null,
+        "line_ids": ["a5b13220-b950-4065-9009-2f59b6881e59"],
+        "stop_ids": ["329cf1b7-fff7-4297-bc23-5323304680bb"],
+        "trip_ids": ["5703a225-fc60-4845-a289-0cd028558b74"],
+        "updated_at": "2024-11-30T09:30:00Z"
+      }
+    }
+  ]
+}

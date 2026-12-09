@@ -11,6 +11,8 @@ class TripFilter:
     service_day_from: date | None = None
     service_day_to: date | None = None
     updated_since: datetime | None = None
+    # Trips with a stop time at the stop, served or not (TD-009 of add-history-and-audit).
+    stop_id: uuid.UUID | None = None
 
 
 @dataclass(frozen=True)

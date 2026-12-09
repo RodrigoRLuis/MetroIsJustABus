@@ -14,6 +14,7 @@ from datetime import date, datetime, timedelta, timezone
 import pytest
 
 from core.app import create_app
+from core.audit.log import AuditLog
 from core.disruptions.model import DisruptionInput
 from core.disruptions.repository import DisruptionRepository
 from core.disruptions.service import DisruptionWriter
@@ -204,14 +205,16 @@ def register(client, headers, body, key: str | None = None):
 def writer(connection, clock) -> DisruptionWriter:
     trips, outbox = ScheduleRepository(connection), Outbox(connection)
     repository = DisruptionRepository(connection, lock_timeout_ms=RACE_LOCK_TIMEOUT_MS)
-    return DisruptionWriter(repository, trips, clock, TripPlanner(trips, outbox), outbox)
+    audit = AuditLog(connection, core_api.TEST_ACTOR)
+    return DisruptionWriter(repository, trips, clock, TripPlanner(trips, outbox), outbox, audit)
 
 
 def network_service(connection, clock) -> NetworkService:
     outbox = Outbox(connection)
     planner = TripPlanner(ScheduleRepository(connection), outbox)
     repository = NetworkRepository(connection, lock_timeout_ms=RACE_LOCK_TIMEOUT_MS)
-    return NetworkService(repository, clock, outbox, planner)
+    audit = AuditLog(connection, core_api.TEST_ACTOR)
+    return NetworkService(repository, clock, outbox, planner, audit)
 
 
 def at(value: str) -> datetime:

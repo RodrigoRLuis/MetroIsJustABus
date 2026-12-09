@@ -21,6 +21,7 @@ from core.network.model import (
 from core.network.service import NetworkService
 from core.trips.timing import lisbon_date
 from platform_common.events import validate_event
+from testsupport.audit import MemoryAudit
 from testsupport.clock import FixedClock
 
 NOW = datetime(2026, 12, 7, 10, 0, tzinfo=timezone.utc)
@@ -134,8 +135,13 @@ def planner():
 
 
 @pytest.fixture
-def service(store, clock, outbox, planner):
-    return NetworkService(store, clock, outbox, planner)
+def audit():
+    return MemoryAudit()
+
+
+@pytest.fixture
+def service(store, clock, outbox, planner, audit):
+    return NetworkService(store, clock, outbox, planner, audit)
 
 
 def stops(service, count):
@@ -346,3 +352,48 @@ def test_fr_net_07_rename_does_not_recompute(service, planner, clock):
     assert planner.recomputed == [(line.line_id, clock(), CID)] * 2
     # The trips are locked from today before the recompute reads now (TD-007).
     assert planner.locked == [(line.line_id, lisbon_date(clock()), None)] * 2
+
+
+# Audit entries (FR-HIS-03; TD-002, TD-005 of add-history-and-audit) -------------------------------
+
+
+def test_fr_his_03_network_commands_record_one_entry_each(service, outbox, audit, clock):
+    rato = service.create_stop("Rato", 38.72, -9.154, CID)
+    other = service.create_stop("Amoreiras", 38.723, -9.161, CID)
+    clock.advance(60)
+    rato = service.update_stop(rato.stop_id, {"name": "Largo do Rato"}, CID)
+    pair = [rato.stop_id, other.stop_id]
+    line = service.create_line("74", "Rato - Amoreiras", timed(pair), CID)
+    line = service.update_line(line.line_id, {"stops": timed(pair, [0, 7])}, CID)
+    line = service.deactivate_line(line.line_id, CID)
+    rato = service.deactivate_stop(rato.stop_id, CID)
+
+    assert audit.actions() == [
+        ("stop", "created"), ("stop", "created"), ("stop", "updated"), ("line", "created"),
+        ("line", "updated"), ("line", "deactivated"), ("stop", "deactivated"),
+    ]
+    # Each entry carries the same snapshot, instant and correlation id as the command's event.
+    for entry, event in zip(audit.entries, outbox.events, strict=True):
+        assert event["event_type"] == f"core.{entry.entity_type}.{entry.action}"
+        assert entry.snapshot == event["data"]
+        assert entry.occurred_at.isoformat() == event["occurred_at"]
+        assert entry.correlation_id == event["correlation_id"] == CID
+        assert entry.entity_id == event["data"][f"{entry.entity_type}_id"]
+    assert audit.entries[-1].snapshot == rato.snapshot()
+    assert audit.entries[-2].snapshot == line.snapshot()
+
+
+def test_fr_his_03_network_no_op_records_nothing(service, audit, clock):
+    a, b = stops(service, 2)
+    line = service.create_line("15E", "Algés", timed([a, b], [0, 4]), CID)
+    recorded = len(audit.entries)
+    clock.advance(60)
+
+    service.update_stop(a, {"name": "Stop 0", "latitude": 38.7, "longitude": -9.1}, CID)
+    service.update_line(line.line_id, {"name": "Algés", "stops": timed([a, b], [0, 4])}, CID)
+    service.deactivate_line(line.line_id, CID)
+    service.deactivate_line(line.line_id, CID)
+    service.deactivate_stop(a, CID)
+    service.deactivate_stop(a, CID)
+
+    assert audit.actions()[recorded:] == [("line", "deactivated"), ("stop", "deactivated")]
