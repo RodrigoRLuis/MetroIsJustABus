@@ -198,7 +198,7 @@ row against its event schema. Unit tests run with `make test`, endpoint tests wi
 
   Verify with `make test-integration`. (Refs: FR-DIS-02, FR-HIS-02, FR-ACC-04, NFR-SEC-01, NFR-DAT-03, TD-012,
   TD-013, TD-014, TD-015)
-- [ ] 8.6 Add the two reads to the "Disruption management" section of `README.md` (filters, the period rule, the
+- [x] 8.6 Add the two reads to the "Disruption management" section of `README.md` (filters, the period rule, the
   order, the cursor) and to the `core/disruptions/__init__.py` docstring. Verify the documented `curl` example for
   the list runs against the local compose stack. (Refs: FR-DIS-02, FR-HIS-02, TD-013)
 - [ ] 8.7 Run `make test`, `make test-integration` and `openspec validate add-disruption-management --strict`, and
