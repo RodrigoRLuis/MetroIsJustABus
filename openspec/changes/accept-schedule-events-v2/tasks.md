@@ -85,6 +85,24 @@ Assumptions recorded while planning (confirm in review):
   `openspec validate --all --strict`, the notification and contract tests, and
   `tests/integration/test_core_to_notification_events.py` pass. (Refs: NFR-MNT-03, NFR-TST-04, NFR-MNT-01)
 
+## 7. Merge of `main` after #98
+
+- [x] 7.1 After #98 merges, merge `main` here. Keep `main`'s `core/`, which is #98's approved head, and drop
+  the unarchived `add-schedules-and-trips` folder of #98's branch. Verify: `core/` has no diff against `main`,
+  and the diff against `main` is the files of this change only. (Refs: NFR-MNT-01)
+- [x] 7.2 Since #122, core's outbox dispatcher exists. Add
+  `test_fr_net_06_core_schedule_events_reach_notification_through_dispatcher` to
+  `tests/integration/test_core_to_notification_events.py`: core's API creates, publishes and withdraws a
+  schedule, the dispatcher publishes what core wrote to its outbox, and the worker consumes it. Verify, against
+  RabbitMQ and PostgreSQL: core wrote both schedule events at version 2; every event bound to notification is
+  `accepted` once; `latest_changes` holds the schedule at its withdrawal; no queue keeps a message. Without
+  version 2 of the schedule events in the handled set, the test fails. (Refs: FR-NET-06, NFR-COM-08,
+  NFR-TST-04)
+- [x] 7.3 Run the full validation of 5.1 again at the merged head, with the broker definitions of `main`
+  loaded, and record it in `review.md`, closing both DEFERRED claims of 5.2. Verify: the commands of 5.1 exit
+  0 with `EVENT_CONTRACT_BASE_REF` at the merged `main`, and `openspec validate accept-schedule-events-v2
+  --strict` exits 0. (Refs: NFR-CI-01, NFR-TST-02, NFR-TST-04, NFR-MNT-01)
+
 ## Workflow follow-up
 
 - Branch `feat/accept-schedule-events-v2`. Commits `<type>(notification): ...`, each with the footer

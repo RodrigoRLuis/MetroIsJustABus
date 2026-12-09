@@ -14,6 +14,10 @@ does. The core owner asked on 2026-12-08 for this change, to merge together with
 (JSimoes04) chose to do it before the matching work. The branch starts from `main` at `e42ba93` and merges #98's
 branch at `5e9c416` (`bc2f444`).
 
+Section 7 ran on 2026-12-08 and 2026-12-09 in a separate git worktree of the branch, with the same venv and
+containers, after #122 and #98 had squash-merged and #121 followed. The definitions of `main` (with #122's retry
+queues and `notification-retry` policy) were loaded again before the runs.
+
 ## Evidence
 
 ### 1.1 History contract
@@ -106,11 +110,13 @@ branch at `5e9c416` (`bc2f444`).
 ### 5.2 Deferred claims
 
 - Claim: a schedule event published by core's outbox relay reaches the worker.
-  - Verdict: DEFERRED. The relay does not exist yet. Follow-up: FEAT-CORE-07 (#54). The integration test of 2.2
-    uses core's `EventPublisher`, as the relay will.
+  - Verdict when written: DEFERRED. The relay did not exist yet. Follow-up: FEAT-CORE-07 (#54). The
+    integration test of 2.2 uses core's `EventPublisher`, as the relay will.
+  - Closed in 7.2: #122 added core's outbox dispatcher, and the new test passes (PASS).
 - Claim: the branch works with `main` after #98 merges.
-  - Verdict: DEFERRED. #98 is open. Follow-up: after #98 merges, merge `main` here, run the full validation
-    again and record it in this file before the archive.
+  - Verdict when written: DEFERRED. #98 was open. Follow-up: after #98 merges, merge `main` here, run the full
+    validation again and record it in this file before the archive.
+  - Closed in 7.1 and 7.3 (PASS).
 
 ### Drift found while applying
 
@@ -118,6 +124,11 @@ branch at `5e9c416` (`bc2f444`).
   come from `infra/rabbitmq/definitions.json`, and core no longer declares them. This is not part of this
   change, so it is reported to the notification owner, not fixed here. Changed after review: both reviews asked
   for an issue, and the notification owner chose to fix it in this pull request instead (6.1).
+- Found in 7.2: `design.md` (Context, Goals, the risk "Core's relay publishes before this change is deployed"
+  and Migration step 2) and `proposal.md` (Why) describe core's relay as future work. Since #122 it exists, and
+  since #98 core writes its schedule events at version 2, so the risk is live on `main`: until this change
+  merges, notification rejects every schedule event that core publishes, and the broker dead-letters it. The
+  design text records the reasoning at planning time and is left as it is; reported here.
 
 ### 6.1 Review of `5856daf`
 
@@ -140,6 +151,71 @@ branch at `5e9c416` (`bc2f444`).
 - Exit code: 0 for every command above
 - Verdict: PASS
 
+### 7.1 Merge of `main` after #98
+
+- Claim: `main` is merged here after #98, and the branch adds only this change's files to it. Merges:
+  `3a3b46e` (`main` at `5b1cae7`, #98) and `659be0c` (`main` at `71260e1`, #121, no conflict).
+- Conflicts and how they were resolved:
+  - eight files under `core/` conflicted only because #98 was squash-merged after commits that came after
+    `5e9c416`. `main`'s `core/` is #98's approved head (`9555065`, no diff), so it was taken as it is;
+  - git kept the unarchived `openspec/changes/add-schedules-and-trips/` of #98's branch next to `main`'s
+    archived copy. It was removed;
+  - `docs/notification.md`: this branch's sentence on the definitions is kept, and it now names #122's retry
+    policy as well (`notification-retry` is in `infra/rabbitmq/definitions.json`);
+  - `tests/integration/test_core_to_notification_events.py`: the v2 schedule test and #122's delivery chain
+    tests are both kept, with both sets of imports.
+- Commands, at `659be0c`:
+  - `git diff --stat origin/main -- core/`: no output;
+  - the names of `git diff origin/main` compared with those of `git diff bc2f444 5ac3ad4`: the same 13 files;
+  - for the 11 files without a conflict, the changed lines of both diffs compared: identical;
+  - `git diff --stat 5e9c416 origin/main -- contracts/events/`: no output, so the assumption at the top of
+    `tasks.md` holds: #98 merged the v2 schedule event contracts as they were at `5e9c416`.
+- Exit code: 0 for every command above
+- Verdict: PASS
+
+### 7.2 Core's own schedule events through the outbox dispatcher
+
+- Claim: core's API creates, publishes and withdraws a schedule; #122's dispatcher publishes what core wrote to
+  its outbox; the worker accepts each of the 15 events bound to notification once (two `core.stop.created`,
+  `core.line.created`, `core.schedule.published` and `.withdrawn`, both at version 2, and ten
+  `core.trip.withdrawn`). `latest_changes` holds the schedule at its withdrawal, and every notification queue
+  is empty, so nothing was dead-lettered.
+- Command: `CI=true python -m pytest -q tests/integration/test_core_to_notification_events.py` against RabbitMQ
+  and PostgreSQL (7 passed), including
+  `test_fr_net_06_core_schedule_events_reach_notification_through_dispatcher` (`c46a54f`).
+- Rework: the first run failed at the outcome assertion with no outcomes at all. `create_app` configures the
+  process's logging and clears the root handlers, `caplog`'s included. The test adds the handler back after
+  creating the app; the code under test is unchanged.
+- Independent check (mutation): with `notification/events/contract.py` taken from `main` (schedule events at
+  version 1 only), the test failed at the outcome assertion: both schedule events were missing from the
+  accepted ones. Restored, and `git diff HEAD -- notification/events/contract.py` is empty.
+- Exit code: 0
+- Verdict: PASS
+
+### 7.3 Full validation after the merge
+
+- Claim: the merged branch passes the checks CI runs.
+- Commands, at `659be0c`, with `EVENT_CONTRACT_BASE_REF=$(git rev-parse origin/main)`
+  (`71260e1b980caa70c85c376684db82d5f704c500`):
+  - `sh infra/rabbitmq/load-definitions.sh`: definitions loaded;
+  - `python -m ruff check shared core ticketing notification tests testsupport conftest.py infra`: all checks
+    passed;
+  - `openspec validate --all --strict`: 11 passed (one fewer than in 5.1, because #98 archived its change);
+  - `openspec validate accept-schedule-events-v2 --strict`: valid;
+  - `docker compose --env-file .env.example config`: passed;
+  - `CI=true python -m pytest --cov=shared --cov=core --cov=ticketing --cov=notification`: 1163 passed, 1
+    skipped in 1896.83 s. Line coverage: `notification/events/contract.py` 100%.
+- The test of 7.2 came after this run, at `c46a54f`; 7.2 records its own run, and CI runs the full suite on the
+  pushed head.
+- Observed, not caused by this change: an earlier full run, at `3a3b46e` (`EVENT_CONTRACT_BASE_REF`
+  `5b1cae7a14f5aa2c45a2b2874b6ac3e8c76db491`), had 1 failure, 1162 passed and 1 skipped in 318.51 s.
+  `core/tests/integration/test_event_routing.py::test_nfr_com_05_retry_without_expiration_returns_within_ceiling`
+  (#122) received another event than the one it published. Run alone right after, the file failed twice, then
+  passed three times in a row, and the test passed in the run above. This change touches no file under `core/`
+  (7.1), and `main`'s CI passed. Cause not found, and not fixed here. Follow-up: report it to #122's owner.
+- Exit code: 0 for every command above
+- Verdict: PASS
+
 ## Summary
 
 | Task | Verdict |
@@ -151,5 +227,8 @@ branch at `5e9c416` (`bc2f444`).
 | 4.1 Documentation | PASS |
 | 5.1 Full validation | PASS |
 | 6.1 Review of `5856daf` | PASS |
-| Event from core's outbox relay | DEFERRED (#54) |
-| Merge of `main` after #98 | DEFERRED (after #98 merges) |
+| 7.1 Merge of `main` after #98 | PASS |
+| 7.2 Core's own schedule events through the outbox dispatcher | PASS |
+| 7.3 Full validation after the merge | PASS |
+| Event from core's outbox relay (5.2) | PASS, closed in 7.2 (was DEFERRED, #54) |
+| Merge of `main` after #98 (5.2) | PASS, closed in 7.1 and 7.3 (was DEFERRED) |
