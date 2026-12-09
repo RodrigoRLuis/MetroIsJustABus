@@ -54,9 +54,16 @@ every DEFERRED claim.
 - **Command:** `docker compose version; docker compose --env-file .env.example config`, then a check that the
   rendered content does not contain `replace-with-smtp-password`
 - **Exit code:** 0 (`password in rendered: False`)
-- **Verdict:** PASS for the local machine. DEFERRED for the GitHub runner.
-- **Reason / follow-up:** the runner's version shows in the PR's CI run, where its `docker compose config` step
-  must succeed.
+- **Verdict:** PASS for the local machine.
+- **Claim (GitHub runner):** on the PR's CI run 48409858697 (commit 58d316c, `ubuntu-latest`), the
+  "Container Build & Development Deployment" job passed "Validate Compose configuration", "Deploy to development
+  environment" and "Verify service readiness and health probes". So the runner's Compose renders the inline
+  `alertmanager-config`, starts Alertmanager with the environment secret, and every observability service with a
+  healthcheck reports healthy. The CI does not print `docker compose version`, so the exact number is not
+  recorded; the behaviour TD-004 depends on is what the run proves.
+- **Command:** `GET /repos/RodrigoRLuis/MetroIsJustABus/actions/runs/48409858697/jobs` (job and step conclusions)
+- **Exit code:** 0 (all steps `success`)
+- **Verdict (runner):** PASS
 - **Claim (VM):** `dei-prod-vm` runs Docker Compose v5.8.1, newer than the 2.23 that TD-004 needs, so TD-004
   keeps its primary design. The VM also has room for the stack: 6.4 GiB of memory available against about
   1.6 GiB of new memory limits, and 12 GB free on the disk that holds `/opt` and `/var/lib/docker`.
@@ -190,8 +197,8 @@ every DEFERRED claim.
   machine before this change too: it is the fifth failure of the baseline run on `main` (2026-12-08). The step and
   the test are untouched by this branch (`git diff` has no `openssl` or key-step lines). CI on Linux is the
   reference.
-- **DEFERRED:** "the PR's development deployment job passes", and a real production deploy using the new probe.
-  Both need the PR's CI run and a merge.
+- **DEFERRED:** a real production deploy using the new probe, which needs a merge. The PR's development
+  deployment job passed on CI run 48409858697 (see 1.3).
 
 ## 6.1 DLQ replay tool (unit)
 
@@ -236,7 +243,7 @@ every DEFERRED claim.
 - **Fixed during the work:** the first run of `test_nfr_com_06_replayed_event_applied_once` failed because
   `caplog` also held the first worker run (`accepted`). The test now clears it before the replay. The behaviour
   was already correct (`accepted`, then `duplicate`).
-- **DEFERRED:** the same tests in the PR's CI run.
+- **CI:** "Backend Quality & Tests" passed on run 48409858697, with these tests against CI's RabbitMQ and Postgres.
 
 ## 7.1 Runbook
 
@@ -302,7 +309,7 @@ Alertmanager pointed at `mailpit:1025` with TLS off: only the scratch env file c
     a separate change.
 - **After merging `main` (cd610b6, then a31162b with #131 and #135):** lint exit 0; strict validation exit 0;
   `docker compose config` and `promtool test rules` exit 0. `python -m pytest -m "not integration"` on a31162b:
-  1120 passed and the same 6 Windows-only failures as above (exit 1, **DEFERRED** to CI). `tests/integration/test_dlq_replay.py` and
+  1120 passed and the same 6 Windows-only failures as above (exit 1). They pass on CI run 48409858697 (Linux). `tests/integration/test_dlq_replay.py` and
   `tests/integration/test_core_to_notification_events.py`: 12 passed, exit 0. **PASS**
 - **Full integration suite:** not run on this machine. On Windows each integration test applies every migration
   to new databases, and a run passed an hour without finishing. CI on Linux runs it on the PR.
@@ -341,7 +348,7 @@ Alertmanager pointed at `mailpit:1025` with TLS off: only the scratch env file c
 |---|---|---|
 | 1.1 | ADR-014 records the stack decision | PASS |
 | 1.2 | Observability variables in `.env.example`, dummy values | PASS |
-| 1.3 | Compose `configs.content` and env secrets supported | PASS locally (v5.6.0) and on the VM (v5.8.1); DEFERRED for the runner |
+| 1.3 | Compose `configs.content` and env secrets supported | PASS locally (v5.6.0), on the VM (v5.8.1) and on the CI runner (run 48409858697) |
 | 2.1 | Metric names sampled from the real topology | PASS |
 | 2.2 | Prometheus scrapes broker totals and per-queue metrics, 7-day retention | PASS |
 | 2.3 | Five alert rules fire, stay quiet and resolve as specified (promtool) | PASS |
@@ -358,17 +365,16 @@ Alertmanager pointed at `mailpit:1025` with TLS off: only the scratch env file c
 | 6.3 | Replayed already-applied event recorded once | PASS |
 | 7.1 | Runbook commands run once | PASS |
 | 8.1 | Live alerts by email, resolution, broker restart recovery, app unaffected | PASS; real SMTP DEFERRED |
-| 8.2 | Lint, strict validation, suites | PASS; 6 Windows-only failures that predate this change DEFERRED to CI |
+| 8.2 | Lint, strict validation, suites | PASS; the full suite, including integration, passed on CI run 48409858697 |
 | 8.3 | Empty SMTP user and password send without login and do not fail the deploy | PASS |
 
 ### Deferred claims and their follow-ups
 
 | Deferred | Why | Follow-up, owner |
 |---|---|---|
-| Compose version on the GitHub runner | Needs the PR's CI run | The PR's CI run (`docker compose config` in the deploy check) |
 | Email through the team's real SMTP account | The VM's `.env` has DEI's server (port 587, STARTTLS, login) since 2026-12-09; it is used only after the deploy | Send the runbook's test alert after the first deploy and check that it arrives |
 | Production probe in a real deploy | Runs only on merge to `main` | Watch the first `deploy-production` run after the merge |
-| 6 unit tests failing on Windows | Pre-existing, outside this change (`notification/`, the key step) | CI on Linux; separate fix for the `write_text()` encoding in `notification/tests/test_event_contract.py` |
+| 6 unit tests failing on Windows only | Pre-existing, outside this change (`notification/`, the key step); they pass on CI run 48409858697 | A separate fix for the `write_text()` encoding in `notification/tests/test_event_contract.py` |
 | Alerts sent through a team member's personal DEI account | DEI blocks Gmail from the VM; the team asked the DEI helpdesk on 2026-12-09 for a dedicated account or relay | If DEI gives one, change only the VM's `.env` and recreate Alertmanager (runbook); a relay without login leaves user and password empty (8.3). If not, the current account stays |
 | Grafana reachable on the VM | Network access unknown | First login after the deploy; SSH tunnel documented as the fallback |
 

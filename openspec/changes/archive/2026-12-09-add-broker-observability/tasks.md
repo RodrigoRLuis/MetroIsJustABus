@@ -4,7 +4,7 @@
 
 - [x] 1.1 Write `docs/adr/014-observability-stack.md`. It records the team decision of 2026-12-08 (self-hosted on the VM, email alerts), the choice of Prometheus, Alertmanager, Grafana, Loki and Alloy with the alternatives from TD-001, the new observability-only paths, and the Docker-socket risk. Then propose to the team that `openspec/config.yaml` drop "production observability stack" from its open decisions; the team edits it, not the agent. Verify: the ADR exists, cites NFR-OBS-01/02/05, and is linked from design.md TD-001 (Refs: NFR-OBS-01, NFR-OBS-02, NFR-OBS-05, TD-001)
 - [x] 1.2 Add `GRAFANA_ADMIN_PASSWORD`, `GRAFANA_PORT`, `ALERT_EMAIL_TO`, `ALERT_EMAIL_FROM`, `ALERT_SMTP_HOST`, `ALERT_SMTP_USER` and `ALERT_SMTP_PASSWORD` with dummy values to `.env.example`. Verify: `test_nfr_sec_02_observability_variables_listed_with_dummy_values` in `tests/test_observability_config.py` passes (Refs: NFR-SEC-02, NFR-DEP-03, TD-004, TD-006)
-- [ ] 1.3 Check that Docker Compose supports inline `configs.content` and environment `secrets` (2.23 or later) on the CI runner, and ask a team member to run `docker compose version` on the VM. Verify: both versions recorded in `review.md`; if either is older, switch TD-004 to its documented fallback before task 2.4 (Refs: NFR-DEP-03, TD-004)
+- [x] 1.3 Check that Docker Compose supports inline `configs.content` and environment `secrets` (2.23 or later) on the CI runner, and ask a team member to run `docker compose version` on the VM. Verify: both versions recorded in `review.md`; if either is older, switch TD-004 to its documented fallback before task 2.4 (Refs: NFR-DEP-03, TD-004)
 
 ## 2. Broker metrics and alerts
 
@@ -85,7 +85,7 @@
 
 ## 9. Review
 
-- [ ] 9.1 Write `review.md` in the change folder with every claim of tasks 1-8, each with its command, exit code and a PASS or DEFERRED verdict. Each DEFERRED claim gets its reason and follow-up. Expected deferrals: email delivery through the team's real SMTP account, the VM's Compose version, and Grafana reachable on the VM, all pending the team's inputs (Refs: NFR-OBS-01, NFR-OBS-02, NFR-OBS-04, NFR-OBS-05, NFR-AVL-04)
+- [x] 9.1 Write `review.md` in the change folder with every claim of tasks 1-8, each with its command, exit code and a PASS or DEFERRED verdict. Each DEFERRED claim gets its reason and follow-up. Expected deferrals: email delivery through the team's real SMTP account, the VM's Compose version, and Grafana reachable on the VM, all pending the team's inputs (Refs: NFR-OBS-01, NFR-OBS-02, NFR-OBS-04, NFR-OBS-05, NFR-AVL-04)
 
 ## Workflow follow-up
 
