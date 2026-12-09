@@ -49,7 +49,7 @@ Assumptions recorded while planning (confirm in review):
   - the rollback drops the table.
 
   Verify: the schema tests pass against real PostgreSQL 17. (Refs: FR-SUB-04, NFR-DAT-01, TD-005)
-- [ ] 3.2 Implement `GET` and `PUT /api/v1/notification-preferences/time-windows`, and set `x-implemented: true`.
+- [x] 3.2 Implement `GET` and `PUT /api/v1/notification-preferences/time-windows`, and set `x-implemented: true`.
   - The service and repository replace the list under the passenger's advisory lock.
   - The API checks the token first, then the body.
 

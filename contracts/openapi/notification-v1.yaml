@@ -223,7 +223,7 @@ paths:
         The windows in which the passenger wants to receive notifications, in the order they were sent
         (add-notification-time-windows TD-001, TD-002). An empty list, also for a passenger who never set
         windows, means no restriction.
-      x-implemented: false
+      x-implemented: true
       x-feature: FEAT-NOT-07
       security: [{bearerAuth: [passenger]}]
       responses:
@@ -245,7 +245,7 @@ paths:
         again gives the same result, and the event types of interest do not change. A change delivered outside
         every window is held until the next window opens; a notification already held keeps its delivery time
         (add-notification-time-windows TD-003, TD-008).
-      x-implemented: false
+      x-implemented: true
       x-feature: FEAT-NOT-07
       security: [{bearerAuth: [passenger]}]
       requestBody:

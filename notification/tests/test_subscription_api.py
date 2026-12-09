@@ -20,7 +20,9 @@ from testsupport.tokens import NOW, NOW_AT, signer
 LIST = "/api/v1/subscriptions"
 ONE = "/api/v1/subscriptions/{subscription_id}"
 PREFERENCES = "/api/v1/notification-preferences"
+WINDOWS = "/api/v1/notification-preferences/time-windows"
 SOME_ID = "2b0d7f5e-9c1a-4c55-8f0e-6a3b1d2c4e5f"
+ONE_WINDOW = {"days": ["mon"], "start": "07:00", "end": "09:30"}
 
 # (method, contract path, URL, a valid body)
 OPERATIONS = [
@@ -30,6 +32,8 @@ OPERATIONS = [
     ("delete", ONE, f"{LIST}/{SOME_ID}", None),
     ("get", PREFERENCES, PREFERENCES, None),
     ("put", PREFERENCES, PREFERENCES, {"event_types": ["delay"]}),
+    ("get", WINDOWS, WINDOWS, None),
+    ("put", WINDOWS, WINDOWS, {"time_windows": [ONE_WINDOW]}),
 ]
 
 
@@ -144,6 +148,36 @@ def test_fr_sub_03_malformed_preferences_returns_400(client, body):
     response = send(client, "put", PREFERENCES, body, passenger())
 
     assert_error(response, 400, "VALIDATION_ERROR", "put", PREFERENCES)
+
+
+def time_window(**changes):
+    return {"days": ["mon"], "start": "07:00", "end": "09:30", **changes}
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {},
+        {"time_windows": None},
+        {"time_windows": time_window()},
+        {"time_windows": [time_window()] * 11},
+        {"time_windows": [time_window(days=["monday"])]},
+        {"time_windows": [time_window(days=["mon", "mon"])]},
+        {"time_windows": [time_window(days=[])]},
+        {"time_windows": [time_window(start="7:00")]},
+        {"time_windows": [time_window(end="24:00")]},
+        {"time_windows": [time_window(start="07:00:00")]},
+        {"time_windows": [{"days": ["mon"], "start": "07:00"}]},
+        {"time_windows": [time_window(timezone="Europe/Lisbon")]},
+        {"time_windows": [], "event_types": ["delay"]},
+        [],
+    ],
+    ids=repr,
+)
+def test_fr_sub_04_malformed_time_windows_returns_400(client, body):
+    response = send(client, "put", WINDOWS, body, passenger())
+
+    assert_error(response, 400, "VALIDATION_ERROR", "put", WINDOWS)
 
 
 @pytest.mark.parametrize("method,path,url,body", OPERATIONS, ids=lambda value: str(value))
