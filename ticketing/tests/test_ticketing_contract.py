@@ -76,6 +76,46 @@ def test_nfr_com_03_ticketing_retry():
         assert "409" in operation["responses"]
 
 
+def test_fr_val_01_validation_contract():
+    operation = DOC["paths"][BASE + "validations"]["post"]
+    assert operation["x-role"] == "passenger"
+    assert set(operation["responses"]) == {"200", "400", "401", "403", "404", "409", "422", "503"}
+    _, rejection = contracts.response_object(DOC, operation["responses"]["422"])
+    assert rejection["content"]["application/json"]["example"]["error"]["code"] == (
+        "STOP_OUTSIDE_TRIP"
+    )
+
+
+def test_nfr_com_03_validation_examples():
+    operation = DOC["paths"][BASE + "validations"]["post"]
+    accepted = operation["responses"]["200"]["content"]["application/json"]["example"]
+    schema = contracts.uri(API) + "#/components/schemas/Validation"
+    rejected = {**accepted, "decision": "rejected", "reason_code": "TICKET_EXPIRED"}
+    assert not contracts.errors(schema, accepted)
+    assert not contracts.errors(schema, rejected)
+    assert contracts.errors(schema, {**accepted, "reason_code": "TICKET_EXPIRED"})
+    assert contracts.errors(schema, {**accepted, "decision": "rejected"})
+
+
+def test_fr_val_09_validation_history_contract():
+    operation = DOC["paths"][BASE + "admin/validations"]["get"]
+    assert operation["x-role"] == "staff"
+    assert operation.get("x-implemented", True) is True
+    assert set(operation["responses"]) == {"200", "400", "401", "403", "503"}
+    filters = {item["name"]: item for item in operation["parameters"]}
+    assert set(filters) == {"ticket_id", "ticket_type_id", "line_id", "trip_id", "stop_id",
+                            "from", "until", "limit", "cursor"}
+    assert "Inclusive" in filters["from"]["description"]
+    assert "Exclusive" in filters["until"]["description"]
+    assert filters["limit"]["schema"] == {"type": "integer", "minimum": 1, "maximum": 100,
+                                          "default": 50}
+    schema = contracts.uri(API) + "#/components/schemas/History"
+    empty = {"validations": [], "accepted_count": 0, "rejected_count": 0}
+    assert contracts.errors(schema, empty)
+    assert not contracts.errors(schema, {**empty, "next_cursor": None})
+    assert contracts.errors(schema, {**empty, "next_cursor": ""})
+
+
 def test_fr_tkt_10_staff_ticket_consultation_contract():
     paths = DOC["paths"]
     listing = paths[BASE + "admin/tickets"]["get"]
