@@ -58,10 +58,6 @@ context: |
   - Authentication is by JWT with role `passenger` or `staff`. Pull requests are on GitHub.
 
   # Open decisions: do not assume an answer, ask the team and record it as an ADR
-  - Since notification never calls core, how it gets the line, stop and trip relations it needs for indirect
-    matching (FR-NOT-01): carried in core events, kept as a local copy fed by events, or entered directly in
-    notification. Notification needs no passenger contact data, because delivery is in-app only and addressed
-    by account id (ADR-007).
   - Production observability stack, production infrastructure tooling.
   - Policy proposals, not rules yet: fail CI below 80% line coverage on new or changed code only, so
     scaffolding and generated code don't block merges; two approvals for changes to requirements.md.
@@ -70,9 +66,19 @@ context: |
   # Payment decision
   - Ticketing simulates payment locally for FR-TKT-04 (ADR-009).
 
+  # Matching decision
+  - Notification finds the passengers affected by a change only from the line, stop and trip ids that core's
+    events carry, and keeps no copy of the network (FR-NOT-01, ADR-011). Notification needs no passenger
+    contact data, because delivery is in-app only and addressed by account id (ADR-007).
+
   # Invariants
-  1. Tickets, validations, subscriptions and notifications are always scoped to the authenticated account.
-     Cross-account access is never allowed.
+  1. Access to tickets, validations, subscriptions and notifications is always scoped to the
+     authenticated account. Cross-account access is prohibited except for these read-only staff operations,
+     each requiring a locally verified staff token:
+     For FR-TKT-10 (ADR-010), staff may consult tickets through GET /api/v1/admin/tickets and
+     GET /api/v1/admin/tickets/{ticket_id}.
+     For FR-VAL-09 (ADR-012), staff may consult validation history through GET /api/v1/admin/validations.
+     The history response omits passenger account IDs.
   2. Each service verifies the JWT and role itself, before business logic. The client is a hint, not an authority.
   3. Operations that touch more than one table use a transaction.
   4. Uniqueness rules live in database constraints, not only in the application.

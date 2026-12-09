@@ -4,19 +4,24 @@ through its store and writes one snapshot event per changed trip through the out
 
 A trip has started once its first stop's expected_at is at or before now (TD-004); started trips
 are never changed. Every stop time comes from `core.trips.timing.stop_times`, so generation,
-recompute and reinstatement agree. FEAT-CORE-06 applies disruption effects right after that
-function.
+recompute and reinstatement agree. Right after that function, `core.disruptions.effects.apply`
+gives each trip the effects of the disruptions that cover it (TD-005 of add-disruption-management),
+so a generated trip may be born cancelled or with stops not served, and a recompute keeps delays.
 """
 
 import uuid
 from collections import defaultdict
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime
 from typing import Any, Protocol
 
+from core.disruptions import effects
+from core.disruptions.effects import TripState, stored_plan
+from core.disruptions.model import Disruption
 from core.network.model import ACTIVE, LineStop
 from core.schedules.model import (
+    CANCELLED,
     SCHEDULED,
     WITHDRAWN,
     PlannedTrip,
@@ -47,19 +52,27 @@ class PlannerStore(Protocol):
         self, line_id: uuid.UUID, now: datetime, first: date
     ) -> list[PlannedTrip]: ...
 
+    def lock_trips_by_id(self, trip_ids: Sequence[uuid.UUID]) -> list[PlannedTrip]: ...
+
     def stop_times_of(
         self, trip_ids: list[uuid.UUID]
     ) -> dict[uuid.UUID, list[dict[str, Any]]]: ...
 
     def insert_trips(
-        self, trips: list[tuple[PlannedTrip, list[StopTime]]], now: datetime
+        self, trips: list[tuple[PlannedTrip, list[dict[str, Any]]]], now: datetime
     ) -> None: ...
 
     def set_trip_status(self, trip_ids: list[uuid.UUID], status: str, now: datetime) -> None: ...
 
     def replace_stop_times(
-        self, trips: dict[uuid.UUID, list[StopTime]], now: datetime
+        self, trips: dict[uuid.UUID, list[dict[str, Any]]], now: datetime
     ) -> None: ...
+
+    def covering_disruptions(self, line_id: uuid.UUID, since: datetime) -> list[Disruption]:
+        """The DisruptionReader of TD-005 of add-disruption-management."""
+        ...
+
+    def link_trips(self, disruption_id: uuid.UUID, trip_ids: Sequence[uuid.UUID]) -> None: ...
 
 
 class EventOutbox(Protocol):
@@ -67,19 +80,14 @@ class EventOutbox(Protocol):
 
 
 def stop_rows(stops: Sequence[StopTime]) -> list[dict[str, Any]]:
-    """Stop times as stored rows: no disruption effects yet."""
+    """Stop times as stored rows, without disruption effects."""
     return [
         {**stop._asdict(), "not_served": False, "alternative_stop_id": None} for stop in stops
     ]
 
 
-def planned_times(rows: Sequence[dict[str, Any]]) -> list[tuple]:
-    """What a recompute may change: sequence, stop, local time and scheduled instant. A delay or
-    diversion alone is not a change of the plan."""
-    return [
-        (row["sequence"], row["stop_id"], row["local_minutes"], row["scheduled_at"])
-        for row in rows
-    ]
+# A trip to rebuild: its row, its planned stop times and its stored stop rows (None when new).
+Entry = tuple[PlannedTrip, list[StopTime], list[dict[str, Any]] | None]
 
 
 def started(trip: PlannedTrip, now: datetime) -> bool:
@@ -167,24 +175,116 @@ class TripPlanner:
 
     def recompute_line(self, line_id: uuid.UUID, now: datetime, correlation_id: str) -> None:
         """TD-003: recompute every scheduled, unstarted trip of the line from its departure and
-        the line's current stops, keeping the trip row; only trips whose times change are
-        written and get a core.trip.scheduled (TD-008)."""
+        the line's current stops, keeping the trip row and the disruptions' effects; only trips
+        whose stored rows change are written and get a core.trip.scheduled (TD-008)."""
         trips = self.store.unstarted_trips(line_id, now, lisbon_date(now))
         if not trips:
             return
         stops = self.store.line_stops(line_id)
         stored = self.store.stop_times_of([trip.trip_id for trip in trips])
-        changed = []
-        for trip in trips:
-            times = stop_times(trip.service_day, trip.departure_minutes, stops)
-            if planned_times(stop_rows(times)) != planned_times(stored.get(trip.trip_id, [])):
-                changed.append((trip, times))
+        entries: list[Entry] = [
+            (trip, stop_times(trip.service_day, trip.departure_minutes, stops),
+             stored.get(trip.trip_id, []))
+            for trip in trips
+        ]
+        rebuilt, disruptions = self._effects(line_id, entries, now)
+        changed = [
+            (trip, state) for trip, state in rebuilt
+            if state.status != trip.status
+            or state.stops != [effects.stored_row(row) for row in stored.get(trip.trip_id, [])]
+        ]
         if not changed:
             return
-        self.store.replace_stop_times({trip.trip_id: times for trip, times in changed}, now)
-        for trip, times in changed:
-            self._event("core.trip.scheduled", trip, SCHEDULED, stop_rows(times), now,
+        self._write(changed, stored, now)
+        self._link(disruptions, changed)
+        for trip, state in changed:
+            self._event("core.trip.scheduled", trip, state.status, state.stops, now,
                         correlation_id)
+
+    def rebuild(
+        self,
+        trip_ids: Sequence[uuid.UUID],
+        cause_disruption_id: uuid.UUID,
+        now: datetime,
+        correlation_id: str,
+    ) -> None:
+        """Rebuild the trips a disruption write touched (TD-005 of add-disruption-management):
+        each under every disruption that covers it now, writing only the trips whose state
+        changes, each with one event naming the change and its cause (TD-007). The caller has
+        locked the trips' lines; the trips are locked here, in trip_id order (TD-008).
+
+        TD-003: a started trip keeps its stored plan. A cancelled trip that has not started and
+        comes back takes the times its line gives now, as reinstatement does, unless its schedule
+        no longer wins its day or its line is deactivated: then it is withdrawn instead.
+        """
+        locked = [
+            trip for trip in self.store.lock_trips_by_id(trip_ids) if trip.status != WITHDRAWN
+        ]
+        stored = self.store.stop_times_of([trip.trip_id for trip in locked])
+        # A trip stored without stop times is never touched (as in `started`).
+        trips = [trip for trip in locked if stored.get(trip.trip_id)]
+        if not trips:
+            return
+        by_line: dict[uuid.UUID, list[PlannedTrip]] = defaultdict(list)
+        for trip in trips:
+            by_line[trip.line_id].append(trip)
+        for line_id in sorted(by_line):
+            self._rebuild_line(line_id, by_line[line_id], stored, cause_disruption_id, now,
+                               correlation_id)
+
+    def _rebuild_line(
+        self,
+        line_id: uuid.UUID,
+        trips: list[PlannedTrip],
+        stored: dict[uuid.UUID, list[dict[str, Any]]],
+        cause: uuid.UUID,
+        now: datetime,
+        cid: str,
+    ) -> None:
+        entries: list[Entry] = [
+            (trip, stored_plan(stored[trip.trip_id]), stored[trip.trip_id]) for trip in trips
+        ]
+        rebuilt, disruptions = self._effects(line_id, entries, now)
+        lifted = [
+            trip for trip, state in rebuilt
+            if trip.status == CANCELLED and state.status == SCHEDULED and not started(trip, now)
+        ]
+        withdraw: list[PlannedTrip] = []
+        if lifted:
+            context = self._line_days(
+                line_id, min(t.service_day for t in lifted), max(t.service_day for t in lifted)
+            )
+            fresh: list[Entry] = []
+            for trip in lifted:
+                winner = context.winner(trip.service_day)
+                if context.active and winner and winner.schedule_id == trip.schedule_id:
+                    times = stop_times(trip.service_day, trip.departure_minutes, context.stops)
+                    fresh.append((trip, times, None))
+                else:
+                    withdraw.append(trip)
+            recomputed, _ = self._effects(line_id, fresh, now)
+            replaced = {trip.trip_id: state for trip, state in recomputed}
+            rebuilt = [
+                (trip, replaced.get(trip.trip_id, state)) for trip, state in rebuilt
+                if trip not in withdraw
+            ]
+        changed = [
+            (trip, state) for trip, state in rebuilt
+            if state.status != trip.status
+            or state.stops != [effects.stored_row(row) for row in stored[trip.trip_id]]
+        ]
+        if withdraw:
+            self.store.set_trip_status([trip.trip_id for trip in withdraw], WITHDRAWN, now)
+            for trip in withdraw:
+                self._event("core.trip.withdrawn", trip, WITHDRAWN, stored[trip.trip_id], now,
+                            cid, cause)
+        if not changed:
+            return
+        self._write(changed, stored, now)
+        self._link(disruptions, changed)
+        for trip, state in changed:
+            event_type = change_event(trip.status, stored[trip.trip_id], state)
+            self._event(event_type, trip, state.status, state.stops, now, cid, cause)
 
     # Steps -------------------------------------------------------------------------------------
 
@@ -219,9 +319,14 @@ class TripPlanner:
     ) -> None:
         if not trips:
             return
-        self.store.insert_trips(trips, now)
-        for trip, times in trips:
-            self._event("core.trip.scheduled", trip, SCHEDULED, stop_rows(times), now, cid)
+        rebuilt, disruptions = self._effects(
+            trips[0][0].line_id, [(trip, times, None) for trip, times in trips], now
+        )
+        born = [(replace(trip, status=state.status), state) for trip, state in rebuilt]
+        self.store.insert_trips([(trip, state.stops) for trip, state in born], now)
+        self._link(disruptions, born)
+        for trip, state in born:
+            self._event("core.trip.scheduled", trip, state.status, state.stops, now, cid)
 
     def _withdraw(self, trips: list[PlannedTrip], now: datetime, cid: str) -> None:
         if not trips:
@@ -236,12 +341,75 @@ class TripPlanner:
     def _reinstate(
         self, trips: list[tuple[PlannedTrip, list[StopTime]]], now: datetime, cid: str
     ) -> None:
+        """Back to the times the line gives now, with the effects of the disruptions that cover
+        the trip: a trip reinstated inside a cancellation comes back cancelled."""
         if not trips:
             return
-        self.store.set_trip_status([trip.trip_id for trip, _ in trips], SCHEDULED, now)
-        self.store.replace_stop_times({trip.trip_id: times for trip, times in trips}, now)
-        for trip, times in trips:
-            self._event("core.trip.reinstated", trip, SCHEDULED, stop_rows(times), now, cid)
+        rebuilt, disruptions = self._effects(
+            trips[0][0].line_id, [(trip, times, None) for trip, times in trips], now
+        )
+        self._set_status(rebuilt, now)
+        self.store.replace_stop_times({trip.trip_id: state.stops for trip, state in rebuilt}, now)
+        self._link(disruptions, rebuilt)
+        for trip, state in rebuilt:
+            self._event("core.trip.reinstated", trip, state.status, state.stops, now, cid)
+
+    # Disruption effects (TD-005, TD-006 of add-disruption-management) --------------------------
+
+    def _effects(
+        self, line_id: uuid.UUID, entries: list[Entry], now: datetime
+    ) -> tuple[list[tuple[PlannedTrip, TripState]], list[Disruption]]:
+        """Each trip under every disruption that may cover it, read once for the line from the
+        earliest first stop on."""
+        if not entries:
+            return [], []
+        since = min(planned[0].scheduled_at for _, planned, _ in entries)
+        disruptions = self.store.covering_disruptions(line_id, since)
+        rebuilt = [
+            (trip, effects.apply(trip, planned, stored, disruptions, now))
+            for trip, planned, stored in entries
+        ]
+        return rebuilt, disruptions
+
+    def _link(
+        self, disruptions: list[Disruption], rebuilt: Sequence[tuple[PlannedTrip, TripState]]
+    ) -> None:
+        """TD-006: a disruption that matches trips (not one that names them) gains each trip it
+        newly covers. Called after the trips are written, for the foreign key."""
+        matching = {d.disruption_id for d in disruptions if not d.trips_named}
+        covered: dict[uuid.UUID, list[uuid.UUID]] = defaultdict(list)
+        for trip, state in rebuilt:
+            for disruption_id in state.causes & matching:
+                covered[disruption_id].append(trip.trip_id)
+        for disruption_id in sorted(covered):
+            self.store.link_trips(disruption_id, covered[disruption_id])
+
+    def _write(
+        self,
+        changed: Sequence[tuple[PlannedTrip, TripState]],
+        stored: dict[uuid.UUID, list[dict[str, Any]]],
+        now: datetime,
+    ) -> None:
+        """Stop times are rewritten only for trips whose stops differ from the stored rows: a
+        cancellation changes the status alone (TD-004), and rewriting the stops of every trip a
+        long one covers outruns core's statement timeout."""
+        self._set_status(changed, now)
+        restopped = {
+            trip.trip_id: state.stops for trip, state in changed
+            if state.stops != [effects.stored_row(row) for row in stored.get(trip.trip_id, [])]
+        }
+        if restopped:
+            self.store.replace_stop_times(restopped, now)
+
+    def _set_status(
+        self, rebuilt: Sequence[tuple[PlannedTrip, TripState]], now: datetime
+    ) -> None:
+        by_status: dict[str, list[uuid.UUID]] = defaultdict(list)
+        for trip, state in rebuilt:
+            if state.status != trip.status:
+                by_status[state.status].append(trip.trip_id)
+        for status in sorted(by_status):
+            self.store.set_trip_status(by_status[status], status, now)
 
     def _event(
         self,
@@ -251,8 +419,10 @@ class TripPlanner:
         stops: list[dict[str, Any]],
         now: datetime,
         correlation_id: str,
+        cause_disruption_id: uuid.UUID | None = None,
     ) -> None:
-        # The snapshot after the change; occurred_at equals its updated_at (TD-008).
+        # The snapshot after the change; occurred_at equals its updated_at (TD-008). Events of a
+        # disruption write name it (TD-007 of add-disruption-management).
         row = {
             "id": trip.trip_id,
             "line_id": trip.line_id,
@@ -262,10 +432,26 @@ class TripPlanner:
             "capacity": trip.capacity,
             "updated_at": now,
         }
+        data = snapshot(row, stops)
+        if cause_disruption_id is not None:
+            data["cause_disruption_id"] = str(cause_disruption_id)
         self.outbox.append(
-            event_envelope(event_type, snapshot(row, stops), correlation_id, "core",
-                           occurred_at=now)
+            event_envelope(event_type, data, correlation_id, "core", occurred_at=now)
         )
+
+
+def change_event(
+    status: str, stored: Sequence[dict[str, Any]], state: TripState
+) -> str:
+    """TD-007 of add-disruption-management: the event naming the change, in this order. Removing
+    a delay or a diversion gives the same type as applying it."""
+    if status == SCHEDULED and state.status == CANCELLED:
+        return "core.trip.cancelled"
+    if status == CANCELLED and state.status == SCHEDULED:
+        return "core.trip.reinstated"
+    if [row["expected_at"] for row in stored] != [stop["expected_at"] for stop in state.stops]:
+        return "core.trip.delayed"
+    return "core.trip.diverted"
 
 
 def new_trip(

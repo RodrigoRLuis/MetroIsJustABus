@@ -7,9 +7,10 @@ tokens itself with core's public key (ADR-005).
 
 Status: subscriptions and preferences (FEAT-NOT-02, change `add-subscriptions-and-preferences`), the
 notification history API with its store (FEAT-NOT-06, change `add-notification-history`) and the consumption
-of core events (FEAT-NOT-03, change `add-core-event-consumer`) are implemented. Matching (#43), delivery (#44)
-and time windows (#46) follow. Until delivery exists, nothing writes notifications, so every passenger's history
-is empty in a deployed system. Until core relays its outbox, no core event reaches notification either.
+of core events (FEAT-NOT-03, change `add-core-event-consumer`), and matching and delivery (FEAT-NOT-04 and
+FEAT-NOT-05, change `add-notification-matching-and-delivery`) are implemented. Time windows (#46) follow. Core's
+outbox dispatcher publishes the changes core commits (`add-event-delivery-retries`), so a change made through
+core's API reaches the passengers it concerns.
 
 ## Passenger API
 
@@ -50,16 +51,51 @@ Preferences are the set of event types a passenger wants to hear about. There ar
 because delivery is in-app only. A passenger who never set preferences gets all four. An empty list means no
 notifications.
 
-| Event type | Core events it will cover (matching is implemented in #43) |
+| Event type | Core events it covers |
 |---|---|
 | `delay` | `core.trip.delayed`; `core.disruption.*` with type `delay` |
-| `cancellation` | `core.trip.cancelled`, `core.trip.reinstated`; `core.disruption.*` with type `cancellation` |
+| `cancellation` | `core.trip.cancelled`; `core.trip.reinstated` with status `cancelled`; `core.disruption.*` with type `cancellation` |
 | `diversion` | `core.trip.diverted`; `core.disruption.*` with type `diversion` |
-| `schedule_change` | `core.trip.updated`, `core.trip.withdrawn`, `core.schedule.published`, `core.schedule.withdrawn`, `core.line.updated`, `core.line.deactivated`, `core.stop.updated`, `core.stop.deactivated` |
+| `schedule_change` | `core.trip.withdrawn`; `core.trip.reinstated` with any other status; `core.schedule.published`, `core.schedule.withdrawn`, `core.line.updated`, `core.line.deactivated`, `core.stop.updated`, `core.stop.deactivated` |
 
-`core.line.created` and `core.stop.created` concern nothing anyone can be subscribed to yet. `core.trip.scheduled`
-does not reach notification (`contracts/README.md`): `core.schedule.published` already covers a schedule publish.
-`core.account.deleted` is cleanup, not a notification (ADR-007).
+A reinstated trip maps by its snapshot's `status`, not by the event's name. Core reinstates a trip when a schedule
+brings it back, and inside an open cancellation it sends the event with status `cancelled`: the trip still does
+not run. `core.trip.updated` is written only for a capacity change, which changes neither when nor where a trip
+runs, so it notifies nobody. A trip event that carries `cause_disruption_id` notifies nobody either (see Who is
+notified). `core.line.created` and `core.stop.created` concern nothing anyone can be subscribed to yet.
+`core.trip.scheduled` does not reach notification (`contracts/README.md`): `core.schedule.published` already
+covers a schedule publish. `core.account.deleted` is cleanup, not a notification (ADR-007).
+
+## Who is notified
+
+Notification finds the passengers a change concerns only from the lines, stops and trips that core's event
+names ([ADR-011](adr/011-matching-from-event-relations.md)). It keeps no copy of the network and never calls
+core. A change reaches every passenger with an active subscription to one of its targets:
+
+| Core event | Targets |
+|---|---|
+| `core.trip.*` | the trip, its `line_id`, every stop in `stops` and every non-null `alternative_stop_id` |
+| `core.disruption.*` | every line, stop and trip in its expanded scope: `line_ids`, `stop_ids` and `trip_ids` |
+| `core.schedule.published`, `.withdrawn` | its `line_id` |
+| `core.line.updated`, `.deactivated` | the line and every stop in its `stops` |
+| `core.stop.updated`, `.deactivated` | the stop |
+
+- A trip event with `cause_disruption_id` notifies nobody. The disruption's own event reaches everyone in its
+  scope, which always includes that trip, so a disruption that cancels forty trips is one notification per
+  passenger. The order in which the events arrive does not matter.
+- Of those passengers, one is notified when the change's event type is in their preferences, or when they never
+  set preferences. Paused subscriptions never match.
+- A passenger gets at most one notification per change, even when several of their subscriptions match it.
+- Duplicate and stale changes (see Event worker) notify nobody.
+- Two limits are accepted (ADR-011). A stop event names no line, so it reaches only the stop's subscribers. A
+  line edit that changes travel times recomputes the line's unstarted trips with `core.trip.scheduled`, which
+  notification does not receive: the `core.line.updated` reaches the subscribers of the line and its stops, but
+  not passengers who follow only one of those trips.
+- A subscription to an id that core never names in an event never matches.
+
+Delivery is one statement in the transaction that records the event as processed (see Event worker), so a
+change is delivered once or retried whole. `occurred_at` is the event's, and `delivered_at` is the time of that
+transaction, in UTC. Changes consumed before delivery was deployed are not replayed.
 
 ## Notifications
 
@@ -90,6 +126,7 @@ at its `event_version`:
 | `core.trip.delayed`, `.cancelled`, `.reinstated`, `.diverted`, `.updated`, `.withdrawn` | 1 | `schemas/trip-event-data-v1.schema.json` |
 | `core.disruption.registered`, `.updated`, `.resolved`, `.withdrawn` | 1 | `schemas/disruption-v1.schema.json` |
 | `core.schedule.published`, `.withdrawn` | 1 | `schemas/schedule-summary-v1.schema.json` |
+| `core.schedule.published`, `.withdrawn` | 2 | `schemas/schedule-summary-v2.schema.json`: the schedule has no `outdated` |
 | `core.line.updated`, `.deactivated` | 1 | `schemas/line-v1.schema.json` |
 | `core.line.updated`, `.deactivated` | 2 | `schemas/line-v2.schema.json`: each stop of the line also has `travel_minutes` |
 | `core.stop.updated`, `.deactivated` | 1 | `schemas/stop-v1.schema.json` |
@@ -98,39 +135,41 @@ at its `event_version`:
 Creations (`core.line.created`, `core.stop.created`) and `core.account.deleted` never notify anyone. Because
 the notification contract refers to these core schemas, a breaking change to one of them needs a coordinated
 change to `notification-v1.yaml` as well. Since #93, core writes its line and stop events with `event_version`
-2, so line and stop notifications have version 1 or 2, and every other notification has version 1. History is
-never rewritten: notifications from before the move keep version 1 and their v1 snapshot, next to the new v2
-ones (TD-003 of `accept-network-events-v2`).
+2, and since #98 its schedule events. So line, stop and schedule notifications have version 1 or 2, and every
+other notification has version 1. History is never rewritten: notifications from before the move keep version
+1 and their v1 snapshot, next to the new v2 ones (TD-003 of `accept-network-events-v2`, TD-002 of
+`accept-schedule-events-v2`).
 
 ## Event worker
 
 `notification-worker` runs `python -m notification.worker` from the notification image. It consumes the durable
-queue `notification.core-events.v1`, which core binds to the 19 event types whose contract in
-`contracts/events/` lists notification in `x-consumers`. The worker takes its queue name and those event types
-from the same contracts. It declares the queue (durable, no arguments) so that it can start before core has
-published, and leaves the bindings and policies to the broker's declarative definitions
-(`infra/rabbitmq/definitions.json`). The passenger API does not use the broker.
+queue `notification.core-events.v1`, which the broker's declarative definitions (`infra/rabbitmq/definitions.json`,
+#114) bind to the 19 event types whose contract in `contracts/events/` lists notification in `x-consumers`. The
+worker takes its queue name and those event types from the same contracts. It declares the queue (durable, no
+arguments, as in the definitions) so that it can start before the definitions are loaded, and leaves the bindings,
+the dead-letter policy and the retry policy to the definitions. The passenger API does not use the broker.
 
 For each message, one at a time:
 
-1. **Validate.** The body must be a JSON object that follows its event contract: the envelope, an
-   `event_version` that notification handles for that event type, and the data schema of that version.
-   Notification handles versions 1 and 2 of the six network events (`core.stop.*` and `core.line.*`: `created`,
-   `updated`, `deactivated`) and version 1 of every other event type (`HANDLED_EVENT_VERSIONS` in
-   `notification/events/contract.py`). Fields that the contract does not define are ignored. Any other version
-   is rejected with the reason `event_version: const 1` or `event_version: enum [1, 2]`, also when core adds a
-   later contract (`-v3.schema.json`), until notification handles it. A message that fails is rejected without
-   requeue, and one `ERROR` line gives the reason (field and rule, never the value) and the `event_id` if it has
-   one. Core's dead-letter policy moves the message to `notification.core-events.v1.dlq`, where it waits for
-   inspection; nothing replays it. See [broker-topology.md](broker-topology.md) before purging that queue. The
-   next message is then processed.
+1. **Validate.** The body must be a JSON object that follows its event contract: the envelope, an `event_version`
+   that notification handles for that event type, and the data schema of that version. Notification handles
+   versions 1 and 2 of the six network events (`core.stop.*` and `core.line.*`: `created`, `updated`,
+   `deactivated`) and of the two schedule events (`core.schedule.published`, `.withdrawn`), and version 1 of every
+   other event type (`HANDLED_EVENT_VERSIONS` in `notification/events/contract.py`). Fields that the contract does
+   not define are ignored. Any other version is rejected with the reason `event_version: const 1` or
+   `event_version: enum [1, 2]`, also when core adds a later contract (`-v3.schema.json`), until notification
+   handles it. A message that fails is rejected without requeue, and one `ERROR` line gives the reason (field and
+   rule, never the value) and the `event_id` if it has one. The broker's dead-letter policy
+   (`notification-dead-letter`, in the definitions) moves the message to `notification.core-events.v1.dlq`, where
+   it waits for inspection; nothing replays it. See [broker-topology.md](broker-topology.md) before purging that
+   queue. The next message is then processed.
 2. **Apply, in one transaction.** The `event_id` goes into `processed_events`. If it is already there, the event
    is a `duplicate` and nothing else happens. Otherwise:
 
    | Event | Effect |
    |---|---|
    | `core.account.deleted` | Deletes the account's subscriptions, preferences and notifications (ADR-007) |
-   | Every other event type | Moves `latest_changes` forward for its line, stop, trip, schedule or disruption. An event older than the newest change of the same resource is `stale` and has no effect. Fresh events are `accepted`; matching (#43) starts from them |
+   | Every other event type | Moves `latest_changes` forward for its line, stop, trip, schedule or disruption. An event older than the newest change of the same resource is `stale` and has no effect. Fresh events are `accepted` and delivered to the passengers they concern in the same transaction (see Who is notified) |
 
 3. **Acknowledge** only after the commit. If the worker stops between the commit and the acknowledgement, the
    broker delivers the event again and step 2 finds it as a `duplicate`.
@@ -151,6 +190,13 @@ this one event may use up this event's retries:
 | Broker unreachable at start or after a lost connection | The connection is retried. After the last attempt the worker exits with status 1. Five lost connections in a row without progress also end it |
 | SIGTERM (`docker compose stop`) | The current event is finished, then the worker closes the connection |
 
+Delivery is part of the event's transaction, so a failure during delivery records nothing of the event. When
+notification's own database fails, the event is retried in the worker, never through the retry queue, then stays
+in the queue as the table says, and it is delivered once when the database is back. Nothing is stored as failed,
+because the store that would hold it is the one that failed. Any other error during delivery is handled as any
+other error with a valid event: it follows the retry queue, and after the fourth retry the event waits in
+`notification.core-events.v1.dlq`.
+
 If the worker stops after the broker confirmed a retry copy and before it acknowledged the original, the event is
 delivered from both queues; the `processed_events` record applies it once (step 2). The same event may then also
 reach the dead-letter queue twice, with the same `event_id`. Inspect and purge the dead-letter queue as
@@ -163,7 +209,7 @@ when it connects. A worker that is stuck in retries, or that restarts into the s
 unhealthy after two failed checks. Each restart resets the status to starting, so while the database is down
 `docker compose ps` alternates between starting and unhealthy, and the restart count grows. At start, the worker logs its version, commit and queue.
 Every outcome is one JSON line with the event's `correlation_id`, for example
-`core.trip.cancelled 1f0c...: stale` or
+`core.trip.delayed 9a3e...: accepted, 2 notifications`, `core.trip.cancelled 1f0c...: stale` or
 `core.account.deleted 6edd...: account data deleted: 2 subscriptions, 1 notification_preferences, 5 notifications`.
 
 ## Data, lifecycle and retention
@@ -176,7 +222,7 @@ are applied by the one-off `notification-migrate` step (ADR-004).
 | `processed_events` | Id of every consumed core event, for deduplication | Written by `notification-worker` in the transaction of the event's effect. Kept without a time limit, because a duplicate can arrive long after the original. A purge of old rows is the follow-up if it grows. No personal data. |
 | `subscriptions` | One row per passenger and target, with `active` | From subscribe until the passenger removes it (the row is deleted, not kept as history) or the account is deleted. Pausing keeps the row. A subscription to a trip that has run stays until removed. |
 | `notification_preferences` | One row per account that has set preferences | Until the account is deleted; replacing overwrites the row. No row means all four event types. |
-| `notifications` | One row per delivered notification: account, core event, event and change type, instants, snapshot. At most one per account and core event (unique constraint) | From delivery (#44) until the account is deleted. Never updated: the application role has no `UPDATE` right, so history cannot be rewritten. No time-based limit. |
+| `notifications` | One row per delivered notification: account, core event, event and change type, instants, snapshot. At most one per account and core event (unique constraint) | Written by `notification-worker` when it delivers a change, until the account is deleted. Never updated: the application role has no `UPDATE` right, so history cannot be rewritten. No time-based limit. |
 | `latest_changes` | One row per line, stop, trip, schedule and disruption: the newest `occurred_at` consumed and its event | Updated in place by `notification-worker`. It is a consumer watermark, not history. Kept without a time limit. No personal data. |
 
 When an account is deleted, its subscriptions, preferences and notifications are deleted too (ADR-007).
@@ -205,6 +251,7 @@ keeps working. The worker's statement timeout is 2 s (see Event worker).
   tests/test_platform_db.py tests/test_notification_deployment.py`. The worker's unit tests use a fake broker
   that follows RabbitMQ's redelivery rules.
 - Integration, against a real PostgreSQL and RabbitMQ: `make test-integration` (runs
-  `notification/tests/integration/` and `tests/integration/test_core_to_notification_events.py` among others).
+  `notification/tests/integration/`, `tests/integration/test_core_to_notification_events.py` and
+  `tests/integration/test_core_to_notification_delivery.py` among others).
 - Contract: `python -m pytest tests/test_contracts.py` validates `notification-v1.yaml` and its examples.
   The integration tests validate every response against it.

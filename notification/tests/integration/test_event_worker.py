@@ -1,8 +1,10 @@
 """The event worker against a real RabbitMQ and PostgreSQL: no event lost while the worker is down
-or restarting, none applied twice, stale and malformed events, and account deletion (FR-NOT-05,
-FR-ACC-05, NFR-COM-06, NFR-REL-06, NFR-SEC-08, NFR-TST-06; TD-003, TD-004, TD-005 of
-add-core-event-consumer)."""
+or restarting, none applied twice, stale and malformed events, account deletion, and delivery under
+failures (FR-NOT-03 to FR-NOT-05, FR-ACC-05, NFR-COM-06, NFR-REL-01, NFR-REL-06, NFR-SEC-08,
+NFR-OBS-01, NFR-TST-06; TD-003, TD-004, TD-005 of add-core-event-consumer; TD-002, TD-004, TD-005,
+TD-007 of add-notification-matching-and-delivery)."""
 
+import json
 import logging
 import threading
 import uuid
@@ -10,10 +12,15 @@ from datetime import datetime, timezone
 from functools import partial
 
 import pika
+import psycopg
 import pytest
 from pika.exceptions import StreamLostError
 
+from notification.events.repository import EventRepository
+from notification.events.service import EventService
 from notification.worker import Worker, broker_parameters, handle_event
+from platform_common import db
+from platform_common.runtime import JsonFormatter
 from testsupport.core_events import body, core_event
 from testsupport.notifications import insert_notification
 
@@ -159,7 +166,7 @@ def test_nfr_com_06_duplicate_event_applied_once(broker, notification_db, tmp_pa
     with caplog.at_level(logging.INFO, logger="notification.worker"):
         assert worker(broker, notification_db.app_url, tmp_path).run() == 0
 
-    assert outcomes(caplog) == ["accepted", "duplicate"]
+    assert outcomes(caplog) == ["accepted, 0 notifications", "duplicate"]
     assert processed(notification_db) == {sent["event_id"]}
     assert broker.depth() == 0
 
@@ -228,7 +235,7 @@ def test_nfr_rel_06_older_event_after_newer_is_stale(broker, notification_db, tm
     with caplog.at_level(logging.INFO, logger="notification.worker"):
         assert worker(broker, notification_db.app_url, tmp_path).run() == 0
 
-    assert outcomes(caplog) == ["accepted", "stale"]
+    assert outcomes(caplog) == ["accepted, 0 notifications", "stale"]
     with notification_db.connect_owner() as connection:
         newest = connection.execute(
             "SELECT occurred_at, event_id FROM latest_changes WHERE resource_id = %s", (trip,)
@@ -314,6 +321,173 @@ def test_fr_acc_05_account_deletion_through_the_queue(broker, notification_db, t
         "account data deleted: 1 subscriptions, 1 notification_preferences, 1 notifications"
     ]
     assert str(ana) not in caplog.text
+
+
+def subscribe(database, account: uuid.UUID, target_type: str, target_id: str) -> None:
+    with database.connect_app(autocommit=True) as connection:
+        connection.execute(
+            "INSERT INTO subscriptions (account_id, target_type, target_id) VALUES (%s, %s, %s)",
+            (account, target_type, target_id),
+        )
+
+
+def notified(database) -> list[tuple[uuid.UUID, str, str]]:
+    """Every stored notification: (account, change type, event id)."""
+    with database.connect_owner() as connection:
+        rows = connection.execute(
+            "SELECT account_id, change_type, event_id FROM notifications"
+        ).fetchall()
+    return sorted((account, change_type, str(event_id)) for account, change_type, event_id in rows)
+
+
+def uncaused_trip_event(event_type: str, **kwargs) -> dict:
+    """A trip event of a trip of its own, changed by staff rather than by a disruption."""
+    sent = core_event(event_type, **kwargs)
+    sent["data"].pop("cause_disruption_id", None)
+    sent["data"]["trip_id"] = str(uuid.uuid4())
+    return sent
+
+
+class DeliveryLosesConnection(EventRepository):
+    def deliver(self, *args):
+        raise psycopg.OperationalError("connection lost")
+
+
+def test_fr_not_04_database_down_change_delivered_once_after_recovery(
+    broker, notification_db, tmp_path
+):
+    ana = uuid.uuid4()
+    sent = uncaused_trip_event("core.trip.cancelled")
+    subscribe(notification_db, ana, "trip", sent["data"]["trip_id"])
+    broker.publish(body(sent))
+    waits: list[float] = []
+
+    def handle_while_database_drops(event):
+        # The database goes away during the delivery statement, after the processed record and
+        # the stale check of the same transaction.
+        with db.connect(notification_db.app_url, "notification") as connection:
+            return EventService(DeliveryLosesConnection(connection)).handle(event)
+
+    failing = worker(broker, notification_db.app_url, tmp_path, sleep=waits.append)
+    failing.handle = handle_while_database_drops
+    assert failing.run() == 1
+
+    # Every attempt rolled back whole: nothing is recorded, and the change waits in the queue.
+    assert waits == [1, 2, 4, 8]
+    assert broker.depth() == 1
+    assert processed(notification_db) == set()
+    assert notified(notification_db) == []
+
+    assert worker(broker, notification_db.app_url, tmp_path).run() == 0
+    assert worker(broker, notification_db.app_url, tmp_path).run() == 0
+
+    assert notified(notification_db) == [(ana, "core.trip.cancelled", sent["event_id"])]
+    assert broker.depth() == 0
+
+
+def test_nfr_rel_01_redelivery_after_commit_delivers_no_second_notification(
+    broker, notification_db, tmp_path, caplog
+):
+    ana = uuid.uuid4()
+    sent = uncaused_trip_event("core.trip.delayed")
+    subscribe(notification_db, ana, "line", sent["data"]["line_id"])
+    broker.publish(body(sent))
+    state = {"lost": False}
+
+    def connect():
+        return AckLosesConnection(broker.connect(), state)
+
+    with caplog.at_level(logging.INFO, logger="notification.worker"):
+        assert worker(broker, notification_db.app_url, tmp_path, connect=connect).run() == 0
+
+    # Delivered and committed once; the redelivery after the lost acknowledgement is a duplicate.
+    assert state["lost"]
+    assert outcomes(caplog) == ["duplicate"]
+    assert notified(notification_db) == [(ana, "core.trip.delayed", sent["event_id"])]
+    assert broker.depth() == 0
+
+
+def test_fr_not_05_restart_mid_queue_delivers_each_change_once(broker, notification_db, tmp_path):
+    ana = uuid.uuid4()
+    events = [uncaused_trip_event("core.trip.delayed") for _ in range(5)]
+    subscribe(notification_db, ana, "line", events[0]["data"]["line_id"])
+    broker.publish(*(body(event) for event in events))
+    first = worker(broker, notification_db.app_url, tmp_path)
+    first.stop_when_idle = False
+    handled = []
+
+    def handle_two_then_stop(event):
+        result = handle_event(notification_db.app_url, event)
+        handled.append(event.event_id)
+        if len(handled) == 2:
+            first.stop.set()  # as SIGTERM does
+        return result
+
+    first.handle = handle_two_then_stop
+    assert first.run() == 0
+    assert len(notified(notification_db)) == 2
+    assert broker.depth() == 3
+
+    assert worker(broker, notification_db.app_url, tmp_path).run() == 0
+
+    assert notified(notification_db) == sorted(
+        (ana, "core.trip.delayed", event["event_id"]) for event in events
+    )
+    assert broker.depth() == 0
+
+
+def test_fr_not_03_trip_event_caused_by_disruption_adds_no_notification(
+    broker, notification_db, tmp_path, caplog
+):
+    ana = uuid.uuid4()
+    disruption = core_event("core.disruption.registered")
+    # The example's trip event carries the disruption as its cause; the disruption names the trip.
+    cancelled = core_event("core.trip.cancelled")
+    cancelled["data"]["cause_disruption_id"] = disruption["data"]["disruption_id"]
+    trip_id = cancelled["data"]["trip_id"]
+    disruption["data"]["trip_ids"] = [trip_id]
+    subscribe(notification_db, ana, "trip", trip_id)
+    subscribe(notification_db, ana, "line", cancelled["data"]["line_id"])
+    # The trip event arrives first: the order does not matter (TD-002).
+    broker.publish(body(cancelled), body(disruption))
+
+    with caplog.at_level(logging.INFO, logger="notification.worker"):
+        assert worker(broker, notification_db.app_url, tmp_path).run() == 0
+
+    assert outcomes(caplog) == ["accepted, 0 notifications", "accepted, 1 notification"]
+    assert notified(notification_db) == [
+        (ana, "core.disruption.registered", disruption["event_id"])
+    ]
+
+
+def test_nfr_obs_01_accepted_change_logged_with_count_without_account_ids(
+    broker, notification_db, tmp_path, caplog
+):
+    ana, rui = uuid.uuid4(), uuid.uuid4()
+    sent = uncaused_trip_event("core.trip.delayed", correlation_id="corr-delivery")
+    subscribe(notification_db, ana, "trip", sent["data"]["trip_id"])
+    subscribe(notification_db, rui, "stop", sent["data"]["stops"][0]["stop_id"])
+    broker.publish(body(sent))
+
+    with caplog.at_level(logging.DEBUG):
+        assert worker(broker, notification_db.app_url, tmp_path).run() == 0
+
+    lines = [
+        json.loads(JsonFormatter().format(record))
+        for record in caplog.records
+        if record.name == "notification.worker"
+    ]
+    assert lines == [
+        {
+            "timestamp": lines[0]["timestamp"],
+            "level": "INFO",
+            "component": "notification",
+            "correlation_id": "corr-delivery",
+            "message": f"core.trip.delayed {sent['event_id']}: accepted, 2 notifications",
+        }
+    ]
+    for account in (ana, rui):
+        assert str(account) not in caplog.text
 
 
 # --- Bounded retry through the real topology (add-event-delivery-retries TD-005, TD-006) ------
@@ -433,7 +607,7 @@ def test_nfr_com_05_event_fails_once_then_processed_once(
 
     # Back from the retry queue with its count: the second attempt applied it, once.
     assert len(calls) == 2
-    assert outcomes(caplog) == ["accepted"]
+    assert outcomes(caplog) == ["accepted, 0 notifications"]
     assert processed(notification_db) == {sent["event_id"]}
     assert set(topology.depths().values()) == {0}
 
@@ -500,6 +674,6 @@ def test_nfr_com_06_stop_after_retry_copy_applies_once(
     assert state["lost"]
     # The requeued original and the returned copy were both delivered; one effect.
     assert len(calls) == 3
-    assert outcomes(caplog) == ["accepted", "duplicate"]
+    assert outcomes(caplog) == ["accepted, 0 notifications", "duplicate"]
     assert processed(notification_db) == {sent["event_id"]}
     assert set(topology.depths().values()) == {0}

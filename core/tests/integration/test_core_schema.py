@@ -225,9 +225,10 @@ def test_nfr_arc_04_trip_capacity_not_positive_rejected(connection, capacity):
 
 def insert_disruption(connection, kind: str, delay_minutes=None, delay_from_sequence=None) -> str:
     row = connection.execute(
-        "INSERT INTO disruptions (type, description, starts_at, delay_minutes, delay_from_sequence)"
-        " VALUES (%s, 'Road works', '2026-12-07T06:00:00Z', %s, %s) RETURNING id",
-        (kind, delay_minutes, delay_from_sequence),
+        "INSERT INTO disruptions"
+        " (type, description, starts_at, delay_minutes, delay_from_sequence, trips_named)"
+        " VALUES (%s, 'Road works', '2026-12-07T06:00:00Z', %s, %s, %s) RETURNING id",
+        (kind, delay_minutes, delay_from_sequence, kind == "delay"),
     ).fetchone()
     return str(row[0])
 
@@ -414,6 +415,39 @@ def test_nfr_rel_02_unpublished_outbox_index_exists(core_db):
         assert unpublished_index(connection) == definition
 
 
+def published_index(connection) -> str | None:
+    row = connection.execute(
+        "SELECT indexdef FROM pg_indexes WHERE indexname = 'outbox_events_published'"
+    ).fetchone()
+    return row[0] if row else None
+
+
+def test_nfr_dat_01_published_outbox_index_exists(core_db):
+    # The purge (add-event-publishing TD-004, TD-006) deletes by published_at: a range scan over
+    # the published rows only, never the pending ones.
+    with core_db.connect_owner() as connection:
+        definition = published_index(connection)
+        schema_before = schema_snapshot(connection)
+    assert definition is not None
+    assert "(published_at)" in definition
+    assert "WHERE (published_at IS NOT NULL)" in definition
+
+    rolled_back = core_db.rollback(revision="011_outbox_retention")
+    assert rolled_back.returncode == 0, rolled_back.stderr
+    with core_db.connect_owner() as connection:
+        assert published_index(connection) is None
+        assert "011_outbox_retention" not in applied_ids(connection)
+        assert "010_disruption_registration" in applied_ids(connection)
+        # The 009 index of the claim stays.
+        assert unpublished_index(connection) is not None
+
+    reapplied = core_db.migrate()
+    assert reapplied.returncode == 0, reapplied.stderr
+    with core_db.connect_owner() as connection:
+        assert published_index(connection) == definition
+        assert schema_snapshot(connection) == schema_before
+
+
 def test_fr_net_05_migration_008_rollback_refused_while_lines_have_stops(core_db):
     with core_db.connect_owner(autocommit=True) as connection:
         stops = [insert_stop(connection, f"Stop {index}") for index in range(3)]
@@ -485,3 +519,106 @@ def test_fr_net_05_migration_009_rollback_refused_with_template_trips(core_db):
         assert schedule_rows(connection) == rows_before
         departures = connection.execute("SELECT departure_minutes FROM schedule_trips")
         assert departures.fetchall() == [(1410,)]
+
+
+# add-disruption-management: migration 010 (TD-009) -----------------------------------------------
+
+
+def insert_keyed_disruption(connection, key, request_hash) -> None:
+    connection.execute(
+        "INSERT INTO disruptions (type, description, starts_at, idempotency_key, request_hash)"
+        " VALUES ('cancellation', 'Road works', '2026-12-07T06:00:00Z', %s, %s)",
+        (key, request_hash),
+    )
+
+
+@pytest.mark.parametrize(
+    "kind, trips_named, accepted",
+    [
+        ("delay", True, True),
+        ("delay", False, False),
+        ("cancellation", True, True),
+        ("cancellation", False, True),
+        ("diversion", False, True),
+        ("diversion", True, False),
+    ],
+)
+def test_fr_dis_04_trips_named_fits_type(connection, kind, trips_named, accepted):
+    delay = (10, 2) if kind == "delay" else (None, None)
+    statement = (
+        "INSERT INTO disruptions"
+        " (type, description, starts_at, delay_minutes, delay_from_sequence, trips_named)"
+        " VALUES (%s, 'Road works', '2026-12-07T06:00:00Z', %s, %s, %s)"
+    )
+    if accepted:
+        connection.execute(statement, (kind, *delay, trips_named))
+    else:
+        with pytest.raises(errors.CheckViolation):
+            connection.execute(statement, (kind, *delay, trips_named))
+
+
+def test_nfr_com_06_disruption_idempotency_key_unique(connection):
+    insert_keyed_disruption(connection, "key-1", "hash-a")
+    insert_keyed_disruption(connection, None, None)
+    insert_keyed_disruption(connection, None, None)  # without a key, each registration is new
+    with pytest.raises(errors.UniqueViolation):
+        insert_keyed_disruption(connection, "key-1", "hash-b")
+
+
+@pytest.mark.parametrize(
+    "key, request_hash", [("key-1", None), (None, "hash-a")], ids=["key-only", "hash-only"]
+)
+def test_nfr_com_06_disruption_key_and_hash_set_together(connection, key, request_hash):
+    with pytest.raises(errors.CheckViolation):
+        insert_keyed_disruption(connection, key, request_hash)
+
+
+def disruption_rows(connection) -> list:
+    return connection.execute(
+        "SELECT id, type, description, starts_at FROM disruptions ORDER BY id"
+    ).fetchall()
+
+
+def test_fr_dis_04_migration_010_applies_over_stored_delay(core_db):
+    """A delay stored before 010 (a local stack seeded with disruptions) does not stop the
+    migration: it is marked trips_named before the check that requires it."""
+    rolled_back = core_db.rollback(revision="010_disruption_registration")
+    assert rolled_back.returncode == 0, rolled_back.stderr
+    with core_db.connect_owner(autocommit=True) as connection:
+        connection.execute(
+            "INSERT INTO disruptions (type, description, starts_at, delay_minutes,"
+            " delay_from_sequence) VALUES ('delay', 'Traffic', '2026-12-07T06:00:00Z', 10, 2)"
+        )
+
+    applied = core_db.migrate()
+    assert applied.returncode == 0, applied.stderr
+    with core_db.connect_owner() as connection:
+        assert connection.execute(
+            "SELECT type, trips_named FROM disruptions"
+        ).fetchall() == [("delay", True)]
+
+
+def test_nfr_com_06_migration_010_rollback_keeps_disruptions(core_db):
+    with core_db.connect_owner(autocommit=True) as connection:
+        insert_keyed_disruption(connection, "key-1", "hash-a")
+        schema_before = schema_snapshot(connection)
+        rows_before = disruption_rows(connection)
+
+    rolled_back = core_db.rollback(revision="010_disruption_registration")
+    assert rolled_back.returncode == 0, rolled_back.stderr
+    with core_db.connect_owner() as connection:
+        assert "010_disruption_registration" not in applied_ids(connection)
+        assert "009_schedule_departures" in applied_ids(connection)
+        assert disruption_rows(connection) == rows_before
+        columns = connection.execute(
+            "SELECT column_name FROM information_schema.columns WHERE table_name = 'disruptions'"
+        ).fetchall()
+        assert {"idempotency_key", "request_hash", "trips_named"}.isdisjoint(
+            row[0] for row in columns
+        )
+
+    reapplied = core_db.migrate()
+    assert reapplied.returncode == 0, reapplied.stderr
+    with core_db.connect_owner() as connection:
+        assert schema_snapshot(connection) == schema_before
+        assert disruption_rows(connection) == rows_before
