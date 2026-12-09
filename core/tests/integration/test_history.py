@@ -100,6 +100,28 @@ def test_fr_his_01_withdrawn_schedule_keeps_its_trips(client, staff, clock):
     assert after["stops"] == tomorrow["stops"]
 
 
+def test_fr_his_01_line_edit_keeps_started_trip_past_midnight(client, staff, clock):
+    # The 23:30 run of service day 2026-12-07 passes its second stop at 24:10 (00:10Z the next
+    # day, Lisbon is UTC in December) and is under way at 00:15Z when the line is edited.
+    stop_ids = new_stops(client, staff(), 3)
+    line_id = new_line(client, staff(), stop_ids, minutes=[0, 40, 75])
+    published(client, staff, line_id, "2026-12-07", "2026-12-08", ["23:30"])
+    (started,) = trips_of(client, line_id, "2026-12-07")
+    (next_day,) = trips_of(client, line_id, "2026-12-08")
+    assert [stop["local_time"] for stop in started["stops"]] == ["23:30", "24:10", "24:45"]
+    assert started["stops"][1]["scheduled_at"] == "2026-12-08T00:10:00Z"
+    clock.now = utc("2026-12-08T00:15:00Z")
+
+    body = {"stops": [{"stop_id": stop_id, "travel_minutes": minutes}
+                      for stop_id, minutes in zip(stop_ids, [0, 45, 75])]}
+    path = f"{LINES}/{line_id}"
+    ok(client.patch(path, json=body, headers=staff()), f"{LINES}/{{line_id}}", "patch")
+
+    assert trip(client, started["trip_id"]) == started
+    later = trip(client, next_day["trip_id"])
+    assert [stop["local_time"] for stop in later["stops"]] == ["23:30", "24:15", "24:45"]
+
+
 def test_fr_his_01_schedule_change_keeps_started_trip_across_dst(client, staff, clock):
     # 00:50 on the day the clocks go back is 23:50Z the evening before. Stop times are wall-clock
     # minutes after local midnight (TD-001 of add-schedules-and-trips), so the last stop is at

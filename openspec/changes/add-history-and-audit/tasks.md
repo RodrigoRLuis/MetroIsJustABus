@@ -208,7 +208,7 @@ is checked against `audit-entry-v1.schema.json`. Unit tests run with `make test`
 
 ## 8. History kept (FR-HIS-01)
 
-- [ ] 8.1 Add `core/tests/integration/test_history.py` with these API-level acceptance tests, using an injected
+- [x] 8.1 Add `core/tests/integration/test_history.py` with these API-level acceptance tests, using an injected
   clock:
   - `test_fr_his_01_withdrawn_schedule_keeps_its_trips`;
   - `test_fr_his_01_line_edit_keeps_started_trip_past_midnight` (service day `2026-12-07`, `24:10`, now
