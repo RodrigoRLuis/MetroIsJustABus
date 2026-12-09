@@ -423,13 +423,14 @@ def test_nfr_rel_06_retried_event_behind_newer_change_recorded_stale(
 
 
 def test_fr_net_06_core_schedule_events_reach_notification_through_dispatcher(
-    broker_url, database_factory, tmp_path, caplog
+    broker_url, database_factory, tmp_path, caplog, monkeypatch
 ):
     core_db, notification_db = database_factory("core"), database_factory("notification")
     clock = FixedClock(datetime(2026, 12, 7, 10, 0, tzinfo=timezone.utc))
+    # create_app would configure the process's logging and clear the root handlers, caplog's
+    # included. The test keeps pytest's logging, and monkeypatch restores the function after it.
+    monkeypatch.setattr("platform_common.runtime.configure_logging", lambda component: None)
     app = create_app(database_url=core_db.app_url, clock=clock)
-    # create_app configures the process's logging and clears the root handlers, caplog's included.
-    logging.getLogger().addHandler(caplog.handler)
     client = app.test_client()
     token = app.extensions["core.token_issuer"].issue(uuid.uuid4(), "staff", clock())
     staff = {"Authorization": f"Bearer {token}", "X-Correlation-Id": core_api.CORRELATION_ID}
