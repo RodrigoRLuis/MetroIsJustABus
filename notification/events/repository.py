@@ -57,11 +57,12 @@ FROM unnest(%(accounts)s::uuid[], %(held_until)s::timestamptz[]) AS d (account_i
 ON CONFLICT (account_id, event_id) DO NOTHING
 RETURNING delivered_at <> now()
 """
-# ADR-007: an account's subscriptions, preferences and notifications go with the account. Each
-# table has an index that starts with account_id.
+# ADR-007: an account's subscriptions, preferences, time windows and notifications go with the
+# account. Each table has an index or primary key that starts with account_id.
 DELETE_ACCOUNT_DATA = {
     "subscriptions": "DELETE FROM subscriptions WHERE account_id = %s",
     "notification_preferences": "DELETE FROM notification_preferences WHERE account_id = %s",
+    "notification_time_windows": "DELETE FROM notification_time_windows WHERE account_id = %s",
     "notifications": "DELETE FROM notifications WHERE account_id = %s",
 }
 

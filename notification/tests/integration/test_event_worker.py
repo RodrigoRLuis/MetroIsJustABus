@@ -2,7 +2,8 @@
 or restarting, none applied twice, stale and malformed events, account deletion, and delivery under
 failures (FR-NOT-03 to FR-NOT-05, FR-ACC-05, NFR-COM-06, NFR-REL-01, NFR-REL-06, NFR-SEC-08,
 NFR-OBS-01, NFR-TST-06; TD-003, TD-004, TD-005 of add-core-event-consumer; TD-002, TD-004, TD-005,
-TD-007 of add-notification-matching-and-delivery; TD-006 of add-notification-time-windows)."""
+TD-007 of add-notification-matching-and-delivery; TD-005, TD-006 of
+add-notification-time-windows)."""
 
 import json
 import logging
@@ -304,6 +305,12 @@ def test_fr_acc_05_account_deletion_through_the_queue(broker, notification_db, t
                 " VALUES (%s, ARRAY['cancellation'])",
                 (account,),
             )
+            connection.execute(
+                "INSERT INTO notification_time_windows"
+                " (account_id, position, days, start_time, end_time)"
+                " VALUES (%s, 0, ARRAY['mon'], '07:00', '09:30')",
+                (account,),
+            )
             insert_notification(connection, account, datetime(2026, 12, 7, tzinfo=timezone.utc))
     deleted = core_event("core.account.deleted", data={"account_id": str(ana)})
     broker.publish(body(deleted))
@@ -315,11 +322,13 @@ def test_fr_acc_05_account_deletion_through_the_queue(broker, notification_db, t
         remaining = connection.execute(
             "SELECT account_id FROM subscriptions UNION ALL"
             " SELECT account_id FROM notification_preferences UNION ALL"
+            " SELECT account_id FROM notification_time_windows UNION ALL"
             " SELECT account_id FROM notifications"
         ).fetchall()
-    assert [row[0] for row in remaining] == [rui, rui, rui]
+    assert [row[0] for row in remaining] == [rui, rui, rui, rui]
     assert outcomes(caplog) == [
-        "account data deleted: 1 subscriptions, 1 notification_preferences, 1 notifications"
+        "account data deleted: 1 subscriptions, 1 notification_preferences,"
+        " 1 notification_time_windows, 1 notifications"
     ]
     assert str(ana) not in caplog.text
 

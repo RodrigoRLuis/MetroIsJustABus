@@ -95,7 +95,7 @@ Assumptions recorded while planning (confirm in review):
   - in both, the notification shows once its `delivered_at` has passed.
 
   Verify: those tests and the existing history tests pass. (Refs: FR-NOT-06, FR-SUB-04, NFR-SEC-01, TD-007)
-- [ ] 4.3 Delete the windows with the account: add `notification_time_windows` to the account's data, and extend
+- [x] 4.3 Delete the windows with the account: add `notification_time_windows` to the account's data, and extend
   the account deletion test to windows. Verify: the deletion tests pass, and no log line has the account id.
   (Refs: FR-ACC-05, NFR-DAT-01, NFR-SEC-06, TD-005)
 - [ ] 4.4 Log the held count: `accepted, N notifications, M held`, where the `, M held` part appears only when M is
