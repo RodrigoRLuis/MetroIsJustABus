@@ -33,7 +33,7 @@ See proposal.md - Why. The current state that shapes the approach:
   - `test_fr_his_01_resolve_after_trips_ran_changes_nothing`.
 - **What the base branches bring.**
   - FEAT-CORE-07 (`add-event-publishing`): `core-worker`, which runs periodic tasks that are isolated from one
-    another (ADR 010). It also brings migration `011_outbox_retention`, `docs/data-retention.md`, and outbox rows
+    another (ADR 013). It also brings migration `011_outbox_retention`, `docs/data-retention.md`, and outbox rows
     deleted 7 days after publication.
   - FEAT-CORE-06 (`add-disruption-management`, task 8): `listAdminDisruptions` and `getAdminDisruption`, which
     serve disruptions in any status.
@@ -215,7 +215,7 @@ Why this works:
 - Rows already set to null no longer match, so a repeat run, or a run that two workers start at once, changes
   nothing more.
 - A failed run leaves the batches it committed, and the next run continues from there. Its error is handled by the
-  worker's per-task isolation and backoff (ADR 010), so other tasks keep running.
+  worker's per-task isolation and backoff (ADR 013), so other tasks keep running.
 - A batch of 500 on the `occurred_at` index stays well inside the 150 ms statement timeout.
 
 Alternatives rejected:
