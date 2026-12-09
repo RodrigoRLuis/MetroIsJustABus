@@ -295,3 +295,67 @@ def test_fr_his_03_same_capacity_records_nothing(client, owner, token, trip_id, 
 
     assert again["capacity"] == 120
     assert [entry["action"] for entry in audit_entries(owner, trip_id)] == ["capacity_overridden"]
+
+
+# Disruptions (task 4.5) --------------------------------------------------------------------------
+
+DISRUPTIONS = "/api/v1/admin/disruptions"
+DISRUPTION = f"{DISRUPTIONS}/{{disruption_id}}"
+
+
+def cancellation(line_id: str, **changes) -> dict:
+    return {
+        "type": "cancellation", "description": "Line 74 does not run on Tuesday.",
+        "starts_at": "2026-12-08T00:00:00Z", "ends_at": "2026-12-09T00:00:00Z",
+        "line_ids": [line_id], **changes,
+    }
+
+
+def test_fr_his_03_disruption_changes_recorded(client, owner, token, line_id, clock):
+    calls = [token() for _ in range(5)]
+    first = checked(client.post(DISRUPTIONS, json=cancellation(line_id), headers=calls[0]),
+                    DISRUPTIONS, "post", 201)
+    path = f"{DISRUPTIONS}/{first['disruption_id']}"
+    clock.advance(60)
+    updated = checked(client.patch(path, json={"description": "Line 74 stops on Tuesday."},
+                                   headers=calls[1]), DISRUPTION, "patch", 200)
+    clock.advance(60)
+    resolved = checked(client.post(f"{path}/resolution", headers=calls[2]),
+                       f"{DISRUPTION}/resolution", "post", 200)
+    second = checked(
+        client.post(DISRUPTIONS, json=cancellation(line_id, starts_at="2026-12-10T00:00:00Z",
+                                                   ends_at=None), headers=calls[3]),
+        DISRUPTIONS, "post", 201,
+    )
+    clock.advance(60)
+    withdrawn = checked(
+        client.post(f"{DISRUPTIONS}/{second['disruption_id']}/withdrawal", headers=calls[4]),
+        f"{DISRUPTION}/withdrawal", "post", 200,
+    )
+
+    entries = audit_entries(owner, first["disruption_id"]) + audit_entries(
+        owner, second["disruption_id"]
+    )
+    actions = ("registered", "updated", "resolved", "registered", "withdrawn")
+    bodies = (first, updated, resolved, second, withdrawn)
+    assert len(entries) == 5
+    for entry, action, headers, body in zip(entries, actions, calls, bodies, strict=True):
+        assert_recorded(entry, "disruption", action, headers, body)
+
+
+def test_fr_his_03_replayed_key_keeps_one_entry(client, owner, token, line_id, clock):
+    body = cancellation(line_id)
+    first = checked(
+        client.post(DISRUPTIONS, json=body, headers={**token(), "Idempotency-Key": "k1"}),
+        DISRUPTIONS, "post", 201,
+    )
+    clock.advance(60)
+    again = checked(
+        client.post(DISRUPTIONS, json=body, headers={**token(), "Idempotency-Key": "k1"}),
+        DISRUPTIONS, "post", 201,
+    )
+
+    assert again == first
+    assert [entry["action"] for entry in audit_entries(owner, first["disruption_id"])] == [
+        "registered"
+    ]

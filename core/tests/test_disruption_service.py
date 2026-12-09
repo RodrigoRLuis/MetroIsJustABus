@@ -3,6 +3,7 @@ FR-DIS-05; TD-006 of add-disruption-management), with in-memory stores. Locks, S
 codes are covered by core/tests/integration/test_disruption_endpoints.py."""
 
 import uuid
+from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
 
 import pytest
@@ -16,10 +17,11 @@ from core.disruptions.model import (
     StaffFilter,
     WindowInvalid,
 )
-from core.disruptions.service import DisruptionService, DisruptionWriter
+from core.disruptions.service import DisruptionService, DisruptionWriter, as_disruption
 from core.schedules.model import PlannedTrip
 from core.schedules.planner import stop_rows
 from core.trips.timing import StopTime
+from testsupport.audit import MemoryAudit
 from testsupport.clock import FixedClock
 
 NOW = datetime(2026, 12, 7, 12, 0, tzinfo=timezone.utc)
@@ -298,3 +300,130 @@ def test_fr_dis_02_staff_read_unknown_not_found():
     assert service.get_for_staff(withdrawn.disruption_id)["status"] == "withdrawn"
     with pytest.raises(DisruptionNotFound):
         service.get_for_staff(uuid.uuid4())
+
+
+# Audit entries (FR-HIS-03; TD-002, TD-005 of add-history-and-audit) -------------------------------
+
+
+class WriteStore(Network):
+    """The disruption repository's writes, in memory; keys are unique as in the database."""
+
+    def __init__(self):
+        super().__init__()
+        self.disruptions: dict[uuid.UUID, Disruption] = {}
+        self.keys: dict[str, tuple[uuid.UUID, str]] = {}
+
+    def limit_lock_wait(self):
+        pass
+
+    def insert_disruption(self, draft, now, idempotency_key, request_hash):
+        if idempotency_key in self.keys:
+            return None
+        disruption_id = uuid.uuid4()
+        self.disruptions[disruption_id] = as_disruption(draft, disruption_id, (), (), now)
+        if idempotency_key is not None:
+            self.keys[idempotency_key] = (disruption_id, request_hash)
+        return disruption_id
+
+    def find_by_key(self, idempotency_key):
+        return self.keys[idempotency_key]
+
+    def insert_scope(self, disruption_id, scope):
+        self.disruptions[disruption_id] = replace(
+            self.disruptions[disruption_id], line_ids=scope.line_ids, trip_ids=scope.trip_ids,
+            stop_ids=tuple(stop_id for stop_id, _ in scope.stops), alternatives=scope.stops,
+        )
+
+    def find(self, disruption_id):
+        return self.disruptions.get(disruption_id)
+
+    lock = find
+
+    def link_trips(self, disruption_id, trip_ids):
+        found = self.disruptions[disruption_id]
+        linked = tuple(sorted(set(found.trip_ids) | set(trip_ids)))
+        self.disruptions[disruption_id] = replace(found, trip_ids=linked)
+
+    def update_disruption(self, disruption_id, changes, now):
+        self.disruptions[disruption_id] = replace(
+            self.disruptions[disruption_id], **changes, updated_at=now
+        )
+
+
+class RecordingRebuild:
+    def __init__(self):
+        self.calls: list[tuple] = []
+
+    def rebuild(self, trip_ids, cause_disruption_id, now, correlation_id):
+        self.calls.append((tuple(trip_ids), cause_disruption_id, now, correlation_id))
+
+
+class MemoryOutbox:
+    def __init__(self):
+        self.events: list[dict] = []
+
+    def append(self, event):
+        self.events.append(event)
+
+
+@pytest.fixture
+def recording(trips):
+    """A writer with every collaborator recorded, at NOW on a clock the test moves."""
+    clock, outbox, audit = FixedClock(NOW), MemoryOutbox(), MemoryAudit()
+    store = WriteStore()
+    writer = DisruptionWriter(store, trips, clock, RecordingRebuild(), outbox, audit)
+    return writer, clock, outbox, audit
+
+
+def test_fr_his_03_disruption_commands_record_one_entry_each(recording, trips):
+    writer, clock, outbox, audit = recording
+    trips.add("13:00")
+    first = writer.register(draft("cancellation", "12:30", "18:00", line_ids=(LINE_3,)), None,
+                            None, "cid-register")
+    first_id = uuid.UUID(first["disruption_id"])
+    clock.advance(60)
+    updated = writer.update(first_id, {"description": "Road works on Rua do Alecrim"}, "cid-update")
+    clock.advance(60)
+    resolved = writer.resolve(first_id, "cid-resolve")
+    second = writer.register(draft("cancellation", "14:00", line_ids=(LINE_15E,)), None, None,
+                             "cid-register-2")
+    clock.advance(60)
+    withdrawn = writer.withdraw(uuid.UUID(second["disruption_id"]), "cid-withdraw")
+
+    assert [entry.action for entry in audit.entries] == [
+        "registered", "updated", "resolved", "registered", "withdrawn",
+    ]
+    snapshots = [first, updated, resolved, second, withdrawn]
+    for entry, event, snapshot in zip(audit.entries, outbox.events, snapshots, strict=True):
+        assert entry.entity_type == "disruption"
+        assert entry.entity_id == snapshot["disruption_id"]
+        assert entry.snapshot == snapshot == event["data"]
+        assert event["event_type"] == f"core.disruption.{entry.action}"
+        assert entry.occurred_at.isoformat() == event["occurred_at"]
+        assert entry.correlation_id == event["correlation_id"]
+
+
+def test_fr_his_03_replayed_registration_records_nothing(recording):
+    writer, clock, outbox, audit = recording
+    body = draft("cancellation", "12:30", "18:00", line_ids=(LINE_3,))
+    first = writer.register(body, "k1", "hash-1", "cid-1")
+    clock.advance(60)
+
+    again = writer.register(body, "k1", "hash-1", "cid-2")
+    first_id = uuid.UUID(first["disruption_id"])
+    unchanged = writer.update(first_id, {"description": "Road works"}, "cid-3")
+
+    assert again["disruption_id"] == unchanged["disruption_id"] == first["disruption_id"]
+    assert [entry.action for entry in audit.entries] == ["registered"]
+    assert len(outbox.events) == 1
+
+
+def test_fr_his_03_preview_records_nothing(writer, trips):
+    trips.add("13:00")
+    audit = MemoryAudit()
+    writer.audit = audit
+
+    preview = writer.preview(draft("cancellation", "12:30", "18:00", line_ids=(LINE_3,)))
+
+    assert len(preview["trip_ids"]) == 1
+    assert audit.entries == []

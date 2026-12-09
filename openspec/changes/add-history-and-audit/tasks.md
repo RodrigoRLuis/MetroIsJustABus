@@ -114,7 +114,7 @@ is checked against `audit-entry-v1.schema.json`. Unit tests run with `make test`
   - `test_fr_his_03_same_capacity_records_nothing`.
 
   Verify with `make test-integration`. (Refs: FR-HIS-03, FR-OCC-01, TD-002, TD-005)
-- [ ] 4.5 Record the four disruption commands in `DisruptionWriter`. The `Idempotency-Key` replay branch and an
+- [x] 4.5 Record the four disruption commands in `DisruptionWriter`. The `Idempotency-Key` replay branch and an
   unchanged update record nothing, and the preview never records. Unit tests in `test_disruption_service.py`:
   - `test_fr_his_03_disruption_commands_record_one_entry_each`;
   - `test_fr_his_03_replayed_registration_records_nothing`;
