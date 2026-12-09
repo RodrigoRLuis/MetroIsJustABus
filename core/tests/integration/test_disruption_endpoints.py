@@ -14,6 +14,7 @@ from datetime import date, datetime, timedelta, timezone
 import pytest
 
 from core.app import create_app
+from core.audit.log import AuditLog
 from core.disruptions.model import DisruptionInput
 from core.disruptions.repository import DisruptionRepository
 from core.disruptions.service import DisruptionWriter
@@ -211,7 +212,8 @@ def network_service(connection, clock) -> NetworkService:
     outbox = Outbox(connection)
     planner = TripPlanner(ScheduleRepository(connection), outbox)
     repository = NetworkRepository(connection, lock_timeout_ms=RACE_LOCK_TIMEOUT_MS)
-    return NetworkService(repository, clock, outbox, planner)
+    audit = AuditLog(connection, core_api.TEST_ACTOR)
+    return NetworkService(repository, clock, outbox, planner, audit)
 
 
 def at(value: str) -> datetime:

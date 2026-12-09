@@ -9,6 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 from core.app import create_app
+from core.audit.log import AuditLog
 from core.network.repository import NetworkRepository
 from core.network.service import NetworkService
 from core.outbox import Outbox
@@ -343,8 +344,9 @@ def services(connection, clock) -> SimpleNamespace:
     outbox = Outbox(connection)
     repository = ScheduleRepository(connection)
     planner = TripPlanner(repository, outbox)
+    audit = AuditLog(connection, core_api.TEST_ACTOR)
     return SimpleNamespace(
-        network=NetworkService(NetworkRepository(connection), clock, outbox, planner),
+        network=NetworkService(NetworkRepository(connection), clock, outbox, planner, audit),
         schedules=ScheduleService(repository, planner, clock, outbox),
         trips=TripService(TripRepository(connection), clock, outbox),
     )

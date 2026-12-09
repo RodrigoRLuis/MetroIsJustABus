@@ -1,0 +1,191 @@
+"""The audit trail of staff changes against a real database: one entry per committed command, none
+for anything else, the change and its entry committed together, and the staff read.
+
+Requirements: FR-HIS-03, FR-HIS-02, NFR-SEC-01, NFR-SEC-06, NFR-DAT-01, NFR-DAT-03; decisions TD-001
+to TD-008 of add-history-and-audit. Every response is checked against core-v1.yaml, and every stored
+entry against audit-entry-v1 (by `core_api.audit_entries`).
+"""
+
+import uuid
+from datetime import datetime, timezone
+
+import pytest
+
+from core.app import create_app
+from testsupport import contracts
+from testsupport.clock import FixedClock
+from testsupport.core_api import (
+    LINES,
+    STOPS,
+    audit_entries,
+    count,
+    events,
+    new_line,
+    new_stops,
+    timed,
+)
+
+pytestmark = pytest.mark.integration
+
+NOW = datetime(2026, 12, 7, 10, 0, tzinfo=timezone.utc)
+ACTOR = "0b7f3d52-6c1e-4f0a-9d8b-2e4c6a8f1b3d"
+SCHEDULES = "/api/v1/admin/schedules"
+
+
+@pytest.fixture
+def core_db(database_factory):
+    return database_factory("core")
+
+
+@pytest.fixture
+def clock():
+    return FixedClock(NOW)
+
+
+@pytest.fixture
+def app(core_db, clock):
+    # The app connects with the application role, as in the deployed topology.
+    return create_app(database_url=core_db.app_url, clock=clock)
+
+
+@pytest.fixture
+def client(app):
+    return app.test_client()
+
+
+@pytest.fixture
+def owner(core_db):
+    with core_db.connect_owner(autocommit=True) as connection:
+        yield connection
+
+
+@pytest.fixture
+def token(app, clock):
+    """Headers with a token of the role and account, and a fresh correlation id per call."""
+
+    def issue(role: str = "staff", account_id: str = ACTOR) -> dict:
+        value = app.extensions["core.token_issuer"].issue(uuid.UUID(account_id), role, clock())
+        return {"Authorization": f"Bearer {value}", "X-Correlation-Id": str(uuid.uuid4())}
+
+    return issue
+
+
+@pytest.fixture
+def staff(token):
+    return token("staff")
+
+
+def checked(response, path: str, method: str, status: int):
+    """The response, after checking its status and body against core-v1.yaml."""
+    assert response.status_code == status, response.get_data(as_text=True)
+    assert not contracts.validate_response(path, method, status, response.json)
+    return response.json
+
+
+def assert_recorded(entry: dict, entity_type: str, action: str, headers: dict, body: dict) -> None:
+    """TD-003: the actor, the request's correlation id, and the response body as snapshot."""
+    assert (entry["entity_type"], entry["action"]) == (entity_type, action)
+    assert entry["entity_id"] == body[f"{entity_type}_id"]
+    assert entry["actor_account_id"] == ACTOR
+    assert entry["correlation_id"] == headers["X-Correlation-Id"]
+    assert entry["snapshot"] == body
+
+
+# Stops and lines (task 4.2) ----------------------------------------------------------------------
+
+
+def test_fr_his_03_stop_changes_recorded(client, owner, token, clock):
+    calls = [token() for _ in range(3)]
+    created = checked(
+        client.post(STOPS, json={"name": "Rato", "latitude": 38.72, "longitude": -9.154},
+                    headers=calls[0]),
+        STOPS, "post", 201,
+    )
+    stop_path = f"{STOPS}/{created['stop_id']}"
+    clock.advance(60)
+    renamed = checked(
+        client.patch(stop_path, json={"name": "Largo do Rato"}, headers=calls[1]),
+        f"{STOPS}/{{stop_id}}", "patch", 200,
+    )
+    clock.advance(60)
+    deactivated = checked(
+        client.post(f"{stop_path}/deactivation", headers=calls[2]),
+        f"{STOPS}/{{stop_id}}/deactivation", "post", 200,
+    )
+
+    entries = audit_entries(owner, created["stop_id"])
+    assert len(entries) == 3
+    for entry, action, headers, body in zip(
+        entries, ("created", "updated", "deactivated"), calls, (created, renamed, deactivated),
+        strict=True,
+    ):
+        assert_recorded(entry, "stop", action, headers, body)
+        assert entry["occurred_at"] == body["updated_at"]
+
+
+def test_fr_his_03_line_changes_recorded(client, owner, staff, token, clock):
+    a, b, c = new_stops(client, staff, 3)
+    calls = [token() for _ in range(3)]
+    created = checked(
+        client.post(LINES, json={"code": "74", "name": "Rato", "stops": timed([a, b])},
+                    headers=calls[0]),
+        LINES, "post", 201,
+    )
+    line_path = f"{LINES}/{created['line_id']}"
+    clock.advance(60)
+    updated = checked(
+        client.patch(line_path, json={"stops": timed([a, b, c])}, headers=calls[1]),
+        f"{LINES}/{{line_id}}", "patch", 200,
+    )
+    clock.advance(60)
+    deactivated = checked(
+        client.post(f"{line_path}/deactivation", headers=calls[2]),
+        f"{LINES}/{{line_id}}/deactivation", "post", 200,
+    )
+
+    entries = audit_entries(owner, created["line_id"])
+    assert len(entries) == 3
+    for entry, action, headers, body in zip(
+        entries, ("created", "updated", "deactivated"), calls, (created, updated, deactivated),
+        strict=True,
+    ):
+        assert_recorded(entry, "line", action, headers, body)
+
+
+def daily_departures(count_per_day: int) -> list[dict]:
+    """Departures every hour from 05:00, so no trip of the window has started at NOW's day end."""
+    return [{"departure": f"{5 + hour:02d}:00", "capacity": 60} for hour in range(count_per_day)]
+
+
+def test_fr_his_03_line_edit_recompute_writes_one_entry(client, owner, staff, token):
+    stop_ids = new_stops(client, staff, 3)
+    line_id = new_line(client, staff, stop_ids, minutes=[0, 10, 20])
+    schedule = client.post(SCHEDULES, json={
+        "line_id": line_id, "name": "Every day", "days_of_week": [1, 2, 3, 4, 5, 6, 7],
+        "valid_from": "2026-12-08", "valid_to": "2027-03-07", "priority": 0,
+        "trips": daily_departures(12),
+    }, headers=staff)
+    assert schedule.status_code == 201, schedule.json
+    published = client.post(
+        f"{SCHEDULES}/{schedule.json['schedule_id']}/publication", headers=staff
+    )
+    assert published.status_code == 200, published.json
+    trips = count(owner, "trips")
+    assert trips == 90 * 12
+    entries_before = len(audit_entries(owner))
+
+    edit = token()
+    body = checked(
+        client.patch(f"{LINES}/{line_id}", json={"stops": timed(stop_ids, [0, 12, 25])},
+                     headers=edit),
+        f"{LINES}/{{line_id}}", "patch", 200,
+    )
+
+    entries = audit_entries(owner)
+    assert len(entries) == entries_before + 1
+    (entry,) = [e for e in entries if e["correlation_id"] == edit["X-Correlation-Id"]]
+    assert_recorded(entry, "line", "updated", edit, body)
+    written = [e for e in events(owner) if e["correlation_id"] == edit["X-Correlation-Id"]]
+    # One line event and one event per recomputed trip, all tied to the one entry.
+    assert len(written) == trips + 1
+    assert {e["event_type"] for e in written} == {"core.line.updated", "core.trip.scheduled"}

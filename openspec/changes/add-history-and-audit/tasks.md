@@ -88,7 +88,7 @@ is checked against `audit-entry-v1.schema.json`. Unit tests run with `make test`
   - `test_fr_his_03_record_failure_is_dependency_unavailable`.
 
   Verify with `make test`. (Refs: FR-HIS-03, TD-001, TD-005)
-- [ ] 4.2 Record the six network commands in `NetworkService`, and pass the actor from the staff handlers in
+- [x] 4.2 Record the six network commands in `NetworkService`, and pass the actor from the staff handlers in
   `core/network/api.py`. Unit tests in `test_network_service.py`:
   - `test_fr_his_03_network_commands_record_one_entry_each`;
   - `test_fr_his_03_network_no_op_records_nothing`: an unchanged update, and a repeated deactivation.
