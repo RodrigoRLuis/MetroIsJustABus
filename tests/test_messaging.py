@@ -6,7 +6,9 @@ import pytest
 
 from core.messaging import EventPublisher
 from core.outbox import Outbox
-from notification.consumer import EventConsumer as NotificationConsumer
+from notification.events.contract import MalformedEvent, parse
+from notification.events.service import Outcome, Result
+from notification.worker import Worker as NotificationWorker
 from platform_common.events import (
     EventContractValidator,
     EventSchemaUnavailableError,
@@ -15,6 +17,7 @@ from platform_common.events import (
     validate_event,
 )
 from testsupport import contracts
+from testsupport.core_events import body
 from ticketing.consumer import EventConsumer as TicketingConsumer
 
 EVENT_EXAMPLES = [
@@ -213,29 +216,25 @@ def test_nfr_com_03_core_event_contract_rejects_invalid_outbox_event():
 
 
 def test_consumers_ignore_duplicate_event():
+    # Notification's worker records each event in processed_events, and its own tests check
+    # duplicates: test_nfr_com_06_duplicate_event_has_no_effect in
+    # notification/tests/test_event_service.py, and test_nfr_com_06_duplicate_event_applied_once,
+    # against the database, in notification/tests/integration/test_event_worker.py (#86).
     event = _event_example("core.trip.cancelled")
-    event_id = event["event_id"]
-    for consumer_type in (TicketingConsumer, NotificationConsumer):
-        processed: list[str] = []
+    processed: list[str] = []
 
-        def seen(event_id: str) -> bool:
-            return event_id in processed
+    def seen(event_id: str) -> bool:
+        return event_id in processed
 
-        def process(received: dict[str, str]) -> None:
-            processed.append(received["event_id"])
-
-        consumer = consumer_type(process)
-        assert consumer.handle(event, seen)
-        assert consumer.handle(event, seen)
-        assert processed == [event_id]
+    consumer = TicketingConsumer(lambda received: processed.append(received["event_id"]))
+    assert consumer.handle(event, seen)
+    assert consumer.handle(event, seen)
+    assert processed == [event["event_id"]]
 
 
 @pytest.mark.parametrize(
     ("consumer_type", "consumer_name"),
-    (
-        (TicketingConsumer, "ticketing"),
-        (NotificationConsumer, "notification"),
-    ),
+    ((TicketingConsumer, "ticketing"),),
 )
 def test_nfr_com_03_consumer_event_contract_rejects_invalid_event_before_callbacks(
     consumer_type, consumer_name
@@ -261,10 +260,7 @@ def test_nfr_com_03_consumer_event_contract_rejects_invalid_event_before_callbac
 
 @pytest.mark.parametrize(
     ("consumer_type", "event_type"),
-    (
-        (TicketingConsumer, "core.disruption.registered"),
-        (NotificationConsumer, "core.trip.scheduled"),
-    ),
+    ((TicketingConsumer, "core.disruption.registered"),),
 )
 def test_nfr_com_03_consumer_event_contract_rejects_unassigned_event(
     consumer_type, event_type
@@ -279,6 +275,63 @@ def test_nfr_com_03_consumer_event_contract_rejects_unassigned_event(
         )
 
     assert processed == []
+
+
+class WorkerChannel:
+    """What notification's worker answers the broker for each message."""
+
+    def __init__(self):
+        self.calls: list[tuple] = []
+
+    def basic_ack(self, delivery_tag):
+        self.calls.append(("ack", delivery_tag))
+
+    def basic_reject(self, delivery_tag, requeue):
+        self.calls.append(("reject", delivery_tag, requeue))
+
+    def basic_nack(self, delivery_tag, requeue):
+        self.calls.append(("nack", delivery_tag, requeue))
+
+
+def _notification_worker(handled: list) -> NotificationWorker:
+    """Notification's real consumer, with event processing replaced by a record of its calls."""
+
+    def handle(event):
+        handled.append(event)
+        return Result(Outcome.ACCEPTED, delivered=0)
+
+    return NotificationWorker(lambda: None, handle, sleep=lambda _seconds: None, heartbeat=None)
+
+
+@pytest.mark.parametrize(
+    ("event_type", "change", "reason"),
+    (
+        ("core.trip.cancelled", lambda event: event.pop("event_id"), "required event_id"),
+        (
+            "core.trip.cancelled",
+            lambda event: event["data"].update(trip_id="not-a-uuid"),
+            "data/trip_id: format uuid",
+        ),
+        ("core.trip.cancelled", lambda event: event.update(event_version=99), "^event_version: "),
+        ("core.trip.scheduled", lambda event: None, "not a type notification consumes"),
+    ),
+    ids=("invalid-envelope", "invalid-payload", "unsupported-version", "unassigned-type"),
+)
+def test_nfr_com_03_notification_worker_rejects_invalid_event_before_processing(
+    event_type, change, reason
+):
+    event = _event_example(event_type)
+    change(event)
+
+    with pytest.raises(MalformedEvent, match=reason):
+        parse(body(event))
+
+    handled = []
+    channel = WorkerChannel()
+    _notification_worker(handled).process(None, channel, 1, body(event))
+
+    assert channel.calls == [("reject", 1, False)]
+    assert handled == []
 
 
 class PublisherChannel:
@@ -323,10 +376,7 @@ def test_nfr_com_03_invalid_core_event_is_not_published():
 
 @pytest.mark.parametrize(
     ("consumer_type", "consumer_name"),
-    (
-        (TicketingConsumer, "ticketing"),
-        (NotificationConsumer, "notification"),
-    ),
+    ((TicketingConsumer, "ticketing"),),
 )
 def test_nfr_com_03_consumer_event_contract_catalogue(consumer_type, consumer_name):
     for path in sorted((contracts.CONTRACTS / "events").glob("core.*-v*.schema.json")):
@@ -340,3 +390,24 @@ def test_nfr_com_03_consumer_event_contract_catalogue(consumer_type, consumer_na
                 lambda _event_id: False,
             )
             assert processed == [event]
+
+
+def test_nfr_com_03_notification_worker_contract_catalogue():
+    handled = []
+    worker = _notification_worker(handled)
+    examples = [
+        (path.name, event)
+        for path in sorted((contracts.CONTRACTS / "events").glob("core.*-v*.schema.json"))
+        if "notification" in (document := contracts.load(path))["x-consumers"]
+        for event in document["examples"]
+    ]
+    assert examples
+
+    for tag, (name, event) in enumerate(examples, start=1):
+        channel = WorkerChannel()
+        worker.process(None, channel, tag, body(event))
+        assert channel.calls == [("ack", tag)], name
+
+    assert [str(event.event_id) for event in handled] == [
+        event["event_id"] for _, event in examples
+    ]

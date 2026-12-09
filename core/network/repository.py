@@ -17,7 +17,7 @@ from typing import Any
 import psycopg
 from psycopg.rows import dict_row
 
-from core.disruptions.repository import OPEN
+from core.disruptions.sql import OPEN
 from core.network.model import ConcurrentChange, Line, LineCodeTaken, LineStop, Stop
 
 STOP_COLUMNS = "id, name, latitude, longitude, status, updated_at"
