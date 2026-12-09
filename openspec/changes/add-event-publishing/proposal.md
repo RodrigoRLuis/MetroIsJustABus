@@ -30,7 +30,7 @@ NFR-AVL-02 (Must), NFR-AVL-04 (Should), NFR-OBS-01 (Must), NFR-OBS-04 (Must), NF
 - **`core-worker` replaces `core-dispatcher`.** `python -m core.worker` runs a list of periodic tasks, each with its
   own interval, backoff and error handling. A failing or crashing task never delays or stops another, and the
   process no longer exits when publishing keeps failing. It reports unhealthy through the shared heartbeat while
-  any task keeps failing, and healthy again once that task succeeds. ADR 010 records this.
+  any task keeps failing, and healthy again once that task succeeds. ADR 013 records this.
 - **Outbox relay task.** It reuses the dispatcher's logic. #122's ordering rule is kept on purpose: a failing event
   holds back every later event, because skipping it would reorder or silently drop events. A run publishes at
   most 100 events, so other tasks get their turn during a large backlog. After a failure the relay retries after
@@ -95,6 +95,6 @@ None.
   - `tests/test_deployment_config.py` and `tests/test_broker_topology.py` updated for the service name;
   - two #122 tests that assert the exit are rewritten, recorded in `review.md`.
 - **Documents:**
-  - `docs/adr/010-core-background-worker.md` and `docs/data-retention.md`, both new;
+  - `docs/adr/013-core-background-worker.md` and `docs/data-retention.md`, both new;
   - `docs/broker-topology.md`: only its publishing and operations section (service name, no exit, health). The
     topology text is unchanged.

@@ -30,7 +30,7 @@ Unit tests run with `make test`, integration tests with `make test-integration`.
 
 ## 2. Background worker
 
-- [x] 2.1 Write `docs/adr/010-core-background-worker.md`: context, the decision of TD-001, the alternatives and why
+- [x] 2.1 Write `docs/adr/013-core-background-worker.md`: context, the decision of TD-001, the alternatives and why
   each was rejected, and the consequences (the service rename, the end of the exit on failure, where
   FEAT-CORE-08's anonymisation and #100's rolling generation will plug in). Link it from TD-001. Verify that the file
   exists and that `docs/adr/` has no other 010. (Refs: NFR-AVL-02, NFR-AVL-04, TD-001)

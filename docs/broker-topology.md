@@ -55,7 +55,7 @@ Do not purge a dead-letter queue until its messages have been reviewed or otherw
 
 ## Core worker and outbox relay
 
-Core's API writes each event to `outbox_events` in the same transaction as the change; it never talks to the broker. The `core-worker` service (`python -m core.worker`, core image, `CORE_DATABASE_URL` and `RABBITMQ_URL`) runs core's background tasks, each on its own schedule, so that one task's failure never delays or stops another ([ADR-010](adr/010-core-background-worker.md)). Its `outbox-relay` task publishes those rows every second (TD-001 to TD-003 of `add-event-delivery-retries`, TD-002 of `add-event-publishing`):
+Core's API writes each event to `outbox_events` in the same transaction as the change; it never talks to the broker. The `core-worker` service (`python -m core.worker`, core image, `CORE_DATABASE_URL` and `RABBITMQ_URL`) runs core's background tasks, each on its own schedule, so that one task's failure never delays or stops another ([ADR-013](adr/013-core-background-worker.md)). Its `outbox-relay` task publishes those rows every second (TD-001 to TD-003 of `add-event-delivery-retries`, TD-002 of `add-event-publishing`):
 
 1. In one transaction, it locks the oldest unpublished row by `occurred_at` (`FOR UPDATE SKIP LOCKED`, so a second relay during a deploy takes another row).
 2. It publishes the event and waits for the broker's confirm.

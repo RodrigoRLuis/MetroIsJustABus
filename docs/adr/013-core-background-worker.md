@@ -1,7 +1,9 @@
-# ADR-010: Core's Background Worker
+# ADR-013: Core's Background Worker
 
 - Status: Proposed
 - Date: 2026-12-09
+- Number: proposed on #127 as ADR-010; renumbered on 2026-12-09, when #126 gave 010 to staff ticket
+  consultation and #129 gave 011 to notification's matching on `main`, and #131 proposes 012
 - Change: `add-event-publishing` (TD-001)
 - Builds on: `add-event-delivery-retries` (#122), whose TD-001 put outbox publishing in its own process
 

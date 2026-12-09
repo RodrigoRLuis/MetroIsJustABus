@@ -1,5 +1,5 @@
 """Core's background worker: one process for core's periodic tasks (add-event-publishing TD-001,
-ADR-010).
+ADR-013).
 
 Run with `python -m core.worker`; `python -m core.worker --healthcheck` is the container's
 healthcheck. A task's failure stays inside that task: it is logged and retried on the task's own

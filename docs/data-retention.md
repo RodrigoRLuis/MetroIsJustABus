@@ -24,6 +24,6 @@ not. Times are elapsed time from UTC instants, never Lisbon calendar days.
 ## Outbox purge in operation
 
 The purge runs inside `core-worker` next to the relay, and never stops it: a failing purge is retried on its own
-backoff (ADR-010). Each run logs one `INFO` line with the number of events deleted. A run that meets an unavailable
+backoff (ADR-013). Each run logs one `INFO` line with the number of events deleted. A run that meets an unavailable
 database or a statement timeout deletes nothing more: every batch already committed stays deleted, and the next run
 continues. How to inspect the worker is described in [broker-topology.md](broker-topology.md#core-worker-and-outbox-relay).

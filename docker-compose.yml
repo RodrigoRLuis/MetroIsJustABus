@@ -38,7 +38,7 @@ services:
       timeout: 3s
       retries: 10
   # Core's background tasks: publishing the outbox to the broker and purging published events
-  # (add-event-publishing, ADR-010). Same image as the API. A failing task is retried every 8 s at
+  # (add-event-publishing, ADR-013). Same image as the API. A failing task is retried every 8 s at
   # most and never stops another; the process keeps running and turns unhealthy instead of exiting.
   # A deploy that renames this service runs `up --remove-orphans`, so no old core-dispatcher stays.
   core-worker:
