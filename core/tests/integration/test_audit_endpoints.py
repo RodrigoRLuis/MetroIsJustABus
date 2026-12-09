@@ -189,3 +189,63 @@ def test_fr_his_03_line_edit_recompute_writes_one_entry(client, owner, staff, to
     # One line event and one event per recomputed trip, all tied to the one entry.
     assert len(written) == trips + 1
     assert {e["event_type"] for e in written} == {"core.line.updated", "core.trip.scheduled"}
+
+
+# Schedules (task 4.3) ----------------------------------------------------------------------------
+
+
+def schedule_input(line_id: str, **changes) -> dict:
+    return {
+        "line_id": line_id, "name": "Line 74 weekdays", "days_of_week": [1, 2, 3, 4, 5],
+        "valid_from": "2026-12-07", "valid_to": "2026-12-18", "priority": 0,
+        "trips": [{"departure": "07:15", "capacity": 80}, {"departure": "23:30", "capacity": 40}],
+        **changes,
+    }
+
+
+@pytest.fixture
+def line_id(client, staff):
+    return new_line(client, staff, new_stops(client, staff, 3), minutes=[0, 10, 20])
+
+
+def test_fr_his_03_schedule_changes_recorded(client, owner, token, line_id, clock):
+    calls = [token() for _ in range(5)]
+    created = checked(
+        client.post(SCHEDULES, json=schedule_input(line_id), headers=calls[0]),
+        SCHEDULES, "post", 201,
+    )
+    path = f"{SCHEDULES}/{created['schedule_id']}"
+    clock.advance(60)
+    published = checked(
+        client.post(f"{path}/publication", headers=calls[1]),
+        f"{SCHEDULES}/{{schedule_id}}/publication", "post", 200,
+    )
+    clock.advance(60)
+    withdrawn = checked(
+        client.post(f"{path}/withdrawal", headers=calls[2]),
+        f"{SCHEDULES}/{{schedule_id}}/withdrawal", "post", 200,
+    )
+    # A draft created and discarded: entries, but no event (TD-002).
+    discarded = checked(
+        client.post(SCHEDULES, json=schedule_input(line_id, priority=1), headers=calls[3]),
+        SCHEDULES, "post", 201,
+    )
+    clock.advance(60)
+    dropped = checked(
+        client.post(f"{SCHEDULES}/{discarded['schedule_id']}/withdrawal", headers=calls[4]),
+        f"{SCHEDULES}/{{schedule_id}}/withdrawal", "post", 200,
+    )
+
+    entries = audit_entries(owner, created["schedule_id"])
+    assert len(entries) == 3
+    for entry, action, headers, body in zip(
+        entries, ("created", "published", "withdrawn"), calls[:3], (created, published, withdrawn),
+        strict=True,
+    ):
+        assert_recorded(entry, "schedule", action, headers, body)
+    draft_entries = audit_entries(owner, discarded["schedule_id"])
+    assert [entry["action"] for entry in draft_entries] == ["created", "withdrawn"]
+    assert_recorded(draft_entries[0], "schedule", "created", calls[3], discarded)
+    assert_recorded(draft_entries[1], "schedule", "withdrawn", calls[4], dropped)
+    draft_calls = {calls[3]["X-Correlation-Id"], calls[4]["X-Correlation-Id"]}
+    assert not [e for e in events(owner) if e["correlation_id"] in draft_calls]

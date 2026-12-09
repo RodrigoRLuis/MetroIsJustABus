@@ -100,7 +100,7 @@ is checked against `audit-entry-v1.schema.json`. Unit tests run with `make test`
     equal to that of every outbox row.
 
   Verify with `make test` and `make test-integration`. (Refs: FR-HIS-03, NFR-SEC-01, TD-002, TD-005)
-- [ ] 4.3 Record the three schedule commands in `ScheduleService`. `create` takes `correlation_id` and takes `now`
+- [x] 4.3 Record the three schedule commands in `ScheduleService`. `create` takes `correlation_id` and takes `now`
   once. A draft withdrawal records `withdrawn` but writes no event. Unit tests in `test_schedule_service.py`:
   - `test_fr_his_03_schedule_commands_record_one_entry_each`;
   - `test_fr_his_03_draft_create_and_discard_recorded_without_event`;

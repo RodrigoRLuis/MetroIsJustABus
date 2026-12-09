@@ -347,7 +347,7 @@ def services(connection, clock) -> SimpleNamespace:
     audit = AuditLog(connection, core_api.TEST_ACTOR)
     return SimpleNamespace(
         network=NetworkService(NetworkRepository(connection), clock, outbox, planner, audit),
-        schedules=ScheduleService(repository, planner, clock, outbox),
+        schedules=ScheduleService(repository, planner, clock, outbox, audit=audit),
         trips=TripService(TripRepository(connection), clock, outbox),
     )
 
