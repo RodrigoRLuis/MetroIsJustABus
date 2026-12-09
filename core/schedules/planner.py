@@ -195,8 +195,7 @@ class TripPlanner:
         ]
         if not changed:
             return
-        self._set_status(changed, now)
-        self.store.replace_stop_times({trip.trip_id: state.stops for trip, state in changed}, now)
+        self._write(changed, stored, now)
         self._link(disruptions, changed)
         for trip, state in changed:
             self._event("core.trip.scheduled", trip, state.status, state.stops, now,
@@ -281,8 +280,7 @@ class TripPlanner:
                             cid, cause)
         if not changed:
             return
-        self._set_status(changed, now)
-        self.store.replace_stop_times({trip.trip_id: state.stops for trip, state in changed}, now)
+        self._write(changed, stored, now)
         self._link(disruptions, changed)
         for trip, state in changed:
             event_type = change_event(trip.status, stored[trip.trip_id], state)
@@ -385,6 +383,23 @@ class TripPlanner:
                 covered[disruption_id].append(trip.trip_id)
         for disruption_id in sorted(covered):
             self.store.link_trips(disruption_id, covered[disruption_id])
+
+    def _write(
+        self,
+        changed: Sequence[tuple[PlannedTrip, TripState]],
+        stored: dict[uuid.UUID, list[dict[str, Any]]],
+        now: datetime,
+    ) -> None:
+        """Stop times are rewritten only for trips whose stops differ from the stored rows: a
+        cancellation changes the status alone (TD-004), and rewriting the stops of every trip a
+        long one covers outruns core's statement timeout."""
+        self._set_status(changed, now)
+        restopped = {
+            trip.trip_id: state.stops for trip, state in changed
+            if state.stops != [effects.stored_row(row) for row in stored.get(trip.trip_id, [])]
+        }
+        if restopped:
+            self.store.replace_stop_times(restopped, now)
 
     def _set_status(
         self, rebuilt: Sequence[tuple[PlannedTrip, TripState]], now: datetime
