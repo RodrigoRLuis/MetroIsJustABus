@@ -16,6 +16,8 @@ from functools import partial
 import pytest
 from psycopg.types.json import Jsonb
 
+from core.accounts.repository import AccountRepository
+from core.accounts.service import AccountService
 from core.app import create_app
 from core.audit.anonymise import BATCH_SIZE, AuditAnonymisation
 from core.database import DependencyUnavailable, connect
@@ -462,6 +464,40 @@ def test_nfr_sec_01_passenger_or_anonymous_write_records_nothing(
     for write in writes:
         assert_error(write(token("passenger")), 403, "FORBIDDEN")
         assert_error(write({}), 401, "AUTHENTICATION_REQUIRED")
+    assert audit_entries(owner) == entries
+
+
+def test_fr_his_03_preview_reads_and_login_record_nothing(
+    client, owner, core_db, clock, staff, line_id, trip_id
+):
+    registered = client.post(DISRUPTIONS, json=cancellation(line_id), headers=staff).json
+    schedule_id = client.get(f"/api/v1/trips/{trip_id}").json["schedule_id"]
+    stop_id = client.get(f"/api/v1/lines/{line_id}").json["stops"][0]["stop_id"]
+    with connect(core_db.app_url) as connection:
+        AccountService(AccountRepository(connection), clock).create(
+            "staff@example.org", "correct horse battery", "Staff", "staff"
+        )
+    entries = audit_entries(owner)
+    reads = [
+        STOPS, LINES, SCHEDULES,
+        f"{SCHEDULES}/{schedule_id}", DISRUPTIONS, f"{DISRUPTIONS}/{registered['disruption_id']}",
+        "/api/v1/admin/audit-entries", "/api/v1/stops", f"/api/v1/stops/{stop_id}",
+        f"/api/v1/stops/{stop_id}/departures", "/api/v1/lines", f"/api/v1/lines/{line_id}",
+        f"/api/v1/lines/{line_id}/timetable?date=2026-12-08", "/api/v1/disruptions",
+        "/api/v1/trips", f"/api/v1/trips/{trip_id}",
+    ]
+
+    for path in reads:
+        response = client.get(path, headers=staff)
+        assert response.status_code == 200, (path, response.json)
+    preview = client.post(f"{DISRUPTIONS}/preview", json=cancellation(line_id), headers=staff)
+    assert preview.status_code == 200, preview.json
+    login = client.post(
+        "/api/v1/sessions",
+        json={"email": "staff@example.org", "password": "correct horse battery"},
+    )
+    assert login.status_code == 200, login.json
+
     assert audit_entries(owner) == entries
 
 
