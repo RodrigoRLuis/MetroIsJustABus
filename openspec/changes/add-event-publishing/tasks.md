@@ -37,7 +37,8 @@ Unit tests run with `make test`, integration tests with `make test-integration`.
 - [ ] 2.2 Add `core/worker.py`:
   - a task type (name, interval, `run_once(now)` returning whether more work waits);
   - the scheduler's `run_once(now)`, with per-task `try/except Exception`, the backoff 1, 2, 4, 8, 8 … s, and
-    `WARNING` below 5 consecutive failures, `ERROR` from the 5th, logging the task name and error class only;
+    for a task's expected outage errors `WARNING` below 5 consecutive failures, `ERROR` from the 5th, for any other
+    exception `ERROR` at once (TD-001), logging the task name and error class only;
   - the heartbeat at `/tmp/core-worker-alive`, touched only while no task has 5 consecutive failures;
   - waiting until the next due time, at most 1 s, through the relay's broker connection when open;
   - SIGTERM stop; `main(argv)` with `--healthcheck` and the required `CORE_DATABASE_URL` and `RABBITMQ_URL`.

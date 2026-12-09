@@ -35,8 +35,10 @@ anonymisation, for as long as the outage lasts.
 3. **A failure stays inside its task.** The scheduler runs every due task in list order, each inside its own
    `try/except Exception`. A failing task is retried after 1, 2, 4 and 8 s, then every 8 s, and never delays
    or stops another task. The worker logs each failure with the task's name and the error's class, never the
-   error's message, because the message can quote data: at `WARNING` below 5 consecutive failures and at
-   `ERROR` from the 5th.
+   error's message, because the message can quote data. An outage error that the task expects (the database or
+   the broker unavailable, a publish the broker refused) logs at `WARNING` below 5 consecutive failures and at
+   `ERROR` from the 5th, because a short outage heals by itself. Any other exception is a bug and logs at `ERROR`
+   at once.
 4. **The worker no longer exits when a task keeps failing.** It turns unhealthy instead. It touches its
    heartbeat file only while no task has failed 5 consecutive runs, so the container healthcheck fails within
    15 s of the 5th failure and passes again after the next successful run. 5 is the attempt count of #122, so

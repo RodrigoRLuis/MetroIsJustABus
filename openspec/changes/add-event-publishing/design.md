@@ -61,7 +61,11 @@ The scheduler's `run_once(now)` runs every due task in list order, each inside i
   after its interval.
 - **Failure:** it increments the count and makes the task due again after `BACKOFF_SECONDS[min(failures, 4) - 1]`,
   that is 1, 2, 4, 8, 8, … s. It logs one line with the task name and the error class, never the error message,
-  because the message can quote data. The level is `WARNING` below 5 consecutive failures and `ERROR` from the 5th.
+  because the message can quote data. The level depends on the kind of error. Each task names the outage errors it
+  expects (the database or the broker unavailable, a publish the broker refused): those log `WARNING` below 5
+  consecutive failures and `ERROR` from the 5th, because a short outage heals by itself. Any other exception is a
+  bug and logs `ERROR` at once, as the spec's "Unexpected error in one task" scenario requires. The team chose this
+  split on 2026-12-09, during apply, when the scenario and the first wording of this rule disagreed.
   `KeyboardInterrupt` and `SystemExit` are not caught.
 - **Health:** after each pass, it touches the heartbeat file (`/tmp/core-worker-alive`) only if no task has 5 or
   more consecutive failures. With the existing 15 s staleness, the healthcheck fails within 15 s of the 5th failure,
