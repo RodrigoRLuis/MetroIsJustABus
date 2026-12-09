@@ -116,7 +116,8 @@ def test_nfr_com_03_every_event_type_has_schema():
         assert document["properties"]["data"]["$ref"].startswith("../schemas/"), event_type
         assert document["x-consumers"] == expected_consumers(event_type), event_type
         # core.trip.scheduled has a second example: the same trip, recomputed.
-        assert len(document["examples"]) == (2 if event_type == "core.trip.scheduled" else 1)
+        expected_examples = 2 if event_type == "core.trip.scheduled" else 1
+        assert len(document["examples"]) == expected_examples, event_type
         assert {example["event_type"] for example in document["examples"]} == {event_type}
     for event_type, versions in versions_by_event.items():
         assert sorted(versions) == list(range(1, max(versions) + 1)), event_type
@@ -873,3 +874,47 @@ def test_fr_net_06_schedule_summary_has_no_outdated_flag():
     assert recomputed["occurred_at"] == recomputed["data"]["updated_at"]
     assert recomputed["event_id"] != generated["event_id"]
     assert contracts.errors(contracts.uri(path), recomputed) == []
+
+
+CONSULTATION_OPERATIONS = {
+    "listLines": ("/api/v1/lines", {"404": None, "400": None}),
+    "getLine": ("/api/v1/lines/{line_id}", {"404": "LINE_NOT_FOUND", "400": "VALIDATION_ERROR"}),
+    "listStops": ("/api/v1/stops", {"404": None, "400": "VALIDATION_ERROR"}),
+    "getStop": ("/api/v1/stops/{stop_id}", {"404": "STOP_NOT_FOUND", "400": "VALIDATION_ERROR"}),
+    "getLineTimetable": (
+        "/api/v1/lines/{line_id}/timetable",
+        {"404": "LINE_NOT_FOUND", "400": "VALIDATION_ERROR"},
+    ),
+    "listStopDepartures": (
+        "/api/v1/stops/{stop_id}/departures",
+        {"404": "STOP_NOT_FOUND", "400": "VALIDATION_ERROR"},
+    ),
+    "listDisruptions": ("/api/v1/disruptions", {"404": None, "400": "VALIDATION_ERROR"}),
+}
+
+
+def test_fr_inf_09_consultation_operations_public_and_implemented():
+    document = contracts.load(contracts.CORE_OPENAPI)
+    for operation_id, (path, codes) in CONSULTATION_OPERATIONS.items():
+        operation = document["paths"][path]["get"]
+        assert operation["operationId"] == operation_id
+        assert operation["x-implemented"] is True, operation_id
+        assert operation["x-feature"] == "FEAT-CORE-05", operation_id
+        # No security requirement: the document's `security: []` applies (FR-INF-09).
+        assert "security" not in operation, operation_id
+        assert error_code(document, operation, "503") == "DEPENDENCY_UNAVAILABLE", operation_id
+        for status, expected in codes.items():
+            assert error_code(document, operation, status) == expected, (operation_id, status)
+    assert document["security"] == []
+
+    lines, stops = (document["paths"][path]["get"] for path in ("/api/v1/lines", "/api/v1/stops"))
+    assert "active lines only" in lines["description"]
+    assert "active stops only" in stops["description"] and "literally" in stops["description"]
+    for path in ("/api/v1/lines/{line_id}", "/api/v1/stops/{stop_id}"):
+        assert "deactivated" in document["paths"][path]["get"]["description"], path
+    timetable = document["paths"]["/api/v1/lines/{line_id}/timetable"]["get"]["description"]
+    assert "Lisbon calendar day" in timetable and "past midnight" in timetable
+    departures = document["paths"]["/api/v1/stops/{stop_id}/departures"]["get"]["description"]
+    assert "Withdrawn trips are left out" in departures and "last stop" in departures
+    disruptions = document["paths"]["/api/v1/disruptions"]["get"]["description"]
+    assert "name no stops" in disruptions and "status is derived" in disruptions

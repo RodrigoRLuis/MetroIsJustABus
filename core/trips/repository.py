@@ -12,6 +12,23 @@ from core.trips.model import Position, TripFilter
 
 TRIP_COLUMNS = "id, line_id, schedule_id, service_day, status, capacity, updated_at"
 
+# TD-007 of add-passenger-consultation: from the stop's (stop_id, expected_at) index, scheduled and
+# cancelled trips only, never a trip's last stop (the EXISTS probes the (trip_id, sequence) key).
+# Comparing stored UTC instants handles midnight and daylight-saving changes without time zones.
+STOP_DEPARTURES = """
+    SELECT st.trip_id, t.line_id, st.sequence, st.local_minutes, st.scheduled_at, st.expected_at,
+           t.status, st.not_served, st.alternative_stop_id
+    FROM trip_stop_times st
+    JOIN trips t ON t.id = st.trip_id
+    WHERE st.stop_id = %(stop_id)s AND st.expected_at >= %(from)s
+      AND t.status IN ('scheduled', 'cancelled')
+      AND EXISTS (
+            SELECT 1 FROM trip_stop_times later
+            WHERE later.trip_id = st.trip_id AND later.sequence > st.sequence)
+    ORDER BY st.expected_at, st.trip_id
+    LIMIT %(limit)s
+"""
+
 
 class TripRepository:
     def __init__(self, connection: psycopg.Connection):
@@ -84,3 +101,11 @@ class TripRepository:
         for row in rows:
             stops[row["trip_id"]].append(row)
         return stops
+
+    def departures(
+        self, stop_id: uuid.UUID, start: datetime, limit: int
+    ) -> list[dict[str, Any]]:
+        cursor = self.connection.cursor(row_factory=dict_row)
+        return cursor.execute(
+            STOP_DEPARTURES, {"stop_id": stop_id, "from": start, "limit": limit}
+        ).fetchall()

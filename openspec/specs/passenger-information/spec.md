@@ -145,3 +145,344 @@ Implements: NFR-AVL-03, NFR-COM-05, FR-INF-07
 
 - **WHEN** `GET /api/v1/disruptions` fails while the other reads succeed
 - **THEN** the lines and stops are shown without badges, with a notice that disruption information is unavailable and a retry action
+
+### Requirement: Schedule rows named by their own stop
+
+The web application SHALL name each row of a line's schedule by the `stop_id` of that row's template stop times, ordering the rows by `sequence`, and SHALL NOT use the line's current stop sequence to name them.
+Implements: FR-INF-04, FR-INF-05
+
+#### Scenario: Rows follow the timetable's stops
+
+- **WHEN** the timetable for a date returns template stop times with `sequence` and `stop_id`
+- **THEN** each row shows the name of its `stop_id`, in `sequence` order, with the disruption highlight of that stop
+
+#### Scenario: Line changed between the two reads
+
+- **WHEN** the line read returns a different stop at a `sequence` than the timetable, or no stop at that `sequence`
+- **THEN** the row is still named by the timetable's `stop_id`, never by the line read and never as `#<sequence>`
+
+#### Scenario: Stop visited twice
+
+- **WHEN** a circular or out-and-back line has the same `stop_id` at two sequences
+- **THEN** the schedule shows two rows named after that stop, each with its own times
+
+#### Scenario: Stop names are unavailable in the schedule
+
+- **WHEN** the timetable loads but `GET /api/v1/stops` fails with `503` twice
+- **THEN** each row reads "Stop name unavailable" rather than "Stop no longer in service", and the times are still shown
+
+### Requirement: Core serves lines without an account
+
+Core SHALL answer `GET /api/v1/lines` with the active lines ordered by code, and `GET /api/v1/lines/{line_id}` with a line and its stops ordered by sequence, each with its `travel_minutes`, to any caller with or without a token. A deactivated line SHALL still be readable by id, with `status: deactivated`, and SHALL NOT be listed.
+
+Implements: FR-INF-01, FR-INF-02, FR-INF-09
+
+#### Scenario: Anonymous caller lists lines
+
+- **WHEN** a request without an `Authorization` header calls `GET /api/v1/lines`, and active lines `15E`, `3`
+  and `28` and deactivated line `12` exist
+- **THEN** core answers `200` with lines `15E`, `28` and `3` in code order, without line `12`
+- **AND** the body validates against the LineList schema.
+
+#### Scenario: Token sent to a public read is ignored
+
+- **WHEN** a request with an expired or malformed bearer token calls `GET /api/v1/lines`
+- **THEN** core answers `200` with the same lines as for an anonymous caller, not `401`.
+
+#### Scenario: Line with its ordered stops
+
+- **WHEN** a caller requests `GET /api/v1/lines/{line_id}` for a line whose stops are `Cais do Sodré`, `Santos`
+  and `Belém` with travel minutes `0`, `4` and `11`
+- **THEN** core answers `200` with the three stops at sequences `1`, `2` and `3` in that order, each with its
+  `stop_id` and `travel_minutes`.
+
+#### Scenario: Deactivated line read by id
+
+- **WHEN** a caller requests a deactivated line by its id
+- **THEN** core answers `200` with the line, its stops and `status: deactivated`.
+
+#### Scenario: Unknown or malformed line id
+
+- **WHEN** a caller requests `GET /api/v1/lines/{line_id}` with a UUID that names no line, or with `abc`
+- **THEN** core answers `404 LINE_NOT_FOUND` for the UUID and `400 VALIDATION_ERROR` for `abc`, each with the
+  request's `correlation_id`.
+
+### Requirement: Core serves stops and the lines serving them without an account
+
+Core SHALL answer `GET /api/v1/stops` with the active stops ordered by name, optionally only those whose name contains `name` ignoring case, and `GET /api/v1/stops/{stop_id}` with a stop and the ids of the active lines whose sequence contains it, to any caller. A deactivated stop SHALL still be readable by id, with `status: deactivated`, and SHALL NOT be listed.
+
+Implements: FR-INF-03, FR-INF-09
+
+#### Scenario: Anonymous caller searches stops by name
+
+- **WHEN** a request without a token calls `GET /api/v1/stops?name=CAIS`, and active stops `Cais do Sodré`,
+  `Cais do Ginjal` and `Santos` and deactivated stop `Cais Velho` exist
+- **THEN** core answers `200` with `Cais do Ginjal` and `Cais do Sodré` in name order, and without `Santos` or
+  `Cais Velho`.
+
+#### Scenario: Search text is matched literally
+
+- **WHEN** a caller searches with `name=%` or `name=_`
+- **THEN** core answers `200` with only the active stops whose name contains that character, not every stop.
+
+#### Scenario: Rejected search text
+
+- **WHEN** a caller sends `name=` (empty) or a `name` longer than 200 characters
+- **THEN** core answers `400 VALIDATION_ERROR`.
+
+#### Scenario: Stop with the active lines serving it
+
+- **WHEN** a caller requests a stop served by active lines `3` and `15E` and by deactivated line `12`
+- **THEN** core answers `200` with the stop and `line_ids` holding the ids of lines `3` and `15E` only
+- **AND** the body validates against the StopDetail schema.
+
+#### Scenario: Deactivated stop read by id
+
+- **WHEN** a caller requests a deactivated stop by its id
+- **THEN** core answers `200` with `status: deactivated` and `line_ids` empty.
+
+#### Scenario: Unknown or malformed stop id
+
+- **WHEN** a caller requests `GET /api/v1/stops/{stop_id}` with a UUID that names no stop, or with `abc`
+- **THEN** core answers `404 STOP_NOT_FOUND` for the UUID and `400 VALIDATION_ERROR` for `abc`.
+
+### Requirement: Core serves the planned timetable of a line for a date
+
+Core SHALL answer `GET /api/v1/lines/{line_id}/timetable?date=` with the template trips of the published schedule that applies to the line on that date, the one with the highest priority, ordered by departure, each with the local time at every stop of the line's current sequence. Local times SHALL be the service day's wall-clock times and can pass `24:00`. No token is needed.
+
+Implements: FR-INF-04, FR-INF-05, FR-INF-09, NFR-DAT-03
+
+#### Scenario: Highest-priority schedule applies
+
+- **WHEN** a line has a published weekday schedule of priority `0` with departures `07:15` and `08:15`, and a
+  published schedule of priority `10` for `2026-12-08` only with departure `09:00`, and a caller requests the
+  timetable for `2026-12-07` and for `2026-12-08` without a token
+- **THEN** core answers `200` for `2026-12-07` with the priority-0 `schedule_id` and two trips departing `07:15`
+  and `08:15`, and for `2026-12-08` with the priority-10 `schedule_id` and one trip departing `09:00`
+- **AND** each body validates against the Timetable schema.
+
+#### Scenario: Stop times follow the line's current travel times
+
+- **WHEN** the line's travel times are `0`, `4` and `11` minutes and a template trip departs at `07:15`
+- **THEN** that trip's `stop_times` are `07:15`, `07:19` and `07:26` at sequences `1`, `2` and `3`, each with its
+  `stop_id`.
+
+#### Scenario: No schedule applies
+
+- **WHEN** the date is outside every published schedule's window or days, or only draft or withdrawn schedules
+  cover it
+- **THEN** core answers `200` with `schedule_id` `null` and `trips` empty.
+
+#### Scenario: Trip runs past midnight
+
+- **WHEN** a template trip departs at `23:50` and the line's last stop is `45` minutes from its first
+- **THEN** the trip's last stop time is `24:35`, on the requested service day.
+
+#### Scenario: Timetable on a daylight-saving day
+
+- **WHEN** the timetable is requested for `2026-10-25` (clocks go back at `02:00`) or `2027-03-28` (clocks go
+  forward at `01:00`), with template trips departing at `00:50` and `01:30`
+- **THEN** the trips are listed with local times `00:50` and `01:30` on both dates, exactly as on any other
+  day, without being shifted or dropped.
+
+#### Scenario: Deactivated line
+
+- **WHEN** a caller requests the timetable of a deactivated line
+- **THEN** core answers `200` with `schedule_id` `null`, `trips` empty and `notices` empty.
+
+#### Scenario: Unknown line or rejected date
+
+- **WHEN** the line id names no line, the line id is malformed, or `date` is missing or not a valid
+  `YYYY-MM-DD` date such as `2026-02-30`
+- **THEN** core answers `404 LINE_NOT_FOUND` for the unknown line and `400 VALIDATION_ERROR` otherwise.
+
+### Requirement: Core lists disruption notices in the timetable
+
+The timetable's `notices` SHALL hold, ordered by `starts_at`, every disruption of the line that is not withdrawn and whose effective window, from `starts_at` to the earlier of `ends_at` and `resolved_at`, overlaps the Lisbon calendar day of the date, or that names a trip of the line on that service day. Each notice carries its derived status.
+
+Implements: FR-INF-07, NFR-DAT-03
+
+#### Scenario: Disruption during the day
+
+- **WHEN** a disruption of the line runs from `2026-12-07T06:00:00Z` to `2026-12-07T20:00:00Z`
+- **THEN** it is a notice of the timetable for `2026-12-07` and not of `2026-12-06` or `2026-12-08`.
+
+#### Scenario: Trip of the service day past midnight
+
+- **WHEN** a cancellation names the line's trip of service day `2026-12-07` that departs at `24:35`, with a
+  window from `2026-12-08T00:30:00Z` to `2026-12-08T01:00:00Z`
+- **THEN** it is a notice of the timetable for `2026-12-07` through the trip, and of `2026-12-08` through the
+  window.
+
+#### Scenario: Next day's disruption is not a notice
+
+- **WHEN** a disruption of the line starts at `2026-12-08T06:00:00Z` and names no trip of `2026-12-07`
+- **THEN** it is not a notice of the timetable for `2026-12-07`.
+
+#### Scenario: Day bounds on daylight-saving days
+
+- **WHEN** a disruption of the line runs from `2026-10-25T23:30:00Z` to `2026-10-26T00:30:00Z`, and another
+  from `2027-03-28T23:00:00Z` to `2027-03-28T23:30:00Z`
+- **THEN** the first is a notice of `2026-10-25`, whose Lisbon day lasts 25 hours until `2026-10-26T00:00:00Z`,
+  and the second is not a notice of `2027-03-28`, whose Lisbon day lasts 23 hours and ends at
+  `2027-03-28T23:00:00Z`.
+
+#### Scenario: Resolved and withdrawn disruptions
+
+- **WHEN** a disruption of the line started at `2026-12-06T20:00:00Z` with no end and was resolved at
+  `2026-12-06T23:30:00Z`, and another covering `2026-12-07` was withdrawn
+- **THEN** the resolved one is a notice of `2026-12-06` with status `resolved` and not of `2026-12-07`, and the
+  withdrawn one is a notice of neither date.
+
+#### Scenario: Other lines' disruptions
+
+- **WHEN** a disruption covers `2026-12-07` but its lines do not include the requested line
+- **THEN** it is not a notice of that line's timetable.
+
+### Requirement: Core serves the next departures at a stop
+
+Core SHALL answer `GET /api/v1/stops/{stop_id}/departures` with the stop times at that stop whose `expected_at` is at or after `from`, by default now, of scheduled and cancelled trips across all lines, ordered by `expected_at` then `trip_id`, at most `limit` of them (default 10, maximum 50). A trip's last stop SHALL NOT be a departure. Withdrawn trips SHALL NOT be listed. No token is needed.
+
+Implements: FR-INF-06, FR-INF-07, FR-INF-09, NFR-DAT-03
+
+#### Scenario: Departures across lines
+
+- **WHEN** at `2026-12-07T08:00:00Z` a caller without a token requests the departures of a stop that a trip of
+  line `3` reaches at `08:10Z` and a trip of line `15E` at `08:05Z`
+- **THEN** core answers `200` with the `15E` departure first and the line `3` departure second, each with its
+  `trip_id`, `line_id`, `sequence`, `local_time`, `scheduled_at` and `expected_at`
+- **AND** the body validates against the DepartureList schema.
+
+#### Scenario: Delayed trip is ordered by its expected time
+
+- **WHEN** a trip is scheduled at the stop at `07:58Z` but expected at `08:12Z`, and the departures are
+  requested at `08:00Z`
+- **THEN** the trip is listed with `scheduled_at` `07:58Z` and `expected_at` `08:12Z`, after departures expected
+  before `08:12Z`.
+
+#### Scenario: Departures already gone are not listed
+
+- **WHEN** a stop time at the stop is expected at `07:59Z` and the departures are requested at `08:00Z` without
+  `from`
+- **THEN** that stop time is not listed.
+
+#### Scenario: Cancelled, withdrawn and not served
+
+- **WHEN** a cancelled trip, a withdrawn trip, and a scheduled trip whose stop is not served with an alternative
+  stop all reach the stop after now
+- **THEN** the cancelled trip is listed with `status: cancelled`, the withdrawn trip is not listed, and the other
+  trip is listed with `not_served: true` and its `alternative_stop_id`.
+
+#### Scenario: Last stop of a trip
+
+- **WHEN** the stop is the last stop of one trip and an intermediate stop of another
+- **THEN** only the other trip is listed.
+
+#### Scenario: Limit and from
+
+- **WHEN** fifteen departures follow and a caller sends no `limit`, then `limit=3`, then
+  `from=2026-12-07T09:00:00Z`
+- **THEN** core answers with the first ten, then the first three, then those expected at or after `09:00Z`.
+
+#### Scenario: Rejected query values
+
+- **WHEN** a caller sends `limit=0`, `limit=51`, `limit=ten`, or a `from` without a time zone such as
+  `2026-12-07T09:00:00`
+- **THEN** core answers `400 VALIDATION_ERROR`.
+
+#### Scenario: Trip past midnight
+
+- **WHEN** a trip of service day `2026-12-07` reaches the stop at `24:35` local, stored as
+  `2026-12-08T00:35:00Z`, and the departures are requested from `2026-12-08T00:00:00Z`
+- **THEN** it is listed with `local_time` `24:35` and `expected_at` `2026-12-08T00:35:00Z`.
+
+#### Scenario: Departures across a daylight-saving change
+
+- **WHEN** on `2026-10-25` trips reach the stop at `00:30Z` (local `01:30`, before clocks go back) and `02:10Z`
+  (local `02:10`), and on `2027-03-28` a trip planned at local `01:15`, inside the hour that does not exist,
+  reaches it at `01:00Z`
+- **THEN** each is listed with its stored instant and local time, ordered by instant, and the instants are not
+  shifted by the change.
+
+#### Scenario: Deactivated, unknown or malformed stop
+
+- **WHEN** a caller requests the departures of a deactivated stop, of a UUID that names no stop, or of `abc`
+- **THEN** core answers `200` with `items` empty for the deactivated stop, `404 STOP_NOT_FOUND` for the unknown
+  one and `400 VALIDATION_ERROR` for `abc`.
+
+### Requirement: Core lists active and planned disruptions by line or stop
+
+Core SHALL answer `GET /api/v1/disruptions` with the active and planned disruptions ordered by `starts_at`, to any caller. With `line_id`, only those whose lines contain it. With `stop_id`, those whose stops contain it, and those that name no stops and whose lines contain an active line serving the stop. With both, those matching both. Status SHALL be derived as the Disruption schema states.
+
+Implements: FR-INF-08, FR-INF-07, FR-INF-09
+
+#### Scenario: Only active and planned disruptions
+
+- **WHEN** at `2026-12-07T08:00:00Z` a caller without a token lists disruptions, and there is one that started at
+  `07:00Z` with no end, one that starts at `10:00Z`, one resolved by staff, one withdrawn by staff and one whose
+  window ended at `07:30Z`
+- **THEN** core answers `200` with the first with status `active` and the second with status `planned`, in that
+  order, and none of the others
+- **AND** the body validates against the DisruptionList schema.
+
+#### Scenario: Filtered by line
+
+- **WHEN** a caller sends `line_id` of line `3`, and one disruption covers lines `3` and `15E` and another only
+  line `15E`
+- **THEN** only the first is listed.
+
+#### Scenario: Diversion reaches only the stops it names
+
+- **WHEN** a diversion of line `3` names stop `Santos` as not served, line `3` also serves `Cais do Sodré`, and a
+  caller filters by `stop_id` of `Santos` and then of `Cais do Sodré`
+- **THEN** the diversion is listed for `Santos` and not for `Cais do Sodré`.
+
+#### Scenario: Line-wide disruption reaches every stop of the line
+
+- **WHEN** a cancellation of line `3` names no stops and a caller filters by `stop_id` of `Cais do Sodré`, a stop
+  of line `3`
+- **THEN** the cancellation is listed.
+
+#### Scenario: Line-wide disruption of a line not serving the stop
+
+- **WHEN** a cancellation of line `15E` names no stops and a caller filters by a stop that only line `3` serves
+- **THEN** the cancellation is not listed.
+
+#### Scenario: Filtered by line and stop
+
+- **WHEN** a caller sends both `line_id` of line `3` and `stop_id` of `Santos`
+- **THEN** only disruptions that match the line filter and the stop filter are listed.
+
+#### Scenario: Unknown or malformed filter
+
+- **WHEN** a caller sends a `line_id` or `stop_id` that is a UUID naming nothing, or one that is not a UUID
+- **THEN** core answers `200` with `items` empty for the unknown UUID and `400 VALIDATION_ERROR` for the
+  malformed value.
+
+### Requirement: Core answers consultation reads within the consultation budget
+
+Each consultation read SHALL answer within 500 ms at the 95th percentile under nominal load: about 20 lines of 25 stops, a 90-day schedule of about 100k trips, and 10 concurrent clients. The automated verification SHALL hold each read to 200 ms, the web's per-attempt consultation timeout. When the database is unreachable or too slow, the read SHALL fail fast with `503` rather than answer late.
+
+Implements: NFR-PRF-01, NFR-PRF-05
+
+#### Scenario: Reads use their indexes at nominal volume
+
+- **WHEN** the database holds the nominal volume and the departures, timetable, notice and disruption queries
+  are explained
+- **THEN** none of them scans `trips` or `trip_stop_times` sequentially.
+
+#### Scenario: Load test at nominal load
+
+- **WHEN** `make test-performance` runs 10 concurrent clients against the seven reads on the compose stack
+  seeded with the nominal volume
+- **THEN** it reports the 95th-percentile time of each read, and exits non-zero if any is above 200 ms.
+
+#### Scenario: Database unreachable
+
+- **WHEN** core's database cannot be reached during any of the seven reads
+- **THEN** core answers `503 DEPENDENCY_UNAVAILABLE` with the request's `correlation_id`.
+
+#### Scenario: Query exceeds its time budget
+
+- **WHEN** a consultation query runs longer than core's statement timeout
+- **THEN** core cancels it and answers `503 DEPENDENCY_UNAVAILABLE` instead of a late `200`.

@@ -143,18 +143,20 @@ export const TIMETABLE = {
   trips: [
     {
       schedule_trip_id: "be9cf72e-1232-464f-aa8c-d252ae80e51b",
+      departure: "07:15",
       capacity: 80,
       stop_times: [
-        { sequence: 1, local_time: "07:15" },
-        { sequence: 2, local_time: "07:22" },
+        { sequence: 1, stop_id: COMERCIO, local_time: "07:15" },
+        { sequence: 2, stop_id: SODRE, local_time: "07:22" },
       ],
     },
     {
       schedule_trip_id: "0b6d7c1e-5f4a-4e2b-8c9d-1a2b3c4d5e6f",
+      departure: "23:50",
       capacity: 80,
       stop_times: [
-        { sequence: 1, local_time: "23:50" },
-        { sequence: 2, local_time: "24:35" },
+        { sequence: 1, stop_id: COMERCIO, local_time: "23:50" },
+        { sequence: 2, stop_id: SODRE, local_time: "24:35" },
       ],
     },
   ],

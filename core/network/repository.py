@@ -17,10 +17,14 @@ from typing import Any
 import psycopg
 from psycopg.rows import dict_row
 
+from core.disruptions.repository import OPEN
 from core.network.model import ConcurrentChange, Line, LineCodeTaken, LineStop, Stop
 
 STOP_COLUMNS = "id, name, latitude, longitude, status, updated_at"
 LINE_COLUMNS = "id, code, name, status, updated_at"
+# Public search (FR-INF-03): the text is matched literally, so LIKE's wildcards and its escape
+# character are escaped before the text goes into the pattern.
+LIKE_SPECIAL = str.maketrans({"\\": "\\\\", "%": "\\%", "_": "\\_"})
 # Below core's statement_timeout (150 ms), so a lock wait runs out first and is told apart from a
 # slow or struggling database (TD-012).
 LOCK_TIMEOUT_MS = 100
@@ -105,7 +109,7 @@ class NetworkRepository:
         alternative, or an open disruption naming it as alternative. Instants are UTC, so trips
         past midnight and daylight-saving changes need no special case."""
         row = self._one(
-            """
+            f"""
             SELECT EXISTS (
                 SELECT 1 FROM line_stops JOIN lines ON lines.id = line_stops.line_id
                 WHERE line_stops.stop_id = %(stop_id)s AND lines.status = 'active'
@@ -119,16 +123,38 @@ class NetworkRepository:
                   AND trips.status = 'scheduled' AND trip_stop_times.expected_at >= %(now)s
             ) OR EXISTS (
                 SELECT 1 FROM disruption_stops
-                JOIN disruptions ON disruptions.id = disruption_stops.disruption_id
-                WHERE disruption_stops.alternative_stop_id = %(stop_id)s
-                  AND disruptions.resolved_at IS NULL AND disruptions.withdrawn_at IS NULL
-                  AND (disruptions.ends_at IS NULL OR disruptions.ends_at > %(now)s)
+                JOIN disruptions d ON d.id = disruption_stops.disruption_id
+                WHERE disruption_stops.alternative_stop_id = %(stop_id)s AND {OPEN}
             ) AS in_use
             """,
             {"stop_id": stop_id, "now": now},
         )
         assert row is not None
         return bool(row["in_use"])
+
+    def find_stop(self, stop_id: uuid.UUID) -> Stop | None:
+        row = self._one(f"SELECT {STOP_COLUMNS} FROM stops WHERE id = %s", (stop_id,))
+        return stop(row) if row else None
+
+    def search_stops(self, name: str) -> list[Stop]:
+        """Active stops whose name contains the text, ignoring case and taking it literally."""
+        rows = self._rows(
+            f"SELECT {STOP_COLUMNS} FROM stops"
+            " WHERE status = 'active' AND name ILIKE %s ESCAPE '\\' ORDER BY name, id",
+            (f"%{name.translate(LIKE_SPECIAL)}%",),
+        )
+        return [stop(row) for row in rows]
+
+    def active_lines_serving(self, stop_id: uuid.UUID) -> list[uuid.UUID]:
+        """Ids of the active lines whose sequence contains the stop, ordered by code."""
+        rows = self._rows(
+            "SELECT lines.id FROM lines WHERE lines.status = 'active' AND EXISTS ("
+            " SELECT 1 FROM line_stops"
+            " WHERE line_stops.line_id = lines.id AND line_stops.stop_id = %s)"
+            " ORDER BY lines.code, lines.id",
+            (stop_id,),
+        )
+        return [row["id"] for row in rows]
 
     def list_stops(self, status: str | None) -> list[Stop]:
         where = " WHERE status = %s" if status else ""
@@ -192,9 +218,13 @@ class NetworkRepository:
         return self._line(row) if row else None
 
     def find_line(self, line_id: uuid.UUID) -> Line:
+        line = self.find_line_or_none(line_id)
+        assert line is not None
+        return line
+
+    def find_line_or_none(self, line_id: uuid.UUID) -> Line | None:
         row = self._one(f"SELECT {LINE_COLUMNS} FROM lines WHERE id = %s", (line_id,))
-        assert row is not None
-        return self._line(row)
+        return self._line(row) if row else None
 
     def update_line(self, line_id: uuid.UUID, name: str, now: datetime) -> None:
         self._execute(

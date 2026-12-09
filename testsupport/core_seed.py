@@ -1,5 +1,5 @@
-"""Insert core rows directly, for tests of the schema, of the trip read endpoints and of ticketing's
-core trip contract.
+"""Insert core rows directly, for tests of the schema, of the trip and consultation read endpoints
+and of ticketing's core trip contract.
 
 Trips seeded here carry explicit UTC instants, as the spec scenarios state them, instead of going
 through core's trip planner. Template trips are departures (TD-001 of add-schedules-and-trips);
@@ -7,6 +7,7 @@ their stop times are computed, never stored.
 """
 
 import uuid
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
 
@@ -104,12 +105,14 @@ def insert_trip(
     schedule_id: str,
     line_id: str,
     service_day: date,
-    stops: list[tuple[str, str, str]],
+    stops: list[tuple],
     capacity: int = 80,
     status: str = "scheduled",
     updated_at: str | None = None,
 ) -> str:
-    """Insert a trip; stops are (stop_id, local_time, scheduled_at UTC) in sequence order."""
+    """Insert a trip; stops are (stop_id, local_time, scheduled_at UTC[, expected_at UTC[,
+    not_served[, alternative_stop_id]]]) in sequence order. expected_at defaults to scheduled_at,
+    as the planner writes it; the rest stand in for FEAT-CORE-06's effects."""
     row = connection.execute(
         "INSERT INTO trips (schedule_trip_id, schedule_id, line_id, service_day, status, capacity,"
         " updated_at) VALUES (%s, %s, %s, %s, %s, %s, COALESCE(%s, now())) RETURNING id",
@@ -125,14 +128,16 @@ def insert_trip(
     ).fetchone()
     trip_id = str(row[0])
     # Reverse insertion order, so readers must order by sequence themselves.
-    for sequence, (stop_id, local_time, scheduled_at) in reversed(
-        list(enumerate(stops, start=1))
-    ):
+    for sequence, stop in reversed(list(enumerate(stops, start=1))):
+        stop_id, local_time, scheduled_at, expected_at, not_served, alternative_stop_id = (
+            *stop, *(None, False, None)[len(stop) - 3:]
+        )
         connection.execute(
             "INSERT INTO trip_stop_times (trip_id, sequence, stop_id, local_minutes, scheduled_at,"
-            " expected_at) VALUES (%s, %s, %s, %s, %s, %s)",
+            " expected_at, not_served, alternative_stop_id)"
+            " VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
             (trip_id, sequence, stop_id, minutes(local_time), instant(scheduled_at),
-             instant(scheduled_at)),
+             instant(expected_at or scheduled_at), not_served, alternative_stop_id),
         )
     return trip_id
 
@@ -141,14 +146,16 @@ def seed_trip(
     connection: psycopg.Connection,
     *,
     service_day: date,
-    stop_times: list[tuple[str, str]],
+    stop_times: list[tuple],
     line_id: str | None = None,
     updated_at: str | None = None,
     capacity: int = 80,
+    status: str = "scheduled",
 ) -> SeededTrip:
     """Create stops, line, draft schedule, template trip and one trip; stop_times are
-    (local_time, scheduled_at UTC), and the first local time is the template's departure. Pass
-    line_id to add another trip to an existing line."""
+    (local_time, scheduled_at UTC[, expected_at[, not_served[, alternative_stop_id]]]), and the
+    first local time is the template's departure. Pass line_id to add another trip to an existing
+    line."""
     if line_id is None:
         stop_ids = [insert_stop(connection, f"Stop {index}") for index in range(len(stop_times))]
         line_id = insert_line(connection, stop_ids)
@@ -174,8 +181,65 @@ def seed_trip(
         schedule_id=schedule_id,
         line_id=line_id,
         service_day=service_day,
-        stops=[(stop_ids[i], local, at) for i, (local, at) in enumerate(stop_times)],
+        stops=[(stop_ids[i], *stop) for i, stop in enumerate(stop_times)],
         capacity=capacity,
+        status=status,
         updated_at=updated_at,
     )
     return SeededTrip(trip_id, line_id, schedule_id, schedule_trip_id, stop_ids)
+
+
+def insert_disruption(
+    connection: psycopg.Connection,
+    type: str,
+    description: str,
+    starts_at: str,
+    ends_at: str | None = None,
+    resolved_at: str | None = None,
+    withdrawn_at: str | None = None,
+    line_ids: Iterable[str] = (),
+    stops: Iterable[tuple[str, str | None]] = (),
+    trip_ids: Iterable[str] = (),
+) -> str:
+    """Insert a disruption and its declared scope, as FEAT-CORE-06 will store it. Instants are UTC
+    strings; stops are (stop_id, alternative_stop_id or None). A delay gets 5 minutes from the first
+    stop, because the schema requires the delay fields for that type only."""
+    delay = (5, 1) if type == "delay" else (None, None)
+    row = connection.execute(
+        "INSERT INTO disruptions (type, description, starts_at, ends_at, resolved_at, withdrawn_at,"
+        " delay_minutes, delay_from_sequence) VALUES (%s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
+        (
+            type,
+            description,
+            instant(starts_at),
+            *(instant(value) if value else None for value in (ends_at, resolved_at, withdrawn_at)),
+            *delay,
+        ),
+    ).fetchone()
+    disruption_id = str(row[0])
+    for line_id in line_ids:
+        connection.execute(
+            "INSERT INTO disruption_lines (disruption_id, line_id) VALUES (%s, %s)",
+            (disruption_id, line_id),
+        )
+    for stop_id, alternative_stop_id in stops:
+        connection.execute(
+            "INSERT INTO disruption_stops (disruption_id, stop_id, alternative_stop_id)"
+            " VALUES (%s, %s, %s)",
+            (disruption_id, stop_id, alternative_stop_id),
+        )
+    for trip_id in trip_ids:
+        connection.execute(
+            "INSERT INTO disruption_trips (disruption_id, trip_id) VALUES (%s, %s)",
+            (disruption_id, trip_id),
+        )
+    return disruption_id
+
+
+DEACTIVATABLE = {"lines", "stops"}
+
+
+def deactivate(connection: psycopg.Connection, table: str, id: str) -> None:
+    """Deactivate a line or a stop directly, without the in-use checks of FEAT-CORE-03."""
+    assert table in DEACTIVATABLE, table
+    connection.execute(f"UPDATE {table} SET status = 'deactivated' WHERE id = %s", (id,))

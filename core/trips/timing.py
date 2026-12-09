@@ -48,6 +48,13 @@ def lisbon_instant(service_day: date, local_minutes: int) -> datetime:
     return instant
 
 
+def lisbon_day_bounds(day: date) -> tuple[datetime, datetime]:
+    """The UTC instants of the Lisbon calendar day: [its local midnight, the next one). It lasts 25
+    hours when clocks go back and 23 when they go forward. Local midnight always exists, because
+    Lisbon changes clocks at 01:00 UTC (TD-004 of add-passenger-consultation)."""
+    return lisbon_instant(day, 0), lisbon_instant(day + timedelta(days=1), 0)
+
+
 def stop_times(
     service_day: date, departure_minutes: int, line_stops: Iterable[tuple[uuid.UUID, int]]
 ) -> list[StopTime]:
