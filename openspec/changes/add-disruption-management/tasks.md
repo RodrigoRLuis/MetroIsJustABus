@@ -149,7 +149,7 @@ row against its event schema. Unit tests run with `make test`, endpoint tests wi
 
 ## 8. Staff list and read of disruptions
 
-- [ ] 8.1 In `contracts/openapi/core-v1.yaml`, add `get` to `/api/v1/admin/disruptions` (`listAdminDisruptions`) and
+- [x] 8.1 In `contracts/openapi/core-v1.yaml`, add `get` to `/api/v1/admin/disruptions` (`listAdminDisruptions`) and
   to `/api/v1/admin/disruptions/{disruption_id}` (`getAdminDisruption`): `x-feature: FEAT-CORE-06`,
   `x-implemented: true`, `x-consumers: [web]`, `security: [{bearerAuth: [staff]}]`; query parameters `status` (enum
   `planned`, `active`, `resolved`, `withdrawn`), `line_id`, `stop_id`, `from` and `until` (date-time), `cursor` and

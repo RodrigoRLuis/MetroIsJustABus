@@ -857,6 +857,67 @@ paths:
         "503": {$ref: "#/components/responses/DependencyUnavailable"}
 
   /api/v1/admin/disruptions:
+    get:
+      tags: [admin]
+      operationId: listAdminDisruptions
+      summary: List disruptions in any status, for staff
+      description: >-
+        Lists disruptions in every status, planned, active, resolved and withdrawn, so resolved and withdrawn
+        ones stay available as history (FR-DIS-02, FR-HIS-02). status is derived now, in this order: withdrawn
+        when withdrawn_at is set; resolved when resolved_at is set or ends_at is at or before now; planned
+        when starts_at is after now; active otherwise. The status filter applies the same rule (TD-014).
+        line_id keeps disruptions whose line_ids contain the line. stop_id keeps disruptions whose stop_ids
+        contain the stop, and those that name no stops and cover an active line serving the stop, as in
+        listDisruptions (TD-012).
+        With from or until, a disruption is listed when its window overlaps [from, until). The window starts
+        at starts_at and ends at the earliest of ends_at, resolved_at and withdrawn_at, and is open-ended when
+        none is set; one that ends at or before starts_at (withdrawn or resolved before it started) counts as
+        the instant starts_at. A missing bound leaves that side open. from must be before until (TD-013).
+        All filters combine. Items are ordered by starts_at descending, then disruption_id descending, in
+        pages linked by an opaque cursor; starts_at never changes, so a disruption changed while staff page
+        keeps its place. next_cursor is null on the last page. An unknown status, a malformed id, instant or
+        cursor, a limit out of range, or from not before until answer 400 VALIDATION_ERROR (TD-015).
+      x-implemented: true
+      x-feature: FEAT-CORE-06
+      x-consumers: [web]
+      security: [{bearerAuth: [staff]}]
+      parameters:
+        - name: status
+          in: query
+          schema: {type: string, enum: [planned, active, resolved, withdrawn]}
+        - name: line_id
+          in: query
+          schema: {$ref: "../schemas/common-v1.schema.json#/$defs/uuid"}
+        - name: stop_id
+          in: query
+          schema: {$ref: "../schemas/common-v1.schema.json#/$defs/uuid"}
+        - name: from
+          in: query
+          description: Start of the period, inclusive.
+          schema: {type: string, format: date-time}
+          example: "2026-12-07T00:00:00Z"
+        - name: until
+          in: query
+          description: End of the period, exclusive.
+          schema: {type: string, format: date-time}
+          example: "2026-12-08T00:00:00Z"
+        - name: cursor
+          in: query
+          description: Opaque value of next_cursor from the previous page.
+          schema: {type: string, minLength: 1}
+        - name: limit
+          in: query
+          schema: {type: integer, minimum: 1, maximum: 500, default: 100}
+      responses:
+        "200":
+          description: One page of disruptions
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/DisruptionPage"}
+        "400": {$ref: "#/components/responses/ValidationError"}
+        "401": {$ref: "#/components/responses/AuthenticationRequired"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "503": {$ref: "#/components/responses/DependencyUnavailable"}
     post:
       tags: [admin]
       operationId: registerDisruption
@@ -954,6 +1015,30 @@ paths:
         "503": {$ref: "#/components/responses/DependencyUnavailable"}
 
   /api/v1/admin/disruptions/{disruption_id}:
+    get:
+      tags: [admin]
+      operationId: getAdminDisruption
+      summary: Read one disruption in any status, for staff
+      description: >-
+        Returns the disruption in any status, with its status derived now as in listAdminDisruptions and
+        every trip it ever affected (TD-012).
+      x-implemented: true
+      x-feature: FEAT-CORE-06
+      x-consumers: [web]
+      security: [{bearerAuth: [staff]}]
+      parameters:
+        - $ref: "#/components/parameters/DisruptionId"
+      responses:
+        "200":
+          description: The disruption
+          content:
+            application/json:
+              schema: {$ref: "../schemas/disruption-v1.schema.json"}
+        "400": {$ref: "#/components/responses/ValidationError"}
+        "401": {$ref: "#/components/responses/AuthenticationRequired"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/DisruptionNotFound"}
+        "503": {$ref: "#/components/responses/DependencyUnavailable"}
     patch:
       tags: [admin]
       operationId: updateDisruption
@@ -1630,3 +1715,13 @@ components:
         items:
           type: array
           items: {$ref: "../schemas/disruption-v1.schema.json"}
+    DisruptionPage:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items: {$ref: "../schemas/disruption-v1.schema.json"}
+        next_cursor:
+          description: Pass as cursor to read the next page; null on the last page.
+          type: [string, "null"]
