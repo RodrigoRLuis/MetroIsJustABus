@@ -10,9 +10,13 @@ therefore never reach the timetable, the departures, ticketing's trip copy or no
 their effects to trips: when a disruption is written, and whenever the trip planner generates, recomputes or
 reinstates a trip.
 
+It also gives staff the list they pick a disruption from (issue #123): every disruption in any status, filtered by
+status, line, stop and period, which is how resolved disruptions stay available as history. FEAT-CORE-08 answers
+#124 with per-resource staff reads (option b); this list is the one for disruptions.
+
 Requirements: FR-DIS-01 (Must), FR-DIS-02 (Must), FR-DIS-03 (Should), FR-DIS-04 (Must), FR-DIS-05 (Should),
-FR-DIS-06 (Must), FR-DIS-07 (Should), FR-INF-07 (Must), FR-NET-06 (Must), FR-HIS-01 (Must), NFR-SEC-01 (Must),
-NFR-COM-06 (Must), NFR-REL-01 (Must), NFR-REL-02 (Must), NFR-DAT-03 (Must)
+FR-DIS-06 (Must), FR-DIS-07 (Should), FR-INF-07 (Must), FR-NET-06 (Must), FR-HIS-01 (Must), FR-HIS-02 (Should),
+FR-ACC-04 (Must), NFR-SEC-01 (Must), NFR-COM-06 (Must), NFR-REL-01 (Must), NFR-REL-02 (Must), NFR-DAT-03 (Must)
 
 ## What Changes
 
@@ -26,6 +30,17 @@ NFR-COM-06 (Must), NFR-REL-01 (Must), NFR-REL-02 (Must), NFR-DAT-03 (Must)
     a different scope is a withdrawal plus a new registration.
   - `resolveDisruption`: sets `resolved_at`, which ends the effective window. The disruption stays as history.
   - `withdrawDisruption`: sets `withdrawn_at` and reverts the effects that have not yet happened.
+- **Two staff reads of disruptions**, role `staff`:
+  - `listAdminDisruptions` (`GET /api/v1/admin/disruptions`): every disruption in any status (planned, active,
+    resolved, withdrawn), as `disruption-v1` snapshots. Optional filters `status`, `line_id`, `stop_id` and a period
+    `from`/`until` of UTC instants. Ordered by `starts_at` descending, then `disruption_id`, in pages linked by an
+    opaque cursor, as `GET /api/v1/trips`.
+  - `getAdminDisruption` (`GET /api/v1/admin/disruptions/{disruption_id}`): one disruption in any status, or
+    `404 DISRUPTION_NOT_FOUND`.
+  - A disruption is in a period when its window overlaps `[from, until)`: from `starts_at` to the earliest of
+    `ends_at`, `resolved_at` and `withdrawn_at`, open-ended when none is set. One withdrawn or resolved before it
+    started is listed in the period holding its `starts_at`.
+  - A bad filter, or `from` not before `until`, answers `400 VALIDATION_ERROR`.
 - **Effects are rebuilt, never patched.** One pure function computes a trip's status and stop times from its
   planned stop times and every disruption that applies to it. Disruption writes and the trip planner (generation,
   reconciliation, recompute after a line edit) both call it, so a line edit or a schedule change never erases a
@@ -54,8 +69,7 @@ NFR-COM-06 (Must), NFR-REL-01 (Must), NFR-REL-02 (Must), NFR-DAT-03 (Must)
 - **Out of scope:**
   - diversion timing (travel times to and from the alternative stop, a time at the alternative, shifting later
     stops) and listing diverted trips at their alternative stop: follow-up on #53;
-  - a staff list or history read of disruptions over a date range: FR-HIS-02, FEAT-CORE-08. Resolved disruptions
-    stay readable as timetable notices of their dates;
+  - who registered or changed a disruption (FR-HIS-03), and history reads of other resources: FEAT-CORE-08;
   - an event at a planned disruption's start time;
   - web staff screens (FEAT-WEB-06).
 
@@ -64,7 +78,8 @@ NFR-COM-06 (Must), NFR-REL-01 (Must), NFR-REL-02 (Must), NFR-DAT-03 (Must)
 ### New Capabilities
 
 - `disruptions`: staff registration, preview, update, resolution and withdrawal of delays, cancellations and
-  diversions; how each type applies to trips; how combined disruptions resolve; the events they produce.
+  diversions; how each type applies to trips; how combined disruptions resolve; the events they produce; the staff
+  list and read of disruptions in any status.
 
 ### Modified Capabilities
 
@@ -78,16 +93,21 @@ NFR-COM-06 (Must), NFR-REL-01 (Must), NFR-REL-02 (Must), NFR-DAT-03 (Must)
 - **core** (owns `disruptions`; FR-DIS belongs to core):
   - `core/disruptions/`: staff handlers next to the public read, the write service, scope validation, a new pure
     effects module, and repository writes (disruption rows, join tables, idempotency lookups, trip locks);
+  - `core/disruptions/`: the staff list and read handlers, their service methods, and the list query (filters,
+    period overlap, keyset page);
   - `core/schedules/planner.py` and `core/schedules/repository.py`: apply effects after `stop_times()`, and write
     `not_served` and `alternative_stop_id` with stop times;
   - `core/network/repository.py`: reuses the stop `FOR SHARE` lock and the bounded lock wait for alternative stops.
 - **Migration** `010_disruption_registration.sql`: `idempotency_key` and `request_hash` on `disruptions` with a
   unique key, and `trips_named`, which tells a cancellation by trips from one by lines. Additive, nullable or
-  defaulted, so the previous release keeps working; a rollback script drops them.
+  defaulted, so the previous release keeps working; a rollback script drops them. The staff reads need no migration.
 - **contracts/** `openapi/core-v1.yaml`: `x-implemented: true` on the five operations; the optional
   `Idempotency-Key` header and `409 IDEMPOTENCY_CONFLICT` on registration; `409 CONCURRENT_CHANGE` on registration
-  and update; `422 INVALID_DISRUPTION_SCOPE` on update; descriptions of the matching rules. Backward-compatible.
-  No schema change: `disruption-v1`, `trip-v1`, `trip-event-data-v1` and every event schema stay as they are.
+  and update; `422 INVALID_DISRUPTION_SCOPE` on update; descriptions of the matching rules; `GET` on
+  `/api/v1/admin/disruptions` (`listAdminDisruptions`) and on `/api/v1/admin/disruptions/{disruption_id}`
+  (`getAdminDisruption`), with a new `DisruptionPage` component and `400`, `401`, `403`, `404` and `503` responses.
+  Backward-compatible. No file in `contracts/schemas/` changes: `disruption-v1`, `trip-v1`, `trip-event-data-v1` and
+  every event schema stay as they are.
 - **Events:** core starts producing `core.disruption.*`, `core.trip.cancelled`, `.delayed`, `.diverted` and
   `.reinstated` (from a cancellation) through the outbox. Their schemas and queues exist already.
 - **ticketing** (consumes `core.trip.*` into its trip copy) and **notification** (consumes `core.disruption.*` and
@@ -97,10 +117,12 @@ NFR-COM-06 (Must), NFR-REL-01 (Must), NFR-REL-02 (Must), NFR-DAT-03 (Must)
 - **Tests:** unit tests of the effects function and scope validation (DST and past-midnight cases); integration
   tests against PostgreSQL for every operation, its `400`, `401`, `403`, `404`, `409`, `422` and `503` cases,
   concurrent writes, and the planner re-applying effects; contract tests of responses and of every event written
-  against its v1 schema.
+  against its v1 schema. For the staff reads: handler unit tests (`400`, `401`, `403`), service unit tests,
+  integration tests of every status, the period rule (resolved early, withdrawn, withdrawn before its start, DST and
+  midnight), the line and stop filters and stable pages, and contract tests of the two operations.
 - **testsupport/:** `core_seed.py` seeds disruptions through the staff API where tests need effects.
 - **Documents:** README section on disruption management for staff (how to change a delay, how to change a
-  scope); `docs/broker-topology.md` unchanged.
+  scope, how to list disruptions); `docs/broker-topology.md` unchanged.
 - **Deployment configuration:** none beyond the migration.
 - **Prerequisite:** `origin/feat/add-network-management` has review commits (bounded lock wait,
   `CONCURRENT_CHANGE`, version 2 network events) that #98 and #105 do not have yet. The stack is refreshed before
