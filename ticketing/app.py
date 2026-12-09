@@ -12,7 +12,7 @@ from ticketing.occupancy_worker import project_occupancy
 from ticketing.purchase_api import purchases
 from ticketing.purchases import SimulatedPayment
 from ticketing.ticket_api import tickets
-from ticketing.validation_api import validations
+from ticketing.validation_api import staff_validation_history, validations
 
 
 def create_app() -> Flask:
@@ -40,6 +40,7 @@ def create_app() -> Flask:
     app.register_blueprint(tickets)
     app.register_blueprint(occupancy)
     app.register_blueprint(validations)
+    app.register_blueprint(staff_validation_history)
     return app
 
 

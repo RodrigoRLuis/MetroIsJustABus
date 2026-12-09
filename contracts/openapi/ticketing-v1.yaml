@@ -2,7 +2,7 @@ openapi: 3.1.0
 info:
   title: MetroIsJustABus Ticketing API
   version: 1.0.0
-  description: Ticket types, purchases, ticket lookup, boarding validation and occupancy reads are available. Operations marked x-implemented false are planned.
+  description: Ticket types, purchases, ticket lookup, boarding validation, staff validation history and occupancy reads are available. Operations marked x-implemented false are planned.
 servers: [{url: 'http://ticketing:8001'}]
 paths:
   /health:
@@ -335,7 +335,6 @@ paths:
       summary: Read validation history and totals for the selection
       security: [{bearerAuth: []}]
       x-role: staff
-      x-implemented: false
       description: >
         Combine the provided filters with AND. The period applies to the UTC decision time.
         Return one page ordered by validated_at descending, then validation_id descending.

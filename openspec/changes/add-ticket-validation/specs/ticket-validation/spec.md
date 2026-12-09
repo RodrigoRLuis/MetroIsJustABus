@@ -88,7 +88,7 @@ Implements: FR-VAL-04, FR-VAL-05, FR-VAL-06, FR-VAL-07, FR-VAL-08, NFR-REL-01, N
 
 ### Requirement: Staff validation history and totals
 
-Ticketing SHALL restrict validation history to verified staff and SHALL return paginated decisions, a continuation cursor when applicable, and totals for all records matching the supplied filters.
+Ticketing SHALL restrict validation history to verified staff and SHALL return paginated decisions, a continuation cursor when applicable, and totals for all records matching the supplied ticket, ticket type, line, trip, stop and UTC period filters.
 Implements: FR-VAL-09, FR-ACC-04, NFR-SEC-01, NFR-COM-03, NFR-COM-05, NFR-DAT-03, NFR-ARC-04
 
 #### Scenario: Combined filters and aggregate counts

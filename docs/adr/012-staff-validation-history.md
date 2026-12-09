@@ -1,12 +1,12 @@
 # ADR-012: Staff validation history across accounts
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-09
 - Scope: FR-VAL-09, FR-ACC-04, NFR-SEC-01, issue #37
 
 ## Context
 
-FR-VAL-09 requires staff to consult validation activity by ticket, ticket type, line, trip, stop and period, including aggregate figures. Invariant 1 currently limits cross-account access to the two ticket consultation operations in ADR-010.
+FR-VAL-09 requires staff to consult validation activity by ticket, ticket type, line, trip, stop and period, including aggregate figures. Before this decision, invariant 1 limited cross-account access to the two ticket consultation operations in ADR-010. [Rodrigo agreed in PR #131](https://github.com/RodrigoRLuis/MetroIsJustABus/pull/131#issuecomment-7558237634). Simão confirmed the team's acceptance on 2026-12-09.
 
 ## Decision
 
@@ -20,4 +20,4 @@ Permit operational staff to read validation decisions and totals across passenge
 
 ## Consequences
 
-Once accepted, update invariant 1 to name this endpoint and verify staff access and passenger rejection before exposing it. The exception grants no write access and adds no Core or Notification call.
+Invariant 1 names this endpoint. Ticketing tests staff access and passenger rejection through its standard application. The exception grants no write access and adds no Core or Notification call.

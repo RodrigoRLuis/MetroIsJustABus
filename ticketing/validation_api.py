@@ -24,7 +24,6 @@ from ticketing.validation_service import (
 )
 
 validations = Blueprint("validations", __name__, url_prefix="/api/v1")
-# Register in the application after ADR-012 is accepted.
 staff_validation_history = Blueprint("staff_validation_history", __name__, url_prefix="/api/v1")
 for blueprint in (validations, staff_validation_history):
     register_error_handlers(blueprint)

@@ -1,13 +1,16 @@
 from datetime import datetime
+from unittest.mock import Mock
 from uuid import uuid4
 
 import pytest
 
 from testsupport import contracts
 from ticketing.app import create_app
+from ticketing.catalogue import InvalidInput
 from ticketing.tests.test_ticketing_schema import INSTANT
 from ticketing.tests.test_validations import ENDPOINT, provision
-from ticketing.validation_api import staff_validation_history
+from ticketing.validation_api import decode_history_cursor, encode_history_cursor
+from ticketing.validation_service import validation_history
 
 HISTORY = "/api/v1/admin/validations"
 HISTORY_SCHEMA = (
@@ -16,14 +19,36 @@ HISTORY_SCHEMA = (
 )
 
 
-def test_fr_acc_04_staff_validation_history_is_not_registered():
-    assert create_app().test_client().get(HISTORY).status_code == 404
+def test_fr_acc_04_staff_validation_history_requires_auth_in_standard_app():
+    assert create_app().test_client().get(HISTORY).status_code == 401
+
+
+def test_fr_val_09_validation_history_uses_one_extra_row():
+    first = {"validated_at": datetime.fromisoformat(INSTANT), "validation_id": uuid4()}
+    extra = {**first, "validation_id": uuid4()}
+    repository = Mock()
+    repository.history.side_effect = [([first, extra], 4, 3), ([first], 4, 3)]
+
+    assert validation_history(repository, limit=1, after=None) == (
+        [first], 4, 3, (first["validated_at"], first["validation_id"]),
+    )
+    repository.history.assert_called_once_with(limit=2, after=None)
+    assert validation_history(repository, limit=1, after=None) == ([first], 4, 3, None)
+
+
+def test_fr_val_09_validation_history_cursor_rejects_another_query():
+    position = datetime.fromisoformat("2026-12-05T13:00:00.000123Z"), uuid4()
+    cursor = encode_history_cursor(position, "query")
+    assert decode_history_cursor(cursor, "query") == position
+    with pytest.raises(InvalidInput):
+        decode_history_cursor(cursor, "other")
+    with pytest.raises(InvalidInput):
+        decode_history_cursor("not a cursor", "query")
 
 
 @pytest.fixture
-def history_client(app, database, token):
+def history_client(app, token):
     app.config["VALIDATION_CLOCK"] = lambda: datetime.fromisoformat(INSTANT)
-    app.register_blueprint(staff_validation_history)
     return app.test_client(), {"Authorization": "Bearer " + token(role="staff")}
 
 
@@ -77,7 +102,7 @@ def test_fr_val_09_staff_validation_history_filters_and_totals(database, token, 
 
 
 @pytest.mark.integration
-def test_fr_val_09_staff_validation_history_pages(database, token, history_client):
+def test_fr_val_09_staff_validation_history_pages(app, database, token, history_client):
     client, staff_headers = history_client
     intent, passenger_headers, _ = provision(database, token)
     other, other_headers, _ = provision(database, token)
@@ -85,10 +110,18 @@ def test_fr_val_09_staff_validation_history_pages(database, token, history_clien
         client.post(
             ENDPOINT, json=intent, headers={**passenger_headers, "Idempotency-Key": str(index)},
         ).json
-        for index in range(3)
+        for index in range(2)
     ]
+    app.config["VALIDATION_CLOCK"] = lambda: datetime.fromisoformat("2026-12-05T13:00:00.000123Z")
+    records.append(client.post(
+        ENDPOINT, json=intent, headers={**passenger_headers, "Idempotency-Key": "later"},
+    ).json)
     assert client.post(ENDPOINT, json=other, headers=other_headers).status_code == 200
-    expected_order = sorted(records, key=lambda row: row["validation_id"], reverse=True)
+    expected_order = sorted(
+        records,
+        key=lambda row: (datetime.fromisoformat(row["validated_at"]), row["validation_id"]),
+        reverse=True,
+    )
     filters = {"trip_id": intent["trip_id"], "from": "2026-12-05T13:00:00Z", "limit": 1}
     page = client.get(HISTORY, query_string=filters, headers=staff_headers).json
     for expected in expected_order[:-1]:

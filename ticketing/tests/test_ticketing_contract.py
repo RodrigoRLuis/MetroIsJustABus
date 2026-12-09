@@ -80,7 +80,6 @@ def test_fr_val_01_validation_contract():
     operation = DOC["paths"][BASE + "validations"]["post"]
     assert operation["x-role"] == "passenger"
     assert set(operation["responses"]) == {"200", "400", "401", "403", "404", "409", "422", "503"}
-    assert DOC["paths"][BASE + "admin/validations"]["get"]["x-implemented"] is False
     _, rejection = contracts.response_object(DOC, operation["responses"]["422"])
     assert rejection["content"]["application/json"]["example"]["error"]["code"] == (
         "STOP_OUTSIDE_TRIP"
@@ -101,7 +100,7 @@ def test_nfr_com_03_validation_examples():
 def test_fr_val_09_validation_history_contract():
     operation = DOC["paths"][BASE + "admin/validations"]["get"]
     assert operation["x-role"] == "staff"
-    assert operation["x-implemented"] is False
+    assert operation.get("x-implemented", True) is True
     assert set(operation["responses"]) == {"200", "400", "401", "403", "503"}
     filters = {item["name"]: item for item in operation["parameters"]}
     assert set(filters) == {"ticket_id", "ticket_type_id", "line_id", "trip_id", "stop_id",
