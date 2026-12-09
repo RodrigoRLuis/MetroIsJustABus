@@ -56,7 +56,7 @@ Unit tests run with `make test`, integration tests with `make test-integration`.
 
 ## 3. Outbox relay task
 
-- [ ] 3.1 Add `core/relay.py` as the `outbox-relay` task (interval 1 s).
+- [x] 3.1 Add `core/relay.py` as the `outbox-relay` task (interval 1 s).
   - Move the dispatcher's `publish_next`, `ensure_publisher`, `disconnect`, `PublishFailed` and `broker_parameters`
     there unchanged.
   - A run publishes until the outbox is empty, 100 events are published or a publish fails. A failure raises to the

@@ -16,6 +16,7 @@ from core import worker as worker_module
 from core.database import DependencyUnavailable
 from core.worker import Worker, main
 from platform_common.runtime import JsonFormatter
+from testsupport.worker import drive
 
 T0 = datetime(2026, 12, 9, 12, 0, tzinfo=timezone.utc)
 OUTAGES = (DependencyUnavailable, AMQPConnectionError)
@@ -59,15 +60,6 @@ def make(tasks, tmp_path, **kwargs) -> Worker:
     return Worker(tasks, lambda: T0, heartbeat_file=tmp_path / "alive", **kwargs)
 
 
-def drive(worker: Worker, until: datetime, start: datetime = T0) -> None:
-    """Run every pass the real loop would run from start to until, jumping to each due time."""
-    now = start
-    while now <= until:
-        worker.run_once(now)
-        due = worker.next_due(now)
-        now = due if due > now else now + timedelta(seconds=1)
-
-
 def offsets(runs) -> list[float]:
     return [(run - T0).total_seconds() for run in runs]
 
@@ -88,7 +80,7 @@ def test_nfr_avl_02_purge_runs_while_publishing_fails(tmp_path):
     purging = purge()
     worker = make([publishing, purging], tmp_path)
 
-    drive(worker, until=T0 + timedelta(hours=2))
+    drive(worker, T0, until=T0 + timedelta(hours=2))
 
     # The purge runs on time, every hour, while every publish fails.
     assert offsets(purging.runs) == [0, 3600, 7200]
@@ -105,7 +97,7 @@ def test_nfr_avl_04_task_error_does_not_stop_other_tasks(tmp_path, caplog):
     worker = make([purging, publishing], tmp_path)
 
     with caplog.at_level(logging.INFO, logger="core.worker"):
-        drive(worker, until=T0 + timedelta(seconds=3))
+        drive(worker, T0, until=T0 + timedelta(seconds=3))
 
     # A bug is logged at once at error level, with the task's name and the error's class only.
     [failure] = [
@@ -129,7 +121,7 @@ def test_nfr_com_05_relay_retries_every_8_s_after_backoff(tmp_path, caplog):
     worker = make([publishing], tmp_path)
 
     with caplog.at_level(logging.INFO, logger="core.worker"):
-        drive(worker, until=T0 + timedelta(seconds=40))
+        drive(worker, T0, until=T0 + timedelta(seconds=40))
 
     runs = offsets(publishing.runs)
     assert runs[:8] == [0, 1, 3, 7, 15, 23, 31, 39]

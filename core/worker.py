@@ -13,9 +13,15 @@ import threading
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from functools import partial
 from pathlib import Path
 from typing import Protocol
 
+import pika
+
+from core.database import connect
+from core.messaging import EventPublisher
+from core.relay import OutboxRelay, broker_parameters
 from platform_common import heartbeat
 from platform_common.heartbeat import healthy
 from platform_common.runtime import ConfigurationError, configure_logging, required_env
@@ -135,11 +141,6 @@ def utc_clock() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def build_tasks(database_url: str, broker_url: str, stop: threading.Event) -> list[Task]:
-    """The worker's tasks, in the order each pass runs them."""
-    return []
-
-
 def install_signal_handlers(stop: threading.Event) -> None:
     # Compose stops a container with SIGTERM: finish the current task, then end the loop.
     for signum in (signal.SIGTERM, signal.SIGINT):
@@ -160,15 +161,27 @@ def main(argv: list[str]) -> int:
         log(logging.ERROR, str(error))
         return 1
     stop = threading.Event()
-    tasks = build_tasks(database_url, broker_url, stop)
-    worker = Worker(tasks, utc_clock, stop=stop)
+    relay = OutboxRelay(
+        partial(connect, database_url),
+        lambda: pika.BlockingConnection(broker_parameters(broker_url)),
+        utc_clock,
+        error_after=UNHEALTHY_AFTER_FAILURES,
+    )
+    # The order of each pass.
+    tasks: list[Task] = [relay]
+    worker = Worker(
+        tasks, utc_clock, stop=stop, wait=lambda seconds: relay.pause(seconds, stop.wait)
+    )
     install_signal_handlers(stop)
-    log(logging.INFO, f"Core worker running {', '.join(task.name for task in tasks) or 'no task'}.")
+    names = ", ".join(task.name for task in tasks)
+    log(logging.INFO, f"Core worker running {names}, publishing to {EventPublisher.exchange}.")
     try:
         return worker.run()
     except Exception as error:
         log(logging.ERROR, f"The worker stopped on an unexpected error ({type(error).__name__}).")
         return 1
+    finally:
+        relay.disconnect()
 
 
 if __name__ == "__main__":
