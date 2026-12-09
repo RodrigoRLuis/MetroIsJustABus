@@ -54,6 +54,17 @@ def get_type(type_id):
     return service().detail(identifier(type_id))
 
 
+@catalogue.get("/admin/ticket-types")
+def list_staff_types():
+    verified_subject("staff")
+    values = request.args.getlist("active")
+    if not values:
+        return service().staff_types(None)
+    if len(values) != 1 or values[0] not in ("true", "false"):
+        raise InvalidInput("Specify active once as true or false.")
+    return service().staff_types(values[0] == "true")
+
+
 @catalogue.post("/admin/ticket-types")
 def create_type():
     staff_id = verified_subject("staff")

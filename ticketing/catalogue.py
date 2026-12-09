@@ -80,6 +80,10 @@ class CatalogueService:
         with self.transaction() as repo:
             return repo.available()
 
+    def staff_types(self, active):
+        with self.transaction() as repo:
+            return repo.staff_types(active)
+
     def detail(self, type_id):
         with self.transaction() as repo:
             current = repo.latest(type_id, active_only=True)

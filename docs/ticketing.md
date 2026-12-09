@@ -6,6 +6,8 @@ The [Ticketing v1 contract](../contracts/openapi/ticketing-v1.yaml) describes th
 
 Anyone can list active types at `GET /api/v1/ticket-types` or read one by appending its UUID. An empty catalogue returns 200 with an empty list. Inactive and unknown types return 404 on detail.
 
+Staff use a Core bearer token with `GET /api/v1/admin/ticket-types` to list active and inactive types in UUID order. Send `active=true` or `active=false` to filter by status. Each type includes its latest published revision. When a type has no published revision, the response contains its UUID, active flag and `revision: null`.
+
 Staff use a Core bearer token to create types with `POST /api/v1/admin/ticket-types`. Web must send a fresh `Idempotency-Key` per creation intent and reuse it for retries. An identical retry by the same staff account returns the original 201 representation, including after a subsequent revision. Reusing the key for different input returns 409. Migration 004 stores the request and original response in Ticketing for the lifetime of the type. The earlier application can run against the additive schema.
 
 Use `PUT /api/v1/admin/ticket-types/{ticket_type_id}` to replace the full configuration. Set `active` to false to deactivate. Changes to commercial terms append a revision and preserve earlier purchases. For an existing type with no revision, the first replacement publishes revision 1.

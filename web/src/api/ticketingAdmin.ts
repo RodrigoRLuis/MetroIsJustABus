@@ -86,7 +86,7 @@ const id = (value: string) => encodeURIComponent(value);
 export class TicketingAdminClient {
   constructor(private readonly client: BackendClient) {}
 
-  /** Planned in the contract (#90): includes inactive types. */
+  /** Includes inactive types. */
   listTicketTypes(token: string): Promise<StaffTicketType[]> {
     return this.client.get<StaffTicketType[]>("/api/v1/admin/ticket-types", { token });
   }
