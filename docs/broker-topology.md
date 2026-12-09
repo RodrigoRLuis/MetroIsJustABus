@@ -2,9 +2,9 @@
 
 ## Source of truth
 
-RabbitMQ owns the topology declaratively via `infra/rabbitmq/definitions.json`. The one-off `rabbitmq-definitions` Compose step runs `infra/rabbitmq/load-definitions.sh` once the broker is healthy: it posts the file to the Management API (`POST /api/definitions`) and exits. `core-dispatcher` and `notification-worker` (the broker users) start only after that step exits with code 0; the core and notification APIs do not use the broker and do not wait for it. CI's `Load declarative RabbitMQ definitions` step runs the same script. The definitions declare the durable `core.events.v1` topic exchange, each consumer's durable primary, retry, and dead-letter queues and exchanges, the per-event routing keys assigned in `contracts/events/`, consumer-specific dead-letter policies, and consumer-specific retry policies (see [Delivery guarantees](#delivery-guarantees)).
+RabbitMQ owns the topology declaratively via `infra/rabbitmq/definitions.json`. The one-off `rabbitmq-definitions` Compose step runs `infra/rabbitmq/load-definitions.sh` once the broker is healthy: it posts the file to the Management API (`POST /api/definitions`) and exits. `core-worker` and `notification-worker` (the broker users) start only after that step exits with code 0; the core and notification APIs do not use the broker and do not wait for it. CI's `Load declarative RabbitMQ definitions` step runs the same script. The definitions declare the durable `core.events.v1` topic exchange, each consumer's durable primary, retry, and dead-letter queues and exchanges, the per-event routing keys assigned in `contracts/events/`, consumer-specific dead-letter policies, and consumer-specific retry policies (see [Delivery guarantees](#delivery-guarantees)).
 
-Core does not declare topology or call the RabbitMQ Management API at runtime. Instead, `core/messaging.py` (`EventPublisher.publish`) publishes persistent events with `mandatory=True` and publisher confirms (`confirm_delivery`), so any unroutable event or missing topology fails explicitly rather than being silently dropped. Each message carries the event's `event_id` as its AMQP message id and the event's `correlation_id`. Only `core-dispatcher` calls it (see [Core outbox dispatcher](#core-outbox-dispatcher)).
+Core does not declare topology or call the RabbitMQ Management API at runtime. Instead, `core/messaging.py` (`EventPublisher.publish`) publishes persistent events with `mandatory=True` and publisher confirms (`confirm_delivery`), so any unroutable event or missing topology fails explicitly rather than being silently dropped. Each message carries the event's `event_id` as its AMQP message id, its `event_type` as message type, and the event's `correlation_id`. Only `core-worker` calls it (see [Core worker and outbox relay](#core-worker-and-outbox-relay)).
 
 The definitions are not imported at broker boot (`definitions.local.path`), because RabbitMQ then skips creating the user from `RABBITMQ_DEFAULT_USER` and `RABBITMQ_PASSWORD`, so the broker never becomes healthy and no service can authenticate. Loading through the Management API keeps that user and puts no credential in a committed file.
 
@@ -53,30 +53,40 @@ docker compose --env-file .env.example -f docker-compose.yml -f docker-compose.i
 
 Do not purge a dead-letter queue until its messages have been reviewed or otherwise handled. A message reaches a DLQ when its consumer rejects it with `requeue=False`: at once for a malformed event, or after its last retry (see [Delivery guarantees](#delivery-guarantees)). Publishing directly to a DLX does not verify rejection routing. A dead-lettered retry keeps its `retry_count` header, and the same `event_id` can appear twice if a worker stopped between scheduling a retry and acknowledging the original. Nothing replays a dead-lettered message automatically.
 
-## Core outbox dispatcher
+## Core worker and outbox relay
 
-Core's API writes each event to `outbox_events` in the same transaction as the change; it never talks to the broker. The `core-dispatcher` service (`python -m core.dispatcher`, core image, `CORE_DATABASE_URL` and `RABBITMQ_URL`) publishes those rows (TD-001 to TD-003 of `add-event-delivery-retries`):
+Core's API writes each event to `outbox_events` in the same transaction as the change; it never talks to the broker. The `core-worker` service (`python -m core.worker`, core image, `CORE_DATABASE_URL` and `RABBITMQ_URL`) runs core's background tasks, each on its own schedule, so that one task's failure never delays or stops another ([ADR-010](adr/010-core-background-worker.md)). Its `outbox-relay` task publishes those rows every second (TD-001 to TD-003 of `add-event-delivery-retries`, TD-002 of `add-event-publishing`):
 
-1. In one transaction, it locks the oldest unpublished row by `occurred_at` (`FOR UPDATE SKIP LOCKED`, so a second dispatcher during a deploy takes another row).
+1. In one transaction, it locks the oldest unpublished row by `occurred_at` (`FOR UPDATE SKIP LOCKED`, so a second relay during a deploy takes another row).
 2. It publishes the event and waits for the broker's confirm.
 3. It sets `published_at` and commits. If the publish failed, the transaction rolls back and the row stays pending, keeping its place: no newer event is published before it.
 
-A broker that is unreachable, returns the event as unroutable or does not confirm it, and a core database that is unreachable, are retried after 1, 2, 4 and 8 s. After the fifth failed attempt the dispatcher logs one `ERROR` line (event type, `event_id` and `correlation_id` when an event was involved, never a URL) and exits with status 1; `restart: unless-stopped` starts it again, and the events wait in the outbox. While idle it polls every second. Its healthcheck (`python -m core.dispatcher --healthcheck`) passes while its heartbeat file changed in the last 15 s, so a dispatcher stuck in retries shows as unhealthy.
+A run publishes at most 100 events, so the worker's other tasks get their turn during a large backlog; after a full run the relay runs again at once.
+
+A broker that is unreachable, returns the event as unroutable or does not confirm it, and a core database that is unreachable, end the run. The worker retries the relay after 1, 2, 4 and 8 s and then every 8 s until it succeeds; it no longer exits, and the events wait in the outbox. Each failure is logged with the event type, `event_id` and `correlation_id` when an event was involved, never a URL or the event's data: at `WARNING` for the first four failures in a row and at `ERROR` from the fifth. From the fifth failure in a row the worker stops touching its heartbeat file, so its healthcheck (`python -m core.worker --healthcheck`) fails within 15 s and the container shows as unhealthy; it turns healthy again after the next successful run. Compose does not restart an unhealthy container, and none is needed: the relay reconnects on its next run. Core's API and its `GET /health` do not depend on the worker or the broker.
+
+At most once a minute the relay also checks how long the oldest pending event has waited. Over 60 s, NFR-PRF-03's whole budget, it logs a `WARNING` that starts with `Publishing lags`, with that event's `event_id`, `correlation_id` and age.
 
 Inspect it, and count the events still waiting, with:
 
 ```powershell
 $project = "metroisjustabus"
-docker compose --env-file .env -p $project ps core-dispatcher
-docker compose --env-file .env -p $project logs --tail 50 core-dispatcher
+docker compose --env-file .env -p $project ps core-worker
+docker compose --env-file .env -p $project logs --tail 50 core-worker
 docker compose --env-file .env -p $project exec core-db psql -U core -d core_db -c "SELECT count(*) AS pending, min(occurred_at) AS oldest FROM outbox_events WHERE published_at IS NULL"
 ```
 
-An unroutable row blocks every row behind it. That is deliberate, because skipping it would drop the event silently. Its `ERROR` line names the event type. Fix the binding in `infra/rabbitmq/definitions.json` (and in `contracts/events/`), then load the definitions again with `docker compose --env-file .env -p $project run --rm rabbitmq-definitions`. The dispatcher publishes the row on its next run.
+An unroutable row blocks every row behind it. That is deliberate, because skipping it would drop the event silently or reorder the changes to one trip or disruption. Its `ERROR` line names the event type. Fix the binding in `infra/rabbitmq/definitions.json` (and in `contracts/events/`), then load the definitions again with `docker compose --env-file .env -p $project run --rm rabbitmq-definitions`. The relay publishes the row on its next retry, at most 8 s later.
 
-Published rows are kept as the record of what core emitted and when. No job deletes them yet.
+**Outbox purge.** The worker's `outbox-purge` task deletes, every hour, the events published more than 7 days ago, in batches of 500, each in its own transaction. It never deletes a pending event, and it keeps running while publishing fails. Each run logs one `INFO` line, `Purged <n> outbox events published before <instant>.` The policy and its reasons are in [data-retention.md](data-retention.md).
 
-**First deployment.** Before this change nothing published the outbox, so on its first start the dispatcher publishes every row written since the outbox was introduced. Consumers deduplicate and ignore stale changes, but notification would still record changes that were never delivered at the time. To skip that backlog, mark the existing rows as published **before** the first start of `core-dispatcher`:
+**Renamed service.** `core-worker` replaced `core-dispatcher`. The production deployment and its rollback run `up --remove-orphans`, which stops the old container. After a manual `up` without that flag, the old `core-dispatcher` keeps publishing next to `core-worker`. This is safe, because both claim rows with `SKIP LOCKED`, but it wastes a broker connection. Remove it with:
+
+```powershell
+docker compose --env-file .env -p $project up -d --remove-orphans
+```
+
+**First deployment.** Before `add-event-delivery-retries` nothing published the outbox, so on its first start the relay publishes every row written since the outbox was introduced. Consumers deduplicate and ignore stale changes, but notification would still record changes that were never delivered at the time. To skip that backlog, mark the existing rows as published **before** the first start of the relay:
 
 ```powershell
 docker compose --env-file .env -p $project exec core-db psql -U core -d core_db -c "UPDATE outbox_events SET published_at = now() WHERE published_at IS NULL"
@@ -87,7 +97,7 @@ docker compose --env-file .env -p $project exec core-db psql -U core -d core_db 
 Every core event goes through four hand-offs. Each one finishes only after the next has taken the event safely:
 
 ```
-core API            core-dispatcher              RabbitMQ                    consumer worker
+core API            core-worker (relay)          RabbitMQ                    consumer worker
 change + outbox --> publish, wait for confirm --> persistent message in --> commit the outcome,
 row, one commit     then mark published_at        durable queue              then acknowledge
 ```
@@ -96,11 +106,11 @@ So an event is never lost between core's commit and the consumer's commit: if an
 
 | Source | What a consumer sees |
 |---|---|
-| The dispatcher stops after the broker confirmed and before its mark committed | The same event (same `event_id`) published again |
+| The relay stops after the broker confirmed and before its mark committed | The same event (same `event_id`) published again |
 | A consumer stops after its commit and before its acknowledgement | The same event delivered again |
 | A consumer stops after scheduling a retry and before acknowledging the original | The same event from the primary queue and from the retry queue |
 | A retry delay (1, 2, 4 or 8 s) | An event arrives after events that occurred later |
-| Two dispatchers during a deploy | Two events published in a different order from their `occurred_at` |
+| Two relays during a deploy | Two events published in a different order from their `occurred_at` |
 
 Every consumer must therefore follow three rules. Notification follows them today; ticketing must follow them when it consumes `ticketing.core-events.v1`:
 
@@ -114,8 +124,8 @@ These tests prove each part of the guarantee:
 
 | Guarantee | Tests |
 |---|---|
-| Confirm before mark; failed publish stays pending, in order | `core/tests/test_dispatcher.py`, `core/tests/integration/test_outbox_dispatch.py` |
+| Confirm before mark; failed publish stays pending, in order | `core/tests/test_relay.py`, `core/tests/integration/test_outbox_relay.py` |
 | A retry copy returns only to its own consumer, within the ceiling | `test_nfr_com_05_expired_retry_returns_to_own_queue_only`, `test_nfr_com_05_retry_without_expiration_returns_within_ceiling` (`core/tests/integration/test_event_routing.py`) |
 | Bounded retry, then the DLQ, without blocking the queue | `test_nfr_com_05_event_fails_once_then_processed_once`, `test_nfr_com_05_failing_event_reaches_notification_dlq_only`, `test_nfr_com_06_stop_after_retry_copy_applies_once` (`notification/tests/integration/test_event_worker.py`) |
-| The whole chain, duplicates and reordering | `test_nfr_rel_02_committed_event_reaches_notification_through_dispatcher`, `test_nfr_com_06_republished_outbox_event_applied_once`, `test_nfr_rel_06_retried_event_behind_newer_change_recorded_stale` (`tests/integration/test_core_to_notification_events.py`) |
+| The whole chain, duplicates and reordering | `test_nfr_rel_02_committed_event_reaches_notification_through_relay`, `test_nfr_com_06_republished_outbox_event_applied_once`, `test_nfr_rel_06_retried_event_behind_newer_change_recorded_stale` (`tests/integration/test_core_to_notification_events.py`) |
 | Messages in a retry queue survive a broker restart | `test_nfr_rel_02_persistent_event_survives_broker_restart` (opt-in, see above) |
