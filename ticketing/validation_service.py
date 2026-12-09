@@ -50,26 +50,24 @@ def boarding_trip(snapshot, stop_id):
         status = snapshot["status"]
         if status not in ("scheduled", "cancelled", "withdrawn"):
             raise ValueError
-        stops = set()
-        expected_times = []
+        served_stops = []
         for stop in snapshot["stops"]:
             skipped = stop["not_served"]
             if not isinstance(skipped, bool):
                 raise ValueError
             served_id = stop["alternative_stop_id"] if skipped else stop["stop_id"]
             if served_id is not None:
-                stops.add(UUID(served_id))
                 instant = datetime.fromisoformat(stop["expected_at"].replace("Z", "+00:00"))
                 if instant.utcoffset() is None:
                     raise ValueError
-                expected_times.append(instant)
+                served_stops.append((UUID(served_id), instant))
         if not snapshot["stops"]:
             raise ValueError
     except (AttributeError, KeyError, TypeError, ValueError) as error:
         raise DependencyUnavailable("Trip boarding information is unavailable") from error
-    if stop_id not in stops:
+    if not any(identifier == stop_id for identifier, _ in served_stops[:-1]):
         raise StopOutsideTrip()
-    return BoardingTrip(line_id, status, expected_times[0], expected_times[-1])
+    return BoardingTrip(line_id, status, served_stops[0][1], served_stops[-1][1])
 
 
 def rejection_reason(lifecycle, instant, trip):

@@ -304,7 +304,8 @@ paths:
         TRIP_WITHDRAWN or TRIP_OUTSIDE_BOARDING_WINDOW. The boarding window starts at the
         first served stop's expected instant (inclusive) and ends at the last served stop's
         expected instant (exclusive), including the expected time of any diversion alternative.
-        A stop must be served by the trip or be the alternative for a skipped stop.
+        A stop must be served directly or as a diversion alternative, with another served
+        stop after it. The terminal position is arrival only.
         An ineligible stop returns 422 STOP_OUTSIDE_TRIP before a decision is recorded.
         Failed trip backfill or unavailable storage returns 503 without consuming a journey.
       parameters:

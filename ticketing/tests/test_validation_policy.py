@@ -25,11 +25,31 @@ def test_fr_val_02_boarding_eligibility():
     assert boarding.line_id == UUID(trip["line_id"])
     assert boarding.status == "scheduled"
     assert boarding.starts_at == datetime.fromisoformat(skipped["expected_at"])
-    assert boarding_trip(trip, UUID(trip["stops"][1]["stop_id"])) == boarding
     with pytest.raises(StopOutsideTrip):
         boarding_trip(trip, UUID(skipped["stop_id"]))
     with pytest.raises(StopOutsideTrip):
         boarding_trip(trip, uuid4())
+
+
+def test_fr_val_02_terminal_stop_is_arrival_only():
+    trip = snapshot()
+    first, terminal = trip["stops"]
+    first_id, terminal_id = UUID(first["stop_id"]), UUID(terminal["stop_id"])
+    assert boarding_trip(trip, first_id).ends_at == datetime.fromisoformat(terminal["expected_at"])
+    with pytest.raises(StopOutsideTrip):
+        boarding_trip(trip, terminal_id)
+
+    replacement = uuid4()
+    terminal.update(not_served=True, alternative_stop_id=str(replacement))
+    with pytest.raises(StopOutsideTrip):
+        boarding_trip(trip, replacement)
+    assert boarding_trip(trip, first_id).ends_at == datetime.fromisoformat(terminal["expected_at"])
+
+    terminal["alternative_stop_id"] = first["stop_id"]
+    assert boarding_trip(trip, first_id).status == "scheduled"
+    terminal["alternative_stop_id"] = None
+    with pytest.raises(StopOutsideTrip):
+        boarding_trip(trip, first_id)
 
 
 @pytest.mark.parametrize(

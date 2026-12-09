@@ -21,9 +21,13 @@ Implements: FR-VAL-01, FR-VAL-02, FR-VAL-03, FR-ACC-04, NFR-SEC-01, NFR-COM-03, 
 
 #### Scenario: Validate during a diversion
 - **WHEN** an active trip snapshot replaces a skipped stop with an alternative
-- **THEN** the alternative is eligible for boarding, while the skipped stop is ineligible unless separately served by the trip.
+- **THEN** the alternative is eligible at its position in the trip if a served stop follows it, while the skipped stop is ineligible unless separately served at a position with a later served stop.
 - **WHEN** the requested stop is not eligible for boarding
 - **THEN** Ticketing returns 422 STOP_OUTSIDE_TRIP and records no completed decision.
+
+#### Scenario: Last served stop is arrival only
+- **WHEN** the requested stop is served only at the terminal position of the trip, including a diversion alternative at that position
+- **THEN** Ticketing returns 422 STOP_OUTSIDE_TRIP even during the boarding window and records no completed decision or journey consumption.
 
 #### Scenario: Trip cannot board
 - **WHEN** the requested trip is cancelled or withdrawn

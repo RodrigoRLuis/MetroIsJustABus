@@ -178,6 +178,27 @@ def test_fr_val_02_validation_outside_trip_does_not_consume_journey(app, databas
     assert client.post(ENDPOINT, json=intent, headers=fresh_key).json["decision"] == "accepted"
 
 
+def test_fr_val_02_terminal_validation_has_no_effect(app, database, ready):
+    intent, headers, trip = ready
+    client = app.test_client()
+    terminal = trip["stops"][-1]
+    invalid = client.post(
+        ENDPOINT, json={**intent, "stop_id": terminal["stop_id"]}, headers=headers
+    )
+    assert (invalid.status_code, invalid.json["error"]["code"]) == (422, "STOP_OUTSIDE_TRIP")
+
+    replacement = str(uuid4())
+    terminal.update(not_served=True, alternative_stop_id=replacement)
+    trip["updated_at"] = "2026-12-05T13:00:01Z"
+    OccupancyRepository(database.app_url).retain_trip(read_model_row(trip))
+    diverted = client.post(ENDPOINT, json={**intent, "stop_id": replacement}, headers=headers)
+    assert (diverted.status_code, diverted.json["error"]["code"]) == (422, "STOP_OUTSIDE_TRIP")
+    with database.connect_app() as conn:
+        assert conn.execute("SELECT count(*) FROM validations").fetchone() == (0,)
+        assert conn.execute("SELECT remaining_journeys FROM tickets").fetchone() == (1,)
+    assert client.post(ENDPOINT, json=intent, headers=headers).json["decision"] == "accepted"
+
+
 def test_nfr_rel_01_failed_validation_transaction_rolls_back(app, database, ready, monkeypatch):
     intent, headers, _ = ready
 
