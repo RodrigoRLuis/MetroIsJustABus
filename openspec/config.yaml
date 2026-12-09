@@ -71,8 +71,10 @@ context: |
   - Ticketing simulates payment locally for FR-TKT-04 (ADR-009).
 
   # Invariants
-  1. Tickets, validations, subscriptions and notifications are always scoped to the authenticated account.
-     Cross-account access is never allowed.
+  1. Access to tickets, validations, subscriptions and notifications is always scoped to the
+     authenticated account. Cross-account access is prohibited with one exception (ADR-010).
+     For FR-TKT-10, a locally verified staff token permits read-only ticket consultation through
+     GET /api/v1/admin/tickets and GET /api/v1/admin/tickets/{ticket_id}.
   2. Each service verifies the JWT and role itself, before business logic. The client is a hint, not an authority.
   3. Operations that touch more than one table use a transaction.
   4. Uniqueness rules live in database constraints, not only in the application.
