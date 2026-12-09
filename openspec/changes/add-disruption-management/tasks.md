@@ -201,7 +201,7 @@ row against its event schema. Unit tests run with `make test`, endpoint tests wi
 - [x] 8.6 Add the two reads to the "Disruption management" section of `README.md` (filters, the period rule, the
   order, the cursor) and to the `core/disruptions/__init__.py` docstring. Verify the documented `curl` example for
   the list runs against the local compose stack. (Refs: FR-DIS-02, FR-HIS-02, TD-013)
-- [ ] 8.7 Run `make test`, `make test-integration` and `openspec validate add-disruption-management --strict`, and
+- [x] 8.7 Run `make test`, `make test-integration` and `openspec validate add-disruption-management --strict`, and
   verify all exit 0. Append to `review.md` one claim per new spec requirement and per scenario, each with the command
   run, its exit code and a PASS or DEFERRED verdict, with reason and follow-up for any DEFERRED one. Replace the
   FEAT-CORE-08 follow-up recorded by 7.3: the staff disruption history read is delivered here; FEAT-CORE-08 keeps who

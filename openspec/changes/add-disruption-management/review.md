@@ -27,6 +27,7 @@ with the project's `.venv`. Exit codes are as observed.
 | 8.4 | `GET /api/v1/admin/disruptions` and `GET /api/v1/admin/disruptions/{disruption_id}` in `core/disruptions/api.py`, behind `require_auth(role="staff")`, so the role is checked before the query string is parsed (a passenger or anonymous caller with a bad filter gets `403`/`401`). Filters use `parse_uuid`, `parse_instant` and `parse_limit` of `core/trips/api.py`; `status` must be one of the four; `from` at or after `until` answers `400`. The cursor format of `core/trips/api.py` is now shared through `encode_keyset`/`decode_keyset` (an instant and an id); the trip cursor keeps its keys, so cursors already issued to ticketing stay valid | `make test` (596 passed), incl. `test_nfr_sec_01_anonymous_cannot_list_disruptions`, `test_fr_acc_04_passenger_cannot_list_or_read_disruptions`, `test_fr_his_02_reversed_or_empty_period_400` (3 cases, one with two offsets for the same instant), `test_fr_dis_02_malformed_staff_list_filter_400` (11 cases: unknown and empty status, malformed ids, instant without time zone, date only, two foreign cursors, `limit` 0, 501 and `ten`), `test_nfr_com_05_valid_staff_reads_without_database_503`, every response checked against `core-v1.yaml`; the trip cursor round-trip of `core/tests/test_trip_api.py` still passes; `make lint` | 0 | PASS |
 | 8.5 | Against PostgreSQL, every response validated against `core-v1.yaml`: every status listed and the status filter equal to each item's derived status, including a window ended without staff action and the TD-014 boundaries (`now` equal to `starts_at` is `active`, equal to `ends_at` is `resolved`); the period rule (resolved early, withdrawn, withdrawn before its start, half-open bounds, one open side); the line filter and the stop filter (a stop reached through a line naming no stops, not through a line that does not serve it); three pages of five disruptions stable while one is resolved and two edited between pages, with `next_cursor` null on the last; the 25-hour day of 2026-10-25 and a disruption crossing midnight; `401`, `403`, `400` and `503` on the list, `200`, `404`, `400`, `403` and `401` on the read | `make test-integration` with unique container names (384 passed, 1 skipped), incl. the 18 tests named in the task | 0 | PASS |
 | 8.6 | `README.md`, "Disruptions as staff": the two reads in the operations table, the `400` cases of the list, and a part on finding a disruption (every status kept as history; the `status`, `line_id`, `stop_id`, `from` and `until` filters; the period rule with the withdrawn-before-start case and Lisbon days of 23 or 25 hours; newest first; `limit` and `next_cursor`; stable places), with a `curl` example that finds and reads the withdrawn cancellation of the previous example. The `core/disruptions/__init__.py` docstring names the staff list and read | The README's code blocks of the network, schedule and disruption sections, run in order in one shell against `docker compose -p metro-readme --env-file .env up --build -d --wait` (a separate project, removed with `down -v` afterwards; `.env` holds every variable of `.env.example`), after `bootstrap_staff`: every output matched its comment, the new block printing `true` and `["withdrawn",1]` | 0 | PASS |
+| 8.7 | The full suites and the strict validation pass on the finished group 8, and the claims for its four requirements and 21 scenarios are recorded under "Staff list and read" below. The FEAT-CORE-08 follow-up of 7.3 is replaced: the staff disruption history read is delivered here, and FEAT-CORE-08 keeps who registered or changed a disruption (FR-HIS-03) and the other resources' reads | `make test` (596 passed) and `make test-integration` with unique container names (384 passed, 1 skipped, 8 min 15 s), both on `a53c8ba`; `openspec validate add-disruption-management --strict` ("valid", with the INFO on the `network-management` spec of 7.2) | 0 | PASS |
 
 ## Requirements
 
@@ -79,6 +80,43 @@ skipped, exit 0, on `7a51410`), both from task 7.2, plus `openspec validate add-
 | Recompute fails | The line edit and its trips roll back | `test_nfr_rel_02_recompute_failure_rolls_back_line_and_trips` | I | 0 | PASS |
 | Line edit races a publication | The generated trips match the committed line | `test_fr_net_07_line_edit_races_publication_trips_match_line` | I | 0 | PASS |
 
+## Staff list and read (task group 8)
+
+Commands: `U8` is `make test` (596 passed, exit 0, on `a53c8ba`) and `I8` is `make test-integration` with unique
+container names (384 passed, 1 skipped, 8 min 15 s, exit 0, on `a53c8ba`), both from task 8.7, plus `python -m pytest tests/test_contracts.py`
+inside `U8` and `openspec validate add-disruption-management --strict` (exit 0).
+
+| Requirement | Claim | Evidence | Command | Exit code | Verdict |
+|-------------|-------|----------|---------|-----------|---------|
+| Staff list disruptions in any status | `GET /api/v1/admin/disruptions` lists planned, active, resolved and withdrawn disruptions as `disruption-v1` snapshots with the status derived now; `status`, `line_id` and `stop_id` combine with the period; line and stop match as in the public list (one shared SQL fragment) | `test_fr_dis_02_staff_list_every_status`, `test_fr_dis_02_staff_list_status_filter`, `test_fr_dis_02_staff_list_line_filter`, `test_fr_dis_02_staff_list_stop_filter`, `test_fr_dis_02_staff_list_status_from_derived_status`, `test_fr_dis_02_admin_disruption_reads_staff_only` | I8, U8 | 0 | PASS |
+| The staff list filters by period | A disruption is listed when its window (to the earliest of `ends_at`, `resolved_at`, `withdrawn_at`) overlaps `[from, until)`; a window ending at or before `starts_at` counts as that instant; a missing bound is open; `from` not before `until` answers `400` | `test_fr_dis_02_period_excludes_resolved_early_open_ended`, `test_fr_dis_02_withdrawn_listed_until_withdrawal`, `test_fr_dis_02_withdrawn_before_start_listed_at_start`, `test_fr_dis_02_period_bounds_half_open`, `test_fr_dis_02_period_on_clocks_going_back`, `test_fr_dis_02_disruption_crossing_midnight_in_both_days`, `test_fr_his_02_reversed_or_empty_period_400` | I8, U8 | 0 | PASS |
+| The staff list is paged in a stable order | `starts_at` then `disruption_id`, both descending, in pages of at most `limit` linked by the shared opaque cursor; malformed filter, cursor or limit answer `400` | `test_fr_dis_02_pages_stable_while_disruptions_change`, `test_fr_dis_02_staff_list_next_cursor_only_when_more`, `test_fr_dis_02_malformed_staff_list_filter_400`, `test_fr_his_02_admin_disruption_list_filters_and_page` | I8, U8 | 0 | PASS |
+| Staff read one disruption | `GET /api/v1/admin/disruptions/{disruption_id}` answers the snapshot in any status with every trip it ever affected, or `404 DISRUPTION_NOT_FOUND` | `test_fr_dis_02_staff_read_withdrawn_disruption`, `test_fr_dis_02_staff_read_unknown_404`, `test_fr_dis_02_staff_read_unknown_not_found` | I8, U8 | 0 | PASS |
+
+| Scenario | Claim | Evidence | Command | Exit code | Verdict |
+|----------|-------|----------|---------|-----------|---------|
+| Every status is listed | Four disruptions at `2026-12-07T12:00:00Z` come back `planned`, `active`, `resolved`, `withdrawn`, newest first | `test_fr_dis_02_staff_list_every_status` | I8 | 0 | PASS |
+| Status filter | Each of the four filters lists exactly the items whose derived status it names, including a window ended without staff action (`resolved`) and the boundaries `now` = `starts_at` (`active`) and `now` = `ends_at` (`resolved`) | `test_fr_dis_02_staff_list_status_filter` | I8 | 0 | PASS |
+| Filter by line | The cancellation and diversion of line `3` are listed, the cancellation of line `15E` is not | `test_fr_dis_02_staff_list_line_filter` | I8 | 0 | PASS |
+| Filter by stop | `Santos` lists the diversion at `Santos` and the cancellation of line `3`, not the diversion at `Rato` or the cancellation of line `28`; with `line_id` of line `28` too, nothing | `test_fr_dis_02_staff_list_stop_filter` | I8 | 0 | PASS |
+| Passenger lists disruptions | `403 FORBIDDEN`, also with a bad filter | `test_fr_dis_02_staff_list_passenger_403_anonymous_401`, `test_fr_acc_04_passenger_cannot_list_or_read_disruptions` | I8, U8 | 0 | PASS |
+| Anonymous caller lists disruptions | `401 AUTHENTICATION_REQUIRED`, also with a bad filter or token | `test_fr_dis_02_staff_list_passenger_403_anonymous_401`, `test_nfr_sec_01_anonymous_cannot_list_disruptions` | I8, U8 | 0 | PASS |
+| Database down while listing | `503 DEPENDENCY_UNAVAILABLE` | `test_fr_dis_02_staff_list_database_down_503`, `test_nfr_com_05_valid_staff_reads_without_database_503` | I8, U8 | 0 | PASS |
+| Open-ended disruption resolved early | Listed for `2026-12-02`, not for `2026-12-05`; listed with only `until` just after its start, not with only `from` at its resolution | `test_fr_dis_02_period_excludes_resolved_early_open_ended` | I8 | 0 | PASS |
+| Withdrawn disruption stays in history | Listed `withdrawn` for 08:00 to 09:30, not for 12:00 to 14:00 | `test_fr_dis_02_withdrawn_listed_until_withdrawal` | I8 | 0 | PASS |
+| Withdrawn before it started | Listed on `2026-12-10`, its start, not on `2026-12-08`, its withdrawal | `test_fr_dis_02_withdrawn_before_start_listed_at_start` | I8 | 0 | PASS |
+| Period bounds are half-open | For 08:00 to 10:00: ended at 08:00 not listed, starting at 10:00 not listed, starting at 08:00 listed | `test_fr_dis_02_period_bounds_half_open` | I8 | 0 | PASS |
+| Reversed or empty period | `400 VALIDATION_ERROR` for a reversed period, an equal pair, and one instant written in two offsets | `test_fr_dis_02_staff_list_reversed_period_400`, `test_fr_his_02_reversed_or_empty_period_400` | I8, U8 | 0 | PASS |
+| Period on the day the clocks go back | The 25-hour Lisbon day lists the delay, then the diversion starting `01:30Z`, then the one starting `00:30Z` (both 01:30 local); the cancellation ended at the day's start is not listed | `test_fr_dis_02_period_on_clocks_going_back` | I8 | 0 | PASS |
+| Disruption crossing midnight | Listed on `2026-12-18` and on `2026-12-19` | `test_fr_dis_02_disruption_crossing_midnight_in_both_days` | I8 | 0 | PASS |
+| Pages are stable while disruptions change | Five disruptions (two sharing `starts_at`) in pages of 2, 2 and 1, each once in order, while one is resolved and two edited between pages; `next_cursor` null on the last | `test_fr_dis_02_pages_stable_while_disruptions_change` | I8 | 0 | PASS |
+| Malformed filter | `400 VALIDATION_ERROR` for status `ended` or empty, malformed ids, an instant without time zone or a date only, two foreign cursors, `limit` 0, 501 and `ten` | `test_fr_dis_02_malformed_staff_list_filter_400` | U8 | 0 | PASS |
+| Read a withdrawn disruption | `200`, status `withdrawn`, `trip_ids` holding the four trips it cancelled, which are scheduled again | `test_fr_dis_02_staff_read_withdrawn_disruption` | I8 | 0 | PASS |
+| Unknown disruption id | `404 DISRUPTION_NOT_FOUND` | `test_fr_dis_02_staff_read_unknown_404` | I8 | 0 | PASS |
+| Malformed disruption id | `400 VALIDATION_ERROR` | `test_fr_dis_02_staff_read_malformed_id_400` | I8 | 0 | PASS |
+| Passenger reads a disruption | `403 FORBIDDEN` | `test_fr_dis_02_staff_read_passenger_403_anonymous_401`, `test_fr_acc_04_passenger_cannot_list_or_read_disruptions` | I8, U8 | 0 | PASS |
+| Anonymous caller reads a disruption | `401 AUTHENTICATION_REQUIRED` | `test_fr_dis_02_staff_read_passenger_403_anonymous_401`, `test_nfr_sec_01_anonymous_cannot_list_disruptions` | I8, U8 | 0 | PASS |
+
 ## Follow-ups
 
 - **Outbox validation cost (task 5.3).** An open-ended cancellation of a nominal line takes 25 s, 43 of 57 profiled
@@ -89,7 +127,11 @@ skipped, exit 0, on `7a51410`), both from task 7.2, plus `openspec validate add-
 - **Notification and v2 schedule events (task 1.1).** Notification must accept `core.schedule.*` `event_version` 2
   before core's outbox relay publishes them.
 - **#53:** diversion timing and departures listed at the alternative stop.
-- **FEAT-CORE-08:** the staff disruption history read, including who registered a disruption.
+- **FEAT-CORE-08:** who registered or changed a disruption (FR-HIS-03), and the staff history reads of the
+  other resources (#124, option b). The staff disruption list and read are delivered by task group 8.
+- **#123:** answer there that a bad filter or a `from` not before `until` answers `400 VALIDATION_ERROR`, not
+  the `422` the issue asks for (TD-015), and that the operations use `security` rather than `x-role`
+  (TD-012).
 - **FEAT-WEB-06:** staff screens for registering, previewing and managing disruptions.
 - **Archive order.** Archive `add-network-management` and `add-schedules-and-trips` before this change:
   `openspec validate` reports that archiving needs the `network-management` spec they create.
