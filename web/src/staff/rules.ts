@@ -1,0 +1,253 @@
+import type { DisruptionInput, LineStopInput, ScheduleInput } from "../api/coreAdmin";
+import type { TicketTypeInput } from "../api/ticketingAdmin";
+import { daysBetween } from "../format/time";
+import type { TranslationKey } from "../i18n/en";
+
+// The contract's rules, checked before sending so staff keep their input (TD-004). Core still
+// validates and its error code is shown.
+
+/** `LineStops` in core-v1.yaml (TD-008 of add-network-management). */
+export const MAX_TRAVEL_MINUTES = 1440;
+
+/** The first broken rule of a stop sequence, or null. */
+export function lineStopsRule(stops: LineStopInput[]): TranslationKey | null {
+  if (stops.length < 2) {
+    return "staff.rule.twoStops";
+  }
+  if (stops.some((s) => !s.stop_id)) {
+    return "staff.rule.chooseStop";
+  }
+  if (stops.some((s) => !Number.isInteger(s.travel_minutes) || s.travel_minutes < 0)) {
+    return "staff.rule.wholeMinutes";
+  }
+  if (stops[0].travel_minutes !== 0) {
+    return "staff.rule.firstAtZero";
+  }
+  if (stops.some((s) => s.travel_minutes > MAX_TRAVEL_MINUTES)) {
+    return "staff.rule.maxMinutes";
+  }
+  for (let i = 1; i < stops.length; i += 1) {
+    if (stops[i].travel_minutes < stops[i - 1].travel_minutes) {
+      return "staff.rule.neverDecreasing";
+    }
+    if (stops[i].stop_id === stops[i - 1].stop_id) {
+      return "staff.rule.noStopTwiceInARow";
+    }
+  }
+  return null;
+}
+
+/** Stops visited again later in the sequence: valid, but staff confirm it (#61). */
+export function revisitedStops(stops: LineStopInput[]): string[] {
+  const seen = new Set<string>();
+  const again = new Set<string>();
+  for (const { stop_id } of stops) {
+    if (seen.has(stop_id)) {
+      again.add(stop_id);
+    }
+    seen.add(stop_id);
+  }
+  return [...again];
+}
+
+/** The window holds at most 90 service days (TD-003 of add-core-schema-and-contracts). */
+export const MAX_WINDOW_DAYS = 90;
+
+const DEPARTURE = /^([01][0-9]|2[0-3]):[0-5][0-9]$/;
+
+/** The first broken rule of a schedule, or null. */
+export function scheduleRule(input: ScheduleInput): TranslationKey | null {
+  if (!input.line_id) {
+    return "staff.rule.chooseLine";
+  }
+  if (input.days_of_week.length === 0) {
+    return "staff.rule.oneWeekday";
+  }
+  if (!input.valid_from || !input.valid_to) {
+    return "staff.rule.windowDates";
+  }
+  const days = daysBetween(input.valid_from, input.valid_to);
+  if (days < 0) {
+    return "staff.rule.windowOrder";
+  }
+  if (days >= MAX_WINDOW_DAYS) {
+    return "staff.rule.windowLength";
+  }
+  if (!Number.isInteger(input.priority) || input.priority < 0) {
+    return "staff.rule.priority";
+  }
+  if (input.trips.length === 0) {
+    return "staff.rule.oneTrip";
+  }
+  if (input.trips.some((trip) => !DEPARTURE.test(trip.departure))) {
+    return "staff.rule.departure";
+  }
+  if (input.trips.some((trip) => !Number.isInteger(trip.capacity) || trip.capacity < 1)) {
+    return "staff.rule.capacity";
+  }
+  return null;
+}
+
+// ---- add-web-staff-operations ----
+
+/** What the disruption form holds: times as typed, in Lisbon (TD-004, TD-005). */
+export interface DisruptionDraft {
+  type: "delay" | "cancellation" | "diversion";
+  description: string;
+  startsLocal: string;
+  endsLocal: string;
+  /** Cancellation by lines or by trips: never both. */
+  cancelBy: "lines" | "trips";
+  lineIds: string[];
+  tripIds: string[];
+  stops: Array<{ stop_id: string; alternative_stop_id: string | null }>;
+  delayMinutes: string;
+  delayFromSequence: string;
+}
+
+/** `description` in `DisruptionInput`. */
+export const MAX_DESCRIPTION = 2000;
+
+const wholeAtLeastOne = (text: string) => /^\d+$/.test(text.trim()) && Number(text) >= 1;
+
+/**
+ * The `DisruptionInput` body for a draft, or the first broken rule. Only the scope the type allows is
+ * sent (TD-005); the window is converted from Lisbon time to UTC (TD-004).
+ */
+export function disruptionBody(
+  draft: DisruptionDraft,
+  toUtc: (local: string) => string | null
+): { body: DisruptionInput } | { rule: TranslationKey } {
+  const description = draft.description.trim();
+  if (!description || description.length > MAX_DESCRIPTION) {
+    return { rule: "staff.rule.description" };
+  }
+  if (!draft.startsLocal) {
+    return { rule: "staff.rule.start" };
+  }
+  const startsAt = toUtc(draft.startsLocal);
+  const endsAt = draft.endsLocal ? toUtc(draft.endsLocal) : null;
+  if (!startsAt || (draft.endsLocal && !endsAt)) {
+    return { rule: "staff.rule.timeMissingInLisbon" };
+  }
+  if (endsAt && Date.parse(endsAt) <= Date.parse(startsAt)) {
+    return { rule: "staff.rule.endAfterStart" };
+  }
+  const base = { type: draft.type, description, starts_at: startsAt, ends_at: endsAt };
+  switch (draft.type) {
+    case "delay":
+      if (draft.tripIds.length !== 1) {
+        return { rule: "staff.rule.delayTrip" };
+      }
+      if (!wholeAtLeastOne(draft.delayFromSequence)) {
+        return { rule: "staff.rule.delayFrom" };
+      }
+      if (!wholeAtLeastOne(draft.delayMinutes)) {
+        return { rule: "staff.rule.delayMinutes" };
+      }
+      return {
+        body: {
+          ...base,
+          trip_ids: draft.tripIds,
+          delay_minutes: Number(draft.delayMinutes),
+          delay_from_sequence: Number(draft.delayFromSequence),
+        },
+      };
+    case "cancellation":
+      if (draft.cancelBy === "lines") {
+        return draft.lineIds.length
+          ? { body: { ...base, line_ids: draft.lineIds } }
+          : { rule: "staff.rule.oneLine" };
+      }
+      return draft.tripIds.length
+        ? { body: { ...base, trip_ids: draft.tripIds } }
+        : { rule: "staff.rule.someTrips" };
+    case "diversion":
+      if (!draft.lineIds.length) {
+        return { rule: "staff.rule.oneLine" };
+      }
+      if (!draft.stops.length) {
+        return { rule: "staff.rule.someStops" };
+      }
+      if (draft.stops.some((s) => s.alternative_stop_id === s.stop_id)) {
+        return { rule: "staff.rule.alternativeDiffers" };
+      }
+      return { body: { ...base, line_ids: draft.lineIds, stops: draft.stops } };
+  }
+}
+
+/** Euros as typed ("1.60", "1,6" or "2") to integer cents, or null when it is not a valid amount. */
+export function eurosToCents(text: string): number | null {
+  const match = /^(\d+)(?:[.,](\d{1,2}))?$/.exec(text.trim());
+  if (!match) {
+    return null;
+  }
+  const cents = Number(match[1]) * 100 + Number((match[2] ?? "0").padEnd(2, "0"));
+  return cents <= MAX_INT ? cents : null;
+}
+
+/** `TypeInput` limits integers to a signed 32-bit value. */
+export const MAX_INT = 2_147_483_647;
+
+export interface TicketTypeDraft {
+  name: string;
+  price: string;
+  validityMinutes: string;
+  permittedJourneys: string;
+  conditions: string;
+  active: boolean;
+}
+
+const wholeInRange = (text: string) => wholeAtLeastOne(text) && Number(text) <= MAX_INT;
+
+/** The `TypeInput` body for a draft, or the first broken rule. Prices are euros, sent as cents. */
+export function ticketTypeBody(
+  draft: TicketTypeDraft
+): { body: TicketTypeInput } | { rule: TranslationKey } {
+  const name = draft.name.trim();
+  const conditions = draft.conditions.trim();
+  if (!name) {
+    return { rule: "staff.rule.typeName" };
+  }
+  const cents = eurosToCents(draft.price);
+  if (cents === null) {
+    return { rule: "staff.rule.price" };
+  }
+  if (!wholeInRange(draft.validityMinutes)) {
+    return { rule: "staff.rule.validity" };
+  }
+  if (!wholeInRange(draft.permittedJourneys)) {
+    return { rule: "staff.rule.journeys" };
+  }
+  if (!conditions) {
+    return { rule: "staff.rule.conditions" };
+  }
+  return {
+    body: {
+      name,
+      price: { amount: cents, currency: "EUR" },
+      validity_minutes: Number(draft.validityMinutes),
+      permitted_journeys: Number(draft.permittedJourneys),
+      conditions,
+      active: draft.active,
+    },
+  };
+}
+
+/** Past activity reads at most this many days (TD-006). */
+export const MAX_ACTIVITY_DAYS = 31;
+
+/** The first broken rule of a period of Lisbon dates, both inclusive, or null. */
+export function periodRule(first: string, last: string, maxDays?: number): TranslationKey | null {
+  if (!first || !last) {
+    return "staff.rule.periodDates";
+  }
+  const span = daysBetween(first, last);
+  if (span < 0) {
+    return "staff.rule.periodOrder";
+  }
+  if (maxDays !== undefined && span + 1 > maxDays) {
+    return "staff.rule.periodLength";
+  }
+  return null;
+}

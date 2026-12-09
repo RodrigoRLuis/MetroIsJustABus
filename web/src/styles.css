@@ -554,3 +554,198 @@ a:focus-visible {
   gap: 0.25rem 0.75rem;
   margin: 0.25rem 0;
 }
+
+/* Staff network and schedule screens (add-web-network-administration) */
+.staff-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.375rem;
+  margin-bottom: 1rem;
+}
+
+.staff-nav .nav-link {
+  color: var(--primary);
+  border: 1px solid var(--primary);
+  background: var(--surface);
+}
+
+.staff-nav .nav-link--active {
+  color: var(--primary-contrast);
+  background: var(--primary);
+}
+
+.staff-menu .form-hint {
+  margin: 0.25rem 0 0;
+}
+
+.staff-list h3 {
+  margin: 0 0 0.25rem;
+  font-size: 1rem;
+}
+
+.staff-list li > .btn-row,
+.staff-list li > .form-stack,
+.staff-list li > form {
+  margin-top: 0.5rem;
+}
+
+.status-tag {
+  display: inline-block;
+  padding: 0 0.375rem;
+  border-radius: 0.25rem;
+  border: 1px solid var(--border);
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.status-tag--active,
+.status-tag--published,
+.status-tag--scheduled,
+.status-tag--issued,
+.status-tag--accepted {
+  color: var(--ok-text);
+  background: var(--ok-bg);
+  border-color: #a7f3d0;
+}
+
+.status-tag--draft,
+.status-tag--disruption-planned {
+  color: var(--planned-text);
+  background: var(--planned-bg);
+  border-color: var(--planned-border);
+}
+
+/* A disruption in effect, an expired or used-up ticket and a refused boarding read as warnings. */
+.status-tag--disruption-active,
+.status-tag--rejected,
+.status-tag--expired,
+.status-tag--exhausted,
+.status-tag--deactivated,
+.status-tag--withdrawn,
+.status-tag--cancelled {
+  color: var(--warn-text);
+  background: var(--warn-bg);
+  border-color: var(--warn-border);
+}
+
+.confirm-box {
+  border: 1px solid var(--planned-border);
+  background: var(--planned-bg);
+  color: var(--planned-text);
+  border-radius: 0.375rem;
+  padding: 0.5rem 0.75rem;
+}
+
+.confirm-box p {
+  margin: 0 0 0.5rem;
+}
+
+.form-stack--wide {
+  max-width: 40rem;
+}
+
+.stop-sequence,
+.weekday-picker {
+  border: 1px solid var(--border);
+  border-radius: 0.375rem;
+  padding: 0.5rem 0.75rem;
+}
+
+.stop-sequence legend,
+.weekday-picker legend {
+  font-weight: 600;
+  font-size: 0.875rem;
+}
+
+.weekday-picker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.75rem;
+}
+
+.stop-sequence__list {
+  margin: 0 0 0.5rem;
+  padding-left: 1.25rem;
+}
+
+.stop-sequence__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.5rem;
+  margin-bottom: 0.5rem;
+}
+
+.stop-sequence__row .form-field {
+  flex: 1 1 10rem;
+}
+
+.stop-summary {
+  margin: 0;
+  padding-left: 1.25rem;
+  font-size: 0.875rem;
+}
+
+.capacity-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.5rem;
+}
+
+/* ---- Staff operations (add-web-staff-operations) ---- */
+
+.choice-list {
+  border: 1px solid var(--border);
+  border-radius: 0.375rem;
+  padding: 0.5rem 0.75rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+}
+
+.detail-list {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0.25rem 1rem;
+  margin: 0 0 1rem;
+}
+
+.detail-list dt {
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.detail-list dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.data-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.875rem;
+}
+
+.data-table th,
+.data-table td {
+  text-align: left;
+  padding: 0.375rem 0.5rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.feedback-warning {
+  background: var(--planned-bg);
+  color: var(--planned-text);
+  border: 1px solid var(--planned-border);
+  border-radius: 0.375rem;
+  padding: 0.5rem 0.75rem;
+  margin-bottom: 0.75rem;
+}
+
+@media (max-width: 40rem) {
+  .detail-list {
+    grid-template-columns: 1fr;
+  }
+}

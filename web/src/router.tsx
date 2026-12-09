@@ -12,7 +12,21 @@ export const PASSENGER_ROUTES = [
   "/account",
 ] as const;
 
-export const STAFF_ROUTES = ["/staff"] as const;
+export const STAFF_ROUTES = [
+  "/staff",
+  "/staff/stops",
+  "/staff/lines",
+  "/staff/schedules",
+  "/staff/schedules/:scheduleId",
+  "/staff/trips",
+  "/staff/disruptions",
+  "/staff/disruptions/:disruptionId",
+  "/staff/ticket-types",
+  "/staff/tickets",
+  "/staff/validations",
+  "/staff/occupancy",
+  "/staff/activity",
+] as const;
 
 export type KnownRoute =
   | (typeof PASSENGER_ROUTES)[number]
