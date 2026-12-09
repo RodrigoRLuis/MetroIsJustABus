@@ -114,6 +114,43 @@ def test_fr_net_06_stop_created_event_reaches_notification_queue(
     assert outbox(core_db) == [(delivered["event_id"], "core.stop.created", NOW)]
 
 
+def test_fr_net_06_schedule_published_events_reach_their_queues(
+    core_db, client, staff, broker_url, tmp_path
+):
+    stops = [new_stop(client, staff, name) for name in ("Santos", "Rato")]
+    line_id = new_line(client, staff, stops, code="3", name="Santos - Rato", minutes=[0, 10])
+    schedule = client.post("/api/v1/admin/schedules", headers=staff, json={
+        "line_id": line_id,
+        "name": "Line 3 Monday",
+        "days_of_week": [1],
+        "valid_from": "2026-12-07",
+        "valid_to": "2026-12-07",
+        "priority": 0,
+        "trips": [{"departure": departure, "capacity": 80} for departure in ("07:15", "10:00")],
+    })
+    assert schedule.status_code == 201, schedule.json
+    published = client.post(
+        f"/api/v1/admin/schedules/{schedule.json['schedule_id']}/publication", headers=staff
+    )
+    assert published.status_code == 200, published.json
+    worker, relay = worker_for(core_db, broker_url, tmp_path)
+
+    worker.run_once(NOW)
+    relay.disconnect()
+
+    to_notification = received(broker_url, NOTIFICATION_QUEUE)
+    to_ticketing = received(broker_url, TICKETING_QUEUE)
+    [schedule_event] = [
+        event for event in to_notification if event["event_type"] == "core.schedule.published"
+    ]
+    assert schedule_event["data"]["schedule_id"] == schedule.json["schedule_id"]
+    # The generated trips go to ticketing, which keeps its copy of trips; notification does not
+    # consume core.trip.scheduled.
+    assert [event["event_type"] for event in to_ticketing] == ["core.trip.scheduled"] * 2
+    assert "core.trip.scheduled" not in {event["event_type"] for event in to_notification}
+    assert all(published_at == NOW for _, _, published_at in outbox(core_db))
+
+
 def test_fr_dis_06_disruption_registered_event_reaches_notification_queue(
     core_db, client, staff, broker_url, tmp_path
 ):
