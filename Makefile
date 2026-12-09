@@ -1,4 +1,4 @@
-.PHONY: test test-integration lint validate compose-up compose-down dev-keys
+.PHONY: test test-integration test-performance lint validate compose-up compose-down dev-keys
 
 PYTHON_SOURCES := shared core ticketing notification tests testsupport conftest.py infra
 
@@ -38,6 +38,14 @@ test-integration:
 	RABBITMQ_URL=amqp://test:test@127.0.0.1:$(TEST_MQ_PORT)/ \
 	RABBITMQ_MANAGEMENT_URL=http://127.0.0.1:$(TEST_MQ_MANAGEMENT_PORT)/api \
 	python -m pytest -m integration
+
+# NFR-PRF-01 load measurement, on demand (TD-009 of add-passenger-consultation). Needs `make compose-up`
+# on an empty core database: seeds the nominal volume into the local compose project (never a deployed
+# environment), then measures the seven consultation reads. Reset with `docker compose down -v`.
+test-performance:
+	python -m testsupport.consultation_volume --start "$$(date +%F)" \
+	  | docker compose --env-file .env exec -T core-db psql -U core -d core_db -q -v ON_ERROR_STOP=1
+	python tests/performance/consultation_load.py --base-url http://localhost:8000
 
 lint:
 	python -m ruff check $(PYTHON_SOURCES)

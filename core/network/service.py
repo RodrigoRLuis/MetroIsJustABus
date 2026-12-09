@@ -1,4 +1,5 @@
-"""Network management rules (FR-NET-01, FR-NET-02, FR-NET-05..07): no HTTP, no SQL.
+"""Network management rules (FR-NET-01, FR-NET-02, FR-NET-05..07) and the public network reads
+(FR-INF-01..03, TD-002 of add-passenger-consultation): no HTTP, no SQL.
 
 Every committed change appends exactly one snapshot event to the outbox in the same transaction;
 updates that change nothing and repeated deactivations append none (TD-009).
@@ -56,6 +57,12 @@ class NetworkStore(Protocol):
 
     def list_stops(self, status: str | None) -> list[Stop]: ...
 
+    def find_stop(self, stop_id: uuid.UUID) -> Stop | None: ...
+
+    def search_stops(self, name: str) -> list[Stop]: ...
+
+    def active_lines_serving(self, stop_id: uuid.UUID) -> list[uuid.UUID]: ...
+
     def share_lock_stops(self, stop_ids: list[uuid.UUID]) -> dict[uuid.UUID, str]: ...
 
     def insert_line(self, code: str, name: str, now: datetime) -> uuid.UUID: ...
@@ -63,6 +70,8 @@ class NetworkStore(Protocol):
     def lock_line(self, line_id: uuid.UUID) -> Line | None: ...
 
     def find_line(self, line_id: uuid.UUID) -> Line: ...
+
+    def find_line_or_none(self, line_id: uuid.UUID) -> Line | None: ...
 
     def update_line(self, line_id: uuid.UUID, name: str, now: datetime) -> None: ...
 
@@ -273,3 +282,29 @@ class NetworkService:
 
     def list_lines(self, status: str | None) -> list[Line]:
         return self.store.list_lines(status)
+
+    # Public reads (FR-INF-01..03) -------------------------------------------------------------
+    # Deactivated items are readable by id, because past trips, tickets and notifications link to
+    # them, and never listed (TD-002 of add-passenger-consultation).
+
+    def public_lines(self) -> list[Line]:
+        return self.store.list_lines(ACTIVE)
+
+    def public_line(self, line_id: uuid.UUID) -> Line:
+        line = self.store.find_line_or_none(line_id)
+        if line is None:
+            raise LineNotFound()
+        return line
+
+    def public_stops(self, name: str | None) -> list[Stop]:
+        return self.store.search_stops(name) if name is not None else self.store.list_stops(ACTIVE)
+
+    def public_stop(self, stop_id: uuid.UUID) -> tuple[Stop, list[uuid.UUID]]:
+        """The stop and the ids of the active lines serving it. A deactivated stop has none: an
+        active line never holds a deactivated stop (FEAT-CORE-03), so there is nothing to ask."""
+        stop = self.store.find_stop(stop_id)
+        if stop is None:
+            raise StopNotFound()
+        if stop.status != ACTIVE:
+            return stop, []
+        return stop, self.store.active_lines_serving(stop_id)

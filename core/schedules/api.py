@@ -1,5 +1,7 @@
 """HTTP handlers for /api/v1/admin/schedules: check the staff token, validate input, call the
-service, map results and errors. Bodies follow contracts/openapi/core-v1.yaml."""
+service, map results and errors. Also the public timetable read /api/v1/lines/{line_id}/timetable
+(FR-INF-04, FR-INF-05, FR-INF-07), which never reads a token (FR-INF-09). Bodies follow
+contracts/openapi/core-v1.yaml."""
 
 import logging
 import re
@@ -10,6 +12,8 @@ from flask import Blueprint, current_app, g, jsonify, request
 
 from core.accounts.api import RequestInvalid, body
 from core.database import connect
+from core.disruptions.repository import DisruptionRepository
+from core.disruptions.service import DisruptionService
 from core.network.api import parse_uuid
 from core.network.model import LineNotActive, LineNotFound
 from core.outbox import Outbox
@@ -44,9 +48,9 @@ def database_url() -> str:
 
 def service(connection: Any) -> ScheduleService:
     repository, outbox = ScheduleRepository(connection), Outbox(connection)
-    return ScheduleService(
-        repository, TripPlanner(repository, outbox), current_app.extensions["core.clock"], outbox
-    )
+    clock = current_app.extensions["core.clock"]
+    notices = DisruptionService(DisruptionRepository(connection), clock)
+    return ScheduleService(repository, TripPlanner(repository, outbox), clock, outbox, notices)
 
 
 def log(message: str) -> None:
@@ -166,6 +170,15 @@ def withdraw_schedule(schedule_id: str) -> Any:
         schedule = service(connection).withdraw(schedule_uuid, g.correlation_id)
     log(f"Schedule withdrawal handled schedule_id={schedule.schedule_id}")
     return jsonify(schedule.summary())
+
+
+@blueprint.get("/api/v1/lines/<line_id>/timetable")
+def get_line_timetable(line_id: str) -> Any:
+    line_uuid = parse_uuid("line_id", line_id)
+    day = date_field("date", request.args.get("date"))
+    with connect(database_url()) as connection:
+        timetable = service(connection).timetable(line_uuid, day)
+    return jsonify(timetable)
 
 
 ERRORS: dict[type[Exception], tuple[str, str, int]] = {
