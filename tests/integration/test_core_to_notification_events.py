@@ -15,6 +15,7 @@ from pathlib import Path
 import pika
 import pytest
 
+from core.app import create_app
 from core.database import connect as core_connect
 from core.dispatcher import Dispatcher
 from core.dispatcher import broker_parameters as dispatcher_parameters
@@ -22,6 +23,8 @@ from core.messaging import EventPublisher
 from core.outbox import Outbox
 from notification.worker import Worker, broker_parameters, handle_event
 from platform_common.events import event_envelope
+from testsupport import core_api
+from testsupport.clock import FixedClock
 from testsupport.core_events import body, core_event
 
 pytestmark = pytest.mark.integration
@@ -411,4 +414,75 @@ def test_nfr_rel_06_retried_event_behind_newer_change_recorded_stale(
         datetime(2026, 12, 8, 10, 5, tzinfo=timezone.utc),
         uuid.UUID(cancelled["event_id"]),
     )
+    assert notification_depths(broker_url) == (0, 0, 0)
+
+
+# --- A schedule's events from core's own outbox (accept-schedule-events-v2/7.2) ---------------
+# Core's API writes the events in the same transaction as the schedule (#98), and the dispatcher
+# publishes them (#122). No event is built by the test. FR-NET-06, NFR-COM-08, NFR-TST-04.
+
+
+def test_fr_net_06_core_schedule_events_reach_notification_through_dispatcher(
+    broker_url, database_factory, tmp_path, caplog
+):
+    core_db, notification_db = database_factory("core"), database_factory("notification")
+    clock = FixedClock(datetime(2026, 12, 7, 10, 0, tzinfo=timezone.utc))
+    app = create_app(database_url=core_db.app_url, clock=clock)
+    # create_app configures the process's logging and clears the root handlers, caplog's included.
+    logging.getLogger().addHandler(caplog.handler)
+    client = app.test_client()
+    token = app.extensions["core.token_issuer"].issue(uuid.uuid4(), "staff", clock())
+    staff = {"Authorization": f"Bearer {token}", "X-Correlation-Id": core_api.CORRELATION_ID}
+    stop_ids = core_api.new_stops(client, staff, 2)
+    line_id = core_api.new_line(client, staff, stop_ids, minutes=[0, 30])
+    created = client.post(
+        "/api/v1/admin/schedules",
+        json={
+            "line_id": line_id,
+            "name": "Line 15E weekdays",
+            "days_of_week": [1, 2, 3, 4, 5],
+            "valid_from": "2026-12-07",
+            "valid_to": "2026-12-18",
+            "priority": 0,
+            "trips": [{"departure": "18:15", "capacity": 80}],
+        },
+        headers=staff,
+    )
+    assert created.status_code == 201, created.json
+    schedule = f"/api/v1/admin/schedules/{created.json['schedule_id']}"
+    # A minute between the changes, so that the withdrawal is the schedule's newest change.
+    clock.advance(60)
+    assert client.post(f"{schedule}/publication", headers=staff).status_code == 200
+    clock.advance(60)
+    assert client.post(f"{schedule}/withdrawal", headers=staff).status_code == 200
+
+    with core_db.connect_owner() as owner:
+        written = core_api.events(owner)
+    assert [
+        (event["event_type"], event["event_version"])
+        for event in written
+        if event["event_type"].startswith("core.schedule.")
+    ] == [("core.schedule.published", 2), ("core.schedule.withdrawn", 2)]
+    bound = {
+        binding["routing_key"]
+        for binding in definitions()["bindings"]
+        if binding["destination"] == NOTIFICATION_QUEUE
+    }
+    delivered = [event for event in written if event["event_type"] in bound]
+
+    assert dispatch(core_db, broker_url, tmp_path) == 0
+    with caplog.at_level(logging.INFO, logger="notification.worker"):
+        assert worker_for(broker_url, notification_db, tmp_path / "alive").run() == 0
+
+    # Every event core wrote for notification is accepted once: none is dead-lettered.
+    assert sorted(outcomes_of(caplog)) == sorted(
+        f"{event['event_type']} {event['event_id']}: accepted" for event in delivered
+    )
+    assert sorted(processed_ids(notification_db)) == sorted(e["event_id"] for e in delivered)
+    with notification_db.connect_owner() as owner:
+        newest = owner.execute(
+            "SELECT event_id FROM latest_changes WHERE resource_type = 'schedule'"
+        ).fetchall()
+    withdrawn = [e["event_id"] for e in written if e["event_type"] == "core.schedule.withdrawn"]
+    assert [str(row[0]) for row in newest] == withdrawn
     assert notification_depths(broker_url) == (0, 0, 0)
