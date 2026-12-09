@@ -28,7 +28,7 @@ services:
     ports: ["8000:8000"]
     networks: [app]
     restart: unless-stopped
-    # The API only writes events to its outbox; core-dispatcher publishes them. A broker outage must
+    # The API only writes events to its outbox; core-worker publishes them. A broker outage must
     # not keep the API from starting (add-event-delivery-retries TD-001, NFR-AVL-02).
     depends_on:
       core-migrate: {condition: service_completed_successfully}
@@ -37,15 +37,16 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
-  # Publishes core's committed outbox events to the broker (add-event-delivery-retries). Same image
-  # as the API. It exits when its retries run out, and the restart policy starts it again; the
-  # events wait in the outbox meanwhile.
-  core-dispatcher:
+  # Core's background tasks: publishing the outbox to the broker and purging published events
+  # (add-event-publishing, ADR-013). Same image as the API. A failing task is retried every 8 s at
+  # most and never stops another; the process keeps running and turns unhealthy instead of exiting.
+  # A deploy that renames this service runs `up --remove-orphans`, so no old core-dispatcher stays.
+  core-worker:
     image: metroisjustabus/core:${GIT_COMMIT:-local}
     build:
       context: .
       dockerfile: core/Dockerfile
-    command: ["python", "-m", "core.dispatcher"]
+    command: ["python", "-m", "core.worker"]
     environment:
       APP_VERSION: ${APP_VERSION}
       GIT_COMMIT: ${GIT_COMMIT}
@@ -56,11 +57,10 @@ services:
     depends_on:
       core-migrate: {condition: service_completed_successfully}
       rabbitmq-definitions: {condition: service_completed_successfully}
-    # Healthy only while it makes progress: its heartbeat file changed in the last 15 s, touched on
-    # every poll. Same timing as notification-worker, so a run that cannot reach the broker or the
-    # database is marked unhealthy within that run.
+    # Healthy only while it makes progress and no task has failed 5 runs in a row: its heartbeat
+    # file changed in the last 15 s. Same timing as notification-worker.
     healthcheck:
-      test: ["CMD", "python", "-m", "core.dispatcher", "--healthcheck"]
+      test: ["CMD", "python", "-m", "core.worker", "--healthcheck"]
       interval: 5s
       timeout: 3s
       retries: 2

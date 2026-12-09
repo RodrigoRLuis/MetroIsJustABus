@@ -317,7 +317,9 @@ jobs:
           git reset --hard "$GITHUB_SHA"
           commit=$(git rev-parse --short HEAD)
           set_commit "$commit"
-          docker compose --env-file .env up --build -d
+          # --remove-orphans: a service renamed by the commit (core-dispatcher became core-worker)
+          # must not keep running next to its successor (add-event-publishing TD-007).
+          docker compose --env-file .env up --build -d --remove-orphans
 
           if probe "$commit"; then
             git rev-parse HEAD > .last-healthy-commit
@@ -339,7 +341,8 @@ jobs:
           git reset --hard "$previous"
           previous_short=$(git rev-parse --short HEAD)
           set_commit "$previous_short"
-          docker compose --env-file .env up -d --no-build || docker compose --env-file .env up -d --build
+          docker compose --env-file .env up -d --no-build --remove-orphans \
+            || docker compose --env-file .env up -d --build --remove-orphans
           if probe "$previous_short"; then
             echo "::warning::Rolled back production to the last healthy commit $previous_short."
             show_versions
