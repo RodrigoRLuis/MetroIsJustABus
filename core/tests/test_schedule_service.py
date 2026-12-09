@@ -483,6 +483,23 @@ def test_fr_dis_06_unchanged_trip_writes_no_event():
     assert store.updated[trip_id] == updated
 
 
+def test_fr_dis_04_cancellation_rewrites_no_stop_times():
+    """A cancellation changes the status alone (TD-004), so the stop rows stay: rewriting those of
+    every trip a long cancellation covers went past core's 150 ms statement timeout."""
+    store, _, trip_id = delayed_day()
+    trip_planner, outbox = planner(store)
+    rewritten = []
+    store.replace_stop_times = lambda trips, now: rewritten.append(set(trips))
+
+    cancellation = registered("cancellation", "2026-12-08T00:00:00Z", "2026-12-09T00:00:00Z")
+    rebuild(store, trip_planner, cancellation, trip_id)
+
+    assert store.trips[trip_id].status == CANCELLED
+    assert store.updated[trip_id] == NOW
+    assert outbox.types() == ["core.trip.cancelled"]
+    assert rewritten == []
+
+
 def test_fr_dis_02_reinstated_trip_follows_current_line():
     store, _, trip_id = delayed_day()
     trip_planner, outbox = planner(store)
