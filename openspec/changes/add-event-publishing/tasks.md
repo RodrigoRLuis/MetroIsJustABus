@@ -70,7 +70,7 @@ Unit tests run with `make test`, integration tests with `make test-integration`.
   - Add `test_nfr_avl_02_relay_run_publishes_at_most_100`.
 
   Verify that `make test` passes. (Refs: NFR-REL-02, NFR-COM-05, NFR-COM-06, NFR-AVL-02, TD-002)
-- [ ] 3.2 In `core/messaging.py`, add `type=event["event_type"]` to the message properties, and nothing else.
+- [x] 3.2 In `core/messaging.py`, add `type=event["event_type"]` to the message properties, and nothing else.
   Verify with the unit test `test_fr_net_06_message_type_is_event_type`, which passes, and with an extension of the
   integration test of the delivered message's identity that asserts its `type`. (Refs: FR-NET-06, FR-DIS-06, TD-003)
 - [ ] 3.3 Add the lag check to the relay.
