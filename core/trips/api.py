@@ -14,6 +14,7 @@ from typing import Any
 
 from flask import Blueprint, current_app, g, jsonify, request
 
+from core.audit.log import AuditLog
 from core.database import connect
 from core.network.model import StopNotFound
 from core.network.repository import NetworkRepository
@@ -117,12 +118,15 @@ def optional(name: str, parse: Any) -> Any:
     return None if value is None else parse(name, value)
 
 
-def service(connection: Any) -> TripService:
+def service(connection: Any, actor: uuid.UUID | None = None) -> TripService:
+    """The capacity override passes the signed-in account as actor of its audit entry (TD-005
+    of add-history-and-audit); reads pass none."""
     return TripService(
         TripRepository(connection),
         current_app.extensions["core.clock"],
         Outbox(connection),
         NetworkRepository(connection),
+        AuditLog(connection, actor) if actor is not None else None,
     )
 
 
@@ -189,7 +193,8 @@ def override_trip_capacity(trip_id: str) -> Any:
     trip_uuid = parse_uuid("trip_id", trip_id)
     capacity = capacity_body()
     with connect(database_url()) as connection:
-        trip = service(connection).override_capacity(trip_uuid, capacity, g.correlation_id)
+        staff = service(connection, g.principal.account_id)
+        trip = staff.override_capacity(trip_uuid, capacity, g.correlation_id)
     logger.info(
         f"Trip capacity override handled trip_id={trip['trip_id']}",
         extra={"component": "core", "correlation_id": g.correlation_id},

@@ -348,7 +348,7 @@ def services(connection, clock) -> SimpleNamespace:
     return SimpleNamespace(
         network=NetworkService(NetworkRepository(connection), clock, outbox, planner, audit),
         schedules=ScheduleService(repository, planner, clock, outbox, audit=audit),
-        trips=TripService(TripRepository(connection), clock, outbox),
+        trips=TripService(TripRepository(connection), clock, outbox, audit=audit),
     )
 
 

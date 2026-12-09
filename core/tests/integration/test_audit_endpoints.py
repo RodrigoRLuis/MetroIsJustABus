@@ -249,3 +249,49 @@ def test_fr_his_03_schedule_changes_recorded(client, owner, token, line_id, cloc
     assert_recorded(draft_entries[1], "schedule", "withdrawn", calls[4], dropped)
     draft_calls = {calls[3]["X-Correlation-Id"], calls[4]["X-Correlation-Id"]}
     assert not [e for e in events(owner) if e["correlation_id"] in draft_calls]
+
+
+# Trips (task 4.4) --------------------------------------------------------------------------------
+
+CAPACITY = "/api/v1/admin/trips/{trip_id}/capacity"
+
+
+@pytest.fixture
+def trip_id(client, staff, line_id) -> str:
+    """A trip of tomorrow, 2026-12-08, which has not started at NOW."""
+    schedule = client.post(
+        SCHEDULES, json=schedule_input(line_id, valid_from="2026-12-08", valid_to="2026-12-08"),
+        headers=staff,
+    )
+    assert schedule.status_code == 201, schedule.json
+    published = client.post(
+        f"{SCHEDULES}/{schedule.json['schedule_id']}/publication", headers=staff
+    )
+    assert published.status_code == 200, published.json
+    trips = client.get(f"/api/v1/trips?line_id={line_id}").json["items"]
+    return sorted(trips, key=lambda trip: trip["stops"][0]["scheduled_at"])[0]["trip_id"]
+
+
+def test_fr_his_03_capacity_override_recorded(client, owner, token, trip_id, clock):
+    clock.advance(60)
+    headers = token()
+    body = checked(
+        client.put(CAPACITY.format(trip_id=trip_id), json={"capacity": 120}, headers=headers),
+        CAPACITY, "put", 200,
+    )
+
+    (entry,) = audit_entries(owner, trip_id)
+    assert_recorded(entry, "trip", "capacity_overridden", headers, body)
+    assert entry["snapshot"]["capacity"] == 120
+    assert entry["occurred_at"] == body["updated_at"]
+
+
+def test_fr_his_03_same_capacity_records_nothing(client, owner, token, trip_id, clock):
+    path = CAPACITY.format(trip_id=trip_id)
+    checked(client.put(path, json={"capacity": 120}, headers=token()), CAPACITY, "put", 200)
+    clock.advance(60)
+
+    again = checked(client.put(path, json={"capacity": 120}, headers=token()), CAPACITY, "put", 200)
+
+    assert again["capacity"] == 120
+    assert [entry["action"] for entry in audit_entries(owner, trip_id)] == ["capacity_overridden"]

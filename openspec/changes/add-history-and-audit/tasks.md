@@ -108,7 +108,7 @@ is checked against `audit-entry-v1.schema.json`. Unit tests run with `make test`
 
   Endpoint test: `test_fr_his_03_schedule_changes_recorded`. Verify with `make test` and `make test-integration`.
   (Refs: FR-HIS-03, TD-002, TD-005)
-- [ ] 4.4 Record `overrideTripCapacity` in `TripService`, with action `capacity_overridden`; the same capacity
+- [x] 4.4 Record `overrideTripCapacity` in `TripService`, with action `capacity_overridden`; the same capacity
   again records nothing. Endpoint tests:
   - `test_fr_his_03_capacity_override_recorded`;
   - `test_fr_his_03_same_capacity_records_nothing`.
