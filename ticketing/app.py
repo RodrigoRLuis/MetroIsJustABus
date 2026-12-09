@@ -1,4 +1,5 @@
 import os
+import signal
 from datetime import datetime, timezone
 from threading import Event, Thread
 
@@ -12,6 +13,7 @@ from ticketing.occupancy_worker import project_occupancy
 from ticketing.purchase_api import purchases
 from ticketing.purchases import SimulatedPayment
 from ticketing.ticket_api import tickets
+from ticketing.trip_event_worker import consume_trip_events
 from ticketing.validation_api import staff_validation_history, validations
 
 
@@ -32,6 +34,7 @@ def create_app() -> Flask:
         PURCHASE_CLOCK=lambda: datetime.now(timezone.utc),
         TICKET_CLOCK=lambda: datetime.now(timezone.utc),
         OCCUPANCY_BACKFILL=backfill,
+        OCCUPANCY_CLOCK=lambda: datetime.now(timezone.utc),
         VALIDATION_BACKFILL=backfill,
         VALIDATION_CLOCK=lambda: datetime.now(timezone.utc),
     )
@@ -47,16 +50,35 @@ def create_app() -> Flask:
 app = create_app()
 
 if __name__ == "__main__":
-    stop_projection = Event()
+    stop_workers = Event()
+    workers = []
     database_url = app.config["TICKETING_DATABASE_URL"]
+    rabbitmq_url = os.getenv("RABBITMQ_URL")
     if database_url:
-        Thread(
+        workers.append(Thread(
             target=project_occupancy,
-            args=(database_url, stop_projection),
+            args=(database_url, stop_workers),
             name="occupancy-projection",
             daemon=True,
-        ).start()
+        ))
+        if rabbitmq_url:
+            workers.append(Thread(
+                target=consume_trip_events,
+                args=(database_url, rabbitmq_url, stop_workers),
+                name="trip-events",
+                daemon=True,
+            ))
+
+    def terminate(signum, frame):
+        raise SystemExit(0)
+
+    signal.signal(signal.SIGTERM, terminate)
     try:
+        for worker in workers:
+            worker.start()
         app.run(host="0.0.0.0", port=int(os.getenv("PORT", "8001")))
     finally:
-        stop_projection.set()
+        stop_workers.set()
+        for worker in workers:
+            if worker.ident is not None:
+                worker.join(timeout=3)

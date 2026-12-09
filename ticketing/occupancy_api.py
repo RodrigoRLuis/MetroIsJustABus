@@ -17,7 +17,9 @@ register_error_handlers(occupancy)
 def service():
     config = current_app.config
     return OccupancyService(
-        OccupancyRepository(config["TICKETING_DATABASE_URL"]), config["OCCUPANCY_BACKFILL"]
+        OccupancyRepository(config["TICKETING_DATABASE_URL"]),
+        config["OCCUPANCY_BACKFILL"],
+        config["OCCUPANCY_CLOCK"],
     )
 
 

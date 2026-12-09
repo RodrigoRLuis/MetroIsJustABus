@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timezone
 from uuid import uuid4
 
 import jwt
@@ -58,6 +58,7 @@ def app_factory(keys):
             TESTING=True,
             JWT_PUBLIC_KEY=keys[1],
             TICKETING_DATABASE_URL=database.app_url,
+            OCCUPANCY_CLOCK=lambda: datetime(2026, 12, 8, 12, tzinfo=timezone.utc),
         )
         return app
 
