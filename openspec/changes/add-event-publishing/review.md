@@ -115,3 +115,10 @@ only for the new module (rows 3.1 and 3.4).
 - **Shared image tag.** `docker-compose.yml` names the core image `metroisjustabus/core:local`, so building the
   `metro-events` stack for 5.3 also retagged the image of any other local stack; rebuild it with `up --build`.
 - **Prerequisites.** #116 (`feat/add-disruption-management`, the PR's base) and #120 are open.
+- **Merge of the base after apply (`375f3d7`).** Before the PR opened, `feat/add-disruption-management` had moved
+  on to `f9c8184` (the staff list and read of disruptions, passenger consultation and `main`). It renamed the
+  trip-id lock to `lock_trips_by_id` exactly as 1.1 did, so that merged cleanly. Conflicts: this change's
+  `.openspec.yaml`, which git took for a rename of the archived `add-schedules-and-trips` one (kept), and
+  `tests/test_contracts.py` (the base's new tests kept). No migration came in. After the merge:
+  `python -m ruff check` (all passed), `make test` (920 passed), `make test-integration` (518 passed, 1 skipped),
+  and `openspec validate --strict` for this change and `add-disruption-management` (both valid), all exit 0.
