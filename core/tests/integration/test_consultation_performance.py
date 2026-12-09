@@ -1,0 +1,125 @@
+"""Consultation reads at the nominal volume of NFR-PRF-01 (NFR-PRF-05; TD-009 and TD-010 of
+add-passenger-consultation).
+
+One database per module is seeded once with testsupport.consultation_volume and analysed. The plan
+test explains the exact statements the repositories run and fails on any sequential scan of the two
+large tables. It gates CI on the cause of slow reads that matters most, without depending on the
+runner's speed; timing itself is measured on demand by `make test-performance`.
+"""
+
+from collections.abc import Iterator
+from datetime import date, datetime, timedelta, timezone
+from typing import Any
+
+import psycopg
+import pytest
+
+from core.disruptions.repository import LIST_DISRUPTIONS, TIMETABLE_NOTICES
+from core.trips.repository import STOP_DEPARTURES
+from core.trips.timing import lisbon_day_bounds
+from testsupport import consultation_volume as volume
+from testsupport.database import DatabaseFactory, TestDatabase, ensure_app_roles, require_url
+
+pytestmark = pytest.mark.integration
+
+START = date(2026, 12, 7)
+NOW = datetime(2026, 12, 7, 8, 0, tzinfo=timezone.utc)
+LARGE_TABLES = {"trips", "trip_stop_times"}
+
+
+@pytest.fixture(scope="module")
+def nominal_db() -> Iterator[TestDatabase]:
+    admin_url = require_url("TEST_POSTGRES_URL")
+    ensure_app_roles(admin_url)
+    factory = DatabaseFactory(admin_url)
+    try:
+        database = factory("core")
+        with database.connect_owner(autocommit=True) as connection:
+            connection.execute(volume.nominal_sql(START))
+        yield database
+    finally:
+        factory.drop_all()
+
+
+@pytest.fixture
+def owner(nominal_db) -> Iterator[psycopg.Connection]:
+    with nominal_db.connect_owner(autocommit=True) as connection:
+        yield connection
+
+
+def count(owner, query: str) -> int:
+    return owner.execute(query).fetchone()[0]
+
+
+def test_nfr_prf_05_nominal_volume_seeded_once(owner):
+    counts = {
+        table: count(owner, f"SELECT count(*) FROM {table}")
+        for table in ("stops", "lines", "line_stops", "schedules", "schedule_trips", "trips",
+                      "trip_stop_times", "disruptions")
+    }
+    assert counts == {
+        "stops": 400, "lines": 20, "line_stops": 500, "schedules": 20, "schedule_trips": 1100,
+        "trips": volume.EXPECTED_TRIPS, "trip_stop_times": volume.EXPECTED_STOP_TIMES,
+        "disruptions": 40,
+    }
+    assert volume.EXPECTED_TRIPS == 99_000 and volume.EXPECTED_STOP_TIMES == 2_475_000
+    interchanges = count(owner, "SELECT count(*) FROM (SELECT stop_id FROM line_stops"
+                                " GROUP BY stop_id HAVING count(*) > 1) AS shared")
+    assert interchanges == 100
+    statuses = dict(owner.execute("SELECT status, count(*) FROM trips GROUP BY status").fetchall())
+    assert set(statuses) == {"scheduled", "cancelled", "withdrawn"}
+    closed = owner.execute(
+        "SELECT count(*) FILTER (WHERE resolved_at IS NOT NULL),"
+        " count(*) FILTER (WHERE withdrawn_at IS NOT NULL),"
+        " count(*) FILTER (WHERE starts_at > %s) FROM disruptions", (NOW,)
+    ).fetchone()
+    assert closed == (10, 10, 20)  # planned and withdrawn ones start after the start date
+
+    with pytest.raises(psycopg.errors.RaiseException, match="already holds lines"):
+        owner.execute(volume.nominal_sql(START))
+    assert count(owner, "SELECT count(*) FROM lines") == 20
+    assert count(owner, "SELECT count(*) FROM trips") == volume.EXPECTED_TRIPS
+
+
+def plan_nodes(node: dict[str, Any]) -> Iterator[dict[str, Any]]:
+    yield node
+    for child in node.get("Plans", []):
+        yield from plan_nodes(child)
+
+
+def explain(owner, statement: str, params: dict[str, Any]) -> list[dict[str, Any]]:
+    # A client-side cursor inlines the parameters, so the planner sees the values a custom plan
+    # of the endpoint's query would.
+    cursor = psycopg.ClientCursor(owner)
+    (plan,) = cursor.execute(f"EXPLAIN (FORMAT JSON) {statement}", params).fetchone()[0]
+    return list(plan_nodes(plan["Plan"]))
+
+
+def test_nfr_prf_01_consultation_queries_use_indexes(owner):
+    # An interchange stop served by lines N1 and N2, and line N1.
+    stop_id, line_id = owner.execute(
+        "SELECT ls.stop_id, ls.line_id FROM line_stops ls JOIN lines l ON l.id = ls.line_id"
+        " WHERE l.code = 'N1' AND ls.sequence = 22"
+    ).fetchone()
+    assert count(owner, f"SELECT count(*) FROM line_stops WHERE stop_id = '{stop_id}'") == 2
+    day = START + timedelta(days=5)
+    day_start, day_end = lisbon_day_bounds(day)
+    statements = {
+        "STOP_DEPARTURES": (STOP_DEPARTURES, {
+            "stop_id": stop_id, "from": NOW + timedelta(days=10), "limit": 10,
+        }),
+        "TIMETABLE_NOTICES": (TIMETABLE_NOTICES, {
+            "line_id": line_id, "day": day, "day_start": day_start, "day_end": day_end,
+        }),
+        "LIST_DISRUPTIONS": (LIST_DISRUPTIONS, {"now": NOW, "line_id": None, "stop_id": stop_id}),
+    }
+
+    for name, (statement, params) in statements.items():
+        nodes = explain(owner, statement, params)
+        scans = [
+            node["Relation Name"] for node in nodes
+            if node["Node Type"] == "Seq Scan" and node.get("Relation Name") in LARGE_TABLES
+        ]
+        assert scans == [], f"{name} scans {scans} sequentially"
+        used = {node.get("Index Name") for node in nodes} - {None}
+        assert used, f"{name} uses no index"

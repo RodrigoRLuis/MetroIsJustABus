@@ -19,6 +19,7 @@ from core.schedules.model import (
     Schedule,
     ScheduleNotFound,
     ScheduleStateInvalid,
+    winning_schedule,
 )
 from core.trips.service import local_time
 from core.trips.timing import lisbon_date, stop_times
@@ -59,6 +60,10 @@ class ScheduleStore(Protocol):
 
     def set_status(self, schedule_id: uuid.UUID, status: str, now: datetime) -> Schedule: ...
 
+    def published_schedules(
+        self, line_id: uuid.UUID, first: date, last: date
+    ) -> list[Schedule]: ...
+
 
 class TripReconcile(Protocol):
     def lock_trips(self, line_id: uuid.UUID, first: date, last: date | None = None) -> None: ...
@@ -72,39 +77,60 @@ class EventOutbox(Protocol):
     def append(self, event: dict[str, Any]) -> None: ...
 
 
+class NoticeReader(Protocol):
+    """The disruption service of core/disruptions, as the timetable needs it (TD-004 of
+    add-passenger-consultation)."""
+
+    def notices(self, line_id: uuid.UUID, day: date) -> list[dict[str, Any]]: ...
+
+
+def template_trips(
+    schedule: Schedule, line_stops: list[LineStop], day: date
+) -> list[dict[str, Any]]:
+    """TemplateTrip of core-v1.yaml, ordered by departure: stop times are computed from the line's
+    current stops and travel times (TD-001), never stored. Local times are wall-clock minutes after
+    the service day's midnight, so they are the same on any day, a daylight-saving day included;
+    only the instants, which are not returned, depend on it (TD-003 of add-passenger-consultation).
+    """
+    return [
+        {
+            "schedule_trip_id": str(trip.schedule_trip_id),
+            "departure": local_time(trip.departure_minutes),
+            "capacity": trip.capacity,
+            "stop_times": [
+                {
+                    "sequence": stop.sequence,
+                    "stop_id": str(stop.stop_id),
+                    "local_time": local_time(stop.local_minutes),
+                }
+                for stop in stop_times(day, trip.departure_minutes, line_stops)
+            ],
+        }
+        for trip in schedule.trips
+    ]
+
+
 def detail(schedule: Schedule, line_stops: list[LineStop]) -> dict[str, Any]:
-    """ScheduleDetail of core-v1.yaml: template stop times are computed from the line's current
-    stops and travel times (TD-001), never stored."""
-    return {
-        **schedule.summary(),
-        "trips": [
-            {
-                "schedule_trip_id": str(trip.schedule_trip_id),
-                "departure": local_time(trip.departure_minutes),
-                "capacity": trip.capacity,
-                "stop_times": [
-                    {
-                        "sequence": stop.sequence,
-                        "stop_id": str(stop.stop_id),
-                        "local_time": local_time(stop.local_minutes),
-                    }
-                    # Any day gives the same local times; only instants depend on it.
-                    for stop in stop_times(schedule.valid_from, trip.departure_minutes, line_stops)
-                ],
-            }
-            for trip in schedule.trips
-        ],
-    }
+    """ScheduleDetail of core-v1.yaml."""
+    trips = template_trips(schedule, line_stops, schedule.valid_from)
+    return {**schedule.summary(), "trips": trips}
 
 
 class ScheduleService:
     def __init__(
-        self, store: ScheduleStore, planner: TripReconcile, clock: Clock, outbox: EventOutbox
+        self,
+        store: ScheduleStore,
+        planner: TripReconcile,
+        clock: Clock,
+        outbox: EventOutbox,
+        notices: NoticeReader | None = None,
     ):
+        # Only the timetable reads notices.
         self.store = store
         self.planner = planner
         self.clock = clock
         self.outbox = outbox
+        self.notices = notices
 
     def create(
         self,
@@ -140,6 +166,28 @@ class ScheduleService:
 
     def list_schedules(self, line_id: uuid.UUID | None) -> list[Schedule]:
         return self.store.list_schedules(line_id)
+
+    def timetable(self, line_id: uuid.UUID, day: date) -> dict[str, Any]:
+        """Timetable of core-v1.yaml: what is planned (TD-007 of add-core-schema-and-contracts).
+        The day's winning schedule's template trips on the line's current stops, and the notices.
+        A deactivated line runs nothing, so its timetable is empty (TD-002, TD-003 of
+        add-passenger-consultation)."""
+        assert self.notices is not None
+        status = self.store.find_line_status(line_id)
+        if status is None:
+            raise LineNotFound()
+        result: dict[str, Any] = {
+            "line_id": str(line_id), "date": day.isoformat(), "schedule_id": None, "trips": [],
+            "notices": [],
+        }
+        if status != ACTIVE:
+            return result
+        winner = winning_schedule(self.store.published_schedules(line_id, day, day), day)
+        if winner is not None:
+            result["schedule_id"] = str(winner.schedule_id)
+            result["trips"] = template_trips(winner, self.store.line_stops(line_id), day)
+        result["notices"] = self.notices.notices(line_id, day)
+        return result
 
     def _lock(self, schedule_id: uuid.UUID) -> tuple[str, Schedule]:
         """Line first, then schedule (TD-007). The line id is read before the lock; it never

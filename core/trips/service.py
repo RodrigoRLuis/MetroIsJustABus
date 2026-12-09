@@ -1,9 +1,12 @@
-"""Trip snapshots (TD-012, TD-014) and the capacity override (FR-OCC-01; TD-004, TD-009 of
-add-schedules-and-trips): no HTTP, no SQL."""
+"""Trip snapshots (TD-012, TD-014), the capacity override (FR-OCC-01; TD-004, TD-009 of
+add-schedules-and-trips) and the next departures at a stop (FR-INF-06; TD-007 of
+add-passenger-consultation): no HTTP, no SQL."""
 
 import uuid
+from datetime import datetime
 from typing import Any, Protocol
 
+from core.network.model import ACTIVE, Stop, StopNotFound
 from core.trips.model import Position, TripFilter
 from platform_common.auth import Clock
 from platform_common.events import event_envelope
@@ -31,10 +34,40 @@ class TripStore(Protocol):
 
     def stops_of(self, trip_ids: list[uuid.UUID]) -> dict[uuid.UUID, list[dict[str, Any]]]: ...
 
+    def departures(
+        self, stop_id: uuid.UUID, start: datetime, limit: int
+    ) -> list[dict[str, Any]]: ...
+
+
+class StopReader(Protocol):
+    """The network repository of core/network, as the departures need it."""
+
+    def find_stop(self, stop_id: uuid.UUID) -> Stop | None: ...
+
 
 def local_time(local_minutes: int) -> str:
     # Minutes after the service day's local midnight; may pass 24:00 (TD-006).
     return f"{local_minutes // 60:02d}:{local_minutes % 60:02d}"
+
+
+def optional_id(value: uuid.UUID | None) -> str | None:
+    return str(value) if value else None
+
+
+def departure(row: dict[str, Any]) -> dict[str, Any]:
+    """Departure of core-v1.yaml: not_served and alternative_stop_id as stored (TD-008 of
+    add-passenger-consultation)."""
+    return {
+        "trip_id": str(row["trip_id"]),
+        "line_id": str(row["line_id"]),
+        "sequence": row["sequence"],
+        "local_time": local_time(row["local_minutes"]),
+        "scheduled_at": utc(row["scheduled_at"]),
+        "expected_at": utc(row["expected_at"]),
+        "status": row["status"],
+        "not_served": row["not_served"],
+        "alternative_stop_id": optional_id(row["alternative_stop_id"]),
+    }
 
 
 def snapshot(trip: dict[str, Any], stops: list[dict[str, Any]]) -> dict[str, Any]:
@@ -54,9 +87,7 @@ def snapshot(trip: dict[str, Any], stops: list[dict[str, Any]]) -> dict[str, Any
                 "scheduled_at": utc(stop["scheduled_at"]),
                 "expected_at": utc(stop["expected_at"]),
                 "not_served": stop["not_served"],
-                "alternative_stop_id": (
-                    str(stop["alternative_stop_id"]) if stop["alternative_stop_id"] else None
-                ),
+                "alternative_stop_id": optional_id(stop["alternative_stop_id"]),
             }
             for stop in sorted(stops, key=lambda stop: stop["sequence"])
         ],
@@ -69,12 +100,17 @@ class EventOutbox(Protocol):
 
 class TripService:
     def __init__(
-        self, store: TripStore, clock: Clock | None = None, outbox: EventOutbox | None = None
+        self,
+        store: TripStore,
+        clock: Clock | None = None,
+        outbox: EventOutbox | None = None,
+        stops: StopReader | None = None,
     ):
-        # The read endpoints need neither clock nor outbox.
+        # The trip reads need neither clock nor outbox; only the departures read stops.
         self.store = store
         self.clock = clock
         self.outbox = outbox
+        self.stops = stops
 
     def get_trip(self, trip_id: uuid.UUID) -> dict[str, Any]:
         trip = self.store.find_trip(trip_id)
@@ -92,6 +128,20 @@ class TripService:
         items = [snapshot(row, stops.get(row["id"], [])) for row in page]
         last = page[-1] if has_more else None
         return items, Position(last["updated_at"], last["id"]) if last else None
+
+    def departures(
+        self, stop_id: uuid.UUID, start: datetime | None, limit: int
+    ) -> list[dict[str, Any]]:
+        """What is running at the stop from `start`, by default now (TD-007 of
+        add-passenger-consultation). A deactivated stop has none: nothing runs there (TD-002)."""
+        assert self.clock is not None and self.stops is not None
+        stop = self.stops.find_stop(stop_id)
+        if stop is None:
+            raise StopNotFound()
+        if stop.status != ACTIVE:
+            return []
+        rows = self.store.departures(stop_id, start or self.clock(), limit)
+        return [departure(row) for row in rows]
 
     def override_capacity(
         self, trip_id: uuid.UUID, capacity: int, correlation_id: str
