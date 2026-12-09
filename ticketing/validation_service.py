@@ -1,0 +1,115 @@
+from dataclasses import dataclass
+from datetime import datetime
+from uuid import UUID
+
+from ticketing.backfill import DependencyUnavailable
+from ticketing.catalogue import KeyConflict
+from ticketing.ticket_lifecycle import TicketLifecycle
+from ticketing.trip_read_model import resolve_trip
+
+
+class TicketNotFound(LookupError):
+    pass
+
+
+class StopOutsideTrip(ValueError):
+    pass
+
+
+@dataclass(frozen=True)
+class BoardingRequest:
+    ticket_id: UUID
+    trip_id: UUID
+    stop_id: UUID
+    submitted_at: datetime
+
+
+def replay(intent, previous):
+    original = BoardingRequest(
+        previous["ticket_id"],
+        previous["trip_id"],
+        previous["stop_id"],
+        previous["submitted_at"] or previous["validated_at"],
+    )
+    if original != intent:
+        raise KeyConflict()
+    return previous
+
+
+def boarding_line(snapshot, stop_id):
+    try:
+        line_id = UUID(snapshot["line_id"])
+        status = snapshot["status"]
+        if status not in ("scheduled", "cancelled", "withdrawn"):
+            raise ValueError
+        stops = set()
+        for stop in snapshot["stops"]:
+            skipped = stop["not_served"]
+            if not isinstance(skipped, bool):
+                raise ValueError
+            served_id = stop["alternative_stop_id"] if skipped else stop["stop_id"]
+            if served_id is not None:
+                stops.add(UUID(served_id))
+        if not snapshot["stops"]:
+            raise ValueError
+    except (AttributeError, KeyError, TypeError, ValueError) as error:
+        raise DependencyUnavailable("Trip boarding information is unavailable") from error
+    if stop_id not in stops:
+        raise StopOutsideTrip()
+    return line_id, status
+
+
+def rejection_reason(lifecycle, instant, status):
+    if status != "scheduled":
+        return f"TRIP_{status.upper()}"
+    state = lifecycle.state_at(instant)
+    if state != "issued":
+        return f"TICKET_{state.upper()}"
+    if instant < lifecycle.valid_from:
+        return "TICKET_NOT_YET_VALID"
+    return None
+
+
+def validation_history(repository, **filters):
+    rows = repository.history(**filters)
+    accepted = sum(row["decision"] == "accepted" for row in rows)
+    return rows, accepted, len(rows) - accepted
+
+
+class ValidationService:
+    def __init__(self, repository, trips, backfill, clock):
+        self.repository = repository
+        self.trips = trips
+        self.backfill = backfill
+        self.clock = clock
+
+    def validate(self, account, key, intent, correlation_id):
+        with self.repository.transaction() as transaction:
+            previous = transaction.find_decision(account, key)
+            if previous is not None:
+                return replay(intent, previous)
+            if transaction.find_ticket(account, intent.ticket_id) is None:
+                raise TicketNotFound()
+
+        # A cold trip may require a network request. Keep it outside the ticket lock.
+        trip = resolve_trip(self.trips, self.backfill, intent.trip_id, correlation_id)
+        with self.repository.transaction() as transaction:
+            ticket = transaction.find_ticket(account, intent.ticket_id, lock=True)
+            previous = transaction.find_decision(account, key)
+            if previous is not None:
+                return replay(intent, previous)
+            if ticket is None:
+                raise TicketNotFound()
+            line_id, status = boarding_line(trip["payload"], intent.stop_id)
+            instant = self.clock()
+            lifecycle = TicketLifecycle(
+                ticket["state"], ticket["remaining_journeys"], ticket["valid_from"],
+                ticket["valid_until"],
+            )
+            reason = rejection_reason(lifecycle, instant, status)
+            decision = transaction.record(account, key, intent, line_id, instant, reason)
+            if decision is None:
+                return replay(intent, transaction.find_decision(account, key))
+            if reason is None:
+                transaction.consume(account, intent.ticket_id, lifecycle.consume(instant))
+            return decision

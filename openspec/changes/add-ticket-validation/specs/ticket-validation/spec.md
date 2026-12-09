@@ -1,0 +1,98 @@
+# Ticket validation delta
+
+## Purpose
+
+Authorize ticket use when a passenger boards and retain validation decisions for operational history.
+
+## ADDED Requirements
+
+### Requirement: Passenger boarding decisions
+
+Ticketing SHALL authenticate the passenger and evaluate only their own ticket against the purchased revision, remaining journeys, the server's UTC decision time and the boarding context from the Core trip snapshot. Each completed decision SHALL return 200 with a stable validation ID, and a rejection SHALL include a machine-readable reason.
+Implements: FR-VAL-01, FR-VAL-02, FR-VAL-03, FR-ACC-04, NFR-SEC-01, NFR-COM-03, NFR-COM-05, NFR-DAT-03
+
+#### Scenario: Validate a held ticket
+- **WHEN** a signed-in passenger presents their usable ticket at a served boarding stop on a scheduled trip
+- **THEN** Ticketing returns 200 with an accepted decision and the UTC decision instant.
+
+#### Scenario: Reject an unusable ticket
+- **WHEN** a held ticket is expired, exhausted or before the start of its validity window
+- **THEN** Ticketing returns 200 with a rejected decision and a specific reason code without consuming a journey.
+
+#### Scenario: Validate during a diversion
+- **WHEN** an active trip snapshot replaces a skipped stop with an alternative
+- **THEN** the alternative is eligible for boarding, while the skipped stop is ineligible unless separately served by the trip.
+- **WHEN** the requested stop is not eligible for boarding
+- **THEN** Ticketing returns 422 STOP_OUTSIDE_TRIP and records no completed decision.
+
+#### Scenario: Trip cannot board
+- **WHEN** the requested trip is cancelled or withdrawn
+- **THEN** Ticketing returns a rejected decision with a trip-status reason and consumes no journey.
+
+#### Scenario: Credentials and resource ownership
+- **WHEN** the token is missing or invalid, or the verified role is staff
+- **THEN** Ticketing returns 401 AUTHENTICATION_REQUIRED or 403 FORBIDDEN, respectively.
+- **WHEN** a passenger presents an unknown ticket or a ticket owned by another account
+- **THEN** both return 404 NOT_FOUND without disclosing ticket or trip details.
+
+#### Scenario: Trip missing from the local read model
+- **WHEN** Core confirms the trip does not exist
+- **THEN** Ticketing returns 404 NOT_FOUND.
+- **WHEN** Core cannot return the missing trip within the backfill budget
+- **THEN** Ticketing returns 503 DEPENDENCY_UNAVAILABLE without consuming a journey or committing a decision.
+- **WHEN** the local snapshot exists and Core is unavailable
+- **THEN** Ticketing can decide using that snapshot.
+
+#### Scenario: UTC validity boundaries
+- **WHEN** the decision instant reaches the exclusive validity end or precedes the inclusive start, including windows crossing midnight or a daylight-saving transition in Lisbon
+- **THEN** the same UTC comparisons apply regardless of the supplied time offset.
+- **WHEN** the client submits a timestamp from before expiry after the ticket has expired
+- **THEN** the submitted time does not extend the validity window.
+
+### Requirement: Validation ledger and safe journey consumption
+
+Ticketing SHALL append each completed decision and atomically consume one journey only on acceptance. Ticketing SHALL replay the original completed decision for an identical request under the same account and key, and SHALL reject reuse of that key for different input.
+Implements: FR-VAL-04, FR-VAL-05, FR-VAL-06, FR-VAL-07, FR-VAL-08, NFR-REL-01, NFR-REL-03, NFR-DAT-01
+
+#### Scenario: Replay and conflicting reuse
+- **WHEN** an identical request is retried using the same account and key, including after a lost response or restart
+- **THEN** the original decision and ID are returned and no additional journey or validation is recorded.
+- **WHEN** the same account reuses the key with different input
+- **THEN** Ticketing returns 409 IDEMPOTENCY_CONFLICT and preserves the original decision.
+
+#### Scenario: Competing boardings
+- **WHEN** two requests with different keys concurrently attempt to use the same ticket's final journey
+- **THEN** exactly one can be accepted, the ticket becomes exhausted and the rejected decision consumes nothing.
+
+#### Scenario: Commit fails
+- **WHEN** storage fails before both the journey update and the decision commit
+- **THEN** neither change is durable, the API reports 503 DEPENDENCY_UNAVAILABLE and a retry can complete once.
+
+#### Scenario: Occupancy consumes the ledger
+- **WHEN** Ticketing's occupancy worker processes a committed accepted validation
+- **THEN** it can record one contribution under the validation ID, including across retries, and rejected decisions contribute nothing.
+
+### Requirement: Staff validation history and totals
+
+Ticketing SHALL restrict validation history to verified staff and SHALL return recorded decisions and totals for the same selection, using optional ticket, ticket type, line, trip, stop and UTC period filters.
+Implements: FR-VAL-09, FR-ACC-04, NFR-SEC-01, NFR-COM-03, NFR-COM-05, NFR-DAT-03, NFR-ARC-04
+
+#### Scenario: Combined filters and aggregate counts
+- **WHEN** staff combine any supported filters
+- **THEN** the filters are combined with AND, `from` is inclusive and `until` exclusive, and accepted and rejected totals cover exactly that selection.
+- **WHEN** the selection is empty
+- **THEN** Ticketing returns an empty validation list and two zero totals.
+
+#### Scenario: Invalid bounds
+- **WHEN** a filter is malformed or `from` is at or after `until`
+- **THEN** Ticketing returns 400 INVALID_INPUT.
+
+#### Scenario: Local-time boundaries
+- **WHEN** the period spans midnight or a daylight-saving transition with explicit offsets
+- **THEN** the service compares UTC instants and applies the same inclusive and exclusive bounds.
+
+#### Scenario: Authorization and storage failure
+- **WHEN** the caller lacks valid credentials or presents a verified passenger token
+- **THEN** the API returns 401 AUTHENTICATION_REQUIRED or 403 FORBIDDEN, respectively.
+- **WHEN** Ticketing storage is unavailable
+- **THEN** the API returns 503 DEPENDENCY_UNAVAILABLE without partial history or totals.

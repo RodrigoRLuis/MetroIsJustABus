@@ -12,11 +12,13 @@ from ticketing.occupancy_worker import project_occupancy
 from ticketing.purchase_api import purchases
 from ticketing.purchases import SimulatedPayment
 from ticketing.ticket_api import tickets
+from ticketing.validation_api import validations
 
 
 def create_app() -> Flask:
     app = Flask(__name__)
     core_url = os.getenv("CORE_INTERNAL_URL")
+    backfill = CoreBackfillClient(core_url) if core_url else None
     install_runtime(
         app,
         "ticketing",
@@ -29,12 +31,15 @@ def create_app() -> Flask:
         PAYMENT_SIMULATOR=SimulatedPayment(os.getenv("TICKETING_PAYMENT_MODE", "approve")),
         PURCHASE_CLOCK=lambda: datetime.now(timezone.utc),
         TICKET_CLOCK=lambda: datetime.now(timezone.utc),
-        OCCUPANCY_BACKFILL=CoreBackfillClient(core_url) if core_url else None,
+        OCCUPANCY_BACKFILL=backfill,
+        VALIDATION_BACKFILL=backfill,
+        VALIDATION_CLOCK=lambda: datetime.now(timezone.utc),
     )
     app.register_blueprint(catalogue)
     app.register_blueprint(purchases)
     app.register_blueprint(tickets)
     app.register_blueprint(occupancy)
+    app.register_blueprint(validations)
     return app
 
 

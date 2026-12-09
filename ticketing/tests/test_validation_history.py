@@ -1,0 +1,127 @@
+from datetime import datetime
+from uuid import uuid4
+
+import pytest
+
+from testsupport import contracts
+from ticketing.app import create_app
+from ticketing.tests.test_ticketing_schema import INSTANT
+from ticketing.tests.test_validations import ENDPOINT, provision
+from ticketing.validation_api import staff_validation_history
+
+HISTORY = "/api/v1/admin/validations"
+HISTORY_SCHEMA = (
+    contracts.uri(contracts.CONTRACTS / "openapi/ticketing-v1.yaml")
+    + "#/components/schemas/History"
+)
+
+
+def test_staff_validation_history_is_not_registered():
+    assert create_app().test_client().get(HISTORY).status_code == 404
+
+
+@pytest.fixture
+def history_client(app, database, token):
+    app.config["VALIDATION_CLOCK"] = lambda: datetime.fromisoformat(INSTANT)
+    app.register_blueprint(staff_validation_history)
+    return app.test_client(), {"Authorization": "Bearer " + token(role="staff")}
+
+
+@pytest.mark.integration
+def test_fr_val_09_staff_validation_history_filters_and_totals(database, token, history_client):
+    client, staff_headers = history_client
+    intent, passenger_headers, trip = provision(database, token)
+    other_intent, other_headers, _ = provision(database, token)
+
+    accepted = client.post(ENDPOINT, json=intent, headers=passenger_headers).json
+    rejected = client.post(
+        ENDPOINT, json=intent, headers={**passenger_headers, "Idempotency-Key": "second"},
+    ).json
+    other = client.post(ENDPOINT, json=other_intent, headers=other_headers).json
+    assert (accepted["decision"], rejected["decision"], other["decision"]) == (
+        "accepted", "rejected", "accepted",
+    )
+    with database.connect_app() as conn:
+        (type_id,) = conn.execute(
+            "SELECT r.ticket_type_id FROM tickets t JOIN purchases p USING (purchase_id)"
+            " JOIN ticket_type_revisions r USING (revision_id) WHERE t.ticket_id=%s",
+            (intent["ticket_id"],),
+        ).fetchone()
+        conn.execute("UPDATE ticket_types SET active=false WHERE ticket_type_id=%s", (type_id,))
+
+    filters = {
+        "ticket_id": intent["ticket_id"], "ticket_type_id": str(type_id),
+        "line_id": trip["line_id"], "trip_id": intent["trip_id"], "stop_id": intent["stop_id"],
+        "from": "2026-12-05T13:00:00Z", "until": "2026-12-05T13:00:01Z",
+    }
+    result = client.get(HISTORY, query_string=filters, headers=staff_headers)
+    assert result.status_code == 200
+    assert not contracts.errors(HISTORY_SCHEMA, result.json)
+    assert result.json == {
+        "validations": sorted(
+            [accepted, rejected], key=lambda decision: decision["validation_id"], reverse=True
+        ),
+        "accepted_count": 1,
+        "rejected_count": 1,
+    }
+    empty = {"validations": [], "accepted_count": 0, "rejected_count": 0}
+    for field in ("ticket_id", "ticket_type_id", "line_id", "trip_id", "stop_id"):
+        assert client.get(
+            HISTORY, query_string={**filters, field: str(uuid4())}, headers=staff_headers
+        ).json == empty
+    everything = client.get(HISTORY, headers=staff_headers).json
+    assert everything["accepted_count"] == 2
+    assert everything["rejected_count"] == 1
+    assert other in everything["validations"]
+
+
+@pytest.mark.integration
+def test_nfr_dat_03_validation_history_utc_bounds(app, database, token, history_client):
+    client, staff_headers = history_client
+    intent, passenger_headers, _ = provision(database, token)
+    app.config["VALIDATION_CLOCK"] = lambda: datetime.fromisoformat("2026-10-25T00:30:00Z")
+    first = client.post(ENDPOINT, json=intent, headers=passenger_headers).json
+    app.config["VALIDATION_CLOCK"] = lambda: datetime.fromisoformat("2026-10-25T01:30:00Z")
+    client.post(
+        ENDPOINT, json=intent, headers={**passenger_headers, "Idempotency-Key": "at-until"},
+    )
+    range_filters = {"from": "2026-10-25T01:30:00+01:00", "until": "2026-10-25T01:30:00+00:00"}
+    response = client.get(HISTORY, query_string=range_filters, headers=staff_headers)
+    assert response.json["validations"] == [first]
+    midnight = {"from": "2026-12-05T23:59:00Z", "until": "2026-12-06T00:01:00Z"}
+    midnight_result = client.get(HISTORY, query_string=midnight, headers=staff_headers)
+    assert midnight_result.json["validations"] == []
+
+    for bad_query in (
+        {**range_filters, "from": range_filters["until"]},
+        {**range_filters, "from": "2026-10-25T01:30:00"},
+        {"ticket_id": "invalid"},
+        {"ticket_id": [str(uuid4()), str(uuid4())]},
+        {"account_id": str(uuid4())},
+    ):
+        response = client.get(HISTORY, query_string=bad_query, headers=staff_headers)
+        assert (response.status_code, response.json["error"]["code"]) == (400, "INVALID_INPUT")
+
+
+@pytest.mark.integration
+def test_fr_acc_04_validation_history_is_staff_only(token, history_client):
+    client, staff_headers = history_client
+    assert client.get(HISTORY).status_code == 401
+    assert client.get(HISTORY, headers={"Authorization": "Bearer invalid"}).status_code == 401
+    passenger = {"Authorization": "Bearer " + token(role="passenger")}
+    denied = client.get(HISTORY, headers=passenger, query_string={"trip_id": "invalid"})
+    assert denied.status_code == 403
+    assert client.get(HISTORY, headers=staff_headers).status_code == 200
+
+
+@pytest.mark.integration
+def test_nfr_com_05_validation_history_storage_failure(app, database, history_client):
+    client, staff_headers = history_client
+    with database.connect_owner() as conn:
+        conn.execute("LOCK TABLE validations IN ACCESS EXCLUSIVE MODE")
+        unavailable = client.get(HISTORY, headers=staff_headers)
+    assert (unavailable.status_code, unavailable.json["error"]["code"]) == (
+        503, "DEPENDENCY_UNAVAILABLE",
+    )
+    app.config["TICKETING_DATABASE_URL"] = None
+    assert client.get(HISTORY, headers=staff_headers).status_code == 503
