@@ -11,6 +11,7 @@ from typing import Any
 from flask import Blueprint, current_app, g, jsonify, request
 
 from core.accounts.api import RequestInvalid, body
+from core.audit.log import AuditLog
 from core.database import connect
 from core.network.model import (
     ACTIVE,
@@ -49,11 +50,14 @@ def database_url() -> str:
     return current_app.config.get("CORE_DATABASE_URL") or required_env("CORE_DATABASE_URL")
 
 
-def service(connection: Any) -> NetworkService:
+def service(connection: Any, actor: uuid.UUID | None = None) -> NetworkService:
+    """Staff writes pass the signed-in account as actor of their audit entry (TD-005 of
+    add-history-and-audit); reads pass none."""
     outbox = Outbox(connection)
     planner = TripPlanner(ScheduleRepository(connection), outbox)
+    audit = AuditLog(connection, actor) if actor is not None else None
     return NetworkService(
-        NetworkRepository(connection), current_app.extensions["core.clock"], outbox, planner
+        NetworkRepository(connection), current_app.extensions["core.clock"], outbox, planner, audit
     )
 
 
@@ -124,7 +128,8 @@ def list_admin_stops() -> Any:
 def create_stop() -> Any:
     fields = body(STOP_FIELDS, required=set(STOP_FIELDS))
     with connect(database_url()) as connection:
-        stop = service(connection).create_stop(**fields, correlation_id=g.correlation_id)
+        staff = service(connection, g.principal.account_id)
+        stop = staff.create_stop(**fields, correlation_id=g.correlation_id)
     log(f"Stop created stop_id={stop.stop_id}")
     return jsonify(stop.snapshot()), 201
 
@@ -135,7 +140,8 @@ def update_stop(stop_id: str) -> Any:
     stop_uuid = parse_uuid("stop_id", stop_id)
     fields = body(STOP_FIELDS, required=set())
     with connect(database_url()) as connection:
-        stop = service(connection).update_stop(stop_uuid, fields, g.correlation_id)
+        staff = service(connection, g.principal.account_id)
+        stop = staff.update_stop(stop_uuid, fields, g.correlation_id)
     log(f"Stop update handled stop_id={stop.stop_id}")
     return jsonify(stop.snapshot())
 
@@ -145,7 +151,8 @@ def update_stop(stop_id: str) -> Any:
 def deactivate_stop(stop_id: str) -> Any:
     stop_uuid = parse_uuid("stop_id", stop_id)
     with connect(database_url()) as connection:
-        stop = service(connection).deactivate_stop(stop_uuid, g.correlation_id)
+        staff = service(connection, g.principal.account_id)
+        stop = staff.deactivate_stop(stop_uuid, g.correlation_id)
     log(f"Stop deactivation handled stop_id={stop.stop_id}")
     return jsonify(stop.snapshot())
 
@@ -164,7 +171,8 @@ def list_admin_lines() -> Any:
 def create_line() -> Any:
     fields = body(LINE_FIELDS, required=set(LINE_FIELDS))
     with connect(database_url()) as connection:
-        line = service(connection).create_line(**fields, correlation_id=g.correlation_id)
+        staff = service(connection, g.principal.account_id)
+        line = staff.create_line(**fields, correlation_id=g.correlation_id)
     log(f"Line created line_id={line.line_id}")
     return jsonify(line.snapshot()), 201
 
@@ -175,7 +183,8 @@ def update_line(line_id: str) -> Any:
     line_uuid = parse_uuid("line_id", line_id)
     fields = body(LINE_UPDATE_FIELDS, required=set())
     with connect(database_url()) as connection:
-        line = service(connection).update_line(line_uuid, fields, g.correlation_id)
+        staff = service(connection, g.principal.account_id)
+        line = staff.update_line(line_uuid, fields, g.correlation_id)
     log(f"Line update handled line_id={line.line_id}")
     return jsonify(line.snapshot())
 
@@ -185,7 +194,8 @@ def update_line(line_id: str) -> Any:
 def deactivate_line(line_id: str) -> Any:
     line_uuid = parse_uuid("line_id", line_id)
     with connect(database_url()) as connection:
-        line = service(connection).deactivate_line(line_uuid, g.correlation_id)
+        staff = service(connection, g.principal.account_id)
+        line = staff.deactivate_line(line_uuid, g.correlation_id)
     log(f"Line deactivation handled line_id={line.line_id}")
     return jsonify(line.snapshot())
 

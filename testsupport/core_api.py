@@ -14,6 +14,9 @@ from testsupport import contracts
 STOPS = "/api/v1/admin/stops"
 LINES = "/api/v1/admin/lines"
 CORRELATION_ID = "3c0a6f9e-2b7d-4e51-8a3f-9d6c1b2e4f70"
+# The actor of staff writes that tests call on a service directly, without a request.
+TEST_ACTOR = "5e0f9a1b-3c2d-4e6f-8a7b-9c0d1e2f3a4b"
+AUDIT_ENTRY_SCHEMA = contracts.uri(contracts.CONTRACTS / "schemas" / "audit-entry-v1.schema.json")
 
 
 def event_schema(event_type: str) -> str:
@@ -51,6 +54,34 @@ def events(owner, event_type: str | None = None) -> list[dict]:
         }
         for row in rows
     ]
+
+
+def audit_entries(owner, entity_id: str | None = None) -> list[dict]:
+    """Stored audit entries in the shape of audit-entry-v1, oldest first; each is checked against
+    the schema here, so no test can forget it."""
+    rows = owner.execute(
+        "SELECT audit_entry_id, occurred_at, actor_account_id, entity_type, entity_id, action,"
+        " correlation_id, snapshot FROM audit_entries"
+        + (" WHERE entity_id = %s" if entity_id else "")
+        + " ORDER BY occurred_at, audit_entry_id",
+        (entity_id,) if entity_id else (),
+    ).fetchall()
+    entries = [
+        {
+            "audit_entry_id": str(row[0]),
+            "occurred_at": utc_instant(row[1]),
+            "actor_account_id": str(row[2]) if row[2] else None,
+            "entity_type": row[3],
+            "entity_id": str(row[4]),
+            "action": row[5],
+            "correlation_id": row[6],
+            "snapshot": row[7],
+        }
+        for row in rows
+    ]
+    for entry in entries:
+        assert not contracts.errors(AUDIT_ENTRY_SCHEMA, entry), entry
+    return entries
 
 
 def count(owner, table: str) -> int:

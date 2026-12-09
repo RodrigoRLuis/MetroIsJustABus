@@ -8,11 +8,13 @@ import json
 import logging
 import os
 import threading
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 
 from pika.exceptions import AMQPConnectionError
 
 from core import worker as worker_module
+from core.audit.anonymise import AuditAnonymisation
 from core.database import DependencyUnavailable
 from core.worker import Worker, main
 from platform_common.runtime import JsonFormatter
@@ -263,3 +265,55 @@ def test_nfr_obs_04_worker_waits_at_most_1_s(tmp_path):
 
     assert worker.next_due(T0) == T0 + timedelta(hours=1)
     assert worker.seconds_to_wait(T0) == 1.0
+
+
+# The audit anonymisation (add-history-and-audit TD-006) ------------------------------------------
+
+
+def test_nfr_dat_01_anonymise_failure_does_not_stop_other_tasks(tmp_path, caplog):
+    attempts: list[str] = []
+
+    @contextmanager
+    def database_down():
+        attempts.append("connect")
+        raise DependencyUnavailable("The core database is unavailable.")
+        yield  # pragma: no cover
+
+    anonymising = AuditAnonymisation(database_down)
+    publishing, purging = relay(), purge()
+    worker = make([publishing, purging, anonymising], tmp_path)
+
+    with caplog.at_level(logging.INFO, logger="core.worker"):
+        drive(worker, T0, until=T0 + timedelta(seconds=14))
+
+    # An outage the task expects: a warning, and a retry on its own 1, 2, 4 s backoff (at 0, 1,
+    # 3 and 7 s), not a day later.
+    assert len(attempts) == 4
+    failures = [r for r in records(caplog) if r["message"].startswith("Task audit-anonymise")]
+    assert [record["level"] for record in failures] == ["WARNING"] * 4
+    # Publishing ran every second all the while, and the purge on time.
+    assert offsets(publishing.runs) == list(range(15))
+    assert offsets(purging.runs) == [0]
+
+
+def test_nfr_dat_01_worker_runs_the_anonymisation_daily(monkeypatch):
+    built: list[list] = []
+
+    class CapturingWorker:
+        def __init__(self, tasks, clock, **kwargs):
+            built.append(list(tasks))
+
+        def run(self):
+            return 0
+
+    monkeypatch.setattr(worker_module, "Worker", CapturingWorker)
+    monkeypatch.setattr(worker_module, "install_signal_handlers", lambda stop: None)
+    monkeypatch.setattr(worker_module, "configure_logging", lambda component: None)
+    monkeypatch.setenv("CORE_DATABASE_URL", "postgresql://core:secret@core-db/core_db")
+    monkeypatch.setenv("RABBITMQ_URL", "amqp://core:secret@rabbitmq:5672/")
+
+    assert main([]) == 0
+
+    [tasks] = built
+    assert [task.name for task in tasks] == ["outbox-relay", "outbox-purge", "audit-anonymise"]
+    assert tasks[-1].interval == 24 * 3600

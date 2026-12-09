@@ -9,6 +9,7 @@ from datetime import date, datetime, timezone
 import pytest
 
 from core.app import create_app
+from core.audit.log import AuditLog
 from core.network.repository import NetworkRepository
 from core.network.service import NetworkService
 from core.outbox import Outbox
@@ -913,7 +914,8 @@ def network_service(connection, clock) -> NetworkService:
     outbox = Outbox(connection)
     planner = TripPlanner(ScheduleRepository(connection), outbox)
     repository = NetworkRepository(connection, lock_timeout_ms=RACE_LOCK_TIMEOUT_MS)
-    return NetworkService(repository, clock, outbox, planner)
+    audit = AuditLog(connection, core_api.TEST_ACTOR)
+    return NetworkService(repository, clock, outbox, planner, audit)
 
 
 def race(core_db, owner, clock, first, second) -> tuple[str, str]:

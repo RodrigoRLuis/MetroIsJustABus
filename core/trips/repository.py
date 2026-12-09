@@ -77,6 +77,14 @@ class TripRepository:
         if filters.updated_since is not None:
             clauses.append("updated_at > %s::timestamptz")
             params.append(filters.updated_since)
+        if filters.stop_id is not None:
+            # TD-009 of add-history-and-audit: any stop time at the stop, a not_served one
+            # included; probed through the (stop_id, expected_at) index.
+            clauses.append(
+                "EXISTS (SELECT 1 FROM trip_stop_times st"
+                " WHERE st.trip_id = trips.id AND st.stop_id = %s::uuid)"
+            )
+            params.append(filters.stop_id)
         if after is not None:
             clauses.append("(updated_at, id) > (%s::timestamptz, %s::uuid)")
             params.extend([after.updated_at, after.trip_id])

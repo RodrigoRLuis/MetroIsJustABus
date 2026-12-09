@@ -622,3 +622,107 @@ def test_nfr_com_06_migration_010_rollback_keeps_disruptions(core_db):
     with core_db.connect_owner() as connection:
         assert schema_snapshot(connection) == schema_before
         assert disruption_rows(connection) == rows_before
+
+
+# add-history-and-audit: the audit trail is append-only for the application (TD-003, TD-004) -----
+
+ACTOR = "0b7f3d52-6c1e-4f0a-9d8b-2e4c6a8f1b3d"
+
+
+def insert_audit_entry(connection) -> str:
+    return str(connection.execute(
+        "INSERT INTO audit_entries (occurred_at, actor_account_id, entity_type, entity_id, action,"
+        " correlation_id, snapshot)"
+        " VALUES ('2026-12-08T09:00:00Z', %s, 'stop', gen_random_uuid(), 'created', 'cid-1',"
+        " '{\"name\": \"Rato\"}')"
+        " RETURNING audit_entry_id",
+        (ACTOR,),
+    ).fetchone()[0])
+
+
+def audit_rows(connection) -> list:
+    return connection.execute(
+        "SELECT audit_entry_id, occurred_at, actor_account_id, entity_type, entity_id, action,"
+        " correlation_id, snapshot FROM audit_entries ORDER BY audit_entry_id"
+    ).fetchall()
+
+
+@pytest.fixture
+def app_connection(core_db):
+    with core_db.connect_app(autocommit=True) as connection:
+        yield connection
+
+
+def test_fr_his_03_app_role_cannot_delete_audit_entry(app_connection):
+    entry_id = insert_audit_entry(app_connection)
+    before = audit_rows(app_connection)
+    with pytest.raises(errors.InsufficientPrivilege):
+        app_connection.execute("DELETE FROM audit_entries WHERE audit_entry_id = %s", (entry_id,))
+    with pytest.raises(errors.InsufficientPrivilege):
+        app_connection.execute("TRUNCATE audit_entries")
+    assert audit_rows(app_connection) == before
+
+
+@pytest.mark.parametrize(
+    "assignment",
+    [
+        "snapshot = '{}'",
+        "action = 'updated'",
+        "entity_id = gen_random_uuid()",
+        "occurred_at = occurred_at - interval '1 day'",
+    ],
+    ids=["snapshot", "action", "entity_id", "occurred_at"],
+)
+def test_fr_his_03_app_role_cannot_rewrite_audit_entry(app_connection, assignment):
+    entry_id = insert_audit_entry(app_connection)
+    before = audit_rows(app_connection)
+    with pytest.raises(errors.InsufficientPrivilege):
+        app_connection.execute(
+            f"UPDATE audit_entries SET {assignment} WHERE audit_entry_id = %s", (entry_id,)
+        )
+    assert audit_rows(app_connection) == before
+
+
+def test_nfr_dat_01_app_role_can_anonymise_actor(app_connection):
+    entry_id = insert_audit_entry(app_connection)
+    (before,) = audit_rows(app_connection)
+    updated = app_connection.execute(
+        "UPDATE audit_entries SET actor_account_id = NULL"
+        " WHERE occurred_at < '2026-12-09T00:00:00Z' AND actor_account_id IS NOT NULL"
+    ).rowcount
+    assert updated == 1
+    (after,) = audit_rows(app_connection)
+    assert str(after[0]) == entry_id and after[2] is None
+    assert after[:2] + after[3:] == before[:2] + before[3:]
+
+
+@pytest.mark.parametrize(
+    "column, value",
+    [("entity_type", "account"), ("action", "deleted")],
+    ids=["entity_type", "action"],
+)
+def test_fr_his_03_audit_entry_type_and_action_checked(connection, column, value):
+    entry_id = insert_audit_entry(connection)
+    with pytest.raises(errors.CheckViolation):
+        connection.execute(
+            f"UPDATE audit_entries SET {column} = %s WHERE audit_entry_id = %s", (value, entry_id)
+        )
+
+
+def test_fr_his_03_migration_012_rollback_drops_audit_entries(core_db):
+    with core_db.connect_owner(autocommit=True) as connection:
+        insert_audit_entry(connection)
+        schema_before = schema_snapshot(connection)
+
+    rolled_back = core_db.rollback(revision="012_audit_entries")
+    assert rolled_back.returncode == 0, rolled_back.stderr
+    with core_db.connect_owner() as connection:
+        assert "012_audit_entries" not in applied_ids(connection)
+        assert "010_disruption_registration" in applied_ids(connection)
+        assert "audit_entries" not in user_tables(connection)
+
+    reapplied = core_db.migrate()
+    assert reapplied.returncode == 0, reapplied.stderr
+    with core_db.connect_owner() as connection:
+        assert schema_snapshot(connection) == schema_before
+        assert audit_rows(connection) == []

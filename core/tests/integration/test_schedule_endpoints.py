@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 import pytest
 
 from core.app import create_app
+from core.audit.log import AuditLog
 from core.outbox import Outbox
 from core.schedules.planner import TripPlanner
 from core.schedules.repository import ScheduleRepository
@@ -863,7 +864,10 @@ def test_nfr_sec_01_passenger_or_anonymous_cannot_withdraw_schedule(
 
 def schedule_service(connection, clock) -> ScheduleService:
     repository, outbox = ScheduleRepository(connection), Outbox(connection)
-    return ScheduleService(repository, TripPlanner(repository, outbox), clock, outbox)
+    audit = AuditLog(connection, core_api.TEST_ACTOR)
+    return ScheduleService(
+        repository, TripPlanner(repository, outbox), clock, outbox, audit=audit
+    )
 
 
 @pytest.mark.parametrize("first", ["base-first", "override-first"])
