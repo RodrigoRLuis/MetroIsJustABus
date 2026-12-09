@@ -181,7 +181,7 @@ row against its event schema. Unit tests run with `make test`, endpoint tests wi
   `test_fr_his_02_reversed_or_empty_period_400`, `test_fr_dis_02_malformed_staff_list_filter_400` (unknown status,
   malformed id, instant without time zone, foreign cursor, `limit` 0 and 501). Verify with `make test`.
   (Refs: FR-DIS-02, FR-HIS-02, FR-ACC-04, NFR-SEC-01, TD-012, TD-015)
-- [ ] 8.5 Endpoint tests in `core/tests/integration/test_disruption_endpoints.py`, every response validated against
+- [x] 8.5 Endpoint tests in `core/tests/integration/test_disruption_endpoints.py`, every response validated against
   `core-v1.yaml`:
   - `test_fr_dis_02_staff_list_every_status` and `test_fr_dis_02_staff_list_status_filter` (including a window
     ended without staff action, listed as `resolved`, and the TD-014 boundary instants);
