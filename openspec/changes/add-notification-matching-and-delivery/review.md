@@ -262,7 +262,8 @@ again after #98, #121 and #122 (`c9cd7de`).
   `ChangeType` description of `notification-v1.yaml` says that `core.trip.updated` is no longer produced and
   stays listed for compatibility; only the description changed.
 - Command: `grep` finds `Since #122 the worker retries` in `design.md`, `never through the retry queue` next to
-  the new sentence on other errors in `docs/notification.md`, and `no longer produced` in the contract;
+  the new sentence on other errors in `docs/notification.md`, and `grep -n "longer produced"
+  contracts/openapi/notification-v1.yaml` finds line 510 (the phrase wraps after `is no`);
   `EVENT_CONTRACT_BASE_REF=$(git rev-parse origin/main) python -m pytest -q tests/test_contracts.py` (238
   passed); `python -m pytest -q notification/tests -m "not integration"` (278 passed);
   `python -m ruff check shared core ticketing notification tests testsupport conftest.py infra` (passed);
@@ -299,4 +300,4 @@ again after #98, #121 and #122 (`c9cd7de`).
 | Claim | Why it could not run | Follow-up |
 |---|---|---|
 | A trip or disruption change committed in core reaches its passengers | Core's API can change a line, a stop, a schedule or a trip's capacity, and the smoke check followed a line change. Delays, cancellations and diversions come from disruptions (#116, #53), not merged. Schedule events are version 2 since #98, which notification accepts since #120 merged on 2026-12-09. | After #116 merges, the same smoke check with a disruption registered through core's API. |
-| Web's text for the changed event types | Web's history screen (#118, which closed #60) shows "A cancelled trip you follow runs again." for every `core.trip.reinstated`. With TD-003, a reinstated trip with status `cancelled` is a `cancellation` (the trip still does not run), and one with status `scheduled` comes back from a withdrawal. Web is the web owner's code. | The web owner adjusts the sentence to use `event_type` for `core.trip.reinstated`. `core.trip.updated` is no longer delivered, so its sentence stays unused. |
+| Web's text for the changed event types | Web's history screen (#118, which closed #60) shows "A cancelled trip you follow runs again." for every `core.trip.reinstated`. With TD-003, a reinstated trip with status `cancelled` is a `cancellation` (the trip still does not run), and one with status `scheduled` comes back from a withdrawal. Web is the web owner's code. | #130, assigned to the web owner: the sentence for `core.trip.reinstated` follows `event_type`. `core.trip.updated` is no longer delivered, so its sentence stays unused. |
