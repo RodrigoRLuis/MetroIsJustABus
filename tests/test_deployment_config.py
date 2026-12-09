@@ -164,32 +164,55 @@ def test_nfr_sec_02_no_key_material_committed():
         assert env[key].startswith("replace-with-"), key
 
 
-def test_nfr_avl_04_core_dispatcher_service_configured():
-    """add-event-delivery-retries TD-001: the dispatcher runs the core image as its own service."""
-    from core.dispatcher import BACKOFF_SECONDS
+def test_nfr_avl_04_core_worker_service_configured():
+    """add-event-publishing TD-007: core-worker runs the core image as its own service, and
+    replaces core-dispatcher."""
+    from core.worker import BACKOFF_SECONDS
 
     services = compose_services()
-    dispatcher, api = services["core-dispatcher"], services["core"]
+    worker, api = services["core-worker"], services["core"]
 
-    assert dispatcher["image"] == api["image"]
-    assert dispatcher["build"] == api["build"]
-    assert dispatcher["command"] == ["python", "-m", "core.dispatcher"]
-    assert dispatcher["restart"] == "unless-stopped"
-    assert dispatcher["depends_on"] == {
+    assert "core-dispatcher" not in services
+    assert worker["image"] == api["image"]
+    assert worker["build"] == api["build"]
+    assert worker["command"] == ["python", "-m", "core.worker"]
+    assert worker["restart"] == "unless-stopped"
+    assert worker["depends_on"] == {
         "core-migrate": {"condition": "service_completed_successfully"},
         "rabbitmq-definitions": {"condition": "service_completed_successfully"},
     }
-    # The application role, as the API: it only reads and marks outbox_events.
-    assert set(dispatcher["environment"]) == {
+    # The application role, as the API: it reads, marks and purges outbox_events.
+    assert set(worker["environment"]) == {
         "APP_VERSION",
         "GIT_COMMIT",
         "CORE_DATABASE_URL",
         "RABBITMQ_URL",
     }
-    assert "ports" not in dispatcher
-    healthcheck = dispatcher["healthcheck"]
-    assert healthcheck["test"] == ["CMD", "python", "-m", "core.dispatcher", "--healthcheck"]
+    # Every variable it reads is listed in .env.example; it needs no new one.
+    assert set(worker["environment"]) <= set(env_example())
+    assert "ports" not in worker
+    healthcheck = worker["healthcheck"]
+    assert healthcheck["test"] == ["CMD", "python", "-m", "core.worker", "--healthcheck"]
     interval = int(healthcheck["interval"].removesuffix("s"))
     # Unhealthy within one failing run: the checks fit inside the backoff, with no start period.
     assert interval * healthcheck["retries"] < sum(BACKOFF_SECONDS)
     assert "start_period" not in healthcheck
+
+
+def test_nfr_obs_04_production_deploy_removes_renamed_services():
+    """add-event-publishing TD-007: the production `up` and both rollback `up`s remove orphans, so
+    an old core-dispatcher never keeps running next to core-worker."""
+    workflow = REPO_ROOT / ".github" / "workflows" / "ci-cd.yml"
+    job = yaml.safe_load(workflow.read_text(encoding="utf-8"))["jobs"]["deploy-production"]
+    script = "\n".join(step.get("run", "") for step in job["steps"])
+    # Join continued lines and split `a || b`, so each command reads as one.
+    commands = [
+        command.strip()
+        for line in script.replace("\\\n", " ").splitlines()
+        for command in line.split("||")
+        if "docker compose" in command and " up " in command
+    ]
+
+    assert len(commands) == 3
+    for command in commands:
+        assert "--remove-orphans" in command, command
