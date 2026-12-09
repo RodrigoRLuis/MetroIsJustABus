@@ -214,6 +214,64 @@ paths:
         "403": {$ref: "#/components/responses/Forbidden"}
         "503": {$ref: "#/components/responses/DependencyUnavailable"}
 
+  /api/v1/notification-preferences/time-windows:
+    get:
+      tags: [preferences]
+      operationId: getNotificationTimeWindows
+      summary: Read the passenger's notification time windows
+      description: >-
+        The windows in which the passenger wants to receive notifications, in the order they were sent
+        (add-notification-time-windows TD-001, TD-002). An empty list, also for a passenger who never set
+        windows, means no restriction.
+      x-implemented: false
+      x-feature: FEAT-NOT-07
+      security: [{bearerAuth: [passenger]}]
+      responses:
+        "200":
+          description: The passenger's time windows
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/NotificationTimeWindows"}
+              example: {time_windows: [{days: [mon, tue, wed, thu, fri], start: "07:00", end: "09:30"}]}
+        "401": {$ref: "#/components/responses/AuthenticationRequired"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "503": {$ref: "#/components/responses/DependencyUnavailable"}
+    put:
+      tags: [preferences]
+      operationId: replaceNotificationTimeWindows
+      summary: Replace the passenger's notification time windows
+      description: >-
+        Replaces the whole list of windows, and an empty list removes the restriction. Sending the same body
+        again gives the same result, and the event types of interest do not change. A change delivered outside
+        every window is held until the next window opens; a notification already held keeps its delivery time
+        (add-notification-time-windows TD-003, TD-008).
+      x-implemented: false
+      x-feature: FEAT-NOT-07
+      security: [{bearerAuth: [passenger]}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/NotificationTimeWindows"}
+            example:
+              time_windows:
+                - {days: [mon, tue, wed, thu, fri], start: "07:00", end: "09:30"}
+                - {days: [sat], start: "22:00", end: "02:00"}
+      responses:
+        "200":
+          description: The stored time windows
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/NotificationTimeWindows"}
+              example:
+                time_windows:
+                  - {days: [mon, tue, wed, thu, fri], start: "07:00", end: "09:30"}
+                  - {days: [sat], start: "22:00", end: "02:00"}
+        "400": {$ref: "#/components/responses/ValidationError"}
+        "401": {$ref: "#/components/responses/AuthenticationRequired"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "503": {$ref: "#/components/responses/DependencyUnavailable"}
+
   /api/v1/notifications:
     get:
       tags: [notifications]
@@ -223,7 +281,9 @@ paths:
         The passenger's notification history (FR-NOT-06), ordered by delivered_at and then notification_id,
         newest first, in pages linked by an opaque cursor (TD-007). A notification delivered while the
         passenger pages appears on a new first page, never on a later one, so following the cursors returns
-        every older notification exactly once. next_cursor is null on the last page.
+        every older notification exactly once. next_cursor is null on the last page. Only delivered
+        notifications are listed: one held until the passenger's time window appears from its delivered_at
+        (add-notification-time-windows TD-007).
       x-implemented: true
       x-feature: FEAT-NOT-06
       security: [{bearerAuth: [passenger]}]
@@ -296,7 +356,8 @@ paths:
       description: >-
         A notification is delivered when notification stores it for the account (ADR-007), so delivered_at is
         its delivery status (TD-002). A notification never changes after delivery. A notification of another
-        account answers 404, exactly like one that does not exist.
+        account answers 404, exactly like one that does not exist, and so does one held until the passenger's
+        time window, until its delivered_at (add-notification-time-windows TD-007).
       x-implemented: true
       x-feature: FEAT-NOT-06
       security: [{bearerAuth: [passenger]}]
@@ -488,6 +549,48 @@ components:
           items: {$ref: "#/components/schemas/Subscription"}
       examples:
         - {items: []}
+    NotificationTimeWindows:
+      type: object
+      required: [time_windows]
+      additionalProperties: false
+      properties:
+        time_windows:
+          description: >-
+            The passenger's windows, at most 10, which may overlap. An empty list means no restriction.
+          type: array
+          maxItems: 10
+          items: {$ref: "#/components/schemas/TimeWindow"}
+      examples:
+        - {time_windows: []}
+        - {time_windows: [{days: [sat, sun], start: "00:00", end: "00:00"}]}
+
+    TimeWindow:
+      description: >-
+        Days and times on the Europe/Lisbon wall clock (add-notification-time-windows TD-002). A moment is
+        inside the window on a listed day from start until end. When end is before start, the window passes
+        midnight and belongs to the day it starts; when start equals end, it lasts 24 hours. Across
+        daylight-saving changes the wall clock decides.
+      type: object
+      required: [days, start, end]
+      additionalProperties: false
+      properties:
+        days:
+          type: array
+          minItems: 1
+          maxItems: 7
+          uniqueItems: true
+          items: {type: string, enum: [mon, tue, wed, thu, fri, sat, sun]}
+        start: {$ref: "#/components/schemas/LocalTime"}
+        end: {$ref: "#/components/schemas/LocalTime"}
+      examples:
+        - {days: [fri], start: "22:00", end: "02:00"}
+
+    LocalTime:
+      description: A time of day on the Europe/Lisbon wall clock, in whole minutes.
+      type: string
+      pattern: "^([01][0-9]|2[0-3]):[0-5][0-9]$"
+      examples: ["07:00", "23:59"]
+
     NotificationPreferences:
       type: object
       required: [event_types]
@@ -551,7 +654,10 @@ components:
           description: When the change happened in core (the event's occurred_at).
           $ref: "../schemas/common-v1.schema.json#/$defs/utc_instant"
         delivered_at:
-          description: When notification delivered the notification by storing it for the passenger (ADR-007).
+          description: >-
+            When the passenger can see the notification: when notification stored it for the passenger
+            (ADR-007), or, for a notification held by the passenger's time windows, when the next window
+            opened (add-notification-time-windows TD-003).
           $ref: "../schemas/common-v1.schema.json#/$defs/utc_instant"
         snapshot:
           description: >-

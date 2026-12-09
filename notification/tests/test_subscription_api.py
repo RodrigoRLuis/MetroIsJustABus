@@ -197,6 +197,12 @@ def test_nfr_com_03_implemented_routes_match_contract():
         for method in rule.methods - {"HEAD", "OPTIONS"}
     }
     document = contracts.load(contracts.NOTIFICATION_OPENAPI)
-    documented = {(path, method) for path, method, _ in contracts.operations(document)}
+    operations = list(contracts.operations(document))
+    # An operation documented before its code says so with x-implemented: false, as in core's and
+    # ticketing's contracts.
+    assert all(isinstance(operation.get("x-implemented"), bool) for _, _, operation in operations)
+    documented = {
+        (path, method) for path, method, operation in operations if operation["x-implemented"]
+    }
 
     assert implemented == documented

@@ -12,7 +12,7 @@ Assumptions recorded while planning (confirm in review):
 
 ## 1. Contract
 
-- [ ] 1.1 Add the windows operations to `contracts/openapi/notification-v1.yaml`, before any code:
+- [x] 1.1 Add the windows operations to `contracts/openapi/notification-v1.yaml`, before any code:
   - `getNotificationTimeWindows` and `replaceNotificationTimeWindows` on
     `/api/v1/notification-preferences/time-windows`, with `x-feature: FEAT-NOT-07` and `x-implemented: false`;
   - the `TimeWindow` and `NotificationTimeWindows` schemas, with examples;
