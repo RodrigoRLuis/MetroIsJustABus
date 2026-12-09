@@ -11,3 +11,12 @@ Codex drafted the Ticketing v1 interface and its OpenSpec artifacts for #125 and
 | Staff lookup across passenger accounts. | Invariant 1 and TD-001 preserve the account ownership rule and limit the exception to the two read-only staff ticket routes under FR-TKT-10. ADR-010 records the decision and alternatives. | — | DEFERRED pending acceptance of ADR-010 and verification of runtime enforcement in #125. |
 
 The [automated review](https://github.com/RodrigoRLuis/MetroIsJustABus/pull/126#issuecomment-7534288399) identified missing Lisbon time-boundary scenarios, unspecified cursor mismatch handling and a required environment variable omitted from the original evidence. The contract, tests and OpenSpec now cover those cases. The review run initially failed the event compatibility check without the base SHA. It passed after setting `EVENT_CONTRACT_BASE_REF`.
+
+## Archive verification
+
+The Web owner approved [PR #126](https://github.com/RodrigoRLuis/MetroIsJustABus/pull/126), which merged the contracts. Runtime verification remains tracked in #125 and #90.
+
+| Claim | Command | Exit | Verdict |
+| --- | --- | --- | --- |
+| The contracts in `main` still validate. | `python -m pytest -q -p no:cacheprovider --tb=short ticketing/tests/test_ticketing_contract.py tests/test_contracts.py` with `EVENT_CONTRACT_BASE_REF` set to `git rev-parse origin/main`. | 0 | PASS, 291 tests |
+| The synced specifications remain valid after archival. | `openspec validate --all --strict` | 0 | PASS, 13 specifications |
