@@ -44,7 +44,7 @@ See proposal.md - Why. Current state, as found on `origin/main` (2026-12-09), wh
 
 ### TD-001: One background process, `core-worker`, running a list of periodic tasks
 
-**Requirements:** NFR-AVL-02, NFR-AVL-04, NFR-OBS-04. ADR: `docs/adr/010-core-background-worker.md`.
+**Requirements:** NFR-AVL-02, NFR-AVL-04, NFR-OBS-04. ADR: [`docs/adr/010-core-background-worker.md`](../../../docs/adr/010-core-background-worker.md).
 
 `python -m core.worker` replaces `python -m core.dispatcher`, and the `core-worker` Compose service replaces
 `core-dispatcher`. It uses the same image, environment, dependencies and healthcheck timing. The worker holds a list
