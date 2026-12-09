@@ -17,6 +17,7 @@ from typing import Any
 import psycopg
 from psycopg.rows import dict_row
 
+from core.disruptions.repository import OPEN
 from core.network.model import ConcurrentChange, Line, LineCodeTaken, LineStop, Stop
 
 STOP_COLUMNS = "id, name, latitude, longitude, status, updated_at"
@@ -108,7 +109,7 @@ class NetworkRepository:
         alternative, or an open disruption naming it as alternative. Instants are UTC, so trips
         past midnight and daylight-saving changes need no special case."""
         row = self._one(
-            """
+            f"""
             SELECT EXISTS (
                 SELECT 1 FROM line_stops JOIN lines ON lines.id = line_stops.line_id
                 WHERE line_stops.stop_id = %(stop_id)s AND lines.status = 'active'
@@ -122,10 +123,8 @@ class NetworkRepository:
                   AND trips.status = 'scheduled' AND trip_stop_times.expected_at >= %(now)s
             ) OR EXISTS (
                 SELECT 1 FROM disruption_stops
-                JOIN disruptions ON disruptions.id = disruption_stops.disruption_id
-                WHERE disruption_stops.alternative_stop_id = %(stop_id)s
-                  AND disruptions.resolved_at IS NULL AND disruptions.withdrawn_at IS NULL
-                  AND (disruptions.ends_at IS NULL OR disruptions.ends_at > %(now)s)
+                JOIN disruptions d ON d.id = disruption_stops.disruption_id
+                WHERE disruption_stops.alternative_stop_id = %(stop_id)s AND {OPEN}
             ) AS in_use
             """,
             {"stop_id": stop_id, "now": now},
