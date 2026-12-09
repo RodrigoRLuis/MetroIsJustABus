@@ -56,6 +56,9 @@ class MemoryPlannerStore:
             and schedule.valid_to >= first
         ]
 
+    def lock_trips(self, line_id, first, last):
+        pass
+
     def trips_on_days(self, line_id, first, last):
         return [trip for trip in self.trips.values() if first <= trip.service_day <= last]
 

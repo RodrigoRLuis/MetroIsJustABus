@@ -15,9 +15,11 @@ from core.outbox import Outbox
 from core.schedules.planner import TripPlanner
 from core.schedules.repository import ScheduleRepository
 from core.schedules.service import ScheduleService
+from core.trips.repository import TripRepository
+from core.trips.service import TripService
 from core.trips.timing import stop_times
 from testsupport import core_api
-from testsupport.clock import FixedClock
+from testsupport.clock import FixedClock, TickingClock
 from testsupport.contracts import validate_response
 from testsupport.core_api import CORRELATION_ID, LINES, new_line, new_stops, timed
 from testsupport.core_seed import instant, seed_trip
@@ -344,6 +346,7 @@ def services(connection, clock) -> SimpleNamespace:
     return SimpleNamespace(
         network=NetworkService(NetworkRepository(connection), clock, outbox, planner),
         schedules=ScheduleService(repository, planner, clock, outbox),
+        trips=TripService(TripRepository(connection), clock, outbox),
     )
 
 
@@ -409,3 +412,80 @@ def test_fr_net_07_line_edit_races_publication_trips_match_line(
         (schedule_id,),
     ).fetchone()[0]
     assert published == 1
+
+
+def newest_trip_event(owner, trip_id: str) -> dict:
+    trip_events = [
+        event for event in core_api.events(owner) if event["data"].get("trip_id") == trip_id
+    ]
+    return trip_events[-1]
+
+
+@pytest.mark.parametrize("first", ["override-first", "line-edit-first"])
+def test_nfr_rel_03_capacity_override_races_line_edit(
+    core_db, seed, staff_client, planned, first
+):
+    a, b, c = planned.stop_ids
+    trip = planned.trips[("2026-12-08", "09:30")]
+    assert trip["capacity"] == 80
+    trip_id = uuid.UUID(trip["trip_id"])
+    line_id = uuid.UUID(planned.line_id)
+    stops = [(uuid.UUID(a), 0), (uuid.UUID(b), 45), (uuid.UUID(c), 90)]
+
+    def override(service):
+        service.trips.override_capacity(trip_id, 100, CORRELATION_ID)
+
+    def edit(service):
+        service.network.update_line(line_id, {"stops": stops}, CORRELATION_ID)
+
+    calls = (override, edit) if first == "override-first" else (edit, override)
+    clock = TickingClock(NOW)
+    outcomes = core_api.race(
+        core_db, seed, lambda connection: services(connection, clock), *calls
+    )
+
+    assert outcomes == ("ok", "ok")
+    after = staff_client.get(f"/api/v1/trips/{trip_id}").json
+    assert after["capacity"] == 100
+    assert [stop["scheduled_at"] for stop in after["stops"]] == [
+        "2026-12-08T09:30:00Z", "2026-12-08T10:15:00Z", "2026-12-08T11:00:00Z"
+    ]
+    # Ticketing keeps the snapshot with the newest occurred_at: it must be core's row.
+    assert newest_trip_event(seed, str(trip_id))["data"] == after
+
+
+@pytest.mark.parametrize("first", ["override-first", "publication-first"])
+def test_nfr_rel_03_capacity_override_races_override_publication(
+    core_db, seed, staff_client, staff, planned, first
+):
+    trip_id = uuid.UUID(planned.trips[("2026-12-08", "09:30")]["trip_id"])
+    response = staff_client.post(SCHEDULES, headers=staff(), json={
+        "line_id": planned.line_id, "name": "Tuesday works", "days_of_week": [2],
+        "priority": 1, "valid_from": "2026-12-08", "valid_to": "2026-12-08",
+        "trips": [{"departure": "12:00", "capacity": 60}],
+    })
+    assert response.status_code == 201, response.json
+    schedule_id = uuid.UUID(response.json["schedule_id"])
+
+    def override(service):
+        service.trips.override_capacity(trip_id, 100, CORRELATION_ID)
+
+    def publish(service):
+        service.schedules.publish(schedule_id, CORRELATION_ID)
+
+    calls = (override, publish) if first == "override-first" else (publish, override)
+    clock = TickingClock(NOW)
+    outcomes = core_api.race(
+        core_db, seed, lambda connection: services(connection, clock), *calls
+    )
+
+    after = staff_client.get(f"/api/v1/trips/{trip_id}").json
+    assert after["status"] == "withdrawn"
+    if first == "override-first":
+        assert outcomes == ("ok", "ok")
+        assert after["capacity"] == 100
+    else:
+        assert outcomes == ("ok", "TripStateInvalid")
+        assert after["capacity"] == 80
+    newest = newest_trip_event(seed, str(trip_id))
+    assert (newest["event_type"], newest["data"]) == ("core.trip.withdrawn", after)

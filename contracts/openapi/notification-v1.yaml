@@ -1,10 +1,622 @@
-openapi: 3.0.3
-info: {title: MetroIsJustABus Notification API, version: 1.0.0}
-servers: [{url: http://notification:8002}]
+openapi: 3.1.0
+info:
+  title: MetroIsJustABus Notification API
+  version: 1.0.0
+  description: >-
+    Notification owns passengers' subscriptions, notification preferences, matching of core changes to
+    subscribers, delivery and notification history. Delivery is in-app only (ADR-007). Every request may carry
+    X-Correlation-Id; notification creates one when it is missing and returns it on every response. Every error
+    body is the shared Error schema; clients branch on error.code. Passenger endpoints verify the access token
+    locally with core's public key (ADR-005) and act only on the account in its sub claim.
+servers:
+  - url: http://notification:8002
+security: []
+tags:
+  - name: runtime
+  - name: subscriptions
+  - name: preferences
+  - name: notifications
 paths:
   /health:
     get:
-      responses: {"200": {description: Ready}}
+      tags: [runtime]
+      operationId: getHealth
+      x-implemented: true
+      responses:
+        "200":
+          description: Ready
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Health"}
   /version:
     get:
-      responses: {"200": {description: Version}}
+      tags: [runtime]
+      operationId: getVersion
+      x-implemented: true
+      responses:
+        "200":
+          description: Version
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Version"}
+
+  /api/v1/subscriptions:
+    get:
+      tags: [subscriptions]
+      operationId: listSubscriptions
+      summary: List the passenger's own subscriptions, newest first
+      description: >-
+        Returns every subscription of the account, paused ones included. A passenger has at most 100
+        subscriptions, so the list is not paginated (TD-007).
+      x-implemented: true
+      x-feature: FEAT-NOT-02
+      security: [{bearerAuth: [passenger]}]
+      responses:
+        "200":
+          description: The passenger's subscriptions
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/SubscriptionList"}
+              example:
+                items:
+                  - subscription_id: 2b0d7f5e-9c1a-4c55-8f0e-6a3b1d2c4e5f
+                    target_type: stop
+                    target_id: 0c6f9a8e-3b2d-4e1f-9a7c-5d4b3a2f1e0d
+                    active: false
+                    created_at: "2026-12-06T09:15:00Z"
+                    updated_at: "2026-12-06T18:02:11.204511Z"
+                  - subscription_id: 5a3c1e7d-2f4b-4d6a-8c9e-1b0a2d3c4e5f
+                    target_type: line
+                    target_id: 8d1e2f3a-4b5c-4d6e-8f7a-9b0c1d2e3f4a
+                    active: true
+                    created_at: "2026-12-01T08:00:00Z"
+                    updated_at: "2026-12-01T08:00:00Z"
+        "401": {$ref: "#/components/responses/AuthenticationRequired"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "503": {$ref: "#/components/responses/DependencyUnavailable"}
+    post:
+      tags: [subscriptions]
+      operationId: createSubscription
+      summary: Subscribe to a line, a stop or a trip
+      description: >-
+        The target is identified by its type and its core id. Notification does not check that the id exists
+        in core, because it never calls core (TD-005); an id that matches nothing never matches an event. A
+        repeated or concurrent subscription to the same target answers 409, so a retry never creates a second
+        subscription.
+      x-implemented: true
+      x-feature: FEAT-NOT-02
+      security: [{bearerAuth: [passenger]}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/SubscriptionRequest"}
+            example: {target_type: line, target_id: 8d1e2f3a-4b5c-4d6e-8f7a-9b0c1d2e3f4a}
+      responses:
+        "201":
+          description: The new subscription, active
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Subscription"}
+              example:
+                subscription_id: 5a3c1e7d-2f4b-4d6a-8c9e-1b0a2d3c4e5f
+                target_type: line
+                target_id: 8d1e2f3a-4b5c-4d6e-8f7a-9b0c1d2e3f4a
+                active: true
+                created_at: "2026-12-01T08:00:00Z"
+                updated_at: "2026-12-01T08:00:00Z"
+        "400": {$ref: "#/components/responses/ValidationError"}
+        "401": {$ref: "#/components/responses/AuthenticationRequired"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "409": {$ref: "#/components/responses/SubscriptionAlreadyExists"}
+        "422": {$ref: "#/components/responses/SubscriptionLimitReached"}
+        "503": {$ref: "#/components/responses/DependencyUnavailable"}
+
+  /api/v1/subscriptions/{subscription_id}:
+    parameters:
+      - $ref: "#/components/parameters/SubscriptionId"
+    patch:
+      tags: [subscriptions]
+      operationId: updateSubscription
+      summary: Pause or resume a subscription
+      description: >-
+        Only active subscriptions are matched against changes. The target of a subscription cannot change
+        (TD-004). A subscription of another account answers 404, exactly like one that does not exist.
+      x-implemented: true
+      x-feature: FEAT-NOT-02
+      security: [{bearerAuth: [passenger]}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/SubscriptionUpdate"}
+            example: {active: false}
+      responses:
+        "200":
+          description: The updated subscription
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Subscription"}
+              example:
+                subscription_id: 2b0d7f5e-9c1a-4c55-8f0e-6a3b1d2c4e5f
+                target_type: stop
+                target_id: 0c6f9a8e-3b2d-4e1f-9a7c-5d4b3a2f1e0d
+                active: false
+                created_at: "2026-12-06T09:15:00Z"
+                updated_at: "2026-12-06T18:02:11.204511Z"
+        "400": {$ref: "#/components/responses/ValidationError"}
+        "401": {$ref: "#/components/responses/AuthenticationRequired"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/SubscriptionNotFound"}
+        "503": {$ref: "#/components/responses/DependencyUnavailable"}
+    delete:
+      tags: [subscriptions]
+      operationId: deleteSubscription
+      summary: Remove a subscription
+      description: >-
+        The subscription is deleted, not kept as history. Removing it again answers 404. A subscription of
+        another account answers 404, exactly like one that does not exist.
+      x-implemented: true
+      x-feature: FEAT-NOT-02
+      security: [{bearerAuth: [passenger]}]
+      responses:
+        "204": {description: Subscription removed}
+        "400": {$ref: "#/components/responses/ValidationError"}
+        "401": {$ref: "#/components/responses/AuthenticationRequired"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/SubscriptionNotFound"}
+        "503": {$ref: "#/components/responses/DependencyUnavailable"}
+
+  /api/v1/notification-preferences:
+    get:
+      tags: [preferences]
+      operationId: getNotificationPreferences
+      summary: Read the passenger's notification preferences
+      description: A passenger who never set preferences gets all four event types (TD-003).
+      x-implemented: true
+      x-feature: FEAT-NOT-02
+      security: [{bearerAuth: [passenger]}]
+      responses:
+        "200":
+          description: The passenger's preferences
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/NotificationPreferences"}
+              example: {event_types: [delay, cancellation, diversion, schedule_change]}
+        "401": {$ref: "#/components/responses/AuthenticationRequired"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "503": {$ref: "#/components/responses/DependencyUnavailable"}
+    put:
+      tags: [preferences]
+      operationId: replaceNotificationPreferences
+      summary: Replace the passenger's notification preferences
+      description: >-
+        Replaces the whole set of event types of interest. An empty list means no notifications. Sending the
+        same body again gives the same result.
+      x-implemented: true
+      x-feature: FEAT-NOT-02
+      security: [{bearerAuth: [passenger]}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/NotificationPreferences"}
+            example: {event_types: [delay, cancellation]}
+      responses:
+        "200":
+          description: The stored preferences
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/NotificationPreferences"}
+              example: {event_types: [delay, cancellation]}
+        "400": {$ref: "#/components/responses/ValidationError"}
+        "401": {$ref: "#/components/responses/AuthenticationRequired"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "503": {$ref: "#/components/responses/DependencyUnavailable"}
+
+  /api/v1/notifications:
+    get:
+      tags: [notifications]
+      operationId: listNotifications
+      summary: List the passenger's own notifications, newest first
+      description: >-
+        The passenger's notification history (FR-NOT-06), ordered by delivered_at and then notification_id,
+        newest first, in pages linked by an opaque cursor (TD-007). A notification delivered while the
+        passenger pages appears on a new first page, never on a later one, so following the cursors returns
+        every older notification exactly once. next_cursor is null on the last page.
+      x-implemented: true
+      x-feature: FEAT-NOT-06
+      security: [{bearerAuth: [passenger]}]
+      parameters:
+        - name: cursor
+          in: query
+          description: Opaque value of next_cursor from the previous page.
+          schema: {type: string, minLength: 1}
+        - name: limit
+          in: query
+          schema: {type: integer, minimum: 1, maximum: 100, default: 20}
+      responses:
+        "200":
+          description: One page of the passenger's notifications
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/NotificationPage"}
+              example:
+                items:
+                  - notification_id: 8f0e6d2a-5b1c-4c7e-9a3d-2e4f6a8b0c1d
+                    event_type: schedule_change
+                    change_type: core.line.updated
+                    event_version: 2
+                    occurred_at: "2026-12-07T07:45:00Z"
+                    delivered_at: "2026-12-07T07:45:02.118420Z"
+                    snapshot:
+                      line_id: a5b13220-b950-4065-9009-2f59b6881e59
+                      code: "3"
+                      name: Praça do Comércio - Alcântara Mar
+                      status: active
+                      stops:
+                        - {sequence: 1, stop_id: 738985b6-f41c-4484-8e96-2bc80d79c5bf, travel_minutes: 0}
+                        - {sequence: 2, stop_id: ac755c98-3dba-4d79-ac7a-3a286d0e8c24, travel_minutes: 7}
+                        - {sequence: 3, stop_id: 329cf1b7-fff7-4297-bc23-5323304680bb, travel_minutes: 13}
+                        - {sequence: 4, stop_id: 5960491c-bd51-4170-a4c9-ecfb884e5a97, travel_minutes: 20}
+                      updated_at: "2026-12-07T07:45:00Z"
+                  - notification_id: 23ff8093-e467-4e7d-96be-0693c1ceac14
+                    event_type: delay
+                    change_type: core.trip.delayed
+                    event_version: 1
+                    occurred_at: "2026-12-07T07:20:00Z"
+                    delivered_at: "2026-12-07T07:20:41.512304Z"
+                    snapshot:
+                      trip_id: 5703a225-fc60-4845-a289-0cd028558b74
+                      line_id: a5b13220-b950-4065-9009-2f59b6881e59
+                      schedule_id: b9be73fe-1927-4c26-b743-56d3b00fa720
+                      service_day: "2026-12-07"
+                      status: scheduled
+                      capacity: 80
+                      updated_at: "2026-12-07T07:20:00Z"
+                      stops:
+                        - {sequence: 1, stop_id: 738985b6-f41c-4484-8e96-2bc80d79c5bf, local_time: "07:15", scheduled_at: "2026-12-07T07:15:00Z", expected_at: "2026-12-07T07:15:00Z", not_served: false, alternative_stop_id: null}
+                        - {sequence: 2, stop_id: ac755c98-3dba-4d79-ac7a-3a286d0e8c24, local_time: "07:22", scheduled_at: "2026-12-07T07:22:00Z", expected_at: "2026-12-07T07:32:00Z", not_served: false, alternative_stop_id: null}
+                        - {sequence: 3, stop_id: 329cf1b7-fff7-4297-bc23-5323304680bb, local_time: "07:28", scheduled_at: "2026-12-07T07:28:00Z", expected_at: "2026-12-07T07:38:00Z", not_served: false, alternative_stop_id: null}
+                        - {sequence: 4, stop_id: 5960491c-bd51-4170-a4c9-ecfb884e5a97, local_time: "07:35", scheduled_at: "2026-12-07T07:35:00Z", expected_at: "2026-12-07T07:45:00Z", not_served: false, alternative_stop_id: null}
+                      cause_disruption_id: 734f6f30-64e5-4813-9e6e-2484779f4963
+                next_cursor: eyJ2IjoxLCJkIjoiMjAyNi0xMi0wN1QwNzoyMDo0MS41MTIzMDRaIiwibiI6IjIzZmY4MDkzLWU0NjctNGU3ZC05NmJlLTA2OTNjMWNlYWMxNCJ9
+        "400": {$ref: "#/components/responses/ValidationError"}
+        "401": {$ref: "#/components/responses/AuthenticationRequired"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "503": {$ref: "#/components/responses/DependencyUnavailable"}
+
+  /api/v1/notifications/{notification_id}:
+    parameters:
+      - $ref: "#/components/parameters/NotificationId"
+    get:
+      tags: [notifications]
+      operationId: getNotification
+      summary: Read one of the passenger's notifications
+      description: >-
+        A notification is delivered when notification stores it for the account (ADR-007), so delivered_at is
+        its delivery status (TD-002). A notification never changes after delivery. A notification of another
+        account answers 404, exactly like one that does not exist.
+      x-implemented: true
+      x-feature: FEAT-NOT-06
+      security: [{bearerAuth: [passenger]}]
+      responses:
+        "200":
+          description: The notification
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Notification"}
+              example:
+                notification_id: 1d91fc6a-226f-4a42-aaab-4feab8029235
+                event_type: diversion
+                change_type: core.disruption.registered
+                event_version: 1
+                occurred_at: "2026-12-01T09:30:00Z"
+                delivered_at: "2026-12-01T09:30:12.087113Z"
+                snapshot:
+                  disruption_id: a5cd96de-1052-4648-aa35-89cd0a0574b5
+                  type: diversion
+                  status: planned
+                  description: "Santos is not served because of road works; use Cais do Sodré."
+                  starts_at: "2026-12-07T06:00:00Z"
+                  ends_at: "2026-12-07T20:00:00Z"
+                  resolved_at: null
+                  withdrawn_at: null
+                  delay_minutes: null
+                  delay_from_sequence: null
+                  line_ids: [a5b13220-b950-4065-9009-2f59b6881e59]
+                  stop_ids: [329cf1b7-fff7-4297-bc23-5323304680bb]
+                  trip_ids: [5703a225-fc60-4845-a289-0cd028558b74]
+                  updated_at: "2026-12-01T09:30:00Z"
+        "400": {$ref: "#/components/responses/ValidationError"}
+        "401": {$ref: "#/components/responses/AuthenticationRequired"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotificationNotFound"}
+        "503": {$ref: "#/components/responses/DependencyUnavailable"}
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: >-
+        Access token issued by core (POST /api/v1/sessions in core-v1.yaml; claims in
+        contracts/tokens/access-token-v1.schema.json). Notification verifies it with core's RS256 public key and
+        never calls core. A security requirement listing a role requires that role claim.
+
+  parameters:
+    SubscriptionId:
+      name: subscription_id
+      in: path
+      required: true
+      schema: {$ref: "../schemas/common-v1.schema.json#/$defs/uuid"}
+    NotificationId:
+      name: notification_id
+      in: path
+      required: true
+      schema: {$ref: "../schemas/common-v1.schema.json#/$defs/uuid"}
+
+  responses:
+    ValidationError:
+      description: The request is malformed (path or body)
+      content:
+        application/json:
+          schema: {$ref: "../schemas/error-v1.schema.json"}
+          example: {error: {code: VALIDATION_ERROR, message: "target_type must be one of line, stop, trip.", correlation_id: 6f1d0c2a-6a4e-4a43-9d1e-3c8f6b0a9e21}}
+    AuthenticationRequired:
+      description: No valid access token was sent
+      headers:
+        WWW-Authenticate:
+          schema: {type: string, const: Bearer}
+      content:
+        application/json:
+          schema: {$ref: "../schemas/error-v1.schema.json"}
+          example: {error: {code: AUTHENTICATION_REQUIRED, message: A valid access token is required., correlation_id: 6f1d0c2a-6a4e-4a43-9d1e-3c8f6b0a9e21}}
+    Forbidden:
+      description: The token's role does not allow this operation
+      content:
+        application/json:
+          schema: {$ref: "../schemas/error-v1.schema.json"}
+          example: {error: {code: FORBIDDEN, message: This operation requires role passenger., correlation_id: 6f1d0c2a-6a4e-4a43-9d1e-3c8f6b0a9e21}}
+    SubscriptionNotFound:
+      description: The account has no subscription with this id
+      content:
+        application/json:
+          schema: {$ref: "../schemas/error-v1.schema.json"}
+          example: {error: {code: SUBSCRIPTION_NOT_FOUND, message: No subscription with this id exists., correlation_id: 6f1d0c2a-6a4e-4a43-9d1e-3c8f6b0a9e21}}
+    SubscriptionAlreadyExists:
+      description: The account is already subscribed to this target
+      content:
+        application/json:
+          schema: {$ref: "../schemas/error-v1.schema.json"}
+          example: {error: {code: SUBSCRIPTION_ALREADY_EXISTS, message: You are already subscribed to this target., correlation_id: 6f1d0c2a-6a4e-4a43-9d1e-3c8f6b0a9e21}}
+    SubscriptionLimitReached:
+      description: The account already has the maximum of 100 subscriptions
+      content:
+        application/json:
+          schema: {$ref: "../schemas/error-v1.schema.json"}
+          example: {error: {code: SUBSCRIPTION_LIMIT_REACHED, message: You can have at most 100 subscriptions., correlation_id: 6f1d0c2a-6a4e-4a43-9d1e-3c8f6b0a9e21}}
+    NotificationNotFound:
+      description: The account has no notification with this id
+      content:
+        application/json:
+          schema: {$ref: "../schemas/error-v1.schema.json"}
+          example: {error: {code: NOTIFICATION_NOT_FOUND, message: No notification with this id exists., correlation_id: 6f1d0c2a-6a4e-4a43-9d1e-3c8f6b0a9e21}}
+    DependencyUnavailable:
+      description: Notification's database is unavailable or did not answer in time
+      content:
+        application/json:
+          schema: {$ref: "../schemas/error-v1.schema.json"}
+          example: {error: {code: DEPENDENCY_UNAVAILABLE, message: The notification database is unavailable., correlation_id: 6f1d0c2a-6a4e-4a43-9d1e-3c8f6b0a9e21}}
+
+  schemas:
+    Health:
+      type: object
+      required: [status, component]
+      properties:
+        status: {type: string, enum: [ready]}
+        component: {type: string, const: notification}
+      examples:
+        - {status: ready, component: notification}
+    Version:
+      type: object
+      required: [version, commit, component]
+      properties:
+        version: {type: string}
+        commit: {type: string}
+        component: {type: string, const: notification}
+      examples:
+        - {version: 0.1.0, commit: 3f9c2ab, component: notification}
+
+    TargetType:
+      description: What a subscription follows. A trip is one scheduled run of a line.
+      type: string
+      enum: [line, stop, trip]
+    EventType:
+      description: >-
+        A type of event of interest (TD-003). delay, cancellation and diversion are the disruption types;
+        schedule_change covers other changes to published lines, stops, schedules and trips.
+      type: string
+      enum: [delay, cancellation, diversion, schedule_change]
+
+    SubscriptionRequest:
+      type: object
+      required: [target_type, target_id]
+      additionalProperties: false
+      properties:
+        target_type: {$ref: "#/components/schemas/TargetType"}
+        target_id:
+          description: Core id of the line, stop or trip.
+          $ref: "../schemas/common-v1.schema.json#/$defs/uuid"
+      examples:
+        - {target_type: trip, target_id: efbbde42-c229-4670-9171-afb49d8643ef}
+    SubscriptionUpdate:
+      type: object
+      required: [active]
+      additionalProperties: false
+      properties:
+        active: {type: boolean, description: false pauses the subscription, true resumes it.}
+      examples:
+        - {active: true}
+    Subscription:
+      type: object
+      required: [subscription_id, target_type, target_id, active, created_at, updated_at]
+      additionalProperties: false
+      properties:
+        subscription_id: {$ref: "../schemas/common-v1.schema.json#/$defs/uuid"}
+        target_type: {$ref: "#/components/schemas/TargetType"}
+        target_id: {$ref: "../schemas/common-v1.schema.json#/$defs/uuid"}
+        active: {type: boolean}
+        created_at: {$ref: "../schemas/common-v1.schema.json#/$defs/utc_instant"}
+        updated_at: {$ref: "../schemas/common-v1.schema.json#/$defs/utc_instant"}
+      examples:
+        - subscription_id: 9f8e7d6c-5b4a-4392-8170-6f5e4d3c2b1a
+          target_type: trip
+          target_id: efbbde42-c229-4670-9171-afb49d8643ef
+          active: true
+          created_at: "2026-10-24T22:40:00Z"
+          updated_at: "2026-10-24T22:40:00Z"
+    SubscriptionList:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          maxItems: 100
+          items: {$ref: "#/components/schemas/Subscription"}
+      examples:
+        - {items: []}
+    NotificationPreferences:
+      type: object
+      required: [event_types]
+      additionalProperties: false
+      properties:
+        event_types:
+          description: The event types the passenger wants to hear about. An empty list means none.
+          type: array
+          uniqueItems: true
+          maxItems: 4
+          items: {$ref: "#/components/schemas/EventType"}
+      examples:
+        - {event_types: []}
+        - {event_types: [diversion, schedule_change]}
+
+    ChangeType:
+      description: >-
+        The core event type that caused a notification: one of the core event types that map to an event type
+        of interest (TD-003). Creations and core.account.deleted never notify anyone.
+      type: string
+      enum:
+        - core.trip.delayed
+        - core.trip.cancelled
+        - core.trip.reinstated
+        - core.trip.diverted
+        - core.trip.updated
+        - core.trip.withdrawn
+        - core.disruption.registered
+        - core.disruption.updated
+        - core.disruption.resolved
+        - core.disruption.withdrawn
+        - core.schedule.published
+        - core.schedule.withdrawn
+        - core.line.updated
+        - core.line.deactivated
+        - core.stop.updated
+        - core.stop.deactivated
+    Notification:
+      description: >-
+        One delivered notification, kept unchanged as history. It holds no text: web builds the sentence from
+        event_type and change_type with its translation files and shows the snapshot (TD-003).
+      type: object
+      required: [notification_id, event_type, change_type, event_version, occurred_at, delivered_at, snapshot]
+      additionalProperties: false
+      properties:
+        notification_id: {$ref: "../schemas/common-v1.schema.json#/$defs/uuid"}
+        event_type: {$ref: "#/components/schemas/EventType"}
+        change_type: {$ref: "#/components/schemas/ChangeType"}
+        event_version:
+          description: >-
+            The event_version of the core event. With change_type it selects the data schema the snapshot
+            follows. History is never rewritten, so after core moves an event to a new version, older
+            notifications keep their version and their snapshot (add-notification-history TD-010). Line and
+            stop notifications can be version 1 or 2 (accept-network-events-v2 TD-003); all others are
+            version 1.
+          type: integer
+          minimum: 1
+        occurred_at:
+          description: When the change happened in core (the event's occurred_at).
+          $ref: "../schemas/common-v1.schema.json#/$defs/utc_instant"
+        delivered_at:
+          description: When notification delivered the notification by storing it for the passenger (ADR-007).
+          $ref: "../schemas/common-v1.schema.json#/$defs/utc_instant"
+        snapshot:
+          description: >-
+            The data of the core event, unchanged: the trip, disruption, schedule, line or stop as core
+            published it with the change. Its schema is the event's data schema, selected by change_type and
+            event_version.
+          type: object
+      oneOf:
+        - properties:
+            change_type:
+              enum: [core.trip.delayed, core.trip.cancelled, core.trip.reinstated, core.trip.diverted, core.trip.updated, core.trip.withdrawn]
+            event_version: {const: 1}
+            snapshot: {$ref: "../schemas/trip-event-data-v1.schema.json"}
+        - properties:
+            change_type:
+              enum: [core.disruption.registered, core.disruption.updated, core.disruption.resolved, core.disruption.withdrawn]
+            event_version: {const: 1}
+            snapshot: {$ref: "../schemas/disruption-v1.schema.json"}
+        - properties:
+            change_type: {enum: [core.schedule.published, core.schedule.withdrawn]}
+            event_version: {const: 1}
+            snapshot: {$ref: "../schemas/schedule-summary-v1.schema.json"}
+        - properties:
+            change_type: {enum: [core.line.updated, core.line.deactivated]}
+            event_version: {const: 1}
+            snapshot: {$ref: "../schemas/line-v1.schema.json"}
+        - properties:
+            change_type: {enum: [core.stop.updated, core.stop.deactivated]}
+            event_version: {const: 1}
+            snapshot: {$ref: "../schemas/stop-v1.schema.json"}
+        - properties:
+            change_type: {enum: [core.line.updated, core.line.deactivated]}
+            event_version: {const: 2}
+            snapshot: {$ref: "../schemas/line-v2.schema.json"}
+        - properties:
+            change_type: {enum: [core.stop.updated, core.stop.deactivated]}
+            event_version: {const: 2}
+            snapshot: {$ref: "../schemas/stop-v2.schema.json"}
+      examples:
+        - notification_id: 6556c1fd-7612-4226-bd33-c51ba8931671
+          event_type: delay
+          change_type: core.trip.delayed
+          event_version: 1
+          occurred_at: "2026-10-24T22:41:00Z"
+          delivered_at: "2026-10-24T22:41:03.300125Z"
+          snapshot:
+            trip_id: efbbde42-c229-4670-9171-afb49d8643ef
+            line_id: e332e556-582d-463d-96ec-ade42bb2fb14
+            schedule_id: 1931fc6b-1260-485d-a024-960d5ad12efe
+            service_day: "2026-10-24"
+            status: scheduled
+            capacity: 60
+            updated_at: "2026-10-24T22:41:00Z"
+            stops:
+              - {sequence: 1, stop_id: 738985b6-f41c-4484-8e96-2bc80d79c5bf, local_time: "23:50", scheduled_at: "2026-10-24T22:50:00Z", expected_at: "2026-10-24T22:50:00Z", not_served: false, alternative_stop_id: null}
+              - {sequence: 2, stop_id: ac755c98-3dba-4d79-ac7a-3a286d0e8c24, local_time: "24:35", scheduled_at: "2026-10-24T23:35:00Z", expected_at: "2026-10-24T23:45:00Z", not_served: false, alternative_stop_id: null}
+    NotificationPage:
+      type: object
+      required: [items, next_cursor]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          maxItems: 100
+          items: {$ref: "#/components/schemas/Notification"}
+        next_cursor:
+          description: Pass as cursor to read the next page; null on the last page.
+          type: [string, "null"]
+      examples:
+        - {items: [], next_cursor: null}

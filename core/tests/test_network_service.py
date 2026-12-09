@@ -19,6 +19,7 @@ from core.network.model import (
     StopNotActive,
 )
 from core.network.service import NetworkService
+from core.trips.timing import lisbon_date
 from platform_common.events import validate_event
 from testsupport.clock import FixedClock
 
@@ -103,6 +104,10 @@ class FakePlanner:
 
     def __init__(self):
         self.recomputed: list[tuple] = []
+        self.locked: list[tuple] = []
+
+    def lock_trips(self, line_id, first, last=None):
+        self.locked.append((line_id, first, last))
 
     def recompute_line(self, line_id, now, correlation_id):
         self.recomputed.append((line_id, now, correlation_id))
@@ -334,8 +339,10 @@ def test_fr_net_07_rename_does_not_recompute(service, planner, clock):
 
     service.update_line(line.line_id, {"name": "Belém"}, CID)
     service.update_line(line.line_id, {"stops": timed([a, b, c], [0, 40, 75])}, CID)
-    assert planner.recomputed == []
+    assert planner.recomputed == planner.locked == []
 
     service.update_line(line.line_id, {"stops": timed([a, b, c], [0, 45, 75])}, CID)
     service.update_line(line.line_id, {"stops": timed([a, c], [0, 45])}, CID)
     assert planner.recomputed == [(line.line_id, clock(), CID)] * 2
+    # The trips are locked from today before the recompute reads now (TD-007).
+    assert planner.locked == [(line.line_id, lisbon_date(clock()), None)] * 2

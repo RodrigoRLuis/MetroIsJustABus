@@ -39,6 +39,8 @@ class PlannerStore(Protocol):
         self, line_id: uuid.UUID, first: date, last: date
     ) -> list[Schedule]: ...
 
+    def lock_trips(self, line_id: uuid.UUID, first: date, last: date | None) -> None: ...
+
     def trips_on_days(self, line_id: uuid.UUID, first: date, last: date) -> list[PlannedTrip]: ...
 
     def unstarted_trips(
@@ -105,6 +107,13 @@ class TripPlanner:
         self.outbox = outbox
 
     # Operations --------------------------------------------------------------------------------
+
+    def lock_trips(self, line_id: uuid.UUID, first: date, last: date | None = None) -> None:
+        """TD-007: lock the line's trips from `first` before the request reads its now. A capacity
+        override waiting for one of them then reads the row this request commits, and a request
+        waiting for one reads a later now than the one that held it, so each trip's newest event
+        carries the row core holds."""
+        self.store.lock_trips(line_id, first, last)
 
     def generate(
         self, schedule: Schedule, first: date, last: date, now: datetime, correlation_id: str

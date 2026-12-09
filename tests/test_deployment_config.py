@@ -162,3 +162,34 @@ def test_nfr_sec_02_no_key_material_committed():
     env = env_example()
     for key in ("JWT_PRIVATE_KEY", "JWT_PUBLIC_KEY", "STAFF_BOOTSTRAP_PASSWORD"):
         assert env[key].startswith("replace-with-"), key
+
+
+def test_nfr_avl_04_core_dispatcher_service_configured():
+    """add-event-delivery-retries TD-001: the dispatcher runs the core image as its own service."""
+    from core.dispatcher import BACKOFF_SECONDS
+
+    services = compose_services()
+    dispatcher, api = services["core-dispatcher"], services["core"]
+
+    assert dispatcher["image"] == api["image"]
+    assert dispatcher["build"] == api["build"]
+    assert dispatcher["command"] == ["python", "-m", "core.dispatcher"]
+    assert dispatcher["restart"] == "unless-stopped"
+    assert dispatcher["depends_on"] == {
+        "core-migrate": {"condition": "service_completed_successfully"},
+        "rabbitmq-definitions": {"condition": "service_completed_successfully"},
+    }
+    # The application role, as the API: it only reads and marks outbox_events.
+    assert set(dispatcher["environment"]) == {
+        "APP_VERSION",
+        "GIT_COMMIT",
+        "CORE_DATABASE_URL",
+        "RABBITMQ_URL",
+    }
+    assert "ports" not in dispatcher
+    healthcheck = dispatcher["healthcheck"]
+    assert healthcheck["test"] == ["CMD", "python", "-m", "core.dispatcher", "--healthcheck"]
+    interval = int(healthcheck["interval"].removesuffix("s"))
+    # Unhealthy within one failing run: the checks fit inside the backoff, with no start period.
+    assert interval * healthcheck["retries"] < sum(BACKOFF_SECONDS)
+    assert "start_period" not in healthcheck

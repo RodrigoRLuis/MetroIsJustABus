@@ -29,6 +29,10 @@ test-integration:
 	    curl --fail --silent --user test:test http://127.0.0.1:$(TEST_MQ_MANAGEMENT_PORT)/api/overview >/dev/null 2>&1 && break; \
 	  [ $$i -eq 60 ] && { echo "RabbitMQ did not become ready"; exit 1; }; sleep 1; \
 	done; \
+	RABBITMQ_DEFAULT_USER=test RABBITMQ_DEFAULT_PASS=test \
+	RABBITMQ_MANAGEMENT_URL=http://127.0.0.1:$(TEST_MQ_MANAGEMENT_PORT)/api \
+	RABBITMQ_DEFINITIONS_FILE=infra/rabbitmq/definitions.json \
+	sh infra/rabbitmq/load-definitions.sh; \
 	TEST_POSTGRES_URL=postgresql://postgres:postgres@127.0.0.1:$(TEST_PG_PORT)/postgres \
 	TEST_RABBITMQ_URL=amqp://test:test@127.0.0.1:$(TEST_MQ_PORT)/ \
 	RABBITMQ_URL=amqp://test:test@127.0.0.1:$(TEST_MQ_PORT)/ \
