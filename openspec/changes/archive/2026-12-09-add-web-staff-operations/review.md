@@ -53,5 +53,5 @@ Evidence from 2026-12-09 on `feat/add-web-staff-operations`, branched from `feat
 - The PR review (#143) found three gaps:
   - The past activity requirement had no clock-change scenario, as `openspec/config.yaml` asks of time-dependent requirements. The scenario and `test_nfr_dat_03_activity_period_across_clock_change` now cover it. Only `lisbonDayRange`'s own test covered it before; the week test did not catch a range of fixed 24-hour days, and the new test does.
   - The unconfirmed-creation message promised a safe resend even after the form changed, which makes a new key. It now says an unchanged resend is safe.
-  - #137 merged `history-audit` into `openspec/specs/` while this PR was open, with core's audit trail (FR-HIS-03) and `GET /api/v1/admin/audit-entries`. The delta now modifies that capability, without its own Purpose, and the proposal and design no longer say FR-HIS-03 has no contract. Its staff screen is a separate change.
+  - #137 merged `history-audit` into `openspec/specs/` while this PR was open, with core's audit trail (FR-HIS-03) and `GET /api/v1/admin/audit-entries`. The delta now modifies that capability, without its own Purpose, and the proposal and design no longer say FR-HIS-03 has no contract. Its staff screen is tracked in #145.
 - Claude Code (Opus 5.5) drafted the artifacts, code and tests.
