@@ -1,7 +1,8 @@
 [tool.pytest.ini_options]
 testpaths = ["tests", "core/tests", "ticketing/tests", "notification/tests"]
 pythonpath = [".", "shared", "core", "ticketing", "notification"]
-addopts = ["--import-mode=importlib"]
+# tests/performance/ is the on-demand load measurement of `make test-performance`, not a test suite.
+addopts = ["--import-mode=importlib", "--ignore=tests/performance"]
 markers = [
     "integration: needs real PostgreSQL and RabbitMQ containers (TEST_POSTGRES_URL, TEST_RABBITMQ_URL)",
 ]

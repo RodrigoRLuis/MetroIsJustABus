@@ -4,7 +4,7 @@ TD-002 of add-schedules-and-trips)."""
 import uuid
 from datetime import date, datetime, timezone
 
-from core.trips.timing import stop_times
+from core.trips.timing import lisbon_day_bounds, stop_times
 
 A, B, C = (uuid.UUID(int=index) for index in range(1, 4))
 
@@ -80,3 +80,18 @@ def test_nfr_dat_03_latest_stop_time_is_47_59():
         ("23:59", utc("2026-12-18T23:59:00Z")),
         ("47:59", utc("2026-12-19T23:59:00Z")),
     ]
+
+
+def test_nfr_dat_03_lisbon_day_bounds_on_dst_days():
+    """A Lisbon calendar day in UTC: 25 hours when clocks go back, 23 when they go forward, and
+    WET (UTC) or WEST (UTC+1) midnights on ordinary days (TD-004 of add-passenger-consultation)."""
+    cases = {
+        date(2026, 10, 25): ("2026-10-24T23:00:00Z", "2026-10-26T00:00:00Z", 25),
+        date(2027, 3, 28): ("2027-03-28T00:00:00Z", "2027-03-28T23:00:00Z", 23),
+        date(2026, 12, 7): ("2026-12-07T00:00:00Z", "2026-12-08T00:00:00Z", 24),
+        date(2026, 7, 15): ("2026-07-14T23:00:00Z", "2026-07-15T23:00:00Z", 24),
+    }
+    for day, (start, end, hours) in cases.items():
+        first, after = lisbon_day_bounds(day)
+        assert (first, after) == (utc(start), utc(end)), day
+        assert (after - first).total_seconds() == hours * 3600, day
