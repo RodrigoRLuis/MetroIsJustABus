@@ -34,7 +34,7 @@ Unit tests run with `make test`, integration tests with `make test-integration`.
   each was rejected, and the consequences (the service rename, the end of the exit on failure, where
   FEAT-CORE-08's anonymisation and #100's rolling generation will plug in). Link it from TD-001. Verify that the file
   exists and that `docs/adr/` has no other 010. (Refs: NFR-AVL-02, NFR-AVL-04, TD-001)
-- [ ] 2.2 Add `core/worker.py`:
+- [x] 2.2 Add `core/worker.py`:
   - a task type (name, interval, `run_once(now)` returning whether more work waits);
   - the scheduler's `run_once(now)`, with per-task `try/except Exception`, the backoff 1, 2, 4, 8, 8 … s, and
     for a task's expected outage errors `WARNING` below 5 consecutive failures, `ERROR` from the 5th, for any other
