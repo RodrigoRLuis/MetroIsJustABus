@@ -1,7 +1,7 @@
 """Acceptance tests of subscriptions and notification preferences against a real, migrated
 notification database, reached with the application role as in the deployed topology (FR-SUB-01,
-FR-SUB-02, FR-SUB-03, NFR-SEC-01, NFR-COM-03; TD-004, TD-006, TD-007 of
-add-subscriptions-and-preferences).
+FR-SUB-02, FR-SUB-03, FR-SUB-04, NFR-SEC-01, NFR-COM-03; TD-004, TD-006, TD-007 of
+add-subscriptions-and-preferences; TD-001, TD-005 of add-notification-time-windows).
 
 Core is not running in these tests: tokens are verified with the configured public key only."""
 
@@ -20,6 +20,7 @@ pytestmark = pytest.mark.integration
 LIST = "/api/v1/subscriptions"
 ONE = "/api/v1/subscriptions/{subscription_id}"
 PREFERENCES = "/api/v1/notification-preferences"
+WINDOWS = "/api/v1/notification-preferences/time-windows"
 ALL_TYPES = ["delay", "cancellation", "diversion", "schedule_change"]
 
 
@@ -75,6 +76,12 @@ class Passenger:
     def set_preferences(self, event_types):
         return self.client.put(PREFERENCES, json={"event_types": event_types},
                                headers=self.headers)
+
+    def windows(self):
+        return self.client.get(WINDOWS, headers=self.headers)
+
+    def set_windows(self, windows):
+        return self.client.put(WINDOWS, json={"time_windows": windows}, headers=self.headers)
 
 
 def count(owner, table: str, account_id: uuid.UUID) -> int:
@@ -329,6 +336,132 @@ def test_fr_sub_03_preferences_independent_per_passenger(client):
 
     assert ana.preferences().json == {"event_types": []}
     assert rui.preferences().json == {"event_types": ["diversion", "schedule_change"]}
+
+
+MORNINGS = {"days": ["mon", "tue", "wed", "thu", "fri"], "start": "07:00", "end": "09:30"}
+SATURDAY_NIGHT = {"days": ["sat"], "start": "22:00", "end": "02:00"}
+
+
+def test_fr_sub_04_passenger_replaces_time_windows(client, owner):
+    ana = Passenger(client)
+
+    assert ana.windows().json == {"time_windows": []}
+    assert count(owner, "notification_time_windows", ana.account_id) == 0
+
+    replaced = ana.set_windows([SATURDAY_NIGHT, MORNINGS])
+
+    assert replaced.status_code == 200
+    assert replaced.json == {"time_windows": [SATURDAY_NIGHT, MORNINGS]}
+    assert ana.windows().json == {"time_windows": [SATURDAY_NIGHT, MORNINGS]}
+    assert count(owner, "notification_time_windows", ana.account_id) == 2
+
+    emptied = ana.set_windows([])
+
+    assert emptied.status_code == 200 and emptied.json == {"time_windows": []}
+    assert ana.windows().json == {"time_windows": []}
+    assert count(owner, "notification_time_windows", ana.account_id) == 0
+
+
+def test_fr_sub_04_repeated_time_windows_put_keeps_one_list(client, owner):
+    ana = Passenger(client)
+
+    first = ana.set_windows([MORNINGS])
+    second = ana.set_windows([MORNINGS])
+
+    assert (first.status_code, second.status_code) == (200, 200)
+    assert first.json == second.json == {"time_windows": [MORNINGS]}
+    assert count(owner, "notification_time_windows", ana.account_id) == 1
+
+
+def test_fr_sub_04_concurrent_time_windows_replacements_leave_one_list(app, owner):
+    ana = Passenger(app.test_client())
+    lists = [[MORNINGS] * size for size in range(1, 9)]
+    barrier = threading.Barrier(len(lists))
+    statuses: list[int | None] = [None] * len(lists)
+
+    def replace(index: int) -> None:
+        client = app.test_client()
+        barrier.wait()
+        statuses[index] = client.put(
+            WINDOWS, json={"time_windows": lists[index]}, headers=ana.headers
+        ).status_code
+
+    threads = [threading.Thread(target=replace, args=(index,)) for index in range(len(lists))]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=30)
+
+    assert statuses == [200] * len(lists)
+    stored = ana.windows().json["time_windows"]
+    assert stored in lists
+    assert count(owner, "notification_time_windows", ana.account_id) == len(stored)
+
+
+def test_fr_sub_04_malformed_time_windows_leave_stored_unchanged(client):
+    ana = Passenger(client)
+    ana.set_windows([MORNINGS])
+
+    rejected = ana.set_windows([MORNINGS, {**SATURDAY_NIGHT, "days": ["sat", "sat"]}])
+
+    assert rejected.status_code == 400
+    assert rejected.json["error"]["code"] == "VALIDATION_ERROR"
+    assert ana.windows().json == {"time_windows": [MORNINGS]}
+
+
+def test_fr_sub_04_time_windows_and_event_types_independent(client):
+    ana = Passenger(client)
+    ana.set_preferences(["delay"])
+
+    ana.set_windows([MORNINGS])
+    assert ana.preferences().json == {"event_types": ["delay"]}
+
+    ana.set_preferences(["cancellation"])
+    assert ana.windows().json == {"time_windows": [MORNINGS]}
+
+
+def test_fr_sub_04_time_windows_independent_per_passenger(client):
+    ana, rui = Passenger(client), Passenger(client)
+    ana.set_windows([MORNINGS])
+    rui.set_windows([SATURDAY_NIGHT])
+
+    ana.set_windows([])
+
+    assert ana.windows().json == {"time_windows": []}
+    assert rui.windows().json == {"time_windows": [SATURDAY_NIGHT]}
+
+
+def test_nfr_com_03_time_windows_endpoints_match_contract(client):
+    ana = Passenger(client)
+    staff = signer().headers(uuid.uuid4(), role="staff")
+    down = create_app(
+        database_url="postgresql://notification_app:unused@127.0.0.1:1/notification_db",
+        public_key=signer().public_pem,
+        clock=lambda: NOW_AT,
+    ).test_client()
+    body = {"time_windows": [MORNINGS]}
+
+    responses = [
+        ("get", ana.windows()),
+        ("get", client.get(WINDOWS)),
+        ("get", client.get(WINDOWS, headers=staff)),
+        ("get", down.get(WINDOWS, headers=ana.headers)),
+        ("put", ana.set_windows([MORNINGS, SATURDAY_NIGHT])),
+        ("put", ana.set_windows([{**MORNINGS, "start": "24:00"}])),
+        ("put", client.put(WINDOWS, json=body)),
+        ("put", client.put(WINDOWS, json=body, headers=staff)),
+        ("put", down.put(WINDOWS, json=body, headers=ana.headers)),
+    ]
+
+    assert [response.status_code for _, response in responses] == [
+        200, 401, 403, 503, 200, 400, 401, 403, 503,
+    ]
+    for method, response in responses:
+        problems = contracts.validate_response(
+            WINDOWS, method, response.status_code, response.json,
+            openapi=contracts.NOTIFICATION_OPENAPI,
+        )
+        assert problems == [], f"{method.upper()} {WINDOWS} {response.status_code}: {problems}"
 
 
 def test_nfr_com_03_subscription_endpoints_match_contract(client, owner):
