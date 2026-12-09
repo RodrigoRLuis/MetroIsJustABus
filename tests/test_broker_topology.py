@@ -34,7 +34,14 @@ def test_nfr_dep_03_declarative_topology_configuration():
     )
     # Definitions imported at boot stop RabbitMQ from creating the user from the environment, so
     # the broker gets only its data volume and a one-off step loads the topology once it is healthy.
-    assert rabbitmq["volumes"] == ["rabbitmq-data:/var/lib/rabbitmq"]
+    # The JSON logging config (add-broker-observability TD-005) is the only other mount, and it
+    # loads no definitions.
+    logging_conf = "./infra/rabbitmq/conf.d/20-logging.conf"
+    assert rabbitmq["volumes"] == [
+        "rabbitmq-data:/var/lib/rabbitmq",
+        f"{logging_conf}:/etc/rabbitmq/conf.d/20-logging.conf:ro",
+    ]
+    assert "definitions" not in (ROOT / logging_conf).read_text(encoding="utf-8")
     assert "ports" not in rabbitmq
     assert "command" not in rabbitmq
     assert "127.0.0.1:15673:15672" in integration["services"]["rabbitmq"]["ports"]

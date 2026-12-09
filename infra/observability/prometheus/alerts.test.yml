@@ -1,0 +1,123 @@
+# promtool unit tests for alerts.yml (add-broker-observability task 2.3). Each alert has a firing case and a
+# non-firing case. A series that returns to normal shows the alert resolving. Samples are 1 minute apart.
+# Run: promtool test rules alerts.test.yml
+rule_files:
+  - alerts.yml
+
+evaluation_interval: 15s
+
+tests:
+  # BrokerDown: down from 1m fires at 3m; 1 minute down (a restart) does not.
+  - interval: 1m
+    input_series:
+      - series: 'up{job="rabbitmq", instance="rabbitmq:15692"}'
+        values: "1 0 0 0 1 1"
+      - series: 'up{job="rabbitmq", instance="rabbit-restart"}'
+        values: "1 0 1 1 1 1"
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: BrokerDown
+        exp_alerts:
+          - exp_labels: {job: rabbitmq, instance: "rabbitmq:15692", severity: critical}
+            exp_annotations:
+              summary: "RabbitMQ metrics have not been collected for 2 minutes"
+              runbook: "docs/broker-operations.md#brokerdown"
+      # Resolved once the broker is scraped again.
+      - eval_time: 4m
+        alertname: BrokerDown
+        exp_alerts: []
+
+  # BrokerResourceAlarm: a disk alarm held for 1 minute fires and names the alarm; a memory alarm that clears
+  # within 1 minute does not fire.
+  - interval: 30s
+    input_series:
+      - series: 'rabbitmq_alarms_free_disk_space_watermark{instance="rabbitmq:15692"}'
+        values: "0 1 1 1 1 0"
+      - series: 'rabbitmq_alarms_memory_used_watermark{instance="rabbitmq:15692"}'
+        values: "0 1 0 0 0 0"
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: BrokerResourceAlarm
+        exp_alerts:
+          - exp_labels: {instance: "rabbitmq:15692", alarm: disk, severity: critical}
+            exp_annotations:
+              summary: "RabbitMQ disk alarm raised: publishers are blocked"
+              runbook: "docs/broker-operations.md#brokerresourcealarm"
+      - eval_time: 3m
+        alertname: BrokerResourceAlarm
+        exp_alerts: []
+
+  # QueueGrowing: ticketing's primary queue at 1001 for 10 minutes fires; notification at exactly 1000 does
+  # not; a DLQ or retry queue above 1000 does not either (they are not primary queues).
+  - interval: 1m
+    input_series:
+      - series: 'rabbitmq_detailed_queue_messages_ready{vhost="/", queue="ticketing.core-events.v1"}'
+        values: "1001x12"
+      - series: 'rabbitmq_detailed_queue_messages_ready{vhost="/", queue="notification.core-events.v1"}'
+        values: "1000x12"
+      - series: 'rabbitmq_detailed_queue_messages_ready{vhost="/", queue="notification.core-events.v1.retry"}'
+        values: "5000x12"
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: QueueGrowing
+        exp_alerts: []
+      - eval_time: 11m
+        alertname: QueueGrowing
+        exp_alerts:
+          - exp_labels: {vhost: "/", queue: ticketing.core-events.v1, severity: warning}
+            exp_annotations:
+              summary: "ticketing.core-events.v1 has held more than 1000 ready messages for 10 minutes (1001 now)"
+              runbook: "docs/broker-operations.md#queuegrowing"
+
+  # ConsumerMissing: notification without a consumer for 3 minutes fires, and resolves when the worker is back;
+  # never for ticketing, which has no consumer until #38.
+  - interval: 1m
+    input_series:
+      - series: 'rabbitmq_detailed_queue_consumers{vhost="/", queue="notification.core-events.v1"}'
+        values: "1 0 0 0 1"
+      - series: 'rabbitmq_detailed_queue_consumers{vhost="/", queue="ticketing.core-events.v1"}'
+        values: "0x4"
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: ConsumerMissing
+        exp_alerts:
+          - exp_labels: {vhost: "/", queue: notification.core-events.v1, severity: critical}
+            exp_annotations:
+              summary: "notification.core-events.v1 has had no consumer for 2 minutes"
+              runbook: "docs/broker-operations.md#consumermissing"
+      - eval_time: 4m
+        alertname: ConsumerMissing
+        exp_alerts: []
+
+  # ConsumerMissing: a worker that exits and is restarted within 2 minutes does not fire.
+  - interval: 30s
+    input_series:
+      - series: 'rabbitmq_detailed_queue_consumers{vhost="/", queue="notification.core-events.v1"}'
+        values: "1 0 0 0 1 1 1 1"
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: ConsumerMissing
+        exp_alerts: []
+
+  # DeadLetteredMessages: a message in notification's DLQ for 1 minute fires and resolves once the DLQ is
+  # emptied (replayed or purged); an empty DLQ never fires.
+  - interval: 30s
+    input_series:
+      - series: 'rabbitmq_detailed_queue_messages_ready{vhost="/", queue="notification.core-events.v1.dlq"}'
+        values: "0 1 1 1 1 0"
+      - series: 'rabbitmq_detailed_queue_messages_ready{vhost="/", queue="ticketing.core-events.v1.dlq"}'
+        values: "0x5"
+    alert_rule_test:
+      - eval_time: 30s
+        alertname: DeadLetteredMessages
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: DeadLetteredMessages
+        exp_alerts:
+          - exp_labels: {vhost: "/", queue: notification.core-events.v1.dlq, severity: warning}
+            exp_annotations:
+              summary: "notification.core-events.v1.dlq holds 1 dead-lettered message(s)"
+              runbook: "docs/broker-operations.md#deadletteredmessages"
+      - eval_time: 150s
+        alertname: DeadLetteredMessages
+        exp_alerts: []

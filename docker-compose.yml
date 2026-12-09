@@ -222,6 +222,8 @@ services:
       RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?set RABBITMQ_PASSWORD in the env file}
     volumes:
       - rabbitmq-data:/var/lib/rabbitmq
+      # JSON console logs, collected by alloy (add-broker-observability TD-005).
+      - ./infra/rabbitmq/conf.d/20-logging.conf:/etc/rabbitmq/conf.d/20-logging.conf:ro
     networks: [app]
     restart: unless-stopped
     healthcheck:
@@ -245,6 +247,132 @@ services:
     depends_on:
       rabbitmq: {condition: service_healthy}
 
+  # Observability stack (ADR-014, add-broker-observability). No application service depends on it, and only grafana
+  # publishes a port. Memory limits keep it from starving the application (TD-009).
+  prometheus:
+    image: prom/prometheus:v3.16.0
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=7d
+    volumes:
+      - ./infra/observability/prometheus:/etc/prometheus:ro
+      - prometheus-data:/prometheus
+    networks: [app]
+    restart: unless-stopped
+    mem_limit: 512m
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:9090/-/ready"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+  # Its configuration is rendered by Compose from the environment (TD-004): Alertmanager cannot read environment
+  # variables itself, and the SMTP password stays out of the rendered file as a secret. The SMTP values default to
+  # an invalid host, so missing values only stop the emails, never the deploy (Invariant 7).
+  alertmanager:
+    image: prom/alertmanager:v0.35.1
+    command:
+      - --config.file=/etc/alertmanager/alertmanager.yml
+      - --storage.path=/alertmanager
+    configs:
+      - source: alertmanager-config
+        target: /etc/alertmanager/alertmanager.yml
+    secrets:
+      - alert_smtp_password
+    volumes:
+      - alertmanager-data:/alertmanager
+    networks: [app]
+    restart: unless-stopped
+    mem_limit: 128m
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:9093/-/ready"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+  grafana:
+    image: grafana/grafana:13.3.3
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?set GRAFANA_ADMIN_PASSWORD in the env file}
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+    ports: ["${GRAFANA_PORT:-3000}:3000"]
+    volumes:
+      - ./infra/observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./infra/observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    networks: [app]
+    restart: unless-stopped
+    mem_limit: 256m
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:3000/api/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+      # Its first start runs the database migrations: about 90 s on a fresh volume.
+      start_period: 120s
+  # The image has no shell or HTTP client, so it has no container healthcheck; prometheus scrapes its /metrics
+  # instead (job loki), and the deploy report checks that it is running.
+  loki:
+    image: grafana/loki:3.7.11
+    command: ["-config.file=/etc/loki/loki.yml"]
+    volumes:
+      - ./infra/observability/loki/loki.yml:/etc/loki/loki.yml:ro
+      - loki-data:/loki
+    networks: [app]
+    restart: unless-stopped
+    mem_limit: 512m
+  # Reads every container's logs through the Docker socket (read-only mount; ADR-014 records the risk).
+  alloy:
+    image: grafana/alloy:v1.22.0
+    command:
+      - run
+      - --server.http.listen-addr=0.0.0.0:12345
+      - --storage.path=/var/lib/alloy/data
+      - --disable-reporting
+      - /etc/alloy/config.alloy
+    volumes:
+      - ./infra/observability/alloy/config.alloy:/etc/alloy/config.alloy:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - alloy-data:/var/lib/alloy/data
+    networks: [app]
+    restart: unless-stopped
+    mem_limit: 256m
+    depends_on: [loki]
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/12345 && printf 'GET /-/ready HTTP/1.0\\r\\n\\r\\n' >&3 && grep -q ' 200 ' <&3"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+
+configs:
+  alertmanager-config:
+    content: |
+      global:
+        smtp_smarthost: "${ALERT_SMTP_HOST:-smtp.invalid:587}"
+        smtp_from: "${ALERT_EMAIL_FROM:-alerts@example.invalid}"
+        smtp_auth_username: "${ALERT_SMTP_USER:-}"
+        smtp_auth_password_file: /run/secrets/alert_smtp_password
+        smtp_require_tls: ${ALERT_SMTP_REQUIRE_TLS:-true}
+      route:
+        receiver: team-email
+        group_by: [alertname, queue]
+        group_wait: 30s
+        group_interval: 5m
+        repeat_interval: 4h
+      receivers:
+        - name: team-email
+          email_configs:
+            - to: "${ALERT_EMAIL_TO:-team@example.invalid}"
+              send_resolved: true
+
+secrets:
+  alert_smtp_password:
+    environment: ALERT_SMTP_PASSWORD
+
 networks:
   app:
     driver: bridge
@@ -254,3 +382,8 @@ volumes:
   ticketing-data:
   notification-data:
   rabbitmq-data:
+  prometheus-data:
+  alertmanager-data:
+  grafana-data:
+  loki-data:
+  alloy-data:

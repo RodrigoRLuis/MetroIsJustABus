@@ -1,0 +1,11 @@
+# Dashboards come from the repository only (add-broker-observability TD-006); edits in the UI are not kept.
+apiVersion: 1
+
+providers:
+  - name: metroisjustabus
+    folder: MetroIsJustABus
+    type: file
+    allowUiUpdates: false
+    disableDeletion: true
+    options:
+      path: /var/lib/grafana/dashboards
