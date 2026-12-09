@@ -97,8 +97,8 @@ None.
 - **contracts/** `openapi/core-v1.yaml`: `x-implemented: true` and description text on the seven FEAT-CORE-05
   operations. No schema changes, no new error codes, no event changes.
 - **Events:** none written or consumed.
-- **web:** no code change. It already consumes these reads. Follow-up: it can label timetable rows by the
-  `stop_id` that `TemplateStopTime` now carries.
+- **web:** no code change. It already consumes these reads. It labels timetable rows by the `stop_id` that
+  `TemplateStopTime` now carries since #121 (#104).
 - **ticketing, notification:** unaffected.
 - **testsupport/:**
   - `core_seed.py` gains a disruption helper and trip stop options (`expected_at`, `not_served`,
@@ -116,5 +116,4 @@ None.
   database and is never run against a deployed environment.
 - **Follow-ups:**
   - CORE-06: alternative-stop timing, then departures at the alternative stop (#53);
-  - TKT-05: validation at the alternative stop (#37);
-  - web: labelling timetable rows by `stop_id`.
+  - TKT-05: validation at the alternative stop (#37).
