@@ -232,10 +232,10 @@ is checked against `audit-entry-v1.schema.json`. Unit tests run with `make test`
 
   Add a `core/audit/__init__.py` docstring. Verify the `curl` example against the local compose stack.
   (Refs: FR-HIS-02, FR-HIS-03, NFR-DAT-01)
-- [ ] 9.2 Run the full suites and `openspec validate add-history-and-audit --strict`. Verify that `make test`,
+- [x] 9.2 Run the full suites and `openspec validate add-history-and-audit --strict`. Verify that `make test`,
   `make test-integration`, `python -m pytest tests/test_contracts.py` and the validation all exit 0.
   (Refs: FR-HIS-01, FR-HIS-02, FR-HIS-03)
-- [ ] 9.3 Write `review.md` in the change folder:
+- [x] 9.3 Write `review.md` in the change folder:
   - one claim per spec requirement and per failure scenario, each with the command run, its exit code and a PASS
     or DEFERRED verdict, with the reason and follow-up for any DEFERRED one;
   - the four existing `test_fr_his_01_*` tests next to the new ones;
