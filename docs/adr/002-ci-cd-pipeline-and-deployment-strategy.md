@@ -35,5 +35,8 @@ The project is hosted on GitHub with pull requests used for change review.
 ## Consequences
 
 - Automated quality gates and deployment smoke tests run on every pull request commit.
+  - Amendment (2026-12-09): a pull request that changes only `web/`, `openspec/`, the top-level Markdown files or the AI-review files skips the backend lint and test job. No backend test reads those paths. A `changes` job decides this from the merge commit's diff.
+  - A skipped job counts as passing for the required check. The frontend, OpenSpec and container jobs still run.
+  - Pushes to `main` always run the full pipeline before the production deploy.
 - Broken builds, lint errors, failing tests, or unstartable containers block merging to `main`.
 - Development deployment is validated reproducibly on clean ephemeral runners without needing external VM maintenance or credentials during early development.
