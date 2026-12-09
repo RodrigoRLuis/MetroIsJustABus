@@ -78,7 +78,7 @@ is checked against `audit-entry-v1.schema.json`. Unit tests run with `make test`
 
 ## 4. Recording staff changes
 
-- [ ] 4.1 Add `core/audit/`:
+- [x] 4.1 Add `core/audit/`:
   - the `AuditLog(connection, actor_account_id).record(...)` writer of TD-005, which raises
     `DependencyUnavailable` on a database error, like `Outbox.append`;
   - the `AuditRecorder` protocol that the services take.
