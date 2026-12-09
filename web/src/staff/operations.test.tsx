@@ -69,6 +69,12 @@ const item = (testId: string, text: string) =>
 
 const region = (name: string) => screen.getByRole("region", { name });
 const type = (label: HTMLElement, value: string) => fireEvent.change(label, { target: { value } });
+/** Picks `value` in a select whose options load from a read. A slow run can show the select before its
+ * options, and jsdom drops a value that has no option, so wait for the option first. */
+const choose = async (select: HTMLElement, value: string) => {
+  await waitFor(() => expect(select.querySelector(`option[value="${value}"]`)).not.toBeNull());
+  type(select, value);
+};
 const DISRUPTIONS_PATH = "/api/v1/admin/disruptions";
 
 describe("Staff operation screens", () => {
@@ -209,7 +215,7 @@ describe("Staff operation screens", () => {
     type(within(form).getByLabelText("Type"), "delay");
     expect(within(form).queryByRole("group", { name: "Lines" })).not.toBeInTheDocument();
     const trip = within(form).getByRole("group", { name: "Trip" });
-    type(within(trip).getByLabelText("Line"), LINE_3);
+    await choose(within(trip).getByLabelText("Line"), LINE_3);
     fireEvent.click(await within(trip).findByLabelText("Trip at 07:15"));
     type(within(form).getByLabelText("Delayed from stop"), "1");
     type(within(form).getByLabelText("Delay in minutes"), "10");
@@ -368,7 +374,8 @@ describe("Staff operation screens", () => {
       })
     );
     expect(await screen.findByRole("heading", { level: 2, name: /Delay\s+In effect now/ })).toBeInTheDocument();
-    expect(screen.getByText("Praça do Comércio - Alcântara", { exact: false })).toBeInTheDocument();
+    // The line's name arrives with the line list, which can come after the disruption.
+    expect(await screen.findByText("Praça do Comércio - Alcântara", { exact: false })).toBeInTheDocument();
 
     type(screen.getByLabelText("Ends (Lisbon time, optional)"), "2026-12-07T08:30");
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
@@ -584,7 +591,7 @@ describe("Staff operation screens", () => {
     const fetchMock = renderStaff("/staff/tickets");
     expect(await item("staff-ticket", STAFF_TICKET.ticket_id)).toHaveTextContent(PASSENGER_ID);
     const search = region("Tickets");
-    type(within(search).getByLabelText("Ticket type"), SINGLE);
+    await choose(within(search).getByLabelText("Ticket type"), SINGLE);
     type(within(search).getByLabelText("Purchased from"), "2026-12-01");
     type(within(search).getByLabelText("Purchased until"), "2026-12-07");
     fireEvent.click(within(search).getByRole("button", { name: "Search" }));
@@ -641,15 +648,16 @@ describe("Staff operation screens", () => {
     expect(await screen.findByTestId("validation-totals")).toHaveTextContent("Accepted: 41 · Rejected: 3");
     const rejected = await item("staff-validation", "TICKET_EXHAUSTED");
     expect(rejected).toHaveTextContent("Rejected");
-    expect(rejected).toHaveTextContent("Santos");
+    // The stop shows by id until the stop list arrives, then by name.
+    expect(await item("staff-validation", "Santos")).toHaveTextContent("TICKET_EXHAUSTED");
     // The first read covers today in Lisbon.
     const first = callsTo(fetchMock, "ticketing", "/api/v1/admin/validations")[0];
     expect(first.url.searchParams.get("from")).toBe("2026-12-07T00:00:00Z");
     expect(first.url.searchParams.get("until")).toBe("2026-12-08T00:00:00Z");
     expect(first.headers.Authorization).toBe(`Bearer ${STAFF_TOKEN}`);
 
-    type(screen.getByLabelText("Line"), LINE_3);
-    type(screen.getByLabelText("Stop"), SODRE);
+    await choose(screen.getByLabelText("Line"), LINE_3);
+    await choose(screen.getByLabelText("Stop"), SODRE);
     type(screen.getByLabelText("Trip ID"), TRIP_TO_COME);
     fireEvent.click(screen.getByRole("button", { name: "Apply filters" }));
     await waitFor(() => expect(callsTo(fetchMock, "ticketing", "/api/v1/admin/validations")).toHaveLength(2));
@@ -717,7 +725,7 @@ describe("Staff operation screens", () => {
 
   it("test_fr_occ_04_staff_consult_trip_occupancy", async () => {
     const fetchMock = renderStaff("/staff/occupancy");
-    type(await screen.findByLabelText("Line"), LINE_3);
+    await choose(await screen.findByLabelText("Line"), LINE_3);
     type(await screen.findByLabelText("Trip"), TRIP_TO_COME);
 
     const trip = await screen.findByRole("region", { name: "Trip at 18:30" });
@@ -741,7 +749,7 @@ describe("Staff operation screens", () => {
       "/staff/occupancy",
       opsFetch((url) => (url.host === "ticketing" && url.pathname.endsWith("/occupancy") ? down() : undefined))
     );
-    type(await screen.findByLabelText("Line"), LINE_3);
+    await choose(await screen.findByLabelText("Line"), LINE_3);
     type(await screen.findByLabelText("Trip"), TRIP_TO_COME);
     const trip = await screen.findByRole("region", { name: "Trip at 18:30" });
     await waitFor(() => expect(within(trip).getAllByText(/temporarily unavailable/)).toHaveLength(2));
@@ -754,7 +762,7 @@ describe("Staff operation screens", () => {
       "/staff/occupancy",
       opsFetch(answers("ticketing", "GET", `/api/v1/admin/trips/${TRIP_TO_COME}/occupancy`, () => errorResponse("FORBIDDEN", 403)))
     );
-    type(await screen.findByLabelText("Line"), LINE_3);
+    await choose(await screen.findByLabelText("Line"), LINE_3);
     type(await screen.findByLabelText("Trip"), TRIP_TO_COME);
     expect(await screen.findByRole("heading", { level: 2, name: "Staff access required" })).toBeInTheDocument();
   });
