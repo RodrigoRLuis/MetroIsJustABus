@@ -16,7 +16,7 @@ HISTORY_SCHEMA = (
 )
 
 
-def test_staff_validation_history_is_not_registered():
+def test_fr_acc_04_staff_validation_history_is_not_registered():
     assert create_app().test_client().get(HISTORY).status_code == 404
 
 

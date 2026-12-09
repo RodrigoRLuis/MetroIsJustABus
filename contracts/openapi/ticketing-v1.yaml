@@ -300,7 +300,10 @@ paths:
         An identical retry with the same account and key returns the original result.
         Reusing the key for different input returns 409. Every completed decision returns 200
         and carries the server's UTC decision time. Rejections consume no journey and include
-        TICKET_NOT_YET_VALID, TICKET_EXPIRED, TICKET_EXHAUSTED, TRIP_CANCELLED or TRIP_WITHDRAWN.
+        TICKET_NOT_YET_VALID, TICKET_EXPIRED, TICKET_EXHAUSTED, TRIP_CANCELLED,
+        TRIP_WITHDRAWN or TRIP_OUTSIDE_BOARDING_WINDOW. The boarding window starts at the
+        first served stop's expected instant (inclusive) and ends at the last served stop's
+        expected instant (exclusive), including the expected time of any diversion alternative.
         A stop must be served by the trip or be the alternative for a skipped stop.
         An ineligible stop returns 422 STOP_OUTSIDE_TRIP before a decision is recorded.
         Failed trip backfill or unavailable storage returns 503 without consuming a journey.

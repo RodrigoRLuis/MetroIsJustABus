@@ -8,7 +8,12 @@ from ticketing.backfill import DependencyUnavailable, TripNotFound
 from ticketing.tests.test_occupancy import snapshot
 from ticketing.ticket_lifecycle import TicketLifecycle
 from ticketing.trip_read_model import resolve_trip
-from ticketing.validation_service import StopOutsideTrip, boarding_line, rejection_reason
+from ticketing.validation_service import (
+    BoardingTrip,
+    StopOutsideTrip,
+    boarding_trip,
+    rejection_reason,
+)
 
 
 def test_fr_val_02_boarding_eligibility():
@@ -16,12 +21,15 @@ def test_fr_val_02_boarding_eligibility():
     skipped = trip["stops"][0]
     alternative = uuid4()
     skipped.update(not_served=True, alternative_stop_id=str(alternative))
-    assert boarding_line(trip, alternative) == (UUID(trip["line_id"]), "scheduled")
-    assert boarding_line(trip, UUID(trip["stops"][1]["stop_id"]))[1] == "scheduled"
+    boarding = boarding_trip(trip, alternative)
+    assert boarding.line_id == UUID(trip["line_id"])
+    assert boarding.status == "scheduled"
+    assert boarding.starts_at == datetime.fromisoformat(skipped["expected_at"])
+    assert boarding_trip(trip, UUID(trip["stops"][1]["stop_id"])) == boarding
     with pytest.raises(StopOutsideTrip):
-        boarding_line(trip, UUID(skipped["stop_id"]))
+        boarding_trip(trip, UUID(skipped["stop_id"]))
     with pytest.raises(StopOutsideTrip):
-        boarding_line(trip, uuid4())
+        boarding_trip(trip, uuid4())
 
 
 @pytest.mark.parametrize(
@@ -38,7 +46,8 @@ def test_fr_val_02_boarding_eligibility():
 def test_fr_val_03_validation_rejection_reasons(state, journeys, minutes, status, reason):
     start = datetime.fromisoformat("2026-12-05T13:00:00+00:00")
     lifecycle = TicketLifecycle(state, journeys, start, start + timedelta(hours=1))
-    assert rejection_reason(lifecycle, start + timedelta(minutes=minutes), status) == reason
+    trip = BoardingTrip(uuid4(), status, start - timedelta(hours=1), start + timedelta(hours=2))
+    assert rejection_reason(lifecycle, start + timedelta(minutes=minutes), trip) == reason
 
 
 @pytest.mark.parametrize(
@@ -51,8 +60,27 @@ def test_fr_val_03_validation_rejection_reasons(state, journeys, minutes, status
 def test_nfr_dat_03_validation_utc_boundaries(start, end):
     start, end = datetime.fromisoformat(start), datetime.fromisoformat(end)
     ticket = TicketLifecycle("issued", 1, start, end)
-    assert rejection_reason(ticket, start, "scheduled") is None
-    assert rejection_reason(ticket, end, "scheduled") == "TICKET_EXPIRED"
+    trip = BoardingTrip(uuid4(), "scheduled", start, end + timedelta(hours=1))
+    assert rejection_reason(ticket, start, trip) is None
+    assert rejection_reason(ticket, end, trip) == "TICKET_EXPIRED"
+
+
+@pytest.mark.parametrize(
+    ("start", "inside", "end"),
+    [
+        ("2026-10-25T01:15:00+01:00", "2026-10-25T01:00:00Z", "2026-10-25T01:30:00Z"),
+        ("2026-12-08T23:30:00Z", "2026-12-09T00:00:00Z", "2026-12-09T00:30:00Z"),
+    ],
+)
+def test_fr_val_02_trip_boarding_window(start, inside, end):
+    start, inside, end = map(datetime.fromisoformat, (start, inside, end))
+    before = start - timedelta(microseconds=1)
+    ticket = TicketLifecycle("issued", 1, before, end + timedelta(hours=2))
+    trip = BoardingTrip(uuid4(), "scheduled", start, end)
+    assert rejection_reason(ticket, before, trip) == "TRIP_OUTSIDE_BOARDING_WINDOW"
+    assert rejection_reason(ticket, start, trip) is None
+    assert rejection_reason(ticket, inside, trip) is None
+    assert rejection_reason(ticket, end, trip) == "TRIP_OUTSIDE_BOARDING_WINDOW"
 
 
 def test_nfr_com_05_validation_core_backfill():

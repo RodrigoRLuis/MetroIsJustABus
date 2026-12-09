@@ -20,7 +20,14 @@ ENDPOINT = "/api/v1/validations"
 
 
 def provision(database, token):
-    trip = snapshot()
+    trip = snapshot(updated_at=datetime.fromisoformat(INSTANT))
+    trip["service_day"] = "2026-12-05"
+    for stop, expected in zip(trip["stops"], ("12:55", "14:30"), strict=True):
+        stop.update(
+            local_time=expected,
+            scheduled_at=f"2026-12-05T{expected}:00Z",
+            expected_at=f"2026-12-05T{expected}:00Z",
+        )
     OccupancyRepository(database.app_url).retain_trip(read_model_row(trip))
     with database.connect_app() as conn:
         purchase = issued_purchase(conn)
@@ -153,6 +160,22 @@ def test_fr_val_08_rejected_validation_is_recorded(app, database, ready):
             "rejected", "TICKET_EXPIRED",
         )
         assert conn.execute("SELECT remaining_journeys FROM tickets").fetchone() == (1,)
+
+
+def test_fr_val_02_validation_outside_trip_does_not_consume_journey(app, database, ready):
+    intent, headers, trip = ready
+    trip["stops"][0]["expected_at"] = "2026-12-05T13:15:00Z"
+    trip["updated_at"] = "2026-12-05T13:00:01Z"
+    OccupancyRepository(database.app_url).retain_trip(read_model_row(trip))
+    client = app.test_client()
+    early = client.post(ENDPOINT, json=intent, headers=headers)
+    assert (early.status_code, early.json["reason_code"]) == (200, "TRIP_OUTSIDE_BOARDING_WINDOW")
+    app.config["VALIDATION_CLOCK"] = lambda: datetime.fromisoformat("2026-12-05T13:15:00Z")
+    assert client.post(ENDPOINT, json=intent, headers=headers).json == early.json
+    with database.connect_app() as conn:
+        assert conn.execute("SELECT remaining_journeys FROM tickets").fetchone() == (1,)
+    fresh_key = {**headers, "Idempotency-Key": "on time"}
+    assert client.post(ENDPOINT, json=intent, headers=fresh_key).json["decision"] == "accepted"
 
 
 def test_nfr_rel_01_failed_validation_transaction_rolls_back(app, database, ready, monkeypatch):

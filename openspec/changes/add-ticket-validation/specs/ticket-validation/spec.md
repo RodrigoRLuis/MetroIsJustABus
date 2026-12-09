@@ -8,11 +8,11 @@ Authorize ticket use when a passenger boards and retain validation decisions for
 
 ### Requirement: Passenger boarding decisions
 
-Ticketing SHALL authenticate the passenger and evaluate only their own ticket against the purchased revision, remaining journeys, the server's UTC decision time and the boarding context from the Core trip snapshot. Each completed decision SHALL return 200 with a stable validation ID, and a rejection SHALL include a machine-readable reason.
+Ticketing SHALL authenticate the passenger and validate their ticket using its purchased revision, remaining journeys, the server's UTC time and the Core trip snapshot, including the boarding window. Completed decisions SHALL return 200 with a stable validation ID and a reason code for each rejection.
 Implements: FR-VAL-01, FR-VAL-02, FR-VAL-03, FR-ACC-04, NFR-SEC-01, NFR-COM-03, NFR-COM-05, NFR-DAT-03
 
 #### Scenario: Validate a held ticket
-- **WHEN** a signed-in passenger presents their usable ticket at a served boarding stop on a scheduled trip
+- **WHEN** a signed-in passenger presents their usable ticket at a served stop at or after the first served stop's expected time and before the last served stop's expected time on a scheduled trip
 - **THEN** Ticketing returns 200 with an accepted decision and the UTC decision instant.
 
 #### Scenario: Reject an unusable ticket
@@ -28,6 +28,16 @@ Implements: FR-VAL-01, FR-VAL-02, FR-VAL-03, FR-ACC-04, NFR-SEC-01, NFR-COM-03, 
 #### Scenario: Trip cannot board
 - **WHEN** the requested trip is cancelled or withdrawn
 - **THEN** Ticketing returns a rejected decision with a trip-status reason and consumes no journey.
+
+#### Scenario: Outside the trip's boarding window
+- **WHEN** a passenger presents a usable ticket before the first served stop's expected instant or at or after the last served stop's expected instant
+- **THEN** Ticketing records a rejection with TRIP_OUTSIDE_BOARDING_WINDOW and consumes no journey.
+
+#### Scenario: Trip crosses midnight
+- **WHEN** a trip starts before Lisbon midnight and the decision occurs after midnight but before the last served stop's expected instant
+- **THEN** the new calendar day does not invalidate the boarding.
+- **WHEN** the expected stop times span a Lisbon clock change
+- **THEN** the UTC instants still define the same inclusive start and exclusive end.
 
 #### Scenario: Credentials and resource ownership
 - **WHEN** the token is missing or invalid, or the verified role is staff

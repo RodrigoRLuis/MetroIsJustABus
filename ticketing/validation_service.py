@@ -24,6 +24,14 @@ class BoardingRequest:
     submitted_at: datetime
 
 
+@dataclass(frozen=True)
+class BoardingTrip:
+    line_id: UUID
+    status: str
+    starts_at: datetime
+    ends_at: datetime
+
+
 def replay(intent, previous):
     original = BoardingRequest(
         previous["ticket_id"],
@@ -36,13 +44,14 @@ def replay(intent, previous):
     return previous
 
 
-def boarding_line(snapshot, stop_id):
+def boarding_trip(snapshot, stop_id):
     try:
         line_id = UUID(snapshot["line_id"])
         status = snapshot["status"]
         if status not in ("scheduled", "cancelled", "withdrawn"):
             raise ValueError
         stops = set()
+        expected_times = []
         for stop in snapshot["stops"]:
             skipped = stop["not_served"]
             if not isinstance(skipped, bool):
@@ -50,18 +59,24 @@ def boarding_line(snapshot, stop_id):
             served_id = stop["alternative_stop_id"] if skipped else stop["stop_id"]
             if served_id is not None:
                 stops.add(UUID(served_id))
+                instant = datetime.fromisoformat(stop["expected_at"].replace("Z", "+00:00"))
+                if instant.utcoffset() is None:
+                    raise ValueError
+                expected_times.append(instant)
         if not snapshot["stops"]:
             raise ValueError
     except (AttributeError, KeyError, TypeError, ValueError) as error:
         raise DependencyUnavailable("Trip boarding information is unavailable") from error
     if stop_id not in stops:
         raise StopOutsideTrip()
-    return line_id, status
+    return BoardingTrip(line_id, status, expected_times[0], expected_times[-1])
 
 
-def rejection_reason(lifecycle, instant, status):
-    if status != "scheduled":
-        return f"TRIP_{status.upper()}"
+def rejection_reason(lifecycle, instant, trip):
+    if trip.status != "scheduled":
+        return f"TRIP_{trip.status.upper()}"
+    if not trip.starts_at <= instant < trip.ends_at:
+        return "TRIP_OUTSIDE_BOARDING_WINDOW"
     state = lifecycle.state_at(instant)
     if state != "issued":
         return f"TICKET_{state.upper()}"
@@ -100,14 +115,14 @@ class ValidationService:
                 return replay(intent, previous)
             if ticket is None:
                 raise TicketNotFound()
-            line_id, status = boarding_line(trip["payload"], intent.stop_id)
+            boarding = boarding_trip(trip["payload"], intent.stop_id)
             instant = self.clock()
             lifecycle = TicketLifecycle(
                 ticket["state"], ticket["remaining_journeys"], ticket["valid_from"],
                 ticket["valid_until"],
             )
-            reason = rejection_reason(lifecycle, instant, status)
-            decision = transaction.record(account, key, intent, line_id, instant, reason)
+            reason = rejection_reason(lifecycle, instant, boarding)
+            decision = transaction.record(account, key, intent, boarding.line_id, instant, reason)
             if decision is None:
                 return replay(intent, transaction.find_decision(account, key))
             if reason is None:
