@@ -88,7 +88,7 @@ Assumptions recorded while planning (confirm in review):
 
   Verify: those tests pass against real PostgreSQL 17 and RabbitMQ 4. (Refs: FR-SUB-04, FR-NOT-02, FR-NOT-03,
   NFR-DAT-03, NFR-REL-01, TD-003, TD-004, TD-006, TD-008)
-- [ ] 4.2 Show only delivered notifications in the history: the list and the read by id add
+- [x] 4.2 Show only delivered notifications in the history: the list and the read by id add
   `delivered_at <= now()`. Integration tests in `notification/tests/integration/test_notification_endpoints.py`:
   - `test_fr_not_06_held_notification_not_listed_until_delivered`;
   - `test_fr_not_06_held_notification_not_found_until_delivered`;

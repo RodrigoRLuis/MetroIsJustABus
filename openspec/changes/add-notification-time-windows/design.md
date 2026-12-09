@@ -189,6 +189,8 @@ Alternatives rejected:
 - Reading a held notification by id answers `404 NOTIFICATION_NOT_FOUND`, as for an unknown id.
 - The cursor does not change. A held notification becomes visible with a `delivered_at` newer than every page
   already read, so it shows at the top of a new first page, like any new delivery.
+- The page after a cursor applies the filter too. Cursors are not signed, so a passenger can make one up with a
+  later position, and without the filter it would show a held notification early.
 - The existing index `(account_id, delivered_at DESC, id DESC)` serves the filter.
 
 `now()` is the database's clock, the same clock that stamps notifications delivered at once. The worker's clock
