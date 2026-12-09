@@ -87,7 +87,7 @@ only for the new module (rows 3.1 and 3.4).
 |-------|--------|---------|-------------------------|
 | Network events reach notification through the broker | `add-network-management` | PASS | `test_fr_net_06_stop_created_event_reaches_notification_queue` (through the API, the worker and the broker); `test_nfr_rel_02_committed_event_reaches_notification_through_relay` (on to notification's worker) |
 | Schedule and trip events reach RabbitMQ | `add-schedules-and-trips` | PASS | `test_fr_net_06_schedule_published_events_reach_their_queues` (a published schedule: `core.schedule.published` in notification's queue, both `core.trip.scheduled` in ticketing's and not in notification's, all marked) |
-| Notification and v2 schedule events | `add-disruption-management` (follow-ups) | DEFERRED | Core now publishes `core.schedule.*` with `event_version` 2 to `notification.core-events.v1` (test above), and the v2 schemas list notification as consumer. Notification accepts them only with #120 (`feat(notification): accept version 2 of core's schedule events`), still open; until then notification would retry and dead-letter them. Close it with #120's tests, and deploy this change only after #120 is merged |
+| Notification and v2 schedule events | `add-disruption-management` (follow-ups) | PASS | Closed by #120 (merged into `main`, here through the base at `25844be`). `test_fr_net_06_core_schedule_events_reach_notification_through_relay`: core's API publishes and withdraws a schedule, the relay publishes every event core wrote for notification's queue, and notification's worker accepts each once, with none dead-lettered and the withdrawal recorded as the schedule's newest change. The test came from #120 and drove the dispatcher; the merge moved it to the relay. `make test-integration` at `25844be` (522 passed, 1 skipped, exit 0) |
 
 ## Deferred
 
@@ -114,11 +114,19 @@ only for the new module (rows 3.1 and 3.4).
   its section, each a name-only fix. Both are explained in their rows.
 - **Shared image tag.** `docker-compose.yml` names the core image `metroisjustabus/core:local`, so building the
   `metro-events` stack for 5.3 also retagged the image of any other local stack; rebuild it with `up --build`.
-- **Prerequisites.** #116 (`feat/add-disruption-management`, the PR's base) and #120 are open.
+- **Prerequisites.** #116 (`feat/add-disruption-management`, the PR's base) is open. #120 was merged into `main`
+  on 2026-12-09 and reached this branch through the base (see below).
 - **Merge of the base after apply (`375f3d7`).** Before the PR opened, `feat/add-disruption-management` had moved
   on to `f9c8184` (the staff list and read of disruptions, passenger consultation and `main`). It renamed the
   trip-id lock to `lock_trips_by_id` exactly as 1.1 did, so that merged cleanly. Conflicts: this change's
   `.openspec.yaml`, which git took for a rename of the archived `add-schedules-and-trips` one (kept), and
   `tests/test_contracts.py` (the base's new tests kept). No migration came in. After the merge:
   `python -m ruff check` (all passed), `make test` (920 passed), `make test-integration` (518 passed, 1 skipped),
+  and `openspec validate --strict` for this change and `add-disruption-management` (both valid), all exit 0.
+- **Merge of the base after #120 (`25844be`).** The base had moved on to `65cfb76`: #120 and #105 through `main`,
+  and `c03b896` (stop times rewritten only for trips whose stops change). One conflict:
+  `tests/integration/test_core_to_notification_events.py`. #120 added two schedule tests there; one drove
+  `core.dispatcher`, which this change removes. It now publishes through `testsupport.worker.publish_pending`
+  like the other chain tests, and is renamed `…_through_relay`. No migration came in. After the merge:
+  `python -m ruff check` (all passed), `make test` (928 passed), `make test-integration` (522 passed, 1 skipped),
   and `openspec validate --strict` for this change and `add-disruption-management` (both valid), all exit 0.
