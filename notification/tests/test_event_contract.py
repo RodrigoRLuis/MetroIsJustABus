@@ -225,7 +225,7 @@ def test_nfr_com_03_contracts_load_from_another_directory(tmp_path):
     for folder in ("events", "schemas"):
         (tmp_path / folder).mkdir()
         for path in (CONTRACTS / folder).glob("*.schema.json"):
-            (tmp_path / folder / path.name).write_text(path.read_text(encoding="utf-8"))
+            (tmp_path / folder / path.name).write_bytes(path.read_bytes())
 
     contracts = load_contracts(tmp_path)
 
@@ -240,12 +240,14 @@ def contracts_with_a_v2(directory, event_type: str):
     for folder in ("events", "schemas"):
         (directory / folder).mkdir()
         for path in (CONTRACTS / folder).glob("*.schema.json"):
-            (directory / folder / path.name).write_text(path.read_text(encoding="utf-8"))
+            (directory / folder / path.name).write_bytes(path.read_bytes())
     v2 = load(CONTRACTS / "events" / f"{event_type}-v1.schema.json")
     v2["properties"]["event_version"]["const"] = 2
     v2.pop("$id", None)
     v2["examples"] = []
-    (directory / "events" / f"{event_type}-v2.schema.json").write_text(json.dumps(v2))
+    (directory / "events" / f"{event_type}-v2.schema.json").write_text(
+        json.dumps(v2), encoding="utf-8"
+    )
     return directory
 
 
@@ -275,7 +277,7 @@ def test_nfr_com_03_contracts_without_a_notification_queue_fail_at_start(tmp_pat
     (tmp_path / "events").mkdir()
     (tmp_path / "schemas").mkdir()
     scheduled = CONTRACTS / "events" / "core.trip.scheduled-v1.schema.json"
-    (tmp_path / "events" / scheduled.name).write_text(scheduled.read_text(encoding="utf-8"))
+    (tmp_path / "events" / scheduled.name).write_bytes(scheduled.read_bytes())
 
     with pytest.raises(RuntimeError, match="Expected one notification queue"):
         load_contracts(tmp_path)
@@ -366,7 +368,7 @@ def contracts_without_v1(folder, prefixes: tuple[str, ...]) -> Contracts:
         for path in (CONTRACTS / kind).glob("*.schema.json"):
             if path.name.startswith(prefixes) and "-v1." in path.name:
                 continue
-            (folder / kind / path.name).write_text(path.read_text(encoding="utf-8"))
+            (folder / kind / path.name).write_bytes(path.read_bytes())
     return load_contracts(folder)
 
 
