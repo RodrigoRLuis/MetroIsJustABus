@@ -91,7 +91,7 @@ export class TicketingAdminClient {
     return this.client.get<StaffTicketType[]>("/api/v1/admin/ticket-types", { token });
   }
 
-  /** The public catalogue, active types only: the fallback while the staff list is not served. */
+  /** Active types only, used if a Ticketing rollback removes the staff catalogue route. */
   listPublicTicketTypes(): Promise<TicketType[]> {
     return this.client.get<TicketType[]>("/api/v1/ticket-types");
   }
