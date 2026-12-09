@@ -36,6 +36,16 @@ export function I18nProvider({
   );
 }
 
+/**
+ * Puts values into a translated sentence's `{name}` placeholders, so each language keeps its own word
+ * order instead of the sentence being joined from fragments.
+ */
+export function fill(text: string, values: Record<string, string | number>): string {
+  return text.replace(/\{(\w+)\}/g, (match, name: string) =>
+    name in values ? String(values[name]) : match
+  );
+}
+
 export function useI18n(): I18nContextValue {
   const ctx = useContext(I18nContext);
   if (!ctx) {

@@ -3,7 +3,7 @@ import { type ApiError, toApiError } from "../api/client";
 import { type Day, DAYS, MAX_TIME_WINDOWS, type TimeWindow } from "../api/notification";
 import { useResource } from "../api/useResource";
 import { Loading } from "../consultation/shared";
-import { useI18n } from "../i18n";
+import { fill, useI18n } from "../i18n";
 import type { TranslationKey } from "../i18n/en";
 import { NotificationError, useSubscriptions } from "./SubscriptionsContext";
 
@@ -45,12 +45,11 @@ const sameWindows = (a: TimeWindow[], b: TimeWindow[]) =>
 /** The first broken rule, named with the window's number, or null when the list can be sent (TD-003). */
 function brokenRule(drafts: Draft[], t: (key: TranslationKey) => string): string | null {
   for (const [index, draft] of drafts.entries()) {
-    const which = `${t("windows.window")} ${index + 1}: `;
     if (draft.days.length === 0) {
-      return which + t("windows.rule.noDays");
+      return fill(t("windows.rule.noDays"), { n: index + 1 });
     }
     if (!LOCAL_TIME.test(draft.start) || !LOCAL_TIME.test(draft.end)) {
-      return which + t("windows.rule.noTime");
+      return fill(t("windows.rule.noTime"), { n: index + 1 });
     }
   }
   return null;
@@ -66,8 +65,8 @@ function WindowSpan({ start, end }: { start: string; end: string }) {
     start === end
       ? t("windows.allDay")
       : end < start
-        ? `${t("windows.from")} ${start} ${t("windows.until")} ${end} ${t("windows.nextDay")}`
-        : `${t("windows.from")} ${start} ${t("windows.until")} ${end}`;
+        ? fill(t("windows.spanNextDay"), { start, end })
+        : fill(t("windows.span"), { start, end });
   return (
     <p className="time-window__span" data-testid="window-span">
       {text}
@@ -112,9 +111,11 @@ export function TimeWindowsSection() {
     }
   }, [stored.data]);
 
+  // Any edit makes the earlier outcome stale, including a refusal of the list as it was.
   const edit = (change: (current: Draft[]) => Draft[]) => {
     setDone(false);
     setRule(null);
+    setSaveError(null);
     setDrafts((current) => change(current ?? []));
   };
   const update = (key: number, change: Partial<TimeWindow>) =>
@@ -177,9 +178,7 @@ export function TimeWindowsSection() {
               {drafts.map((draft, index) => (
                 <li key={draft.key} data-testid="time-window">
                   <fieldset className="time-window" disabled={saving}>
-                    <legend>
-                      {t("windows.window")} {index + 1}
-                    </legend>
+                    <legend>{fill(t("windows.window"), { n: index + 1 })}</legend>
                     <fieldset className="time-window__days">
                       <legend>{t("windows.days")}</legend>
                       {DAYS.map((day) => (
@@ -219,7 +218,7 @@ export function TimeWindowsSection() {
                       className="btn-secondary"
                       onClick={() => edit((current) => current.filter((d) => d.key !== draft.key))}
                     >
-                      {t("windows.remove")} {index + 1}
+                      {fill(t("windows.remove"), { n: index + 1 })}
                     </button>
                   </fieldset>
                 </li>

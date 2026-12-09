@@ -223,6 +223,50 @@ describe("Notification time windows", () => {
     expect(fetchMock.store.timeWindows).toEqual([]);
   });
 
+  it("test_fr_sub_04_edit_clears_previous_save_error", async () => {
+    let answer: () => Response = () => errorResponse("VALIDATION_ERROR", 400, "cid-400");
+    const fetchMock = notificationFetch({}, (url, init) =>
+      url.pathname === WINDOWS_PATH && init?.method === "PUT" ? answer() : undefined
+    );
+    renderAt("/subscriptions", fetchMock, passenger);
+
+    const scope = await section();
+    await within(scope).findByRole("button", { name: "Add a window" });
+    const added = addWindow(scope, ["Tuesday"], "06:15", "08:45");
+    save(scope);
+    expect(await within(scope).findByRole("alert")).toHaveTextContent("Notifications did not accept these windows");
+
+    // Fixing the input makes the refusal of the old list stale.
+    type(within(added).getByLabelText("End"), "09:00");
+    expect(within(scope).queryByRole("alert")).not.toBeInTheDocument();
+
+    // Breaking a rule needs an edit, which clears the service error, so only the rule is shown.
+    answer = () => errorResponse("DEPENDENCY_UNAVAILABLE", 503, "cid-503");
+    save(scope);
+    expect(await within(scope).findByRole("alert")).toHaveTextContent("cid-503");
+    fireEvent.click(within(added).getByRole("checkbox", { name: "Tuesday" }));
+    save(scope);
+    const alerts = within(scope).getAllByRole("alert");
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0]).toHaveTextContent("Window 1: choose at least one day.");
+  });
+
+  it("test_nfr_usa_04_window_sentences_in_portuguese", async () => {
+    renderAt("/subscriptions", notificationFetch({ timeWindows: [SATURDAY_NIGHT, COMMUTE] }), passenger);
+
+    const scope = await section();
+    await within(scope).findAllByTestId("time-window");
+    fireEvent.click(screen.getByRole("button", { name: "PT" }));
+
+    const spans = within(scope).getAllByTestId("window-span");
+    expect(spans.map((span) => span.textContent)).toEqual([
+      "Das 22:00 às 02:00 do dia seguinte",
+      "Das 07:00 às 09:30",
+    ]);
+    expect(within(scope).getByRole("group", { name: "Janela 2" })).toBeInTheDocument();
+    expect(within(scope).getByRole("button", { name: "Remover janela 1" })).toBeInTheDocument();
+  });
+
   it("test_nfr_avl_03_windows_unavailable_keeps_subscriptions", async () => {
     let down = true;
     const fetchMock = notificationFetch({ subscriptions: [{ ...SUB_LINE }], timeWindows: [COMMUTE] }, (url) =>
