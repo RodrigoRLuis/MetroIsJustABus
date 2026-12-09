@@ -541,8 +541,8 @@ components:
             The event_version of the core event. With change_type it selects the data schema the snapshot
             follows. History is never rewritten, so after core moves an event to a new version, older
             notifications keep their version and their snapshot (add-notification-history TD-010). Line and
-            stop notifications can be version 1 or 2 (accept-network-events-v2 TD-003); all others are
-            version 1.
+            stop notifications can be version 1 or 2 (accept-network-events-v2 TD-003), and so can schedule
+            notifications (accept-schedule-events-v2 TD-002); all others are version 1.
           type: integer
           minimum: 1
         occurred_at:
@@ -588,6 +588,10 @@ components:
             change_type: {enum: [core.stop.updated, core.stop.deactivated]}
             event_version: {const: 2}
             snapshot: {$ref: "../schemas/stop-v2.schema.json"}
+        - properties:
+            change_type: {enum: [core.schedule.published, core.schedule.withdrawn]}
+            event_version: {const: 2}
+            snapshot: {$ref: "../schemas/schedule-summary-v2.schema.json"}
       examples:
         - notification_id: 6556c1fd-7612-4226-bd33-c51ba8931671
           event_type: delay
