@@ -14,6 +14,13 @@
   `tests/test_contracts.py` (#106) requires one branch for each change type and version the worker handles.
 - Core has no outbox relay yet (FEAT-CORE-07), so no schedule event has reached notification. Nothing writes
   notifications yet (#44).
+  - Update after #122 (2026-12-09): core's outbox dispatcher now exists, and since #98 core writes its schedule
+    events at version 2. So the risk "Core's relay publishes before this change is deployed" is live on `main`
+    until this change is deployed, and step 2 of the Migration Plan can no longer be kept. The schedule events
+    dead-lettered meanwhile wait in `notification.core-events.v1.dlq`. Nothing replays them, and
+    `docs/broker-topology.md` describes how to inspect and purge that queue but not how to move messages back,
+    so they must not be purged until someone decides what to do with them. The rest of this document keeps the
+    reasoning from planning time (`review.md`, Drift found while applying; task 7.2).
 - On #98's branch at `5e9c416`, the schedule events are the only types routed to notification with a new
   version. `core.trip.scheduled-v1` changes too, but it is routed only to ticketing. The core owner asked on
   2026-12-08 for this change to merge together with #98.

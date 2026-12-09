@@ -128,7 +128,10 @@ queues and `notification-retry` policy) were loaded again before the runs.
   and Migration step 2) and `proposal.md` (Why) describe core's relay as future work. Since #122 it exists, and
   since #98 core writes its schedule events at version 2, so the risk is live on `main`: until this change
   merges, notification rejects every schedule event that core publishes, and the broker dead-letters it. The
-  design text records the reasoning at planning time and is left as it is; reported here.
+  design text records the reasoning at planning time and is left as it is; reported here. Changed after the
+  review of `33171c3`: the notification owner asked for a note, so `design.md` (Context) now has an "Update
+  after #122" entry. It also says that `docs/broker-topology.md` documents no way to move dead-lettered
+  messages back, which the risk's mitigation assumes.
 
 ### 6.1 Review of `5856daf`
 
@@ -220,7 +223,7 @@ queues and `notification-retry` policy) were loaded again before the runs.
   `core/tests/integration/test_event_routing.py::test_nfr_com_05_retry_without_expiration_returns_within_ceiling`
   (#122) received another event than the one it published. Run alone right after, the file failed twice, then
   passed three times in a row, and the test passed in the run above. This change touches no file under `core/`
-  (7.1), and `main`'s CI passed. Cause not found, and not fixed here. Follow-up: report it to #122's owner.
+  (7.1), and `main`'s CI passed. Cause not found, and not fixed here. Follow-up: #128, for #122's owner.
 - Exit code: 0 for every command above
 - Verdict: PASS
 
