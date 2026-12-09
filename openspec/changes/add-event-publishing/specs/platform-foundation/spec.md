@@ -125,11 +125,22 @@ Implements: NFR-OBS-01
 - **THEN** its log line has the `event_id`, `event_type` and `correlation_id`
 - **AND** no field of the event's `data`.
 
+### Requirement: Published messages carry their event type
+
+Core SHALL send each event it publishes from its outbox with the event's `event_type` as the AMQP message type.
+
+Implements: FR-NET-06, FR-DIS-06, NFR-OBS-01
+
+#### Scenario: Message carries the event type
+
+- **WHEN** core publishes an event of type `core.trip.cancelled`
+- **THEN** the delivered message's type is `core.trip.cancelled`.
+
 ## MODIFIED Requirements
 
 ### Requirement: Publish committed events from the outbox
 
-Core SHALL publish every event in its outbox whose state change committed, in `occurred_at` order, as a persistent message with publisher confirms, `mandatory=True` and its `event_type` as message type. It SHALL mark an event as published only after the broker confirms it, keep the event pending when the publish fails, publish no later event before it from the same process, and never publish an event whose transaction rolled back.
+Core SHALL publish every event in its outbox whose state change committed, in `occurred_at` order, as a persistent message with publisher confirms and `mandatory=True`. It SHALL mark an event as published only after the broker confirms it, keep the event pending when the publish fails, publish no later event before it from the same process, and never publish an event whose transaction rolled back.
 
 Implements: NFR-REL-02, NFR-COM-05, NFR-COM-06, FR-NET-06, FR-DIS-06
 
@@ -146,11 +157,6 @@ Implements: NFR-REL-02, NFR-COM-05, NFR-COM-06, FR-NET-06, FR-DIS-06
 - **WHEN** the outbox is published
 - **THEN** the event is delivered to `notification.core-events.v1` and not to `ticketing.core-events.v1`
 - **AND** the outbox records the event as published.
-
-#### Scenario: Message carries the event type
-
-- **WHEN** core publishes an event of type `core.trip.cancelled`
-- **THEN** the delivered message's type is `core.trip.cancelled`.
 
 #### Scenario: Rolled-back change publishes nothing
 

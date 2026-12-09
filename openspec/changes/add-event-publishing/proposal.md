@@ -63,9 +63,10 @@ None.
 ### Modified Capabilities
 
 - `platform-foundation`:
-  - ADDED: core's background worker and task isolation, outbox retention, and outbox publishing observability.
-  - MODIFIED: "Publish committed events from the outbox" adds the message type and scenarios for network events,
-    a failed event holding back later ones, two concurrent publishers and the existing backlog. "Bounded retries
+  - ADDED: core's background worker and task isolation, outbox retention, outbox publishing observability, and
+    the event type as the message type of each published event.
+  - MODIFIED: "Publish committed events from the outbox" adds scenarios for network events, a failed event
+    holding back later ones, two concurrent publishers and the existing backlog. "Bounded retries
     when publishing the outbox" keeps retrying every 8 s instead of exiting.
 
 ## Impact
