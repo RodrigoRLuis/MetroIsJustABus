@@ -22,7 +22,7 @@ from pika.exceptions import (
 )
 
 from core.database import DependencyUnavailable
-from core.relay import RUN_LIMIT, OutboxRelay, PublishFailed
+from core.relay import RUN_LIMIT, OutboxRelay, PublishFailed, broker_parameters
 from core.worker import UNHEALTHY_AFTER_FAILURES, Worker
 from platform_common.runtime import JsonFormatter
 from testsupport.core_events import core_event
@@ -262,6 +262,16 @@ def test_nfr_com_05_relay_retries_with_backoff_then_publishes(tmp_path):
     # Retried after 1 and 2 s, published on the third attempt.
     assert runs == [0, 1, 3]
     assert database.pending() == []
+
+
+def test_nfr_com_05_broker_connection_attempt_and_block_bounded():
+    parameters = broker_parameters("amqp://core:unused@rabbitmq:5672/")
+
+    # At most 2 s per connection attempt, and a publish blocked for 30 s fails.
+    assert parameters.socket_timeout == 2
+    assert parameters.blocked_connection_timeout == 30
+    # One attempt per run: the retries are the worker's, with its backoff.
+    assert parameters.connection_attempts == 1
 
 
 def test_nfr_com_05_blocked_or_lost_connection_before_confirm_retried(tmp_path):
