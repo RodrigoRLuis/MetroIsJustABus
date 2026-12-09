@@ -4,7 +4,7 @@
 
 Issue #134 asks for the passenger screen that sets notification time windows. Since #46 (`add-notification-time-windows`), Notification holds a passenger's notifications outside their windows, but only the API can set the windows: the web app has no screen for them. Notification serves both operations on `main` (`getNotificationTimeWindows` and `replaceNotificationTimeWindows`, `x-implemented: true`). This change closes the deferred claim "Web screen for the windows" of that change.
 
-Requirements: FR-SUB-04 (Could), NFR-SEC-01 (Must), NFR-SEC-08 (Must), NFR-COM-03 (Must), NFR-COM-05 (Must), NFR-COM-06 (Must), NFR-AVL-03 (Should), NFR-DAT-03 (Must), NFR-USA-01 (Must), NFR-USA-03 (Could), NFR-USA-04 (Could), NFR-TST-01 (Must), NFR-TST-06 (Must), NFR-TST-07 (Must), NFR-TST-09 (Must)
+Requirements: FR-SUB-04 (Could), NFR-SEC-01 (Must), NFR-SEC-08 (Must), NFR-COM-03 (Must), NFR-COM-05 (Must), NFR-COM-06 (Must), NFR-AVL-03 (Should), NFR-DAT-03 (Must), NFR-USA-01 (Must), NFR-USA-03 (Could), NFR-USA-04 (Could), NFR-TST-01 (Must), NFR-TST-05 (Must), NFR-TST-06 (Must), NFR-TST-07 (Must), NFR-TST-09 (Must)
 
 ## What Changes
 

@@ -3,7 +3,7 @@
 ### Requirement: Passenger web section for notification time windows
 
 The web application SHALL show the signed-in passenger's notification time windows on the subscriptions screen, SHALL let the passenger add, change and remove windows, each with its days, a start and an end, and SHALL replace the whole list with `PUT /api/v1/notification-preferences/time-windows` when the passenger saves.
-Implements: FR-SUB-04, NFR-SEC-01, NFR-COM-05, NFR-COM-06, NFR-AVL-03, NFR-DAT-03, NFR-USA-04
+Implements: FR-SUB-04, NFR-SEC-01, NFR-COM-03, NFR-COM-05, NFR-COM-06, NFR-AVL-03, NFR-DAT-03, NFR-USA-01, NFR-USA-03, NFR-USA-04
 
 #### Scenario: Passenger without windows
 
