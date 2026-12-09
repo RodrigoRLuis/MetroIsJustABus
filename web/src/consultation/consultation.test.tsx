@@ -4,12 +4,15 @@ import { App } from "../App";
 import { createServiceClients } from "../api/services";
 import { I18nProvider } from "../i18n";
 import {
+  ALCANTARA,
   clock,
+  COMERCIO,
   DISRUPTIONS,
   errorResponse,
   json,
   LINE_3,
   LINE_7,
+  LINES,
   networkFetch,
   SANTOS,
   SODRE,
@@ -339,7 +342,7 @@ describe("Network and disruption consultation", () => {
               trips: [
                 {
                   ...TIMETABLE.trips[0],
-                  stop_times: [...TIMETABLE.trips[0].stop_times, { sequence: 3, local_time: "07:28" }],
+                  stop_times: [...TIMETABLE.trips[0].stop_times, { sequence: 3, stop_id: SANTOS, local_time: "07:28" }],
                 },
               ],
             })
@@ -438,6 +441,91 @@ describe("Network and disruption consultation", () => {
     const notices = screen.getByRole("list", { name: "Disruption notices" });
     expect(within(notices).getAllByRole("listitem")).toHaveLength(1);
     expect(notices).not.toHaveTextContent("Ended early.");
+  });
+
+  /** The schedule table's rows as [stop label, ...times], from the timetable answer `stopTimes`. */
+  function scheduleWith(
+    stopTimes: Array<{ sequence: number; stop_id: string; local_time: string }>,
+    override?: (url: URL) => Response | undefined
+  ) {
+    renderAt(
+      `/lines/${LINE_3}`,
+      networkFetch(
+        (url) =>
+          override?.(url) ??
+          (url.pathname === `/api/v1/lines/${LINE_3}/timetable`
+            ? json({ ...TIMETABLE, trips: [{ ...TIMETABLE.trips[0], stop_times: stopTimes }] })
+            : undefined)
+      )
+    );
+    return () => {
+      // The schedule is the line page's only table.
+      return within(screen.getByRole("table"))
+        .getAllByRole("row")
+        .slice(1)
+        .map((row) => [
+          within(row).getByRole("rowheader").textContent,
+          ...within(row).getAllByRole("cell").map((c) => c.textContent),
+        ]);
+    };
+  }
+
+  it("test_fr_inf_04_timetable_rows_named_by_stop_id", async () => {
+    // The line read disagrees with the timetable: staff changed the line between the two reads,
+    // and it has no stop at sequence 5.
+    const changedLine = {
+      ...LINES[0],
+      stops: [
+        { sequence: 1, stop_id: ALCANTARA },
+        { sequence: 2, stop_id: SANTOS },
+      ],
+    };
+    const rows = scheduleWith(
+      [
+        { sequence: 5, stop_id: SANTOS, local_time: "07:40" },
+        { sequence: 1, stop_id: COMERCIO, local_time: "07:15" },
+        { sequence: 2, stop_id: SODRE, local_time: "07:22" },
+      ],
+      (url) => (url.pathname === `/api/v1/lines/${LINE_3}` ? json(changedLine) : undefined)
+    );
+
+    await waitFor(() =>
+      expect(rows()).toEqual([
+        ["Praça do Comércio ", "07:15"],
+        ["Cais do Sodré ", "07:22"],
+        ["Santos Planned disruption: Diversion", "07:40"],
+      ])
+    );
+    expect(screen.queryByText(/#5/)).not.toBeInTheDocument();
+  });
+
+  it("test_fr_inf_04_timetable_stop_visited_twice", async () => {
+    const rows = scheduleWith([
+      { sequence: 1, stop_id: COMERCIO, local_time: "07:15" },
+      { sequence: 2, stop_id: SODRE, local_time: "07:22" },
+      { sequence: 3, stop_id: COMERCIO, local_time: "07:30" },
+    ]);
+
+    await waitFor(() =>
+      expect(rows()).toEqual([
+        ["Praça do Comércio ", "07:15"],
+        ["Cais do Sodré ", "07:22"],
+        ["Praça do Comércio ", "07:30"],
+      ])
+    );
+  });
+
+  it("test_fr_inf_04_timetable_stop_names_unavailable", async () => {
+    const rows = scheduleWith(TIMETABLE.trips[0].stop_times, (url) =>
+      url.pathname === "/api/v1/stops" ? errorResponse("DEPENDENCY_UNAVAILABLE", 503) : undefined
+    );
+
+    await waitFor(() =>
+      expect(rows()).toEqual([
+        ["Stop name unavailable ", "07:15"],
+        ["Stop name unavailable ", "07:22"],
+      ])
+    );
   });
 
   it("test_fr_inf_04_rejected_date_is_not_reported_as_missing_line", async () => {
