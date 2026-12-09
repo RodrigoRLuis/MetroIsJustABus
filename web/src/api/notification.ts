@@ -21,6 +21,24 @@ export interface NotificationPreferences {
   event_types: EventType[];
 }
 
+export type Day = "mon" | "tue" | "wed" | "thu" | "fri" | "sat" | "sun";
+
+/** The days in the contract's order, which is also the order they are sent in. */
+export const DAYS: Day[] = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
+
+/**
+ * Days and `HH:MM` times on the Lisbon wall clock. An end before the start passes midnight and belongs
+ * to the start day; an end equal to the start is the whole day.
+ */
+export interface TimeWindow {
+  days: Day[];
+  start: string;
+  end: string;
+}
+
+/** The contract's `maxItems` for `time_windows`. */
+export const MAX_TIME_WINDOWS = 10;
+
 export interface Notification {
   notification_id: string;
   event_type: EventType;
@@ -45,6 +63,8 @@ export const NOTIFICATION_PAGE_SIZE = 20;
  * have committed, and the passenger decides to repeat it. Every write is safe to repeat.
  */
 export const NOTIFICATION_WRITE_TIMEOUT_MS = 1000;
+
+const TIME_WINDOWS_PATH = "/api/v1/notification-preferences/time-windows";
 
 const id = (value: string) => encodeURIComponent(value);
 
@@ -90,6 +110,22 @@ export class NotificationClient {
       { event_types: eventTypes },
       { token, timeoutMs: NOTIFICATION_WRITE_TIMEOUT_MS }
     );
+  }
+
+  async getTimeWindows(token: string): Promise<TimeWindow[]> {
+    return (
+      await this.client.get<{ time_windows: TimeWindow[] }>(TIME_WINDOWS_PATH, { token })
+    ).time_windows;
+  }
+
+  async replaceTimeWindows(token: string, windows: TimeWindow[]): Promise<TimeWindow[]> {
+    return (
+      await this.client.put<{ time_windows: TimeWindow[] }>(
+        TIME_WINDOWS_PATH,
+        { time_windows: windows },
+        { token, timeoutMs: NOTIFICATION_WRITE_TIMEOUT_MS }
+      )
+    ).time_windows;
   }
 
   listNotifications(token: string, cursor?: string): Promise<NotificationPage> {
