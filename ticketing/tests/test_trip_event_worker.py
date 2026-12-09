@@ -1,12 +1,13 @@
 from threading import Event
 from types import SimpleNamespace
-from unittest.mock import Mock, call
+from unittest.mock import MagicMock, Mock, call
 
 import pytest
 
 from platform_common.db import DependencyUnavailable
 from platform_common.events import EventSchemaUnavailableError
 from testsupport.core_events import body, core_event
+from ticketing import trip_event_worker
 from ticketing.consumer import EventConsumer
 from ticketing.trip_event_worker import BACKOFF, QUEUE, consume_session, handle_delivery
 
@@ -68,3 +69,24 @@ def test_nfr_com_05_trip_worker_leaves_event_unacked_when_schema_unavailable():
     channel.basic_ack.assert_not_called()
     channel.basic_nack.assert_not_called()
     channel.basic_reject.assert_not_called()
+
+
+def test_nfr_com_05_trip_worker_reconnects_after_unexpected_failure(monkeypatch, caplog):
+    stop = Event()
+    wait = Mock(side_effect=[False])
+    monkeypatch.setattr(stop, "wait", wait)
+    connect = MagicMock()
+    monkeypatch.setattr(trip_event_worker.pika, "BlockingConnection", connect)
+    session = Mock(side_effect=[RuntimeError("private error details"), None])
+
+    def consume_until_stopped(*args):
+        session(*args)
+        stop.set()
+
+    monkeypatch.setattr(trip_event_worker, "consume_session", consume_until_stopped)
+    trip_event_worker.consume_trip_events("unused", "amqp://guest:guest@localhost/", stop)
+
+    assert connect.call_count == 2
+    wait.assert_called_once_with(BACKOFF[-1])
+    assert "Unexpected trip event consumer failure (RuntimeError)" in caplog.text
+    assert "private error details" not in caplog.text

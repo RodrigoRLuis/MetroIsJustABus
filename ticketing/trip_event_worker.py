@@ -87,3 +87,9 @@ def consume_trip_events(database_url, rabbitmq_url, stop):
                 type(error).__name__, extra={"component": "ticketing"},
             )
             stop.wait(BACKOFF[-1])
+        except Exception as error:
+            logger.error(
+                "Unexpected trip event consumer failure (%s)",
+                type(error).__name__, extra={"component": "ticketing"},
+            )
+            stop.wait(BACKOFF[-1])

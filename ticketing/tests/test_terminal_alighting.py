@@ -165,3 +165,13 @@ def test_nfr_dat_01_terminal_migration_preserves_history(database_factory, tmp_p
     assert repository.history(trip["trip_id"], None, None) == [
         {"observed_at": START, "occupancy": 2, "capacity": 4}
     ]
+
+    # A previous image still writes snapshots without the terminal_at column.
+    delayed = TERMINAL + timedelta(minutes=5)
+    trip["stops"][-1]["expected_at"] = utc_instant(delayed)
+    with database.connect_app() as connection:
+        connection.execute(
+            "UPDATE trip_read_model SET payload = %s WHERE trip_id = %s",
+            (Jsonb(trip), trip["trip_id"]),
+        )
+    assert repository.trip(trip["trip_id"])["terminal_at"] == delayed

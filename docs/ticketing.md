@@ -64,3 +64,5 @@ The existing `ticketing-migrate` service applies the versioned migrations throug
 ### Retention in v1 (proposed for review)
 
 Under NFR-DAT-01 and FR-HIS-01, v1 retains ticket types and all revisions for the life of the system, including after deactivation. Purchases and issued tickets remain for the same period after purchase failure, expiry or exhaustion so historical issuance and retries remain traceable. Validation decisions and occupancy observations remain append-only for that period to support trip history. V1 has no scheduled purge for these six tables.
+
+`trip_read_model` retains the latest snapshot per trip indefinitely, including after arrival, cancellation or withdrawal, so historical occupancy remains readable. A newer Core snapshot replaces the cached row. `processed_events` retains consumed Core event IDs indefinitely to deduplicate late redeliveries. Neither table has a scheduled purge in v1.

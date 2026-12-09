@@ -6,6 +6,7 @@ from uuid import uuid4
 
 import psycopg
 import pytest
+from psycopg.types.json import Jsonb
 
 from testsupport.database import migrations_dir
 from ticketing.occupancy_repository import OccupancyRepository
@@ -223,7 +224,13 @@ def test_nfr_dat_01_validation_migration_preserves_history(database_factory, tmp
     initial = database.migrate(tmp_path)
     assert initial.returncode == 0, initial.stderr
     trip = snapshot()
-    OccupancyRepository(database.app_url).retain_trip(read_model_row(trip))
+    row = read_model_row(trip)
+    with database.connect_app() as conn:
+        conn.execute(
+            "INSERT INTO trip_read_model (trip_id, payload, source_occurred_at) "
+            "VALUES (%s, %s, %s)",
+            (row.trip_id, Jsonb(row.payload), row.source_occurred_at),
+        )
     validation = boarding(database, trip)
     upgrade = database.migrate()
     assert upgrade.returncode == 0, upgrade.stderr

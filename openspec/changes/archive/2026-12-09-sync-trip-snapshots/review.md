@@ -27,5 +27,12 @@ The branch was fast-forwarded to `a31162b` before publication. No differences af
 | Claim | Command | Exit code | Verdict |
 |---|---|---:|---|
 | Ticketing, contract, messaging and routing regressions on the updated base | Rerun the unit and contract selection above with `EVENT_CONTRACT_BASE_REF` set to `a31162b` (full SHA) | 0 | PASS, 430 tests, 68 deselected |
-| Occupancy integration and shared migration checks on the updated base | Rerun the terminal integration selection above with `tests/integration/test_migrations.py` appended | 1 | PASS for all occupancy cases and the other migration checks, 57 passed. Two PostgreSQL disconnects interrupted rollback checks, rerun below. |
+| Occupancy integration and shared migration checks on the updated base | Rerun the terminal integration selection above with `tests/integration/test_migrations.py` appended | 1 | FAIL. 57 tests passed. Two PostgreSQL disconnects interrupted rollback checks, rerun below. |
 | Roll back and reapply all three components' migrations | `python -m pytest -q -p no:cacheprovider --tb=short tests/integration/test_migrations.py::test_nfr_dep_08_rollback_then_apply_leaves_same_tables` against isolated PostgreSQL 17 | 0 | PASS, 3 tests |
+
+## Review follow-up
+
+| Claim | Command | Exit code | Verdict |
+|---|---|---:|---|
+| Ticketing unit and contract coverage, including reconnect after an unexpected worker error | `python -m pytest -q -p no:cacheprovider --tb=short -m "not integration" ticketing/tests tests/test_contracts.py tests/test_data_retention.py` with `EVENT_CONTRACT_BASE_REF` set to `git rev-parse origin/main` | 0 | PASS, 350 tests |
+| Migration compatibility for historical validation data and snapshot writes from the previous image | CI Backend Quality & Tests runs `test_nfr_dat_01_validation_migration_preserves_history` and `test_nfr_dat_01_terminal_migration_preserves_history` against PostgreSQL | — | DEFERRED to PR #139 CI. The local Docker engine was unavailable. |
