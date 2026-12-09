@@ -6,7 +6,7 @@ The repository SHALL define staff-only ticket list and detail operations in Tick
 Implements: FR-TKT-10, FR-ACC-04, NFR-SEC-01, NFR-COM-03, NFR-COM-05, NFR-DAT-03
 
 #### Scenario: Staff browse or look up tickets
-- **WHEN** Web builds against the documented staff operations
+- **WHEN** staff with a locally verified token use the two read-only admin ticket paths to consult tickets across passenger accounts
 - **THEN** the list returns `items` and `next_cursor`, and the detail exposes the ticket UUID, purchased type and revision, owner UUID, state, purchase time, validity and remaining journeys.
 
 #### Scenario: Unauthorized staff consultation
@@ -21,9 +21,11 @@ Implements: FR-TKT-10, FR-ACC-04, NFR-SEC-01, NFR-COM-03, NFR-COM-05, NFR-DAT-03
 - **WHEN** the caller changes any filter or the limit and submits the previous cursor
 - **THEN** the contract specifies 400 INVALID_INPUT. Omitting the cursor starts a new listing.
 
-#### Scenario: Invalid filters, unknown tickets or unavailable reads
-- **WHEN** the request has malformed filters or provides an inverted or empty well-formed purchase interval
-- **THEN** the contract specifies 400 INVALID_INPUT or 422 INVALID_PURCHASE_PERIOD, respectively.
+#### Scenario: Invalid filters or purchase period
+- **WHEN** the request has malformed filters or `until` is at or before `from`
+- **THEN** the contract specifies 400 INVALID_INPUT.
+
+#### Scenario: Unknown tickets or unavailable reads
 - **WHEN** a valid ticket UUID is unknown or Ticketing storage fails
 - **THEN** the contract specifies 404 NOT_FOUND for the detail operation or 503 DEPENDENCY_UNAVAILABLE for either operation, respectively.
 

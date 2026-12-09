@@ -80,7 +80,7 @@ def test_fr_tkt_10_staff_ticket_consultation_contract():
     paths = DOC["paths"]
     listing = paths[BASE + "admin/tickets"]["get"]
     detail = paths[BASE + "admin/tickets/{ticket_id}"]["get"]
-    assert set(listing["responses"]) == {"200", "400", "401", "403", "422", "503"}
+    assert set(listing["responses"]) == {"200", "400", "401", "403", "503"}
     assert set(detail["responses"]) == {"200", "400", "401", "403", "404", "503"}
     filters = {item["name"]: item["schema"] for item in listing["parameters"]}
     assert set(filters) == {"ticket_type_id", "account_id", "state", "from", "until", "limit",
@@ -90,9 +90,10 @@ def test_fr_tkt_10_staff_ticket_consultation_contract():
     assert "purchased_at descending and ticket_id descending" in listing["description"]
     cursor = next(item for item in listing["parameters"] if item["name"] == "cursor")
     assert "400 INVALID_INPUT" in cursor["description"]
-    _, invalid_period = contracts.response_object(DOC, listing["responses"]["422"])
+    assert "until at or before from returns 400 INVALID_INPUT" in listing["description"]
+    _, invalid_period = contracts.response_object(DOC, listing["responses"]["400"])
     assert invalid_period["content"]["application/json"]["example"]["error"]["code"] == (
-        "INVALID_PURCHASE_PERIOD"
+        "INVALID_INPUT"
     )
     media = "application/json"
     page = listing["responses"]["200"]["content"][media]["example"]

@@ -9,6 +9,7 @@ Requirements: FR-TKT-01 (Must), FR-TKT-10 (Should), FR-ACC-04 (Must), NFR-SEC-01
 ## What Changes
 
 - Specify staff-only ticket list and detail operations. Filter by ticket type, owner account, effective state and purchase period. Paginate in a stable order.
+- Record the FR-TKT-10 permission in invariant 1. Cross-account ticket consultation is limited to the two read-only staff routes.
 - Specify a staff-only catalogue read that includes inactive types and supports filtering by active status.
 - Publish examples, role requirements and error responses. Mark the routes planned until a runtime implementation lands.
 

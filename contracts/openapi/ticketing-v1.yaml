@@ -208,6 +208,7 @@ paths:
         Filters combine using AND. The state filter uses the effective ticket state at the
         time of the request. A cursor used with different filters or a
         different limit returns 400 INVALID_INPUT. The final page has a null next_cursor.
+        A purchase period with until at or before from returns 400 INVALID_INPUT.
       parameters:
         - {name: ticket_type_id, in: query, schema: {type: string, format: uuid}}
         - name: account_id
@@ -258,7 +259,6 @@ paths:
         '400': {$ref: '#/components/responses/INVALID_INPUT'}
         '401': {$ref: '#/components/responses/AUTHENTICATION_REQUIRED'}
         '403': {$ref: '#/components/responses/FORBIDDEN'}
-        '422': {$ref: '#/components/responses/INVALID_PURCHASE_PERIOD'}
         '503': {$ref: '#/components/responses/DEPENDENCY_UNAVAILABLE'}
   /api/v1/admin/tickets/{ticket_id}:
     get:
@@ -391,12 +391,6 @@ components:
         application/json:
           schema: {$ref: '../schemas/error-v1.schema.json'}
           example: {"error":{"code":"INVALID_INPUT","message":"Invalid request","correlation_id":"95b07318-6370-46eb-a53b-e8bd957c5295"}}
-    INVALID_PURCHASE_PERIOD:
-      description: The purchase period must have an end later than its start.
-      content:
-        application/json:
-          schema: {$ref: '../schemas/error-v1.schema.json'}
-          example: {"error":{"code":"INVALID_PURCHASE_PERIOD","message":"The purchase period end must be later than its start","correlation_id":"95b07318-6370-46eb-a53b-e8bd957c5295"}}
     AUTHENTICATION_REQUIRED:
       description: Authentication required
       content:
