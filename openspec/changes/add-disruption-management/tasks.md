@@ -210,6 +210,7 @@ row against its event schema. Unit tests run with `make test`, endpoint tests wi
 
 ## Workflow follow-up
 
-- Open the PR stacked on #105 and say so in its body. Rebase as #93, #98 and #105 merge.
+- Open the PR stacked on #105 and say so in its body. Rebase as #93, #98 and #105 merge. Done: all three are merged,
+  and the branch merges `main` after them.
 - Archive as the last commit of the PR, after #93 and #98 are archived, so the `network-management` main spec exists
-  for the MODIFIED delta.
+  for the MODIFIED delta. Both are archived on `main`.

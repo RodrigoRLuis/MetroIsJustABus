@@ -85,8 +85,8 @@ FR-ACC-04 (Must), NFR-SEC-01 (Must), NFR-COM-06 (Must), NFR-REL-01 (Must), NFR-R
 
 - `network-management`: trip generation, reinstatement and the recompute after a line edit apply the disruptions
   that cover each trip, so a generated trip may be born cancelled or diverted and a recompute keeps delays. The
-  capability is created by the unmerged `add-network-management` (#93) and extended by `add-schedules-and-trips`
-  (#98); this change archives after both.
+  capability was created by `add-network-management` (#93) and extended by `add-schedules-and-trips` (#98), both
+  merged and archived on `main`.
 
 ## Impact
 
@@ -124,6 +124,6 @@ FR-ACC-04 (Must), NFR-SEC-01 (Must), NFR-COM-06 (Must), NFR-REL-01 (Must), NFR-R
 - **Documents:** README section on disruption management for staff (how to change a delay, how to change a
   scope, how to list disruptions); `docs/broker-topology.md` unchanged.
 - **Deployment configuration:** none beyond the migration.
-- **Prerequisite:** `origin/feat/add-network-management` has review commits (bounded lock wait,
-  `CONCURRENT_CHANGE`, version 2 network events) that #98 and #105 do not have yet. The stack is refreshed before
-  implementation starts.
+- **Prerequisite (met):** the stack was refreshed with the review commits of `add-network-management` (bounded
+  lock wait, `CONCURRENT_CHANGE`, version 2 network events) before implementation started; #93, #98 and #105 are
+  now merged.
