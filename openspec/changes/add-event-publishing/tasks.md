@@ -86,7 +86,7 @@ Unit tests run with `make test`, integration tests with `make test-integration`.
     record)
 
   (Refs: NFR-OBS-01, TD-005)
-- [ ] 3.4 Remove `core/dispatcher.py` and `core/tests/test_dispatcher.py`.
+- [x] 3.4 Remove `core/dispatcher.py` and `core/tests/test_dispatcher.py`.
   - Move `core/tests/integration/test_outbox_dispatch.py` to `test_outbox_relay.py`, driving the worker's relay.
   - Point `tests/integration/test_core_to_notification_events.py` at the relay.
   - Add these integration tests:
@@ -101,7 +101,7 @@ Unit tests run with `make test`, integration tests with `make test-integration`.
 
 ## 4. Outbox purge task and retention
 
-- [ ] 4.1 Add `core/migrations/011_outbox_retention.sql`
+- [x] 4.1 Add `core/migrations/011_outbox_retention.sql`
   (`CREATE INDEX outbox_events_published ON outbox_events (published_at) WHERE published_at IS NOT NULL`) and its
   rollback (`DROP INDEX IF EXISTS outbox_events_published`). Extend `core/tests/integration/test_core_schema.py` with
   a test that the index exists, and with an apply, rollback and reapply check. Verify with
@@ -112,7 +112,7 @@ Unit tests run with `make test`, integration tests with `make test-integration`.
   `test_nfr_dat_03_retention_counts_elapsed_time_across_clock_change`, which passes (published
   `2026-10-18T12:00:00Z`, purge at `2026-10-25T12:30:00Z`, deleted), together with a unit test that a pending
   event is never in the delete's predicate. (Refs: NFR-DAT-01, NFR-DAT-03, TD-004)
-- [ ] 4.3 Add these integration tests in `core/tests/integration/test_outbox_purge.py`:
+- [x] 4.3 Add these integration tests in `core/tests/integration/test_outbox_purge.py`:
   - `test_nfr_dat_01_purge_keeps_pending_and_recent_events` (published 8 days ago, deleted; published 6 days ago
     and pending for 30 days, kept)
   - `test_nfr_dat_01_purge_deletes_2500_expired_events_in_batches`, which also records the slowest batch's time
@@ -141,7 +141,7 @@ Unit tests run with `make test`, integration tests with `make test-integration`.
   `--remove-orphans` in the production deploy. Verify that `make test` passes and that
   `docker compose --env-file .env.example config` lists `core-worker` and no `core-dispatcher`.
   (Refs: NFR-OBS-04, NFR-AVL-04, TD-007)
-- [ ] 5.2 In `docs/broker-topology.md`, update only the publishing and operations section:
+- [x] 5.2 In `docs/broker-topology.md`, update only the publishing and operations section:
   - the service name and the `ps` and `logs` commands;
   - no exit after the retries, the unhealthy state instead, retries every 8 s, and the lag warning;
   - the purge;
@@ -149,7 +149,7 @@ Unit tests run with `make test`, integration tests with `make test-integration`.
 
   Leave the topology text unchanged. Verify that `git diff` on the file touches only that section, and that every
   command it shows runs as written against the local stack. (Refs: NFR-OBS-01, NFR-DAT-01, TD-005, TD-007)
-- [ ] 5.3 Start the stack locally with `docker compose --env-file .env up --build -d --remove-orphans`.
+- [x] 5.3 Start the stack locally with `docker compose --env-file .env up --build -d --remove-orphans`.
   - Verify that `core-worker` turns healthy, that a stop created through the API appears in the worker's log as
     published, and that core's `/health` is ready.
   - Stop `rabbitmq`. Verify that `core-worker` turns unhealthy, that core's `/health` stays ready, and that a staff
@@ -160,7 +160,7 @@ Unit tests run with `make test`, integration tests with `make test-integration`.
 
 ## 6. Acceptance across the change
 
-- [ ] 6.1 Add these acceptance tests in `core/tests/integration/test_event_publishing_acceptance.py`, each through
+- [x] 6.1 Add these acceptance tests in `core/tests/integration/test_event_publishing_acceptance.py`, each through
   core's real API, a `run_once` of the worker, and the real broker:
   - `test_fr_net_06_stop_created_event_reaches_notification_queue` (in notification's queue, not in ticketing's)
   - `test_fr_dis_06_disruption_registered_event_reaches_notification_queue`
