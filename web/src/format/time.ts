@@ -60,3 +60,63 @@ export function formatLisbonDateTime(iso: string, locale: string): string {
     timeStyle: "short",
   }).format(new Date(iso));
 }
+
+/** Lisbon wall-clock parts of an instant: "YYYY-MM-DDTHH:MM". */
+function lisbonWallTime(ms: number): string {
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: LISBON,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(new Date(ms));
+  const part = (type: string) => parts.find((p) => p.type === type)?.value ?? "";
+  return `${part("year")}-${part("month")}-${part("day")}T${part("hour")}:${part("minute")}`;
+}
+
+const wallAsUtc = (local: string) => Date.parse(`${local}:00Z`);
+
+/**
+ * The UTC instant of a Lisbon wall time ("YYYY-MM-DDTHH:MM", as a datetime-local input gives it), or
+ * null when that time does not exist because the clocks moved forward. A time that happens twice, when
+ * the clocks move back, is the first occurrence. Intl supplies the offset; none is written by hand.
+ */
+export function lisbonLocalToUtc(local: string): string | null {
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(local)) {
+    return null;
+  }
+  const target = wallAsUtc(local);
+  if (Number.isNaN(target)) {
+    return null;
+  }
+  // Lisbon is UTC+0 or UTC+1: try the larger offset first so an ambiguous time gives the earlier instant.
+  for (const offsetHours of [1, 0]) {
+    const candidate = target - offsetHours * 3_600_000;
+    if (lisbonWallTime(candidate) === local) {
+      return new Date(candidate).toISOString().replace(".000Z", "Z");
+    }
+  }
+  return null;
+}
+
+/** The "YYYY-MM-DDTHH:MM" Lisbon wall time of an instant, for a datetime-local input. */
+export function utcToLisbonLocal(iso: string): string {
+  return lisbonWallTime(Date.parse(iso));
+}
+
+/** The day after a "YYYY-MM-DD" date. */
+export function nextDay(date: string): string {
+  return new Date(Date.parse(`${date}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
+}
+
+/**
+ * A period of Lisbon dates, first and last day inclusive, as UTC instants [from, until): Lisbon
+ * midnight of the first day and of the day after the last (TD-004 of add-web-staff-operations).
+ */
+export function lisbonDayRange(first: string, last: string): { from: string; until: string } | null {
+  const from = lisbonLocalToUtc(`${first}T00:00`);
+  const until = lisbonLocalToUtc(`${nextDay(last)}T00:00`);
+  return from && until ? { from, until } : null;
+}
