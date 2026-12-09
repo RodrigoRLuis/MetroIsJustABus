@@ -12,10 +12,9 @@ Test names below are the names the acceptance and failure tests carry. They live
 Tests inject the clock (`testsupport/clock.py`), and none sleeps or reads the real clock. Every `200` response in
 the endpoint tests is validated against `core-v1.yaml` with `testsupport.contracts.validate_response`.
 
-Before 1.1, check the base of the branch. `feat/add-passenger-consultation` must be on `feat/add-schedules-and-trips`
-with `main` merged in, so that `openspec/specs/passenger-information/spec.md` exists. Also,
-`test_nfr_com_08_event_compatibility_gate` fails on that base: the v1 event schemas of #93 and #98 meet the
-versioning gate of #102. That is fixed on those branches, not here. Rebase once it is.
+Before 1.1, check the base of the branch. `feat/add-passenger-consultation` must contain #93 and #98 (merged into
+`main` and from there into this branch), so that `openspec/specs/passenger-information/spec.md` exists and
+`test_nfr_com_08_event_compatibility_gate` passes.
 
 ## 1. Contract and test seed support
 
@@ -224,22 +223,22 @@ versioning gate of #102. That is fixed on those branches, not here. Rebase once 
 - [x] 7.1 Run `make validate`, `make test-integration`, `python -m ruff check` and `openspec validate
   add-passenger-consultation --strict`. Check that the web's consultation screens work against core on `make
   compose-up`: lines, a line with its timetable, a stop with departures, and disruptions filtered by stop.
-  Verify all commands exit `0`, apart from the inherited compatibility-gate failure until the base is rebased.
+  Verify all commands exit `0`.
   (Refs: FR-INF-01, FR-INF-04, FR-INF-06, FR-INF-08, NFR-PRF-01)
 - [x] 7.2 Write `review.md` in this change folder, with Claim, Command, Exit code and Verdict (PASS or DEFERRED)
   for each requirement and task. Expected DEFERRED claims, each with its follow-up:
   - departures of diverted trips at their alternative stop (CORE-06, #53; TD-008);
   - ticket validation at the alternative stop (TKT-05, #37; TD-008);
-  - labelling timetable rows by `stop_id` in the web (follow-up issue for FEAT-WEB);
   - the load measurement as a CI gate (TD-009: on demand by design).
 
   (Refs: NFR-PRF-01, NFR-PRF-05, FR-INF-07)
 
 ## Workflow follow-up
 
-- Rebase onto `main` once #93 and #98 merge, and confirm the event compatibility gate passes.
+- Bring in `main` once #93 and #98 merge, and confirm the event compatibility gate passes. Done: `main` was merged
+  after #98 and after #121, and the gate passes (7.1).
 - Tell the web owner in the pull request that the seven reads are now implemented with no contract shape
-  change. Open the web follow-up issue for labelling timetable rows by `stop_id`.
+  change. Done; the web follow-up for labelling timetable rows by `stop_id` (#104) was delivered by #121.
 - Confirm that the comments on #53 (alternative-stop timing) and #37 (`STOP_OUTSIDE_TRIP` at the alternative
   stop) are linked from `review.md`.
 - Archive the change as the last commit of the implementation pull request, after a human asks.

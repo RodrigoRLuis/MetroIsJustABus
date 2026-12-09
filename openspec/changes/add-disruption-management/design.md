@@ -38,7 +38,8 @@ See proposal.md - Why. The current state that shapes the approach:
 
 - Storing per-stop effect records with their source disruption. The trip columns hold the result; the disruption
   rows hold the cause; the rebuild joins them.
-- Changing any event or response schema.
+- Changing any file in `contracts/schemas/` (events and `disruption-v1`). The staff list adds only an OpenAPI page
+  wrapper (TD-012).
 - Bulk operations over several disruptions in one request.
 
 ## Decisions
@@ -226,8 +227,9 @@ Serves: NFR-COM-03.
 
 `core-v1.yaml`: `x-implemented: true` on the five operations, the optional `Idempotency-Key` header and a
 `409` response (`IDEMPOTENCY_CONFLICT`) on registration, `409 CONCURRENT_CHANGE` on registration, update, resolve and
-withdraw, `422 INVALID_DISRUPTION_SCOPE` on update, and descriptions stating TD-002 to TD-004. No schema, event or
-version changes.
+withdraw, `422 INVALID_DISRUPTION_SCOPE` on update, and descriptions stating TD-002 to TD-004. Two new staff reads,
+`listAdminDisruptions` and `getAdminDisruption`, with a `DisruptionPage` component (TD-012 to TD-015). No schema,
+event or version changes.
 
 ### TD-011: The disruption records whether it names its trips
 
@@ -251,11 +253,96 @@ input's `line_ids` or `trip_ids`, and the snapshot keeps both lists.
 - Rejected: only cancellations by lines. A single run would need a narrow window, and the contract's `trip_ids` on
   cancellations would be narrowed (decided with the core owner on 2026-12-08).
 
+### TD-012: The staff reads of disruptions belong to this change
+
+Serves: FR-DIS-02, FR-HIS-02, FR-ACC-04, NFR-SEC-01.
+
+Decided in an explore session on 2026-12-09, answering issue #123: the staff list belongs to FEAT-CORE-06, not
+FEAT-CORE-08. The staff screens (#61) need it to pick a disruption to update, resolve or withdraw; it implements
+FR-DIS-02's "resolved disruptions remain available as history", which this change already claims; and it reuses
+`core/disruptions/` (the public read and `derived_status`). FEAT-CORE-08 answers #124 with option (b), staff reads
+per resource, and this list is the one for disruptions.
+
+- `GET /api/v1/admin/disruptions` (`listAdminDisruptions`) and `GET /api/v1/admin/disruptions/{disruption_id}`
+  (`getAdminDisruption`), next to the existing staff operations, with `security: [{bearerAuth: [staff]}]` like them
+  rather than the `x-role` extension #123 names.
+- Items are `disruption-v1` snapshots as they are; they carry `updated_at`. A new OpenAPI component
+  `DisruptionPage` (`items`, `next_cursor`) wraps them, as `TripPage` does for trips.
+- Filters `status` (TD-014), `line_id`, `stop_id`, `from` and `until` (TD-013), all optional and combined.
+  `line_id` and `stop_id` use the public list's predicate, kept as one SQL fragment shared by both queries: a stop
+  matches a disruption naming it, or one naming no stops whose line, active, serves it.
+- Pages work as in `GET /api/v1/trips`: an opaque, versioned cursor and `limit` from 1 to 500, default 100, with the
+  cursor format shared rather than copied. The keyset is `(starts_at, disruption_id)`, both descending: staff look
+  for recent disruptions first, and `starts_at` never changes (`DisruptionUpdate` has no such field), so a
+  disruption keeps its place while staff page and others resolve or edit it.
+
+- Rejected: leaving the list to FEAT-CORE-08, as first planned. The screens to update, resolve and withdraw would
+  have nothing to pick from.
+- Rejected: ordering by `updated_at`, as `listTrips` does. A disruption resolved while staff page would move and
+  appear twice.
+- Rejected: one core activity endpoint across trips and disruptions (#124 option a), decided for FEAT-CORE-08.
+
+### TD-013: A disruption is in a period when its window overlaps it
+
+Serves: FR-DIS-02, FR-HIS-02, NFR-DAT-03.
+
+The window starts at `starts_at` and ends at the earliest set value of `ends_at`, `resolved_at` and
+`withdrawn_at`; it is open-ended when none is set. A disruption is listed when the window overlaps `[from, until)`.
+A missing bound leaves that side open.
+
+When the end is at or before `starts_at` (withdrawn or resolved before it started), the window shrinks to the
+instant `starts_at`: the disruption is listed in the period that holds its `starts_at`, where staff look for what
+was planned, and not in the period of its withdrawal. One predicate covers both cases:
+
+```
+starts_at < until AND (starts_at >= from OR LEAST(ends_at, resolved_at, withdrawn_at) > from)
+```
+
+with a missing bound dropping its comparison and `LEAST` ignoring nulls (all null means open-ended). For a window
+that ends after it starts, this is the usual overlap test. `from` must be before `until`: an empty `[t, t)` would
+otherwise list the disruptions covering the instant `t`, so it answers `400`, as registration rejects `ends_at` at or
+before `starts_at`. The bounds are UTC instants, so a period of a Lisbon day that has 23 or 25 hours, or one crossing
+midnight, needs no special case: the client sends that day's UTC bounds.
+
+- Rejected: the effective window of TD-002. It is empty once withdrawn, so withdrawn disruptions would vanish from
+  history.
+- Rejected: the declared window alone (`starts_at` to `ends_at`). An open-ended disruption resolved early would
+  appear in every later period.
+- Rejected: also matching `updated_at` in the period, for #124's "changed in the period". `updated_at` holds only the
+  last change, so it cannot answer that for earlier ones; the trail of changes and their authors is FR-HIS-03,
+  FEAT-CORE-08.
+
+### TD-014: Status comes from `derived_status`, and the filter mirrors it
+
+Serves: FR-DIS-02, FR-DIS-07.
+
+Each item's status is `derived_status(item, now)` from `core/disruptions/service.py`, as in the public read, with
+`now` from the injected clock. The `status` filter has to run in SQL for pages to work, so it is an SQL predicate
+written to mirror `derived_status` in the same order, with the same `now`: `withdrawn` when `withdrawn_at` is set;
+`resolved` when not withdrawn and `resolved_at` is set or `ends_at` is at or before now; `planned` when open and
+`starts_at` is after now; `active` otherwise. A parity test lists each status at the boundary instants (`now` equal
+to `starts_at`, `now` equal to `ends_at`) and checks that every item's derived status equals the filter.
+
+- Rejected: filtering in Python after the read. Pages would come back short or empty while more rows remain, and
+  `limit` would no longer bound the scan.
+- Rejected: a stored status. Status is derived so no scheduler is needed (TD-008 of `add-core-schema-and-contracts`).
+
+### TD-015: Bad filters answer 400, not 422
+
+Serves: NFR-SEC-01, FR-HIS-02.
+
+An unknown `status`, a malformed id or instant, a cursor core did not issue, a `limit` out of range, and a `from`
+not before `until` answer `400 VALIDATION_ERROR`. The project convention keeps `422` for business rules, and a
+reversed range is malformed input; `listTrips` answers `400` when `service_day_from` is after `service_day_to`.
+Issues #123 and #124 ask for `422`; this deviation is to be answered on #123. Authentication and role are checked
+before the query string is parsed (invariant 2), so an anonymous caller with a bad filter gets `401`.
+
 ### Interactions across components
 
 | Interaction | Mode | Contract | Timeout and retries | Dependency down | Duplicates | Consistency |
 |---|---|---|---|---|---|---|
 | staff client -> core, five operations | synchronous REST: staff need the result and the error code (NFR-COM-04) | `contracts/openapi/core-v1.yaml` | core: 150 ms statement timeout, 100 ms lock wait, 2 s connect timeout; staff clients retry only with the same `Idempotency-Key` | `503 DEPENDENCY_UNAVAILABLE`, nothing stored | `Idempotency-Key` on register; resolve and withdraw answer `422` on repeat; update is absolute | one core transaction holds the disruption, trips and outbox rows |
+| staff client -> core, list and read of disruptions | synchronous REST: staff screens show the result (NFR-COM-04) | `contracts/openapi/core-v1.yaml` | consultation: 200 ms per attempt, 1 retry; core: 150 ms statement timeout | `503 DEPENDENCY_UNAVAILABLE` | read-only, safe to retry | one read statement per page; pages stay ordered because `starts_at` never changes (TD-012) |
 | core -> broker -> ticketing, notification | asynchronous events through the outbox: consumers must not block staff writes (NFR-COM-04) | `contracts/events/core.disruption.*-v1`, `core.trip.*-v1` | the existing outbox publisher's retries | events wait in the outbox (NFR-REL-02) | consumers deduplicate on `event_id` and keep the newest `updated_at` | snapshots plus `updated_at` ordering (TD-012 of `add-core-schema-and-contracts`) |
 
 No new path is added.
@@ -267,6 +354,8 @@ No new path is added.
   them.
 - Lifecycle: disruptions are never deleted; resolved and withdrawn ones stay as history (TD-016 of
   `add-core-schema-and-contracts`). `disruption_trips` only grows.
+- The staff reads add no migration and no index: disruptions are entered by staff, so there are few rows, and the
+  ordered scan stays small.
 
 ## Risks / Trade-offs
 
@@ -284,6 +373,12 @@ No new path is added.
   consumer's deduplication exist. Volume is bounded by the trips of the lines named.
 - [The base branches are still open (#93, #98, #105), and #93 has commits the others lack] → Task 1 refreshes the
   stack. This branch is rebased as each base merges, and archives after them.
+- [Items in the staff list carry every linked trip id, and a long line cancellation links thousands] → Accepted:
+  `limit` bounds the page, and the snapshot stays the one schema clients know.
+- [The `stop_id` filter shares the public predicate, which reaches a disruption naming no stops through its
+  lines' current stops and active status (TD-012). A line-wide disruption of a line deactivated or edited later is
+  found by `line_id` but may be missed by `stop_id`] → Accepted: one predicate for both lists. Staff find such a
+  disruption by its line or its period.
 
 ## Migration Plan
 
@@ -292,7 +387,7 @@ No new path is added.
 2. Update `core-v1.yaml` and the contract tests.
 3. Deploy core. Migration `010` runs on start; it only adds columns.
 4. Verify with `GET /version`, a preview and a registration of a test disruption on the development environment,
-   then withdraw it.
+   then withdraw it and find it with `status=withdrawn` in `GET /api/v1/admin/disruptions`.
 
 Rollback: redeploy the previous core image, then run the `010` rollback script. Disruptions and trip effects
 already written stay valid for the previous release, which reads them. Its planner does not re-apply effects, so a

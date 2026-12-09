@@ -138,3 +138,77 @@ def test_nfr_com_06_request_hash_ignores_spelling(app):
 
     assert request_hash(first) == request_hash(second)
     assert request_hash(first) != request_hash(parsed(app, valid(ends_at=None)))
+
+
+# Staff list and read (TD-012, TD-015) ------------------------------------------------------------
+
+LIST = "/api/v1/admin/disruptions"
+READ_TEMPLATE = "/api/v1/admin/disruptions/{disruption_id}"
+READ = f"/api/v1/admin/disruptions/{uuid.uuid4()}"
+REVERSED = "?from=2026-12-08T00:00:00Z&until=2026-12-07T00:00:00Z"
+STAFF_READS = [(LIST, LIST), (READ, READ_TEMPLATE)]
+
+
+def test_nfr_sec_01_anonymous_cannot_list_disruptions(client):
+    # Authentication comes before the query string is parsed: a bad filter still answers 401.
+    for (path, template), query in zip(STAFF_READS * 2, ["", "", REVERSED, "?status=ended"]):
+        for headers in ({}, {"Authorization": "Bearer not-a-token"}):
+            response = client.get(path + query, headers=headers)
+
+            assert response.status_code == 401, (path, query)
+            assert response.json["error"]["code"] == "AUTHENTICATION_REQUIRED"
+            assert validate_response(template, "get", 401, response.json) == []
+
+
+def test_fr_acc_04_passenger_cannot_list_or_read_disruptions(client, token):
+    for path, template in STAFF_READS + [(LIST + REVERSED, LIST)]:
+        response = client.get(path, headers=token("passenger"))
+
+        assert response.status_code == 403, path
+        assert response.json["error"]["code"] == "FORBIDDEN"
+        assert validate_response(template, "get", 403, response.json) == []
+
+
+@pytest.mark.parametrize("query", [
+    REVERSED,
+    "?from=2026-12-07T00:00:00Z&until=2026-12-07T00:00:00Z",
+    # The same instant in two offsets is still an empty period.
+    "?from=2026-12-07T01:00:00%2B01:00&until=2026-12-07T00:00:00Z",
+])
+def test_fr_his_02_reversed_or_empty_period_400(client, token, query):
+    response = client.get(LIST + query, headers=token("staff"))
+
+    assert response.status_code == 400, query
+    assert response.json["error"]["code"] == "VALIDATION_ERROR"
+    assert validate_response(LIST, "get", 400, response.json) == []
+
+
+@pytest.mark.parametrize("query", [
+    "status=ended",
+    "status=",
+    "line_id=line-3",
+    "stop_id=1234",
+    "from=2026-12-07T00:00:00",
+    "until=2026-12-07",
+    "cursor=bm90LWEtY3Vyc29y",
+    "cursor=%21%21%21",
+    "limit=0",
+    "limit=501",
+    "limit=ten",
+])
+def test_fr_dis_02_malformed_staff_list_filter_400(client, token, query):
+    response = client.get(f"{LIST}?{query}", headers=token("staff"))
+
+    assert response.status_code == 400, query
+    assert response.json["error"]["code"] == "VALIDATION_ERROR"
+    assert validate_response(LIST, "get", 400, response.json) == []
+
+
+def test_nfr_com_05_valid_staff_reads_without_database_503(client, token):
+    query = "?status=resolved&from=2026-12-07T00:00:00Z&until=2026-12-08T00:00:00Z&limit=500"
+    for path, template in [(LIST + query, LIST), (READ, READ_TEMPLATE)]:
+        response = client.get(path, headers=token("staff"))
+
+        assert response.status_code == 503, path
+        assert response.json["error"]["code"] == "DEPENDENCY_UNAVAILABLE"
+        assert validate_response(template, "get", 503, response.json) == []

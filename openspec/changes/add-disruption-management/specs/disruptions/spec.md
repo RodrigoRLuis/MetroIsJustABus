@@ -2,8 +2,9 @@
 
 ## Purpose
 
-Lets staff register and manage delays, cancellations and diversions, and defines how core applies each one to
-trips, so that every passenger-facing read and every consumer of trip events sees the change to normal operation.
+Lets staff register, manage and list delays, cancellations and diversions in any status, and defines how core
+applies each one to trips, so that every passenger-facing read and every consumer of trip events sees the change to
+normal operation.
 
 ## ADDED Requirements
 
@@ -437,3 +438,173 @@ Implements: NFR-COM-06, FR-DIS-03
   time
 - **THEN** both answer `201`, or one answers `409` with error code `CONCURRENT_CHANGE` and changes nothing
 - **AND** the trip's expected times equal the sum of the delays that were stored.
+
+### Requirement: Staff list disruptions in any status
+
+Core SHALL let staff list disruptions with `GET /api/v1/admin/disruptions`, in every status (planned, active,
+resolved and withdrawn), each as its `disruption-v1` snapshot with the status derived now. The optional filters
+`status`, `line_id` and `stop_id` SHALL apply together with the period; `line_id` and `stop_id` SHALL match as in
+the public list of disruptions.
+
+Implements: FR-DIS-02, FR-ACC-04, NFR-SEC-01
+
+#### Scenario: Every status is listed
+
+- **GIVEN** at `2026-12-07T12:00:00Z` four disruptions: one starting on `2026-12-08`, one open-ended that started at
+  `2026-12-07T06:00:00Z`, one resolved at `2026-12-07T10:00:00Z`, and one withdrawn
+- **WHEN** staff list disruptions without filters
+- **THEN** core answers `200` with all four, with status `planned`, `active`, `resolved` and `withdrawn`.
+
+#### Scenario: Status filter
+
+- **WHEN** staff list disruptions with `status` `resolved`
+- **THEN** only disruptions whose derived status is `resolved` are listed, including one whose `ends_at` passed
+  without any staff action.
+
+#### Scenario: Filter by line
+
+- **GIVEN** a cancellation of line `3`, a diversion of line `3` at `Santos`, and a cancellation of line `15E`
+- **WHEN** staff list disruptions with the `line_id` of line `3`
+- **THEN** the two disruptions of line `3` are listed and the cancellation of line `15E` is not.
+
+#### Scenario: Filter by stop
+
+- **GIVEN** line `3` serves `Santos` and `Rato`, and line `28` does not serve `Santos`
+- **AND** a diversion of line `3` at `Santos`, a diversion of line `3` at `Rato`, a cancellation of line `3` and a
+  cancellation of line `28`
+- **WHEN** staff list disruptions with the `stop_id` of `Santos`
+- **THEN** the diversion at `Santos` and the cancellation of line `3` are listed
+- **AND** the diversion at `Rato` and the cancellation of line `28` are not.
+
+#### Scenario: Passenger lists disruptions
+
+- **WHEN** a caller with role `passenger` sends `GET /api/v1/admin/disruptions`
+- **THEN** core answers `403` with error code `FORBIDDEN`.
+
+#### Scenario: Anonymous caller lists disruptions
+
+- **WHEN** a caller without a valid token sends `GET /api/v1/admin/disruptions`
+- **THEN** core answers `401` with error code `AUTHENTICATION_REQUIRED`.
+
+#### Scenario: Database down while listing
+
+- **WHEN** core's database is unavailable while staff list disruptions
+- **THEN** core answers `503` with error code `DEPENDENCY_UNAVAILABLE`.
+
+### Requirement: The staff list filters by period
+
+Core SHALL list a disruption for `from` and `until` when its window overlaps `[from, until)`. The window starts at
+`starts_at` and ends at the earliest set value of `ends_at`, `resolved_at` and `withdrawn_at`, open-ended when none
+is set. A window ending at or before `starts_at` SHALL count as the instant `starts_at`. A missing bound leaves that
+side open. A `from` not before `until` SHALL be rejected with `400 VALIDATION_ERROR`.
+
+Implements: FR-HIS-02, FR-DIS-02, NFR-DAT-03
+
+#### Scenario: Open-ended disruption resolved early
+
+- **GIVEN** an open-ended cancellation from `2026-12-01T08:00:00Z`, resolved at `2026-12-03T10:00:00Z`
+- **WHEN** staff list the period from `2026-12-02T00:00:00Z` until `2026-12-03T00:00:00Z`
+- **THEN** the cancellation is listed
+- **AND** it is not listed for the period from `2026-12-05T00:00:00Z` until `2026-12-06T00:00:00Z`.
+
+#### Scenario: Withdrawn disruption stays in history
+
+- **GIVEN** a diversion from `2026-12-07T06:00:00Z` to `2026-12-07T20:00:00Z`, withdrawn at `2026-12-07T09:00:00Z`
+- **WHEN** staff list the period from `2026-12-07T08:00:00Z` until `2026-12-07T09:30:00Z`
+- **THEN** the diversion is listed with status `withdrawn`
+- **AND** it is not listed for the period from `2026-12-07T12:00:00Z` until `2026-12-07T14:00:00Z`.
+
+#### Scenario: Withdrawn before it started
+
+- **GIVEN** a cancellation from `2026-12-10T14:00:00Z` to `2026-12-10T16:00:00Z`, withdrawn at
+  `2026-12-08T09:00:00Z`
+- **WHEN** staff list the period from `2026-12-10T00:00:00Z` until `2026-12-11T00:00:00Z`
+- **THEN** the cancellation is listed with status `withdrawn`
+- **AND** it is not listed for the period from `2026-12-08T00:00:00Z` until `2026-12-09T00:00:00Z`, which holds its
+  withdrawal but not its start.
+
+#### Scenario: Period bounds are half-open
+
+- **WHEN** staff list the period from `2026-12-07T08:00:00Z` until `2026-12-07T10:00:00Z`
+- **THEN** a disruption that ended at `2026-12-07T08:00:00Z` is not listed, one starting at `2026-12-07T10:00:00Z` is
+  not listed, and one starting at `2026-12-07T08:00:00Z` is listed.
+
+#### Scenario: Reversed or empty period
+
+- **WHEN** staff list disruptions with `from` `2026-12-08T00:00:00Z` and `until` `2026-12-07T00:00:00Z`, or with
+  `from` equal to `until`
+- **THEN** core answers `400` with error code `VALIDATION_ERROR`.
+
+#### Scenario: Period on the day the clocks go back
+
+- **GIVEN** the Lisbon calendar day `2026-10-25` lasts 25 hours, from `2026-10-24T23:00:00Z` to
+  `2026-10-26T00:00:00Z`
+- **AND** two diversions starting at `2026-10-25T00:30:00Z` and `2026-10-25T01:30:00Z`, both at `01:30` local time, a
+  delay starting at `2026-10-25T23:30:00Z`, and a cancellation that ended at `2026-10-24T23:00:00Z`
+- **WHEN** staff list the period from `2026-10-24T23:00:00Z` until `2026-10-26T00:00:00Z`
+- **THEN** the delay and both diversions are listed, the diversion starting at `2026-10-25T01:30:00Z` before the one
+  starting at `2026-10-25T00:30:00Z`
+- **AND** the cancellation is not listed.
+
+#### Scenario: Disruption crossing midnight
+
+- **GIVEN** a cancellation from `2026-12-18T23:30:00Z` to `2026-12-19T01:00:00Z`
+- **WHEN** staff list the period from `2026-12-18T00:00:00Z` until `2026-12-19T00:00:00Z`, and the period from
+  `2026-12-19T00:00:00Z` until `2026-12-20T00:00:00Z`
+- **THEN** the cancellation is listed in both.
+
+### Requirement: The staff list is paged in a stable order
+
+Core SHALL order the staff list by `starts_at` descending, then `disruption_id` descending, in pages of at most
+`limit` items linked by an opaque cursor. A malformed filter, cursor or limit SHALL be rejected with
+`400 VALIDATION_ERROR`.
+
+Implements: FR-HIS-02, FR-DIS-02
+
+#### Scenario: Pages are stable while disruptions change
+
+- **GIVEN** five disruptions, two of them with the same `starts_at`
+- **WHEN** staff read the list with `limit` `2`, following `next_cursor`, while other staff resolve one of them and
+  change the description of another between pages
+- **THEN** the three pages hold each of the five disruptions exactly once, ordered by `starts_at` descending, then
+  `disruption_id` descending
+- **AND** the last page has `next_cursor` null.
+
+#### Scenario: Malformed filter
+
+- **WHEN** staff list disruptions with `status` `ended`, a `line_id` that is not a UUID, a `from` without a time
+  zone, a cursor core did not issue, or `limit` `0`
+- **THEN** core answers `400` with error code `VALIDATION_ERROR`.
+
+### Requirement: Staff read one disruption
+
+Core SHALL let staff read one disruption in any status with `GET /api/v1/admin/disruptions/{disruption_id}`,
+answering `200` with its `disruption-v1` snapshot and the status derived now, or `404 DISRUPTION_NOT_FOUND` when no
+disruption has that id.
+
+Implements: FR-DIS-02, FR-ACC-04, NFR-SEC-01
+
+#### Scenario: Read a withdrawn disruption
+
+- **WHEN** staff read a withdrawn cancellation
+- **THEN** core answers `200` with status `withdrawn` and the `trip_ids` it affected.
+
+#### Scenario: Unknown disruption id
+
+- **WHEN** staff read a disruption id that does not exist
+- **THEN** core answers `404` with error code `DISRUPTION_NOT_FOUND`.
+
+#### Scenario: Malformed disruption id
+
+- **WHEN** staff read a disruption with an id that is not a UUID
+- **THEN** core answers `400` with error code `VALIDATION_ERROR`.
+
+#### Scenario: Passenger reads a disruption
+
+- **WHEN** a caller with role `passenger` reads a disruption
+- **THEN** core answers `403` with error code `FORBIDDEN`.
+
+#### Scenario: Anonymous caller reads a disruption
+
+- **WHEN** a caller without a valid token reads a disruption
+- **THEN** core answers `401` with error code `AUTHENTICATION_REQUIRED`.

@@ -11,7 +11,7 @@ See proposal.md - Why. The current state that shapes the approach:
   - TD-007: the timetable answers "what is planned" and departures answer "what is running";
   - TD-008: disruptions keep the scope the operator declared, in `disruption_lines`, `disruption_stops` and
     `disruption_trips`. Their status is derived, not stored.
-- `add-schedules-and-trips` (PR #98, the base of this branch):
+- `add-schedules-and-trips` (PR #98, merged into `main`):
   - TD-001: a template trip is a departure;
   - TD-002: `core/trips/timing.py` `stop_times()` computes stop times from the line's current travel times with
     Lisbon's DST rules, and `lisbon_instant()` maps a service day's local time to UTC;
@@ -393,8 +393,6 @@ No new path is added. Ticketing and notification are unaffected.
 - [The stop filter's line-wide rule reads `line_stops` of active lines. A disruption of a since-deactivated line
   then no longer reaches its old stops] → Intended: a deactivated line runs no trips, so its disruptions no
   longer affect anyone at those stops. Filtering by `line_id` still finds them.
-- [Base branches are still open (#93, #98)] → This branch is stacked on `feat/add-schedules-and-trips` and has
-  `main` merged in for the `passenger-information` spec of #99. It is rebased when #93 and #98 merge.
 
 ## Migration Plan
 
@@ -407,5 +405,5 @@ routes and shows its unavailable or not-found states, as it does today.
 
 ## Open Questions
 
-None. The follow-ups are in TD-008 and the proposal: alternative-stop timing (CORE-06, #53), alternative-stop
-validation (TKT-05, #37), and labelling timetable rows by `stop_id` (web).
+None. The follow-ups are in TD-008 and the proposal: alternative-stop timing (CORE-06, #53) and alternative-stop
+validation (TKT-05, #37). Labelling timetable rows by `stop_id` in the web was delivered by #121 (#104).

@@ -805,3 +805,282 @@ def test_nfr_sec_01_passenger_cannot_resolve_or_withdraw(client, owner, token, s
         assert_error(action(client, token("passenger"), disruption_id), 403, "FORBIDDEN")
         assert_error(action(client, {}, disruption_id), 401, "AUTHENTICATION_REQUIRED")
     assert state(owner) == before
+
+
+# FR-DIS-02, FR-HIS-02: the staff list and read (TD-012 to TD-015) --------------------------------
+
+READ = f"{DISRUPTIONS}/{{disruption_id}}"
+UNREACHABLE = "postgresql://core_app:unused@127.0.0.1:1/core_db"
+
+
+def stored(client, token, clock, body, *, resolved=None, withdrawn=None) -> str:
+    """Register at the clock's instant, then resolve or withdraw at the instant given. Each request
+    takes a token issued at its own instant, as the clock moves both ways between them."""
+    disruption_id = registered(client, token("staff"), body)
+    for instant, close in ((resolved, resolve), (withdrawn, withdraw)):
+        if instant is not None:
+            registered_at = clock()
+            move_to(clock, instant)
+            response = close(client, token("staff"), disruption_id)
+            assert response.status_code == 200, response.json
+            move_to(clock, registered_at.isoformat())
+    return disruption_id
+
+
+def cancellation(network: Network, starts_at: str, ends_at: str | None = None) -> dict:
+    return line_cancellation(network, starts_at=starts_at, ends_at=ends_at)
+
+
+def staff_list(client, token, **query) -> dict:
+    response = client.get(DISRUPTIONS, query_string=query, headers=token("staff"))
+    assert response.status_code == 200, response.json
+    assert contracts.validate_response(DISRUPTIONS, "get", 200, response.json) == []
+    return response.json
+
+
+def listed(client, token, **query) -> dict[str, str]:
+    """disruption_id -> status of every item on the first page."""
+    page = staff_list(client, token, **query)
+    return {item["disruption_id"]: item["status"] for item in page["items"]}
+
+
+def test_fr_dis_02_staff_list_every_status(client, token, network, clock):
+    planned = stored(client, token, clock, cancellation(network, "2026-12-08T00:00:00Z"))
+    active = stored(client, token, clock, cancellation(network, "2026-12-07T06:00:00Z"))
+    resolved = stored(client, token, clock, cancellation(network, "2026-12-07T05:00:00Z"),
+                      resolved="2026-12-07T10:00:00Z")
+    withdrawn = stored(client, token, clock, cancellation(network, "2026-12-07T04:00:00Z"),
+                       withdrawn="2026-12-05T10:00:00Z")
+    move_to(clock, "2026-12-07T12:00:00Z")
+
+    page = staff_list(client, token)
+
+    assert [(item["disruption_id"], item["status"]) for item in page["items"]] == [
+        (planned, "planned"), (active, "active"), (resolved, "resolved"), (withdrawn, "withdrawn"),
+    ]
+    assert page["next_cursor"] is None
+
+
+def test_fr_dis_02_staff_list_status_filter(client, token, network, clock):
+    expected = {
+        stored(client, token, clock, cancellation(network, "2026-12-08T00:00:00Z")): "planned",
+        stored(client, token, clock, cancellation(network, "2026-12-07T06:00:00Z")): "active",
+        stored(client, token, clock, cancellation(network, "2026-12-07T05:00:00Z"),
+               resolved="2026-12-07T10:00:00Z"): "resolved",
+        stored(client, token, clock, cancellation(network, "2026-12-07T04:00:00Z"),
+               withdrawn="2026-12-05T10:00:00Z"): "withdrawn",
+        # The window ended without any staff action.
+        stored(client, token, clock, cancellation(
+            network, "2026-12-06T08:00:00Z", "2026-12-06T09:00:00Z")): "resolved",
+        # TD-014's boundary instants: now equal to starts_at, now equal to ends_at.
+        stored(client, token, clock, cancellation(
+            network, "2026-12-07T12:00:00Z", "2026-12-07T13:00:00Z")): "active",
+        stored(client, token, clock, cancellation(
+            network, "2026-12-07T11:00:00Z", "2026-12-07T12:00:00Z")): "resolved",
+    }
+    move_to(clock, "2026-12-07T12:00:00Z")
+
+    assert listed(client, token) == expected
+    for status in ("planned", "active", "resolved", "withdrawn"):
+        found = listed(client, token, status=status)
+        assert found == {key: value for key, value in expected.items() if value == status}, status
+
+
+def test_fr_dis_02_period_excludes_resolved_early_open_ended(client, token, network, clock):
+    disruption_id = stored(client, token, clock, cancellation(network, "2026-12-01T08:00:00Z"),
+                           resolved="2026-12-03T10:00:00Z")
+
+    assert disruption_id in listed(
+        client, token, **{"from": "2026-12-02T00:00:00Z", "until": "2026-12-03T00:00:00Z"})
+    assert disruption_id not in listed(
+        client, token, **{"from": "2026-12-05T00:00:00Z", "until": "2026-12-06T00:00:00Z"})
+    # A missing bound leaves that side open.
+    assert disruption_id in listed(client, token, until="2026-12-01T08:00:01Z")
+    assert disruption_id not in listed(client, token, **{"from": "2026-12-03T10:00:00Z"})
+
+
+def test_fr_dis_02_withdrawn_listed_until_withdrawal(client, token, network, clock):
+    disruption_id = stored(client, token, clock, diversion(network),
+                           withdrawn="2026-12-07T09:00:00Z")
+
+    found = listed(client, token, **{"from": "2026-12-07T08:00:00Z",
+                                     "until": "2026-12-07T09:30:00Z"})
+    assert found == {disruption_id: "withdrawn"}
+    assert listed(client, token, **{"from": "2026-12-07T12:00:00Z",
+                                    "until": "2026-12-07T14:00:00Z"}) == {}
+
+
+def test_fr_dis_02_withdrawn_before_start_listed_at_start(client, token, network, clock):
+    disruption_id = stored(
+        client, token, clock, cancellation(network, "2026-12-10T14:00:00Z", "2026-12-10T16:00:00Z"),
+        withdrawn="2026-12-08T09:00:00Z",
+    )
+
+    found = listed(client, token, **{"from": "2026-12-10T00:00:00Z",
+                                     "until": "2026-12-11T00:00:00Z"})
+    assert found == {disruption_id: "withdrawn"}
+    assert listed(client, token, **{"from": "2026-12-08T00:00:00Z",
+                                    "until": "2026-12-09T00:00:00Z"}) == {}
+
+
+def test_fr_dis_02_period_bounds_half_open(client, token, network, clock):
+    ended = stored(client, token, clock,
+                   cancellation(network, "2026-12-07T07:00:00Z", "2026-12-07T08:00:00Z"))
+    later = stored(client, token, clock,
+                   cancellation(network, "2026-12-07T10:00:00Z", "2026-12-07T11:00:00Z"))
+    starting = stored(client, token, clock,
+                      cancellation(network, "2026-12-07T08:00:00Z", "2026-12-07T08:30:00Z"))
+
+    found = listed(client, token, **{"from": "2026-12-07T08:00:00Z",
+                                     "until": "2026-12-07T10:00:00Z"})
+
+    assert set(found) == {starting}
+    assert {ended, later}.isdisjoint(found)
+
+
+def test_fr_dis_02_staff_list_line_filter(client, token, network, clock, staff):
+    line_15e = new_line(client, staff, [network.santos, network.cais])
+    of_line_3 = {
+        stored(client, token, clock, line_cancellation(network)),
+        stored(client, token, clock, diversion(network)),
+    }
+    stored(client, token, clock, line_cancellation(network, line_ids=[line_15e]))
+
+    assert set(listed(client, token, line_id=network.line_id)) == of_line_3
+
+
+def test_fr_dis_02_staff_list_stop_filter(client, token, network, clock, staff):
+    line_28 = new_line(client, staff, [network.rato, network.cais], code="28", name="Rato - Cais")
+    at_santos = stored(client, token, clock, diversion(network))
+    stored(client, token, clock, diversion(
+        network, stops=[{"stop_id": network.rato, "alternative_stop_id": None}]))
+    line_3 = stored(client, token, clock, line_cancellation(network))
+    stored(client, token, clock, line_cancellation(network, line_ids=[line_28]))
+
+    assert set(listed(client, token, stop_id=network.santos)) == {at_santos, line_3}
+    # With the line filter both must match.
+    assert set(listed(client, token, stop_id=network.santos, line_id=line_28)) == set()
+
+
+def test_fr_dis_02_pages_stable_while_disruptions_change(client, token, network, clock):
+    starts = ["2026-12-07T06:00:00Z", "2026-12-07T08:00:00Z", "2026-12-07T08:00:00Z",
+              "2026-12-07T10:00:00Z", "2026-12-07T12:00:00Z"]
+    ids = [stored(client, token, clock, cancellation(network, start, "2026-12-07T23:00:00Z"))
+           for start in starts]
+    order = [disruption_id for _, disruption_id in sorted(
+        zip(starts, ids), key=lambda pair: (pair[0], uuid.UUID(pair[1])), reverse=True)]
+    move_to(clock, "2026-12-07T13:00:00Z")
+
+    first = staff_list(client, token, limit=2)
+    # Between pages, staff resolve a disruption on a later page and edit one already read.
+    assert resolve(client, token("staff"), order[3]).status_code == 200
+    assert patch(client, token("staff"), order[0], {"description": "Edited."}).status_code == 200
+    second = staff_list(client, token, limit=2, cursor=first["next_cursor"])
+    assert patch(client, token("staff"), order[4], {"description": "Edited."}).status_code == 200
+    third = staff_list(client, token, limit=2, cursor=second["next_cursor"])
+
+    pages = [first, second, third]
+    assert [[item["disruption_id"] for item in page["items"]] for page in pages] == [
+        order[0:2], order[2:4], order[4:5]
+    ]
+    assert first["next_cursor"] and second["next_cursor"]
+    assert third["next_cursor"] is None
+
+
+def test_fr_dis_02_period_on_clocks_going_back(client, token, network, clock):
+    # The Lisbon day 2026-10-25 lasts 25 hours, from 2026-10-24T23:00Z to 2026-10-26T00:00Z;
+    # 00:30Z and 01:30Z are both 01:30 local time.
+    first = stored(client, token, clock, diversion(
+        network, starts_at="2026-10-25T00:30:00Z", ends_at="2026-10-25T02:00:00Z"))
+    second = stored(client, token, clock, diversion(
+        network, starts_at="2026-10-25T01:30:00Z", ends_at="2026-10-25T03:00:00Z"))
+    late = stored(client, token, clock, delay(
+        network.trips["21:00"], starts_at="2026-10-25T23:30:00Z"))
+    ended = stored(client, token, clock,
+                   cancellation(network, "2026-10-24T20:00:00Z", "2026-10-24T23:00:00Z"))
+
+    page = staff_list(client, token, **{"from": "2026-10-24T23:00:00Z",
+                                        "until": "2026-10-26T00:00:00Z"})
+
+    found = [item["disruption_id"] for item in page["items"]]
+    assert found == [late, second, first]
+    assert ended not in found
+
+
+def test_fr_dis_02_disruption_crossing_midnight_in_both_days(client, token, network, clock):
+    disruption_id = stored(client, token, clock,
+                           cancellation(network, "2026-12-18T23:30:00Z", "2026-12-19T01:00:00Z"))
+
+    for day in ("2026-12-18", "2026-12-19"):
+        following = (date.fromisoformat(day) + timedelta(days=1)).isoformat()
+        found = listed(client, token, **{"from": f"{day}T00:00:00Z",
+                                         "until": f"{following}T00:00:00Z"})
+        assert set(found) == {disruption_id}, day
+
+
+def test_fr_dis_02_staff_list_passenger_403_anonymous_401(client, token):
+    response = client.get(DISRUPTIONS, headers=token("passenger"))
+    assert_error(response, 403, "FORBIDDEN")
+    assert contracts.validate_response(DISRUPTIONS, "get", 403, response.json) == []
+
+    response = client.get(DISRUPTIONS)
+    assert_error(response, 401, "AUTHENTICATION_REQUIRED")
+    assert contracts.validate_response(DISRUPTIONS, "get", 401, response.json) == []
+
+
+def test_fr_dis_02_staff_list_reversed_period_400(client, token):
+    for until in ("2026-12-07T00:00:00Z", "2026-12-08T00:00:00Z"):
+        response = client.get(DISRUPTIONS, headers=token("staff"), query_string={
+            "from": "2026-12-08T00:00:00Z", "until": until,
+        })
+        assert_error(response, 400, "VALIDATION_ERROR")
+        assert contracts.validate_response(DISRUPTIONS, "get", 400, response.json) == []
+
+
+def test_fr_dis_02_staff_list_database_down_503(clock, token):
+    client = create_app(database_url=UNREACHABLE, clock=clock).test_client()
+
+    response = client.get(DISRUPTIONS, headers=token("staff"))
+
+    assert_error(response, 503, "DEPENDENCY_UNAVAILABLE")
+    assert contracts.validate_response(DISRUPTIONS, "get", 503, response.json) == []
+
+
+def test_fr_dis_02_staff_read_withdrawn_disruption(client, owner, token, network, clock):
+    disruption_id = stored(client, token, clock, line_cancellation(network),
+                           withdrawn="2026-12-03T10:00:00Z")
+
+    response = client.get(f"{DISRUPTIONS}/{disruption_id}", headers=token("staff"))
+
+    assert response.status_code == 200, response.json
+    assert contracts.validate_response(READ, "get", 200, response.json) == []
+    assert response.json["status"] == "withdrawn"
+    assert response.json["withdrawn_at"] == "2026-12-03T10:00:00Z"
+    assert sorted(response.json["trip_ids"]) == sorted(network.trips.values())
+    assert statuses(owner) == {trip_id: "scheduled" for trip_id in network.trips.values()}
+
+
+def test_fr_dis_02_staff_read_unknown_404(client, token):
+    response = client.get(f"{DISRUPTIONS}/{uuid.uuid4()}", headers=token("staff"))
+
+    assert_error(response, 404, "DISRUPTION_NOT_FOUND")
+    assert contracts.validate_response(READ, "get", 404, response.json) == []
+
+
+def test_fr_dis_02_staff_read_malformed_id_400(client, token):
+    response = client.get(f"{DISRUPTIONS}/not-a-uuid", headers=token("staff"))
+
+    assert_error(response, 400, "VALIDATION_ERROR")
+    assert contracts.validate_response(READ, "get", 400, response.json) == []
+
+
+def test_fr_dis_02_staff_read_passenger_403_anonymous_401(client, token, network, clock):
+    path = f"{DISRUPTIONS}/{stored(client, token, clock, line_cancellation(network))}"
+
+    response = client.get(path, headers=token("passenger"))
+    assert_error(response, 403, "FORBIDDEN")
+    assert contracts.validate_response(READ, "get", 403, response.json) == []
+
+    response = client.get(path)
+    assert_error(response, 401, "AUTHENTICATION_REQUIRED")
+    assert contracts.validate_response(READ, "get", 401, response.json) == []

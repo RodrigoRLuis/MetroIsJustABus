@@ -7,8 +7,16 @@ from datetime import date, datetime, timedelta, timezone
 
 import pytest
 
-from core.disruptions.model import DisruptionInput, InvalidScope, WindowInvalid
-from core.disruptions.service import DisruptionWriter
+from core.disruptions.model import (
+    Disruption,
+    DisruptionInput,
+    DisruptionNotFound,
+    InvalidScope,
+    Position,
+    StaffFilter,
+    WindowInvalid,
+)
+from core.disruptions.service import DisruptionService, DisruptionWriter
 from core.schedules.model import PlannedTrip
 from core.schedules.planner import stop_rows
 from core.trips.timing import StopTime
@@ -211,3 +219,82 @@ def test_fr_dis_01_lock_takes_lines_before_stops(writer, network, trips):
     network.locked.clear()
     writer.scope(draft("diversion", line_ids=(LINE_3,), stops=((SANTOS, CAIS),)), NOW)
     assert network.locked == []
+
+
+# The staff list and read (TD-012, TD-014) ------------------------------------------------
+
+
+def stored(starts_at, ends_at=None, resolved_at=None, withdrawn_at=None) -> Disruption:
+    return Disruption(
+        uuid.uuid4(), "cancellation", "Line 3 does not run.", starts_at, ends_at, resolved_at,
+        withdrawn_at, None, None, (LINE_3,), (), (), NOW,
+    )
+
+
+class StaffStore:
+    """The repository's staff reads over a list already in the list's order; filters are the
+    repository's job and are covered by the endpoint tests."""
+
+    def __init__(self, items):
+        self.items = items
+        self.calls = []
+
+    def staff_disruptions(self, filters, now, after, limit):
+        self.calls.append((filters, now, after, limit))
+        start = 0
+        if after is not None:
+            start = 1 + next(
+                i for i, item in enumerate(self.items) if item.disruption_id == after.disruption_id
+            )
+        return self.items[start:start + limit]
+
+    def find(self, disruption_id):
+        return next((i for i in self.items if i.disruption_id == disruption_id), None)
+
+
+def test_fr_dis_02_staff_list_status_from_derived_status():
+    hour = timedelta(hours=1)
+    items = [
+        stored(NOW + hour),
+        stored(NOW, NOW + hour),
+        stored(NOW - hour),
+        stored(NOW - 2 * hour, NOW),
+        stored(NOW - 2 * hour, resolved_at=NOW - hour),
+        stored(NOW - 3 * hour, withdrawn_at=NOW - 4 * hour),
+    ]
+    store = StaffStore(items)
+    page, position = DisruptionService(store, FixedClock(NOW)).list_for_staff(
+        StaffFilter(), None, 10
+    )
+    assert [item["status"] for item in page] == [
+        "planned", "active", "active", "resolved", "resolved", "withdrawn",
+    ]
+    assert position is None
+    # The store filters with the same now the items are derived with (TD-014).
+    assert store.calls == [(StaffFilter(), NOW, None, 11)]
+
+
+def test_fr_dis_02_staff_list_next_cursor_only_when_more():
+    items = [stored(NOW - timedelta(hours=hour)) for hour in range(5)]
+    service = DisruptionService(StaffStore(items), FixedClock(NOW))
+
+    first, position = service.list_for_staff(StaffFilter(), None, 2)
+    assert [item["disruption_id"] for item in first] == [str(i.disruption_id) for i in items[:2]]
+    assert position == Position(items[1].starts_at, items[1].disruption_id)
+
+    second, position = service.list_for_staff(StaffFilter(), position, 3)
+    assert [item["disruption_id"] for item in second] == [str(i.disruption_id) for i in items[2:]]
+    assert position is None, "exactly the rows left: no further page"
+
+    empty, position = DisruptionService(StaffStore([]), FixedClock(NOW)).list_for_staff(
+        StaffFilter(), None, 2
+    )
+    assert (empty, position) == ([], None)
+
+
+def test_fr_dis_02_staff_read_unknown_not_found():
+    withdrawn = stored(NOW + timedelta(hours=1), withdrawn_at=NOW - timedelta(hours=1))
+    service = DisruptionService(StaffStore([withdrawn]), FixedClock(NOW))
+    assert service.get_for_staff(withdrawn.disruption_id)["status"] == "withdrawn"
+    with pytest.raises(DisruptionNotFound):
+        service.get_for_staff(uuid.uuid4())

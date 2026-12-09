@@ -370,6 +370,8 @@ passenger); the public read `GET /api/v1/disruptions` is described under passeng
 | `PATCH /api/v1/admin/disruptions/{disruption_id}`           | change `description`, `ends_at` or `delay_minutes` |
 | `POST /api/v1/admin/disruptions/{disruption_id}/resolution` | end it now and keep it as history                  |
 | `POST /api/v1/admin/disruptions/{disruption_id}/withdrawal` | take it back, as if it had never applied           |
+| `GET /api/v1/admin/disruptions`                             | list disruptions in any status, newest first       |
+| `GET /api/v1/admin/disruptions/{disruption_id}`             | read one disruption in any status                  |
 
 A disruption has a `type`, a passenger-facing `description`, a `starts_at`, an optional `ends_at` and
 a scope that depends on the type:
@@ -426,7 +428,8 @@ Without a key, every request registers a new disruption.
 
 The errors to expect:
 
-- `400 VALIDATION_ERROR`: a malformed body, or (at registration) an `ends_at` at or before `starts_at`.
+- `400 VALIDATION_ERROR`: a malformed body, or (at registration) an `ends_at` at or before `starts_at`;
+  a malformed filter, cursor or `limit` of the list, or a `from` not before `until`.
 - `404 DISRUPTION_NOT_FOUND`: no disruption with this id.
 - `409 CONCURRENT_CHANGE`: another write held the same line, stop or trip, for example a publication
   of the line. Retry (with the same `Idempotency-Key` for a registration).
@@ -464,6 +467,36 @@ tomorrow   # [["07:15","cancelled"],["09:00","withdrawn"],["23:30","scheduled"]]
 curl -s -X POST localhost:8000/api/v1/admin/disruptions/$DISRUPTION/withdrawal -H "$AUTH" \
   | jq -r .status   # withdrawn
 tomorrow   # [["07:15","scheduled"],["09:00","withdrawn"],["23:30","scheduled"]]
+```
+
+To find a disruption, list them: `GET /api/v1/admin/disruptions` returns every disruption whatever its
+status, so resolved and withdrawn ones stay available as history, and
+`GET /api/v1/admin/disruptions/{disruption_id}` reads one, with every trip it ever affected. The
+list's filters are optional and combine:
+
+- `status`: `planned`, `active`, `resolved` or `withdrawn`, derived now as above. A disruption whose
+  window ended without anyone resolving it is `resolved`.
+- `line_id` and `stop_id`: as in the public read. A stop matches a disruption naming it, or one naming
+  no stops whose line, while active, serves it. A line-wide disruption of a line deactivated later is
+  found by its line or its period, not by a stop.
+- `from` and `until`: a period of UTC instants, `until` excluded. A disruption is in the period when
+  its window overlaps it: from `starts_at` to the earliest of `ends_at`, the resolution and the
+  withdrawal, open-ended when none is set. One withdrawn or resolved before it started counts at its
+  `starts_at`, where staff look for what was planned. For a Lisbon calendar day, send that day's UTC
+  bounds; a day when the clocks change simply lasts 23 or 25 hours. `from` must be before `until`.
+
+Items are newest first: by `starts_at`, then `disruption_id`, both descending. A page holds at most
+`limit` items (1 to 500, default 100); pass `next_cursor` as `cursor` to read the next page, until it
+is `null`. `starts_at` never changes, so a disruption keeps its place while others edit, resolve or
+withdraw it.
+
+Continuing the example, find the withdrawn cancellation among tomorrow's disruptions, then read it:
+
+```text
+curl -s "localhost:8000/api/v1/admin/disruptions?status=withdrawn&from=${TOMORROW}T00:00:00Z" \
+  -H "$AUTH" | jq -r --arg id "$DISRUPTION" '.items[].disruption_id == $id'   # true
+curl -s localhost:8000/api/v1/admin/disruptions/$DISRUPTION -H "$AUTH" \
+  | jq -c '[.status, (.trip_ids | length)]'   # ["withdrawn",1]
 ```
 
 ## Passenger consultation

@@ -147,6 +147,67 @@ row against its event schema. Unit tests run with `make test`, endpoint tests wi
   Record the follow-ups: diversion timing and departures at the alternative stop (#53), the staff disruption
   history read (FEAT-CORE-08), and staff screens (FEAT-WEB-06). (Refs: FR-DIS-01 to FR-DIS-07)
 
+## 8. Staff list and read of disruptions
+
+- [x] 8.1 In `contracts/openapi/core-v1.yaml`, add `get` to `/api/v1/admin/disruptions` (`listAdminDisruptions`) and
+  to `/api/v1/admin/disruptions/{disruption_id}` (`getAdminDisruption`): `x-feature: FEAT-CORE-06`,
+  `x-implemented: true`, `x-consumers: [web]`, `security: [{bearerAuth: [staff]}]`; query parameters `status` (enum
+  `planned`, `active`, `resolved`, `withdrawn`), `line_id`, `stop_id`, `from` and `until` (date-time), `cursor` and
+  `limit` (1 to 500, default 100) on the list; a `DisruptionPage` component (`items` of `disruption-v1`,
+  `next_cursor`); descriptions stating the period rule (TD-013), the status derivation (TD-014), the line and stop
+  matching and the order (TD-012); responses `200`, `400`, `401`, `403` and `503`, plus `404 DisruptionNotFound` on
+  the single read. Change no file in `contracts/schemas/`. Add to `tests/test_contracts.py`
+  `test_fr_dis_02_admin_disruption_reads_staff_only` (both operations: `x-implemented` true, `security` requires
+  `staff`, the declared codes) and `test_fr_his_02_admin_disruption_list_filters_and_page` (the parameters, the
+  `status` enum equal to the `status` enum of `disruption-v1`, `DisruptionPage` items referencing `disruption-v1`).
+  Verify `python -m pytest tests/test_contracts.py` passes, including the event compatibility gate.
+  (Refs: FR-DIS-02, FR-HIS-02, FR-ACC-04, NFR-SEC-01, TD-012, TD-015)
+- [x] 8.2 In `core/disruptions/repository.py`, add the staff list query: the `status` predicate mirroring
+  `derived_status` (TD-014), the `line_id` and `stop_id` predicate moved into one fragment shared with
+  `LIST_DISRUPTIONS`, the period predicate of TD-013, and the keyset `(starts_at, id)` descending, reading `limit + 1`
+  rows. Reuse `find` for the single read. Verify `make test` and `make test-integration` still pass, the public list
+  tests included. (Refs: FR-DIS-02, FR-HIS-02, NFR-DAT-03, TD-012, TD-013, TD-014)
+- [x] 8.3 In `core/disruptions/service.py`, add `list_for_staff(filters, after, limit)` and
+  `get_for_staff(disruption_id)`: `now` from the injected clock, each item's status from `derived_status`, the next
+  position from the last item only when more rows exist, `DISRUPTION_NOT_FOUND` when the id is unknown. Unit tests in
+  `core/tests/test_disruption_service.py` with a fake store: `test_fr_dis_02_staff_list_status_from_derived_status`,
+  `test_fr_dis_02_staff_list_next_cursor_only_when_more`, `test_fr_dis_02_staff_read_unknown_not_found`. Verify
+  with `make test`. (Refs: FR-DIS-02, FR-HIS-02, TD-012, TD-014)
+- [x] 8.4 In `core/disruptions/api.py`, add the two staff handlers: role `staff` checked before parsing; filters
+  parsed with the parsers of `core/trips/api.py`; `status` one of the four; `from` before `until`; the cursor format
+  of `core/trips/api.py` shared, holding `starts_at` and `disruption_id`. Handler unit tests in
+  `core/tests/test_disruption_api.py`, without a database: `test_nfr_sec_01_anonymous_cannot_list_disruptions` (401),
+  `test_fr_acc_04_passenger_cannot_list_or_read_disruptions` (403),
+  `test_fr_his_02_reversed_or_empty_period_400`, `test_fr_dis_02_malformed_staff_list_filter_400` (unknown status,
+  malformed id, instant without time zone, foreign cursor, `limit` 0 and 501). Verify with `make test`.
+  (Refs: FR-DIS-02, FR-HIS-02, FR-ACC-04, NFR-SEC-01, TD-012, TD-015)
+- [x] 8.5 Endpoint tests in `core/tests/integration/test_disruption_endpoints.py`, every response validated against
+  `core-v1.yaml`:
+  - `test_fr_dis_02_staff_list_every_status` and `test_fr_dis_02_staff_list_status_filter` (including a window
+    ended without staff action, listed as `resolved`, and the TD-014 boundary instants);
+  - `test_fr_dis_02_period_excludes_resolved_early_open_ended`, `test_fr_dis_02_withdrawn_listed_until_withdrawal`,
+    `test_fr_dis_02_withdrawn_before_start_listed_at_start`, `test_fr_dis_02_period_bounds_half_open`;
+  - `test_fr_dis_02_staff_list_line_filter`, `test_fr_dis_02_staff_list_stop_filter`;
+  - `test_fr_dis_02_pages_stable_while_disruptions_change`;
+  - `test_fr_dis_02_period_on_clocks_going_back` (`2026-10-25`) and
+    `test_fr_dis_02_disruption_crossing_midnight_in_both_days`;
+  - `test_fr_dis_02_staff_list_passenger_403_anonymous_401`, `test_fr_dis_02_staff_list_reversed_period_400`,
+    `test_fr_dis_02_staff_list_database_down_503`;
+  - `test_fr_dis_02_staff_read_withdrawn_disruption`, `test_fr_dis_02_staff_read_unknown_404`,
+    `test_fr_dis_02_staff_read_malformed_id_400`, `test_fr_dis_02_staff_read_passenger_403_anonymous_401`.
+
+  Verify with `make test-integration`. (Refs: FR-DIS-02, FR-HIS-02, FR-ACC-04, NFR-SEC-01, NFR-DAT-03, TD-012,
+  TD-013, TD-014, TD-015)
+- [x] 8.6 Add the two reads to the "Disruption management" section of `README.md` (filters, the period rule, the
+  order, the cursor) and to the `core/disruptions/__init__.py` docstring. Verify the documented `curl` example for
+  the list runs against the local compose stack. (Refs: FR-DIS-02, FR-HIS-02, TD-013)
+- [x] 8.7 Run `make test`, `make test-integration` and `openspec validate add-disruption-management --strict`, and
+  verify all exit 0. Append to `review.md` one claim per new spec requirement and per scenario, each with the command
+  run, its exit code and a PASS or DEFERRED verdict, with reason and follow-up for any DEFERRED one. Replace the
+  FEAT-CORE-08 follow-up recorded by 7.3: the staff disruption history read is delivered here; FEAT-CORE-08 keeps who
+  registered or changed a disruption (FR-HIS-03) and the other resources' reads. (Refs: FR-DIS-02, FR-HIS-02,
+  FR-ACC-04)
+
 ## Workflow follow-up
 
 - Open the PR stacked on #105 and say so in its body. Rebase as #93, #98 and #105 merge.

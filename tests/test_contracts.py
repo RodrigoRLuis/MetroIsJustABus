@@ -985,3 +985,63 @@ def test_fr_dis_01_disruption_operations_staff_and_implemented():
     assert (key["name"], key["in"], key["required"]) == ("Idempotency-Key", "header", False)
     for rule in ("scheduled_at", "latest registered wins", "delays add up"):
         assert rule in register["description"], rule
+
+
+# add-disruption-management: the staff list and read of disruptions (TD-012 to TD-015) -----------
+
+ADMIN_DISRUPTION_READS = {
+    "listAdminDisruptions": ("disruptions", {"400": ["VALIDATION_ERROR"], "404": []}),
+    "getAdminDisruption": (
+        "disruptions/{disruption_id}",
+        {"400": ["VALIDATION_ERROR"], "404": ["DISRUPTION_NOT_FOUND"]},
+    ),
+}
+DISRUPTION_SCHEMA = contracts.CONTRACTS / "schemas" / "disruption-v1.schema.json"
+
+
+def test_fr_dis_02_admin_disruption_reads_staff_only():
+    document = contracts.load(contracts.CORE_OPENAPI)
+    for operation_id, (path, codes) in ADMIN_DISRUPTION_READS.items():
+        operation = admin_operation(document, path, "get")
+        assert operation["operationId"] == operation_id
+        assert operation["x-implemented"] is True, operation_id
+        assert operation["x-feature"] == "FEAT-CORE-06", operation_id
+        assert operation["x-consumers"] == ["web"], operation_id
+        assert operation["security"] == [{"bearerAuth": ["staff"]}], operation_id
+        assert error_code(document, operation, "401") == "AUTHENTICATION_REQUIRED", operation_id
+        assert error_code(document, operation, "403") == "FORBIDDEN", operation_id
+        assert error_code(document, operation, "503") == "DEPENDENCY_UNAVAILABLE", operation_id
+        # Reads lock and write nothing, and a bad filter is malformed input (TD-015).
+        for status in ("409", "422"):
+            assert response_codes(document, operation, status) == [], (operation_id, status)
+        for status, expected in codes.items():
+            assert response_codes(document, operation, status) == expected, (operation_id, status)
+    read = admin_operation(document, "disruptions/{disruption_id}", "get")
+    assert read["responses"]["200"]["content"]["application/json"]["schema"] == {
+        "$ref": "../schemas/disruption-v1.schema.json"
+    }
+
+
+def test_fr_his_02_admin_disruption_list_filters_and_page():
+    document = contracts.load(contracts.CORE_OPENAPI)
+    operation = admin_operation(document, "disruptions", "get")
+    parameters = {p["name"]: p for p in operation["parameters"]}
+    assert list(parameters) == ["status", "line_id", "stop_id", "from", "until", "cursor", "limit"]
+    assert all(p["in"] == "query" and not p.get("required") for p in parameters.values())
+    disruption = contracts.load(DISRUPTION_SCHEMA)
+    assert parameters["status"]["schema"]["enum"] == disruption["properties"]["status"]["enum"]
+    for name in ("from", "until"):
+        assert parameters[name]["schema"] == {"type": "string", "format": "date-time"}, name
+    assert parameters["limit"]["schema"] == {
+        "type": "integer", "minimum": 1, "maximum": 500, "default": 100,
+    }
+
+    schema = operation["responses"]["200"]["content"]["application/json"]["schema"]
+    assert schema == {"$ref": "#/components/schemas/DisruptionPage"}
+    page = document["components"]["schemas"]["DisruptionPage"]
+    assert page["required"] == ["items", "next_cursor"]
+    assert page["properties"]["items"]["items"] == {"$ref": "../schemas/disruption-v1.schema.json"}
+    assert page["properties"]["next_cursor"]["type"] == ["string", "null"]
+    for rule in ("[from, until)", "counts as the instant starts_at", "status is derived",
+                 "name no stops", "starts_at descending"):
+        assert rule in operation["description"], rule

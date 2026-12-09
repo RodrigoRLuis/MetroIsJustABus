@@ -12,7 +12,8 @@ from typing import Any
 import psycopg
 from psycopg.rows import dict_row
 
-from core.disruptions.model import Disruption, DisruptionInput, Scope
+from core.disruptions.model import Disruption, DisruptionInput, Position, Scope, StaffFilter
+from core.disruptions.sql import OPEN
 from core.network.repository import LOCK_TIMEOUT_MS, NetworkRepository, lock_wait_is_conflict
 
 # The declared scope is aggregated per disruption, sorted, through the join tables' primary keys.
@@ -28,18 +29,12 @@ DISRUPTION = """
     FROM disruptions d
 """
 
-# Active or planned: neither resolved nor withdrawn, and the window has not ended. The one
-# definition of "open"; core/network's stop_in_use applies the same rule (TD-005).
-OPEN = (
-    "d.withdrawn_at IS NULL AND d.resolved_at IS NULL"
-    " AND (d.ends_at IS NULL OR d.ends_at > %(now)s)"
-)
 
 # TD-006: the line filter matches the declared lines. The stop filter matches the declared stops,
-# or, for a disruption that names no stops, an active line serving the stop.
-LIST_DISRUPTIONS = DISRUPTION + f"""
-    WHERE {OPEN}
-      AND (%(line_id)s::uuid IS NULL OR EXISTS (
+# or, for a disruption that names no stops, an active line serving the stop. Shared by the public
+# and the staff list (TD-012 of add-disruption-management).
+LINE_AND_STOP = """
+      (%(line_id)s::uuid IS NULL OR EXISTS (
             SELECT 1 FROM disruption_lines dl
             WHERE dl.disruption_id = d.id AND dl.line_id = %(line_id)s::uuid))
       AND (%(stop_id)s::uuid IS NULL OR EXISTS (
@@ -51,7 +46,39 @@ LIST_DISRUPTIONS = DISRUPTION + f"""
                 JOIN lines l ON l.id = dl.line_id AND l.status = 'active'
                 JOIN line_stops ls ON ls.line_id = dl.line_id
                 WHERE dl.disruption_id = d.id AND ls.stop_id = %(stop_id)s::uuid)))
+"""
+
+LIST_DISRUPTIONS = DISRUPTION + f"""
+    WHERE {OPEN}
+      AND {LINE_AND_STOP}
     ORDER BY d.starts_at, d.id
+"""
+
+# TD-014 of add-disruption-management: derived_status of core/disruptions/service.py, in the same
+# order and with the same now, so the status filter and each item's status cannot disagree.
+DERIVED_STATUS = """
+    CASE WHEN d.withdrawn_at IS NOT NULL THEN 'withdrawn'
+         WHEN d.resolved_at IS NOT NULL THEN 'resolved'
+         WHEN d.ends_at IS NOT NULL AND d.ends_at <= %(now)s THEN 'resolved'
+         WHEN d.starts_at > %(now)s THEN 'planned'
+         ELSE 'active' END
+"""
+
+# TD-013: the window from starts_at to the earliest of ends_at, resolved_at and withdrawn_at
+# (open-ended when none is set) overlaps [from, until). A window ending at or before starts_at
+# counts as the instant starts_at: then only `starts_at >= from` can hold.
+# TD-012: newest first; starts_at never changes, so pages stay stable while staff edit.
+STAFF_DISRUPTIONS = DISRUPTION + f"""
+    WHERE (%(status)s::text IS NULL OR {DERIVED_STATUS} = %(status)s::text)
+      AND {LINE_AND_STOP}
+      AND (%(until)s::timestamptz IS NULL OR d.starts_at < %(until)s::timestamptz)
+      AND (%(from)s::timestamptz IS NULL OR d.starts_at >= %(from)s::timestamptz
+           OR COALESCE(LEAST(d.ends_at, d.resolved_at, d.withdrawn_at), 'infinity'::timestamptz)
+              > %(from)s::timestamptz)
+      AND (%(after_starts_at)s::timestamptz IS NULL
+           OR (d.starts_at, d.id) < (%(after_starts_at)s::timestamptz, %(after_id)s::uuid))
+    ORDER BY d.starts_at DESC, d.id DESC
+    LIMIT %(limit)s
 """
 
 
@@ -183,6 +210,22 @@ class DisruptionRepository:
         self, now: datetime, line_id: uuid.UUID | None, stop_id: uuid.UUID | None
     ) -> list[Disruption]:
         return self._all(LIST_DISRUPTIONS, {"now": now, "line_id": line_id, "stop_id": stop_id})
+
+    def staff_disruptions(
+        self, filters: StaffFilter, now: datetime, after: Position | None, limit: int
+    ) -> list[Disruption]:
+        """One page of the staff list in any status (TD-012 to TD-014)."""
+        return self._all(STAFF_DISRUPTIONS, {
+            "now": now,
+            "status": filters.status,
+            "line_id": filters.line_id,
+            "stop_id": filters.stop_id,
+            "from": filters.period_from,
+            "until": filters.period_until,
+            "after_starts_at": after.starts_at if after else None,
+            "after_id": after.disruption_id if after else None,
+            "limit": limit,
+        })
 
     def covering(self, line_id: uuid.UUID, since: datetime) -> list[Disruption]:
         """Disruptions for the effects function (TD-005); trip_ids hold named trips only."""
