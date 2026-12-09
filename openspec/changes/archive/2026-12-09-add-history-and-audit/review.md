@@ -115,8 +115,12 @@ No claim is DEFERRED.
 - **#116's newer commits.** This branch holds #127 as of b028da2, which lacks #116's 65cfb76, c03b896 and c906757
   (task 1.1, agreed with the owner). Refresh #127 with #116, then merge #127 here again and rerun the suites
   before opening the PR.
-- **Workflow.** Open the PR stacked on #127 and say so in its body; archive the change as the PR's last commit,
-  after `add-disruption-management` and `add-event-publishing` are archived.
+- **Workflow.** Closed: the PR (#137) was opened on `main` after #116 and #127 were squash-merged, and the change is
+  archived as its last commit (see "Archive" below).
+- **Audit cursors are not tied to their read** (raised in the PR review, optional). `GET /api/v1/admin/audit-entries`
+  decodes its cursor with the shared `decode_keyset`, so a `next_cursor` from another keyset read (the trip list, the
+  staff disruption list) is accepted as an audit position instead of answering `400`. No data leaks: the position is
+  only an `(occurred_at, id)` pair. Add a read tag to the cursor payload the next time the cursor version changes.
 
 ## Refresh after #116 merged (2026-12-09)
 
@@ -134,3 +138,18 @@ skipped merge carried. The rebuilt tree is identical to the tested one: `git rev
 cca6387 for both, so every result recorded above holds for it. Commit hashes cited above (e2437e7, 44e07e2,
 9a2c08e, d7d3d78 and the per-task commits) name the pre-rebuild history; each task's commit keeps its subject and
 `Refs:` line. Only this note differs from the tested tree.
+
+## Archive (2026-12-09)
+
+After the PR review of ecf51c8, `main` was merged twice more (a2ba627, 5892979: #136 and #138, which touch no file of
+this change). CI ran on 5892979, the head before the archive: run 48392842425 (Backend Quality & Tests, Frontend,
+OpenSpec Governance, Container Build) passed. Those runs, not the local counts above, are the evidence for the
+published history: the counts above (969, 568, then 1042, 593, then 1061, 610) were taken on the pre-rebuild commits
+and grow as `main` was merged in.
+
+The review's planning follow-ups are folded into this commit: the proposal and the design no longer describe the
+branch as stacked, and TD-008, TD-010 and TD-011 name the alternatives they rejected. The change is archived before
+`add-event-publishing` (#140) reaches `main`: the two deltas touch different requirements of `platform-foundation`
+("Trip read endpoints" here; the outbox and worker requirements there), and #140's branch merges into the archived
+branch without conflict.
+

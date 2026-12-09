@@ -105,5 +105,6 @@ NFR-SEC-06 (Must), NFR-DAT-03 (Must)
   - `README.md`: a section on the audit trail for staff, next to the disruption management section.
 - **Deployment:** no new variable or service. The task runs inside the existing `core-worker`, and the migration runs
   when core starts.
-- **Branch:** `feat/add-history-and-audit`, stacked on `feat/add-event-publishing` (FEAT-CORE-07), which is stacked
-  on `feat/add-disruption-management` (#116).
+- **Branch:** `feat/add-history-and-audit`, based on `main`. It was developed stacked on `feat/add-event-publishing`
+  (FEAT-CORE-07, #127) and `feat/add-disruption-management` (#116), and rebuilt on `main` once both were
+  squash-merged (`review.md`, "History rebuilt on `main` before the PR").

@@ -262,6 +262,13 @@ The audit read returns `actor_account_id` and never a name or email. Personal da
 response and out of the web cache. Web can mark the signed-in staff member's own entries by comparing the id with
 the token's `sub`. Nothing else in core resolves staff ids to people for staff today.
 
+Alternatives rejected:
+
+- **Returning the staff member's email or name.** Every audit response and the web cache would then hold personal
+  data (NFR-SEC-06), and the two-year anonymisation (TD-006) would have to reach those copies too.
+- **A staff read that resolves account ids to people.** No requirement asks for it, and it would widen the personal
+  data staff can list.
+
 ### TD-009: The trip list filters by stop, and stays public
 
 Serves FR-HIS-02.
@@ -303,6 +310,13 @@ acceptance tests, at the API level, with an injected clock:
 `review.md` lists these tests together with the four existing `test_fr_his_01_*` tests. If a test fails, that is a
 defect in an earlier change: it is fixed there, with the spec, and not worked around here.
 
+Alternatives rejected:
+
+- **History tables or snapshots of trips, schedules and disruptions.** Core already keeps these rows and never
+  deletes them, so a second copy would only add a way for the two to drift.
+- **Relying on the four existing `test_fr_his_01_*` tests.** They do not cover a trip past midnight, the clock
+  change or a withdrawn schedule, which NFR-DAT-03 asks for.
+
 ### TD-011: The contract changes are additive
 
 Serves NFR-COM-03.
@@ -313,6 +327,13 @@ The changes to the contract:
 - in `core-v1.yaml`: `listAuditEntries`, an `AuditEntryPage` component, and the optional `stop_id` on `listTrips`.
 
 No existing schema or event changes, and no version is bumped. `x-consumers: [web]`.
+
+Alternatives rejected:
+
+- **A new API version for the audit read.** Nothing existing changes, so a new version would only make web move
+  for no reason (NFR-COM-03).
+- **Publishing audit entries as a core event.** No component consumes them: the audit trail is core's own history
+  (FR-HIS by owner), and a new event type would need coordinated consumers for nothing.
 
 ### Interactions across components
 
@@ -347,15 +368,15 @@ There is no new path. The anonymisation is local to core's database. Web adoptin
   volume that takes milliseconds. A partial index `WHERE actor_account_id IS NOT NULL` would fix it later.
 - **[The column grant allows any actor value (TD-004).]** → A single statement in the code writes that column, and
   a test checks that.
-- **[Anonymisation needs FEAT-CORE-07's worker.]** → The branch is stacked on it. If 07 slips, the task cannot run.
-  The retention row is then written with enforcement DEFERRED, and a follow-up issue is opened (TD-006 fallback).
-- **[The stack is three branches deep (#116, 07, this).]** → Task 1 refreshes it, and this branch is rebased as
-  each base merges.
+- **[Anonymisation needs FEAT-CORE-07's worker.]** → The branch was stacked on it. FEAT-CORE-07 (#127) was merged
+  to `main` before this PR opened, so the task runs in `core-worker` and the TD-006 fallback was not needed.
+- **[The stack was three branches deep (#116, 07, this).]** → Task 1 refreshed it as each base moved. Once #116 and
+  #127 were squash-merged, the branch was rebuilt on `main` with only this change's commits (`review.md`).
 
 ## Migration Plan
 
-1. Refresh the stack: bring the latest `feat/add-disruption-management`, which includes the staff disruption reads,
-   into `feat/add-event-publishing`, and that into this branch.
+1. Bring in the bases: the staff disruption reads (#116) and `core-worker` (#127). Done first by refreshing the
+   stack, then by rebuilding the branch on `main` after both were squash-merged.
 2. Update the contracts and the contract tests.
 3. Deploy core and `core-worker` with the same image. Migration `012` runs when core starts.
 4. On the development environment:
