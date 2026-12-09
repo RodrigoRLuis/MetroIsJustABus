@@ -250,6 +250,31 @@ at the same time, so this change was applied in a separate git worktree. The bra
 - Exit code: 0
 - Verdict: PASS
 
+### 6.4 Review follow-ups
+
+- Claim: after the automated review of `b3532fb` on #135, the change's notifications delta modifies "Delivery
+  logs without personal data": the accepted line gives the number of held notifications when there is any, with
+  the scenario "Accepted change with a held notification logged" (`accepted, 3 notifications, 1 held`), which
+  4.4's test checks. "Passenger removes their windows" says that later notifications are no longer held, as TD-008
+  and "Windows changed while a notification is held" say (`bf9769b`). The proposal's requirement list also names
+  FR-NOT-03, NFR-SEC-06 and NFR-OBS-01, which the specs and tasks already referred to. `main` with #116 is merged
+  in `91a4281`; it shares only `tests/test_contracts.py` with this branch, in another part of the file, and
+  merged without conflict.
+- Command: `openspec validate add-notification-time-windows --strict` (valid) and `openspec validate --all
+  --strict` (13 passed, with #116's change). On `91a4281`, CI's command with `EVENT_CONTRACT_BASE_REF` at
+  `origin/main` (`8664e99`) and the private containers: 1608 passed, 1 failed, 1 skipped (563 integration tests
+  collected), in 11 min 44 s. Ruff and `docker compose --env-file .env.example config` exit 0. Line coverage of
+  `notification/events/repository.py`, `service.py`, `notification/notifications/repository.py` and
+  `notification/subscriptions/windows.py` is 100%.
+- The failure is #116's `test_fr_dis_04_long_cancellation_within_statement_timeout`, a core test that posts an
+  open-ended cancellation of about 4,600 trips and needs every statement inside core's 150 ms timeout. It
+  answered `503 DEPENDENCY_UNAVAILABLE`. This branch changes no core file. Run alone on this branch it failed
+  twice and passed once, and on `main` itself (`8664e99`, in a temporary worktree) it failed twice out of two,
+  with the machine's load average at 6.5 while another session ran its own tests. CI runs it on its own runner.
+- Exit code: 0 for the validation of the specs, ruff and compose; 1 for the full suite, because of that core test
+  only.
+- Verdict: PASS for this change's follow-ups. The core test's timing is outside this change.
+
 ## Summary
 
 | Claim | Verdict |
@@ -265,6 +290,7 @@ at the same time, so this change was applied in a separate git worktree. The bra
 | Documentation (5.1) | PASS |
 | Full validation and compose smoke of a held change (6.1) | PASS |
 | Issue for the web screen opened (6.2) | PASS |
+| Review follow-ups: held count in the log requirement, wording, merge after #116 (6.4) | PASS |
 | Web screen for the windows | DEFERRED |
 
 ## Deferred

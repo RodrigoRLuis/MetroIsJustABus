@@ -13,8 +13,9 @@ The notification owner decided two points on 2026-12-09:
   Dropping it would hide a cancellation made at 06:30 from someone whose window starts at 07:00.
 - A window names days of the week, a start and an end, in Lisbon's local time.
 
-Requirements: FR-SUB-04 (Could), NFR-DAT-03 (Must), FR-NOT-02 (Must), FR-NOT-06 (Should), NFR-PRF-03 (Should),
-NFR-SEC-01 (Must), NFR-SEC-08 (Must), NFR-COM-03 (Must), NFR-DAT-01 (Must), FR-ACC-05 (Could)
+Requirements: FR-SUB-04 (Could), NFR-DAT-03 (Must), FR-NOT-02 (Must), FR-NOT-03 (Must), FR-NOT-06 (Should),
+NFR-PRF-03 (Should), NFR-SEC-01 (Must), NFR-SEC-06 (Must), NFR-SEC-08 (Must), NFR-COM-03 (Must), NFR-DAT-01 (Must),
+FR-ACC-05 (Could), NFR-OBS-01 (Must)
 
 ## What Changes
 
