@@ -178,6 +178,7 @@ def test_nfr_com_06_published_message_carries_event_id_and_correlation_id(connec
     assert properties.delivery_mode == 2
     assert properties.message_id == published["event_id"]
     assert properties.correlation_id == published["correlation_id"]
+    assert properties.type == "core.disruption.registered"
     assert json.loads(body)["event_id"] == published["event_id"]
 
 

@@ -16,9 +16,6 @@ import pika
 import pytest
 
 from core.app import create_app
-from core.database import connect as core_connect
-from core.dispatcher import Dispatcher
-from core.dispatcher import broker_parameters as dispatcher_parameters
 from core.messaging import EventPublisher
 from core.outbox import Outbox
 from notification.worker import Worker, broker_parameters, handle_event
@@ -26,6 +23,7 @@ from platform_common.events import event_envelope
 from testsupport import core_api
 from testsupport.clock import FixedClock
 from testsupport.core_events import body, core_event
+from testsupport.worker import outbox_relay, publish_pending
 
 pytestmark = pytest.mark.integration
 DEFINITIONS = Path(__file__).resolve().parents[2] / "infra" / "rabbitmq" / "definitions.json"
@@ -258,9 +256,9 @@ def test_fr_net_06_core_v2_schedule_events_reach_notification_worker(
     assert (waiting.method.message_count, dead.method.message_count) == (0, 1)
 
 
-# --- The whole delivery chain (add-event-delivery-retries) ----------------------------------
-# Outbox row committed by core -> dispatcher (confirm, then mark) -> broker -> notification
-# worker (commit, then ack). NFR-REL-02, NFR-COM-06, NFR-REL-06.
+# --- The whole delivery chain (add-event-delivery-retries, add-event-publishing) ------------
+# Outbox row committed by core -> core-worker's relay (confirm, then mark) -> broker ->
+# notification worker (commit, then ack). NFR-REL-02, NFR-COM-06, NFR-REL-06.
 
 PUBLISHED_AT = datetime(2026, 12, 8, 12, 0, tzinfo=timezone.utc)
 GUARD_SECONDS = 20
@@ -273,15 +271,9 @@ def commit_to_outbox(core_db, *events) -> None:
             outbox.append(event)
 
 
-def dispatch(core_db, broker_url: str, tmp_path) -> int:
-    return Dispatcher(
-        partial(core_connect, core_db.app_url),
-        lambda: pika.BlockingConnection(dispatcher_parameters(broker_url)),
-        lambda: PUBLISHED_AT,
-        sleep=lambda seconds: None,
-        heartbeat_file=tmp_path / "dispatcher-alive",
-        stop_when_idle=True,
-    ).run()
+def publish(core_db, broker_url: str) -> None:
+    """Core's relay publishes every pending row, as core-worker does."""
+    publish_pending(outbox_relay(core_db.app_url, broker_url, lambda: PUBLISHED_AT), PUBLISHED_AT)
 
 
 def processed_ids(database) -> list[str]:
@@ -314,14 +306,14 @@ def notification_depths(broker_url: str) -> tuple[int, int, int]:
     return depths
 
 
-def test_nfr_rel_02_committed_event_reaches_notification_through_dispatcher(
+def test_nfr_rel_02_committed_event_reaches_notification_through_relay(
     broker_url, database_factory, tmp_path, caplog
 ):
     core_db, notification_db = database_factory("core"), database_factory("notification")
     cancelled = core_event("core.trip.cancelled", correlation_id="corr-chain")
     commit_to_outbox(core_db, cancelled)
 
-    assert dispatch(core_db, broker_url, tmp_path) == 0
+    publish(core_db, broker_url)
     with caplog.at_level(logging.INFO, logger="notification.worker"):
         assert worker_for(broker_url, notification_db, tmp_path / "alive").run() == 0
 
@@ -347,12 +339,12 @@ def test_nfr_com_06_republished_outbox_event_applied_once(
     core_db, notification_db = database_factory("core"), database_factory("notification")
     delayed = core_event("core.trip.delayed")
     commit_to_outbox(core_db, delayed)
-    assert dispatch(core_db, broker_url, tmp_path) == 0
-    # The dispatcher stopped after the confirm and before its mark committed: the row is pending
+    publish(core_db, broker_url)
+    # The relay stopped after the confirm and before its mark committed: the row is pending
     # again and the next run publishes the same event a second time.
     with core_db.connect_owner(autocommit=True) as owner:
         owner.execute("UPDATE outbox_events SET published_at = NULL")
-    assert dispatch(core_db, broker_url, tmp_path) == 0
+    publish(core_db, broker_url)
 
     with caplog.at_level(logging.INFO, logger="notification.worker"):
         assert worker_for(broker_url, notification_db, tmp_path / "alive").run() == 0
@@ -375,7 +367,7 @@ def test_nfr_rel_06_retried_event_behind_newer_change_recorded_stale(
     delayed["data"]["trip_id"] = cancelled["data"]["trip_id"] = trip
     commit_to_outbox(core_db, delayed, cancelled)
     # Published in occurred_at order: delayed first.
-    assert dispatch(core_db, broker_url, tmp_path) == 0
+    publish(core_db, broker_url)
 
     attempts = []
 
@@ -420,11 +412,12 @@ def test_nfr_rel_06_retried_event_behind_newer_change_recorded_stale(
 
 
 # --- A schedule's events from core's own outbox (accept-schedule-events-v2/7.2) ---------------
-# Core's API writes the events in the same transaction as the schedule (#98), and the dispatcher
-# publishes them (#122). No event is built by the test. FR-NET-06, NFR-COM-08, NFR-TST-04.
+# Core's API writes the events in the same transaction as the schedule (#98), and core-worker's
+# relay publishes them (add-event-publishing). No event is built by the test. FR-NET-06,
+# NFR-COM-08, NFR-TST-04.
 
 
-def test_fr_net_06_core_schedule_events_reach_notification_through_dispatcher(
+def test_fr_net_06_core_schedule_events_reach_notification_through_relay(
     broker_url, database_factory, tmp_path, caplog, monkeypatch
 ):
     core_db, notification_db = database_factory("core"), database_factory("notification")
@@ -473,7 +466,7 @@ def test_fr_net_06_core_schedule_events_reach_notification_through_dispatcher(
     }
     delivered = [event for event in written if event["event_type"] in bound]
 
-    assert dispatch(core_db, broker_url, tmp_path) == 0
+    publish(core_db, broker_url)
     with caplog.at_level(logging.INFO, logger="notification.worker"):
         assert worker_for(broker_url, notification_db, tmp_path / "alive").run() == 0
 

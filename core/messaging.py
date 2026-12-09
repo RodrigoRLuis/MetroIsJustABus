@@ -35,6 +35,9 @@ class EventPublisher:
                 # on the event_id of the body, which the contract defines (TD-004).
                 message_id=str(event["event_id"]),
                 correlation_id=event["correlation_id"],
+                # For the management UI and tracing only; consumers route and validate by the
+                # envelope, so this is not part of the contract (add-event-publishing TD-003).
+                type=event["event_type"],
             ),
             mandatory=True,
         )

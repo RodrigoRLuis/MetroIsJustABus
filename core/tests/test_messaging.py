@@ -39,6 +39,18 @@ def test_nfr_com_06_published_message_carries_event_id_and_correlation_id():
     assert properties.correlation_id == event["correlation_id"]
 
 
+def test_fr_net_06_message_type_is_event_type():
+    connection = MagicMock()
+    event = contracts.load(
+        contracts.CONTRACTS / "events" / "core.trip.cancelled-v1.schema.json"
+    )["examples"][0]
+
+    EventPublisher(connection).publish(event)
+
+    properties = connection.channel.return_value.basic_publish.call_args.kwargs["properties"]
+    assert properties.type == "core.trip.cancelled"
+
+
 def test_nfr_com_04_publish_propagates_broker_failure():
     # The publisher must not swallow a broker failure, so the outbox keeps the event. The
     # unroutable case itself runs against a real broker in tests/integration/test_event_routing.py.
