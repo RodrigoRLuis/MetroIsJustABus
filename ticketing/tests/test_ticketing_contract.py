@@ -105,12 +105,16 @@ def test_fr_val_09_validation_history_contract():
     assert set(operation["responses"]) == {"200", "400", "401", "403", "503"}
     filters = {item["name"]: item for item in operation["parameters"]}
     assert set(filters) == {"ticket_id", "ticket_type_id", "line_id", "trip_id", "stop_id",
-                            "from", "until"}
+                            "from", "until", "limit", "cursor"}
     assert "Inclusive" in filters["from"]["description"]
     assert "Exclusive" in filters["until"]["description"]
+    assert filters["limit"]["schema"] == {"type": "integer", "minimum": 1, "maximum": 100,
+                                          "default": 50}
     schema = contracts.uri(API) + "#/components/schemas/History"
     empty = {"validations": [], "accepted_count": 0, "rejected_count": 0}
-    assert not contracts.errors(schema, empty)
+    assert contracts.errors(schema, empty)
+    assert not contracts.errors(schema, {**empty, "next_cursor": None})
+    assert contracts.errors(schema, {**empty, "next_cursor": ""})
 
 
 def test_fr_tkt_10_staff_ticket_consultation_contract():

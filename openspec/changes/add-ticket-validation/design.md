@@ -6,7 +6,7 @@ Ticketing v1 already describes `POST /api/v1/validations` and `GET /api/v1/admin
 
 ## Goals / Non-Goals
 
-Deliver boarding decisions and staff history using the existing request and response shapes. Verify the handoff to occupancy. Capacity enforcement by the occupancy projection, capacity refresh from events and terminal alighting follow #38. This change adds no Web screen or cross-service write.
+Deliver boarding decisions and paginated staff history through the versioned Ticketing interface. Verify the handoff to occupancy. Capacity enforcement by the occupancy projection, capacity refresh from events and terminal alighting follow #38. This change adds no Web screen or cross-service write.
 
 ## Decisions
 
@@ -30,11 +30,11 @@ Keep the authoritative decision time in the existing column. Add a nullable subm
 
 FR-VAL-09, FR-ACC-04, NFR-SEC-01, NFR-COM-03, NFR-COM-05, NFR-DAT-03, NFR-ARC-04. [ADR-012](../../../docs/adr/012-staff-validation-history.md) proposes a read-only exception to invariant 1, scoped to `GET /api/v1/admin/validations` under FR-VAL-09 and a locally verified staff token. Record team acceptance and update invariant 1 before exposing this handler. Staff can filter records across passenger accounts without receiving an owner account identifier. Applying owner scope to this endpoint would make its staff-wide operational history ineffective. An override on passenger endpoints would widen access beyond this use case.
 
-Query the ledger and immutable purchased revision in Ticketing's database. Combine optional filters and calculate both totals from the same statement snapshot as the rows. Sort by decision time descending and validation UUID as a stable tie-breaker. Keep the existing response shape and use the repository's UTC period convention. Independently querying rows and totals under read committed could produce inconsistent results during boarding. Web reads synchronously with a 200 ms attempt and one retry after 50 ms for transient errors. The service returns 503 on unavailable storage and requires no Core call for history.
+Query the ledger and immutable purchased revision in Ticketing's database. Calculate both totals over all matching rows from the same statement snapshot as the page. Return at most the requested limit, 50 by default and 100 at most. Use a descending keyset of decision time and validation UUID. Return an opaque cursor tied to the normalized filters and effective limit, and use one extra row to determine whether there is a next page. A changed query invalidates its cursor. Keep the `validations` response field and add `next_cursor`. Offset pagination could shift existing rows when a validation is appended. Independently querying rows and totals under read committed could produce inconsistent results during boarding. Web reads synchronously with a 200 ms attempt and one retry after 50 ms for transient errors. The service returns 503 on unavailable storage and requires no Core call for history.
 
 ## Risks / Trade-offs
 
-- The staff history response currently has no pagination contract. Preserve the existing shape and measure large date range queries against the consultation budget. Coordinate any pagination change with Web separately.
+- Totals are exact for the current request and may change between pages if new decisions commit. Large date ranges still require counting all matching records. Verify the consultation budget with representative data before deployment.
 - The current trip snapshot describes the known disruption state. A newer event can supersede it. Historical validation rows retain the decision made at boarding.
 
 ## Migration Plan

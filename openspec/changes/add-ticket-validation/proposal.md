@@ -10,7 +10,7 @@ Requirements: FR-VAL-01 (Must), FR-VAL-02 (Must), FR-VAL-03 (Should), FR-VAL-04 
 
 - Implement passenger boarding validation using the purchased revision, ticket lifecycle, trip snapshot and existing validation ledger. Record accepted and ticket-rule rejected decisions with safe retries and atomic journey consumption.
 - Validate boarding against served stops and active diversion alternatives. Reuse the local Core trip snapshot and the existing backfill for a missing trip.
-- Implement staff validation history and totals using the existing filters. Review the narrow staff read exception to invariant 1 before exposing this interface.
+- Implement paginated staff validation history using the existing filters, with totals for all matching records. Review the narrow staff read exception to invariant 1 before exposing this interface.
 - Verify that the existing occupancy worker projects an accepted boarding once. Capacity refresh and alighting remain in #38.
 
 ## Capabilities

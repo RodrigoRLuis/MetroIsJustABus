@@ -17,27 +17,46 @@ class ValidationRepository:
         with ticketing_connection(self.url) as conn:
             yield ValidationTransaction(conn)
 
-    def history(self, *, ticket_id, ticket_type_id, line_id, trip_id, stop_id, start, end):
+    def history(self, *, limit, after, **filters):
+        after_at, after_id = after or (None, None)
         with ticketing_connection(self.url) as conn:
-            return conn.execute(
+            rows = conn.execute(
                 """
-                SELECT v.validation_id, v.ticket_id, v.trip_id, v.stop_id, v.validated_at,
-                       v.decision, v.reason_code
-                FROM validations v
-                JOIN tickets t USING (ticket_id, account_id)
-                JOIN purchases p USING (purchase_id, account_id)
-                JOIN ticket_type_revisions r USING (revision_id)
-                WHERE v.ticket_id = COALESCE(%s::uuid, v.ticket_id)
-                  AND r.ticket_type_id = COALESCE(%s::uuid, r.ticket_type_id)
-                  AND v.line_id = COALESCE(%s::uuid, v.line_id)
-                  AND v.trip_id = COALESCE(%s::uuid, v.trip_id)
-                  AND v.stop_id = COALESCE(%s::uuid, v.stop_id)
-                  AND v.validated_at >= COALESCE(%s::timestamptz, '-infinity')
-                  AND v.validated_at < COALESCE(%s::timestamptz, 'infinity')
-                ORDER BY v.validated_at DESC, v.validation_id DESC
+                WITH matching AS NOT MATERIALIZED (
+                    SELECT v.validation_id, v.ticket_id, v.trip_id, v.stop_id, v.validated_at,
+                           v.decision, v.reason_code
+                    FROM validations v
+                    JOIN tickets t USING (ticket_id, account_id)
+                    JOIN purchases p USING (purchase_id, account_id)
+                    JOIN ticket_type_revisions r USING (revision_id)
+                    WHERE v.ticket_id = COALESCE(%(ticket_id)s::uuid, v.ticket_id)
+                      AND r.ticket_type_id = COALESCE(%(ticket_type_id)s::uuid, r.ticket_type_id)
+                      AND v.line_id = COALESCE(%(line_id)s::uuid, v.line_id)
+                      AND v.trip_id = COALESCE(%(trip_id)s::uuid, v.trip_id)
+                      AND v.stop_id = COALESCE(%(stop_id)s::uuid, v.stop_id)
+                      AND v.validated_at >= COALESCE(%(start)s::timestamptz, '-infinity')
+                      AND v.validated_at < COALESCE(%(end)s::timestamptz, 'infinity')
+                ), totals AS (
+                    SELECT count(*) FILTER (WHERE decision = 'accepted') AS accepted_count,
+                           count(*) FILTER (WHERE decision = 'rejected') AS rejected_count
+                    FROM matching
+                ), page AS (
+                    SELECT * FROM matching
+                    WHERE %(after_at)s::timestamptz IS NULL
+                       OR (validated_at, validation_id) <
+                          (%(after_at)s::timestamptz, %(after_id)s::uuid)
+                    ORDER BY validated_at DESC, validation_id DESC
+                    LIMIT %(limit)s
+                )
+                SELECT page.*, totals.accepted_count, totals.rejected_count
+                FROM totals LEFT JOIN page ON TRUE
+                ORDER BY page.validated_at DESC, page.validation_id DESC
                 """,
-                (ticket_id, ticket_type_id, line_id, trip_id, stop_id, start, end),
+                {**filters, "limit": limit, "after_at": after_at, "after_id": after_id},
             ).fetchall()
+        totals = rows[0]
+        page = rows if totals["validation_id"] is not None else []
+        return page, totals["accepted_count"], totals["rejected_count"]
 
 
 class ValidationTransaction:

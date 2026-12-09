@@ -338,9 +338,10 @@ paths:
       x-implemented: false
       description: >
         Combine the provided filters with AND. The period applies to the UTC decision time.
-        Return validations ordered by validated_at descending, then validation_id descending,
-        and count accepted and rejected decisions in the same selection. An empty selection
-        returns an empty list and zero totals. Unknown, repeated or malformed filters and
+        Return one page ordered by validated_at descending, then validation_id descending.
+        The accepted and rejected counts cover all matching validations at the time of the
+        request, independent of the page. An empty selection returns an empty list and zero
+        totals. Unknown, repeated or malformed filters, invalid or mismatched cursors, and
         periods with until at or before from return 400 INVALID_INPUT.
       parameters:
         - {name: ticket_id, in: query, schema: {type: string, format: uuid}}
@@ -356,13 +357,18 @@ paths:
           in: query
           description: Exclusive decision timestamp with an explicit UTC offset.
           schema: {type: string, format: date-time}
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 100, default: 50}}
+        - name: cursor
+          in: query
+          description: Opaque next_cursor from the previous page. Use the same filters and limit. Omit for the first page or when changing the query.
+          schema: {type: string, minLength: 1}
       responses:
         '200':
-          description: Read validation history and totals for the selection
+          description: A page of validations and totals for all matching records
           content:
             application/json:
               schema: {$ref: '#/components/schemas/History'}
-              example: {"validations":[{"validation_id":"95b07318-6370-46eb-a53b-e8bd957c5295","ticket_id":"95b07318-6370-46eb-a53b-e8bd957c5295","trip_id":"95b07318-6370-46eb-a53b-e8bd957c5295","stop_id":"95b07318-6370-46eb-a53b-e8bd957c5295","validated_at":"2026-12-05T13:00:00Z","decision":"accepted"}],"accepted_count":1,"rejected_count":0}
+              example: {"validations":[{"validation_id":"95b07318-6370-46eb-a53b-e8bd957c5295","ticket_id":"95b07318-6370-46eb-a53b-e8bd957c5295","trip_id":"95b07318-6370-46eb-a53b-e8bd957c5295","stop_id":"95b07318-6370-46eb-a53b-e8bd957c5295","validated_at":"2026-12-05T13:00:00Z","decision":"accepted"}],"next_cursor":null,"accepted_count":1,"rejected_count":0}
         '401': {$ref: '#/components/responses/AUTHENTICATION_REQUIRED'}
         '403': {$ref: '#/components/responses/FORBIDDEN'}
         '400': {$ref: '#/components/responses/INVALID_INPUT'}
@@ -599,9 +605,13 @@ components:
     History:
       type: object
       additionalProperties: false
-      required: [validations, accepted_count, rejected_count]
+      required: [validations, next_cursor, accepted_count, rejected_count]
       properties:
         validations: {type: array, items: {$ref: '#/components/schemas/Validation'}}
+        next_cursor:
+          type: [string, "null"]
+          minLength: 1
+          description: Opaque cursor for the next page, or null when the current page is the last one.
         accepted_count: {type: integer, minimum: 0}
         rejected_count: {type: integer, minimum: 0}
     Occupancy:

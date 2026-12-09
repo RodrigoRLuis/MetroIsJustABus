@@ -63,8 +63,9 @@ def test_fr_val_09_staff_validation_history_filters_and_totals(database, token, 
         ),
         "accepted_count": 1,
         "rejected_count": 1,
+        "next_cursor": None,
     }
-    empty = {"validations": [], "accepted_count": 0, "rejected_count": 0}
+    empty = {"validations": [], "accepted_count": 0, "rejected_count": 0, "next_cursor": None}
     for field in ("ticket_id", "ticket_type_id", "line_id", "trip_id", "stop_id"):
         assert client.get(
             HISTORY, query_string={**filters, field: str(uuid4())}, headers=staff_headers
@@ -73,6 +74,52 @@ def test_fr_val_09_staff_validation_history_filters_and_totals(database, token, 
     assert everything["accepted_count"] == 2
     assert everything["rejected_count"] == 1
     assert other in everything["validations"]
+
+
+@pytest.mark.integration
+def test_fr_val_09_staff_validation_history_pages(database, token, history_client):
+    client, staff_headers = history_client
+    intent, passenger_headers, _ = provision(database, token)
+    other, other_headers, _ = provision(database, token)
+    records = [
+        client.post(
+            ENDPOINT, json=intent, headers={**passenger_headers, "Idempotency-Key": str(index)},
+        ).json
+        for index in range(3)
+    ]
+    assert client.post(ENDPOINT, json=other, headers=other_headers).status_code == 200
+    expected_order = sorted(records, key=lambda row: row["validation_id"], reverse=True)
+    filters = {"trip_id": intent["trip_id"], "from": "2026-12-05T13:00:00Z", "limit": 1}
+    page = client.get(HISTORY, query_string=filters, headers=staff_headers).json
+    for expected in expected_order[:-1]:
+        assert page["validations"] == [expected]
+        assert (page["accepted_count"], page["rejected_count"]) == (1, 2)
+        assert page["next_cursor"]
+        page = client.get(
+            HISTORY,
+            query_string={**filters, "from": "2026-12-05T14:00:00+01:00",
+                          "cursor": page["next_cursor"]},
+            headers=staff_headers,
+        ).json
+    assert page == {
+        "validations": expected_order[-1:],
+        "accepted_count": 1,
+        "rejected_count": 2,
+        "next_cursor": None,
+    }
+
+    cursor = client.get(HISTORY, query_string=filters, headers=staff_headers).json["next_cursor"]
+    for invalid in (
+        {**filters, "cursor": ""},
+        {**filters, "cursor": "malformed"},
+        {**filters, "cursor": cursor, "limit": 2},
+        {**filters, "cursor": cursor, "trip_id": other["trip_id"]},
+        {**filters, "limit": 0},
+        {**filters, "limit": 101},
+        {**filters, "limit": [1, 2]},
+    ):
+        response = client.get(HISTORY, query_string=invalid, headers=staff_headers)
+        assert (response.status_code, response.json["error"]["code"]) == (400, "INVALID_INPUT")
 
 
 @pytest.mark.integration

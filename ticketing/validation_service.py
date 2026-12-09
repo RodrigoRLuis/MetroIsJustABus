@@ -83,10 +83,12 @@ def rejection_reason(lifecycle, instant, trip):
     return None
 
 
-def validation_history(repository, **filters):
-    rows = repository.history(**filters)
-    accepted = sum(row["decision"] == "accepted" for row in rows)
-    return rows, accepted, len(rows) - accepted
+def validation_history(repository, *, limit, after, **filters):
+    rows, accepted, rejected = repository.history(limit=limit + 1, after=after, **filters)
+    if len(rows) <= limit:
+        return rows, accepted, rejected, None
+    last = rows[limit - 1]
+    return rows[:limit], accepted, rejected, (last["validated_at"], last["validation_id"])
 
 
 class ValidationService:

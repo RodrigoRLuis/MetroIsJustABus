@@ -1,5 +1,9 @@
+import base64
+import binascii
+import json
 import re
 from datetime import datetime, timezone
+from hashlib import sha256
 from uuid import UUID
 
 from flask import Blueprint, current_app, g, request
@@ -29,6 +33,8 @@ for blueprint in (validations, staff_validation_history):
 
 REQUEST_FIELDS = {"ticket_id", "trip_id", "stop_id", "validated_at"}
 HISTORY_UUID_FIELDS = ("ticket_id", "ticket_type_id", "line_id", "trip_id", "stop_id")
+HISTORY_DEFAULT_LIMIT = 50
+HISTORY_MAX_LIMIT = 100
 TIMESTAMP = re.compile(
     r"[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt][0-9]{2}:[0-9]{2}:[0-9]{2}"
     r"(?:\.[0-9]+)?(?:[Zz]|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])"
@@ -89,7 +95,7 @@ def represent_decision(row):
 
 
 def parse_history_filters(args):
-    if set(args) - {*HISTORY_UUID_FIELDS, "from", "until"}:
+    if set(args) - {*HISTORY_UUID_FIELDS, "from", "until", "limit", "cursor"}:
         raise InvalidInput("Unknown validation history filter.")
     if any(len(values) != 1 for _, values in args.lists()):
         raise InvalidInput("Each validation history filter may be supplied once.")
@@ -107,16 +113,60 @@ def parse_history_filters(args):
     return {**filters, "start": start, "end": end}
 
 
+def parse_history_limit(value):
+    if value is None:
+        return HISTORY_DEFAULT_LIMIT
+    if re.fullmatch(r"[0-9]{1,3}", value) and 1 <= int(value) <= HISTORY_MAX_LIMIT:
+        return int(value)
+    raise InvalidInput(f"Limit must be an integer from 1 to {HISTORY_MAX_LIMIT}.")
+
+
+def history_query_digest(filters, limit):
+    payload = json.dumps({**filters, "limit": limit}, sort_keys=True, default=str)
+    return sha256(payload.encode()).hexdigest()
+
+
+def encode_history_cursor(position, query_digest):
+    instant, validation_id = position
+    payload = json.dumps([1, query_digest, utc_instant(instant), str(validation_id)])
+    return base64.urlsafe_b64encode(payload.encode()).decode("ascii").rstrip("=")
+
+
+def decode_history_cursor(value, query_digest):
+    if value is None:
+        return None
+    try:
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,256}", value):
+            raise ValueError
+        raw = base64.b64decode(value + "=" * (-len(value) % 4), altchars=b"-_", validate=True)
+        payload = json.loads(raw)
+        if not isinstance(payload, list) or len(payload) != 4 or payload[:2] != [1, query_digest]:
+            raise ValueError
+        position = timestamp(payload[2]), identifier(payload[3])
+        if encode_history_cursor(position, query_digest) != value:
+            raise ValueError
+        return position
+    except (binascii.Error, ValueError, OverflowError) as error:
+        raise InvalidInput("Invalid cursor for this validation history query.") from error
+
+
 @staff_validation_history.get("/admin/validations")
 def read_validation_history():
     verified_subject("staff")
     filters = parse_history_filters(request.args)
+    limit = parse_history_limit(request.args.get("limit"))
+    query_digest = history_query_digest(filters, limit)
+    after = decode_history_cursor(request.args.get("cursor"), query_digest)
     repository = ValidationRepository(current_app.config["TICKETING_DATABASE_URL"])
-    rows, accepted, rejected = validation_history(repository, **filters)
+    rows, accepted, rejected, next_position = validation_history(
+        repository, limit=limit, after=after, **filters,
+    )
+    next_cursor = encode_history_cursor(next_position, query_digest) if next_position else None
     return {
         "validations": [represent_decision(row) for row in rows],
         "accepted_count": accepted,
         "rejected_count": rejected,
+        "next_cursor": next_cursor,
     }
 
 

@@ -88,7 +88,7 @@ Implements: FR-VAL-04, FR-VAL-05, FR-VAL-06, FR-VAL-07, FR-VAL-08, NFR-REL-01, N
 
 ### Requirement: Staff validation history and totals
 
-Ticketing SHALL restrict validation history to verified staff and SHALL return recorded decisions and totals for the same selection, using optional ticket, ticket type, line, trip, stop and UTC period filters.
+Ticketing SHALL restrict validation history to verified staff and SHALL return paginated decisions, a continuation cursor when applicable, and totals for all records matching the supplied filters.
 Implements: FR-VAL-09, FR-ACC-04, NFR-SEC-01, NFR-COM-03, NFR-COM-05, NFR-DAT-03, NFR-ARC-04
 
 #### Scenario: Combined filters and aggregate counts
@@ -96,6 +96,14 @@ Implements: FR-VAL-09, FR-ACC-04, NFR-SEC-01, NFR-COM-03, NFR-COM-05, NFR-DAT-03
 - **THEN** the filters are combined with AND, `from` is inclusive and `until` exclusive, and accepted and rejected totals cover exactly that selection.
 - **WHEN** the selection is empty
 - **THEN** Ticketing returns an empty validation list and two zero totals.
+
+#### Scenario: Continue through a selection
+- **WHEN** the selection exceeds the requested page size, which defaults to 50 and can range from 1 to 100
+- **THEN** Ticketing returns at most that many validations ordered by decision time and validation ID descending, along with a next cursor.
+- **WHEN** staff continue with that cursor and the same filters and limit
+- **THEN** the next page starts after the last returned validation. Each page reports the totals of the whole matching selection at that request and the final page returns a null cursor.
+- **WHEN** a cursor is malformed or used with different filters or limit
+- **THEN** Ticketing returns 400 INVALID_INPUT.
 
 #### Scenario: Invalid bounds
 - **WHEN** a filter is malformed or `from` is at or after `until`
