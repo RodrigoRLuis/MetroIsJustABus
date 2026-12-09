@@ -8,9 +8,9 @@ tokens itself with core's public key (ADR-005).
 Status: subscriptions and preferences (FEAT-NOT-02, change `add-subscriptions-and-preferences`), the
 notification history API with its store (FEAT-NOT-06, change `add-notification-history`) and the consumption
 of core events (FEAT-NOT-03, change `add-core-event-consumer`), and matching and delivery (FEAT-NOT-04 and
-FEAT-NOT-05, change `add-notification-matching-and-delivery`) are implemented. Time windows (#46) follow. Until
-core relays its outbox (FEAT-CORE-07), no core event reaches notification, so every passenger's history stays
-empty in a deployed system.
+FEAT-NOT-05, change `add-notification-matching-and-delivery`) are implemented. Time windows (#46) follow. Core's
+outbox dispatcher publishes the changes core commits (`add-event-delivery-retries`), so a change made through
+core's API reaches the passengers it concerns.
 
 ## Passenger API
 
