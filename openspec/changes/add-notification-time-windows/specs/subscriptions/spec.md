@@ -28,7 +28,8 @@ Implements: FR-SUB-04, NFR-SEC-01, NFR-SEC-08
 #### Scenario: Passenger removes their windows
 
 - **WHEN** a passenger sends `PUT /api/v1/notification-preferences/time-windows` with an empty `time_windows` list
-- **THEN** notification answers `200` with an empty list, and the passenger's notifications are no longer held.
+- **THEN** notification answers `200` with an empty list, and the passenger's later notifications are no longer
+  held.
 
 #### Scenario: Windows and event types are independent
 

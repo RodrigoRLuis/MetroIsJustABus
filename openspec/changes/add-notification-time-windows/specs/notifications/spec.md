@@ -215,3 +215,22 @@ Implements: FR-ACC-05, NFR-DAT-01, NFR-SEC-06
 - **WHEN** the database fails after some of the account's rows were deleted and before the commit
 - **THEN** none of the account's rows are deleted
 - **AND** the event stays in the queue and is retried.
+
+### Requirement: Delivery logs without personal data
+
+The worker SHALL log each accepted change with the number of notifications it delivered, the number of them held
+for a time window when there is any, and the event's `correlation_id`, and SHALL NOT log account ids.
+
+Implements: NFR-OBS-01, NFR-SEC-06
+
+#### Scenario: Accepted change logged
+
+- **WHEN** a change is delivered to two passengers
+- **THEN** the worker logs one JSON line with outcome `accepted`, the count `2` and the event's
+  `correlation_id`, and no account id appears in the logs.
+
+#### Scenario: Accepted change with a held notification logged
+
+- **WHEN** a change reaches three passengers and one of them is outside their time windows
+- **THEN** the worker logs one JSON line `accepted, 3 notifications, 1 held` with the event's `correlation_id`,
+  and no account id appears in the logs.

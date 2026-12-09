@@ -125,6 +125,14 @@ Assumptions recorded while planning (confirm in review):
   code and a PASS or DEFERRED verdict, including the mutation checks of 2.1. Mark the web screen DEFERRED, with the
   issue of 6.2 as its follow-up. Verify: `openspec validate add-notification-time-windows --strict` exits 0.
   (Refs: NFR-MNT-01, NFR-TST-07, NFR-TST-09)
+- [x] 6.4 Review follow-ups from the automated review of `b3532fb` on #135:
+  - the log line with the held count goes into the spec, as a MODIFIED "Delivery logs without personal data";
+  - "Passenger removes their windows" says that *later* notifications are no longer held, as TD-008 and
+    "Windows changed while a notification is held" say;
+  - merge `main` after #116.
+
+  Verify: `openspec validate add-notification-time-windows --strict` exits 0, and the notification tests pass.
+  (Refs: NFR-OBS-01, NFR-MNT-02, TD-008)
 
 ## Workflow follow-up
 
