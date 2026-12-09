@@ -22,9 +22,7 @@ TICKETING_QUEUE = "ticketing.core-events.v1"
 NOTIFICATION_QUEUE = "notification.core-events.v1"
 PRIMARY_QUEUES = (TICKETING_QUEUE, NOTIFICATION_QUEUE)
 ALL_QUEUES = tuple(
-    primary + suffix
-    for primary in PRIMARY_QUEUES
-    for suffix in ("", ".retry", ".dlq")
+    primary + suffix for primary in PRIMARY_QUEUES for suffix in ("", ".retry", ".dlq")
 )
 
 
@@ -361,7 +359,9 @@ def test_nfr_rel_02_persistent_event_survives_broker_restart(broker_url, connect
     ]
     in_notification = {message["event_id"] for message in received(consumer, NOTIFICATION_QUEUE)}
     if retried["event_id"] not in in_notification:
-        returned = first_message(connections(), NOTIFICATION_QUEUE, within=10)
+        returned = first_message(
+            connections(), NOTIFICATION_QUEUE, within=10, event_id=retried["event_id"]
+        )
         assert returned is not None, "the retry copy did not survive the restart"
         in_notification.add(returned[1]["event_id"])
     assert in_notification == {published["event_id"], retried["event_id"]}
@@ -385,18 +385,26 @@ def test_nfr_rel_02_persistent_event_survives_broker_restart(broker_url, connect
         ]
 
 
-def first_message(connection: pika.BlockingConnection, queue: str, within: float):
-    """Consume the first message that reaches the queue, or None after `within` seconds.
+def first_message(connection: pika.BlockingConnection, queue: str, within: float, event_id: str):
+    """Consume the message for `event_id` from the queue, or None after `within` seconds idle.
 
     The broker's own TTL drives these tests, so they wait on the broker with a deadline instead
     of sleeping; nothing in the code under test reads a clock.
+
+    Other events are acknowledged and skipped: the fixture purges the queues, but anything else
+    publishing to the same broker during the wait (another test run, a running core) can still
+    reach the queue first (issue #128).
     """
     channel = connection.channel()
     for method, properties, body in channel.consume(queue, inactivity_timeout=within):
-        if method is not None:
-            channel.basic_ack(method.delivery_tag)
-        channel.cancel()
-        return None if method is None else (properties, json.loads(body))
+        if method is None:
+            break
+        channel.basic_ack(method.delivery_tag)
+        message = json.loads(body)
+        if message.get("event_id") == event_id:
+            channel.cancel()
+            return properties, message
+    channel.cancel()
     return None
 
 
@@ -408,9 +416,7 @@ def to_retry_queue(connection: pika.BlockingConnection, published: dict, **prope
         exchange="notification.retry",
         routing_key="",
         body=serialize_event(published),
-        properties=pika.BasicProperties(
-            delivery_mode=2, headers={"retry_count": 1}, **properties
-        ),
+        properties=pika.BasicProperties(delivery_mode=2, headers={"retry_count": 1}, **properties),
         mandatory=True,
     )
 
@@ -421,7 +427,9 @@ def test_nfr_com_05_expired_retry_returns_to_own_queue_only(connections):
     published = event("core.trip.cancelled")
     to_retry_queue(connections(), published, expiration="50")
 
-    delivered = first_message(connections(), NOTIFICATION_QUEUE, within=5)
+    delivered = first_message(
+        connections(), NOTIFICATION_QUEUE, within=5, event_id=published["event_id"]
+    )
 
     assert delivered is not None
     properties, message = delivered
@@ -437,7 +445,9 @@ def test_nfr_com_05_retry_without_expiration_returns_within_ceiling(connections)
     to_retry_queue(connections(), published)
 
     # The policy's message-ttl of 8 s is the ceiling; the margin covers the broker's timer.
-    delivered = first_message(connections(), NOTIFICATION_QUEUE, within=10)
+    delivered = first_message(
+        connections(), NOTIFICATION_QUEUE, within=10, event_id=published["event_id"]
+    )
 
     assert delivered is not None
     assert delivered[1]["event_id"] == published["event_id"]
