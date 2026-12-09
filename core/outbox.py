@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 from typing import Any
 
 import psycopg
@@ -38,10 +39,38 @@ class Outbox:
         except psycopg.Error as error:
             raise DependencyUnavailable("The core outbox could not be written.") from error
 
-    def pending(self) -> list[Any]:
+    def claim_next(self) -> dict[str, Any] | None:
+        """Lock and return the oldest unpublished event or None (add-event-delivery-retries TD-002).
+
+        Ordered by instant, so a change of clocks cannot reorder events. SKIP LOCKED lets a second
+        dispatcher, during a deploy overlap, take the next row instead of waiting or publishing the
+        same one. The lock lasts until the caller's transaction ends.
+        """
+        row = self.connection.execute(
+            """
+            SELECT event_id, event_type, event_version, occurred_at,
+                   producer, correlation_id, data
+            FROM outbox_events
+            WHERE published_at IS NULL
+            ORDER BY occurred_at, event_id
+            LIMIT 1
+            FOR UPDATE SKIP LOCKED
+            """
+        ).fetchone()
+        if row is None:
+            return None
+        event_id, event_type, event_version, occurred_at, producer, correlation_id, data = row
+        return {
+            "event_id": str(event_id),
+            "event_type": event_type,
+            "event_version": event_version,
+            "occurred_at": occurred_at.astimezone(timezone.utc).isoformat(),
+            "producer": producer,
+            "correlation_id": correlation_id,
+            "data": data,
+        }
+
+    def mark_published(self, event_id: str, at: datetime) -> None:
         self.connection.execute(
-            "SELECT event_id, event_type, event_version, occurred_at, "
-            "producer, correlation_id, data "
-            "FROM outbox_events WHERE published_at IS NULL ORDER BY occurred_at"
+            "UPDATE outbox_events SET published_at = %s WHERE event_id = %s", (at, event_id)
         )
-        return list(self.connection.fetchall())

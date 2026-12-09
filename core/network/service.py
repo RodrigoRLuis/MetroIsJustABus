@@ -6,7 +6,7 @@ updates that change nothing and repeated deactivations append none (TD-009).
 """
 
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any, Protocol
 
@@ -23,6 +23,7 @@ from core.network.model import (
     StopNotActive,
     StopNotFound,
 )
+from core.trips.timing import lisbon_date
 from platform_common.auth import Clock
 from platform_common.events import event_envelope
 
@@ -90,6 +91,8 @@ class EventOutbox(Protocol):
 class TripRecompute(Protocol):
     """The trip planner of core/schedules, as the network service needs it (TD-003 of
     add-schedules-and-trips)."""
+
+    def lock_trips(self, line_id: uuid.UUID, first: date, last: date | None = None) -> None: ...
 
     def recompute_line(self, line_id: uuid.UUID, now: datetime, correlation_id: str) -> None: ...
 
@@ -246,6 +249,9 @@ class NetworkService:
             return current
         if stops_changed:
             self._require_active_stops(stops)
+            # The trips the recompute may change are locked before now is read (TD-007 of
+            # add-schedules-and-trips); the day read first is never later than now's.
+            self.trips.lock_trips(line_id, lisbon_date(self.clock()))
         now = self.clock()
         self.store.update_line(line_id, name, now)
         if stops_changed:

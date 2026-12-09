@@ -388,6 +388,33 @@ def test_fr_net_05_migration_008_rollback_keeps_valid_network(core_db):
         assert network_rows(connection) == rows_before
 
 
+def unpublished_index(connection) -> str | None:
+    row = connection.execute(
+        "SELECT indexdef FROM pg_indexes WHERE indexname = 'outbox_events_unpublished'"
+    ).fetchone()
+    return row[0] if row else None
+
+
+def test_nfr_rel_02_unpublished_outbox_index_exists(core_db):
+    # The dispatcher's claim (add-event-delivery-retries TD-002) must not scan published rows.
+    with core_db.connect_owner() as connection:
+        definition = unpublished_index(connection)
+    assert definition is not None
+    assert "(occurred_at, event_id)" in definition
+    assert "WHERE (published_at IS NULL)" in definition
+
+    rolled_back = core_db.rollback(revision="009_outbox_dispatch")
+    assert rolled_back.returncode == 0, rolled_back.stderr
+    with core_db.connect_owner() as connection:
+        assert unpublished_index(connection) is None
+        assert "008_network_rules" in applied_ids(connection)
+
+    reapplied = core_db.migrate()
+    assert reapplied.returncode == 0, reapplied.stderr
+    with core_db.connect_owner() as connection:
+        assert unpublished_index(connection) == definition
+
+
 def test_fr_net_05_migration_008_rollback_refused_while_lines_have_stops(core_db):
     with core_db.connect_owner(autocommit=True) as connection:
         stops = [insert_stop(connection, f"Stop {index}") for index in range(3)]

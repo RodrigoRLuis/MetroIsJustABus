@@ -29,7 +29,8 @@ DISRUPTION = """
 """
 
 # Active or planned: neither resolved nor withdrawn, and the window has not ended. The one
-# definition of "open"; core/network's stop_in_use applies the same rule (TD-005).
+# definition of "open" (TD-005): core/network's stop_in_use builds its disruption check from it,
+# so queries using it alias disruptions as `d` and pass `now`.
 OPEN = (
     "d.withdrawn_at IS NULL AND d.resolved_at IS NULL"
     " AND (d.ends_at IS NULL OR d.ends_at > %(now)s)"

@@ -1,0 +1,348 @@
+"""Core's publisher reaches notification's worker through the declarative broker topology
+(NFR-COM-02, NFR-TST-04; TD-009 of add-core-event-consumer, TD-001 of accept-network-events-v2,
+TD-001 of migrate-declarative-broker-topology), and the whole delivery chain from core's outbox
+holds (NFR-REL-02, NFR-COM-06, NFR-REL-06; add-event-delivery-retries)."""
+
+import json
+import logging
+import threading
+import uuid
+from datetime import datetime, timezone
+from functools import partial
+from pathlib import Path
+
+import pika
+import pytest
+
+from core.database import connect as core_connect
+from core.dispatcher import Dispatcher
+from core.dispatcher import broker_parameters as dispatcher_parameters
+from core.messaging import EventPublisher
+from core.outbox import Outbox
+from notification.worker import Worker, broker_parameters, handle_event
+from platform_common.events import event_envelope
+from testsupport.core_events import body, core_event
+
+pytestmark = pytest.mark.integration
+DEFINITIONS = Path(__file__).resolve().parents[2] / "infra" / "rabbitmq" / "definitions.json"
+NOTIFICATION_QUEUE = "notification.core-events.v1"
+NOTIFICATION_DEAD_LETTER_QUEUE = f"{NOTIFICATION_QUEUE}.dlq"
+
+
+def definitions() -> dict:
+    return json.loads(DEFINITIONS.read_text(encoding="utf-8"))
+
+
+def bound_queues() -> set[str]:
+    """Queues that RabbitMQ's declarative definitions bind to core's exchange."""
+    return {
+        binding["destination"]
+        for binding in definitions()["bindings"]
+        if binding["source"] == EventPublisher.exchange
+        and binding["destination_type"] == "queue"
+    }
+
+
+def purge(url: str) -> None:
+    """Empty every queue of the definitions, retry and dead-letter queues included. They are not
+    deleted: the topology belongs to the broker's definitions, loaded before the tests, and core
+    no longer declares it."""
+    connection = pika.BlockingConnection(pika.URLParameters(url))
+    channel = connection.channel()
+    for queue in definitions()["queues"]:
+        channel.queue_purge(queue=queue["name"])
+    connection.close()
+
+
+@pytest.fixture
+def broker_url(rabbitmq_url):
+    purge(rabbitmq_url)
+    yield rabbitmq_url
+    purge(rabbitmq_url)
+
+
+def worker_for(broker_url: str, database, heartbeat) -> Worker:
+    return Worker(
+        lambda: pika.BlockingConnection(broker_parameters(broker_url)),
+        partial(handle_event, database.app_url),
+        heartbeat=heartbeat,
+        idle_tick=0.2,
+        stop_when_idle=True,
+    )
+
+
+def test_nfr_com_02_core_publisher_reaches_notification_worker(
+    broker_url, database_factory, tmp_path
+):
+    database = database_factory("notification")
+
+    def notification_worker() -> Worker:
+        return Worker(
+            lambda: pika.BlockingConnection(broker_parameters(broker_url)),
+            partial(handle_event, database.app_url),
+            heartbeat=tmp_path / "alive",
+            idle_tick=0.2,
+            stop_when_idle=True,
+        )
+
+    # Both sides name the same queue: notification from the contracts, the broker from its
+    # declarative bindings to core's exchange.
+    assert notification_worker().queue == NOTIFICATION_QUEUE
+    assert NOTIFICATION_QUEUE in bound_queues()
+    # Notification declares the queue the definitions already declared, which must not conflict.
+    assert notification_worker().run() == 0
+
+    # Core publishes through the declarative bindings.
+    connection = pika.BlockingConnection(pika.URLParameters(broker_url))
+    publisher = EventPublisher(connection)
+    events = [
+        event_envelope(event_type, core_event(event_type)["data"], "core-to-notification", "core")
+        for event_type in (
+            "core.trip.cancelled",
+            "core.disruption.registered",
+            "core.account.deleted",
+            # Routed to ticketing only.
+            "core.trip.scheduled",
+        )
+    ]
+    for event in events:
+        publisher.publish(event)
+    connection.close()
+
+    assert notification_worker().run() == 0
+
+    with database.connect_owner() as owner:
+        processed = {str(row[0]) for row in owner.execute("SELECT event_id FROM processed_events")}
+    assert processed == {event["event_id"] for event in events[:3]}
+
+
+def network_event(event_type: str, version: int, minute: int, **data_changes) -> dict:
+    """An event as core writes it: core's envelope with the data of the contract's example."""
+    data = {**core_event(event_type, version=version)["data"], **data_changes}
+    at = datetime(2026, 12, 7, 8, minute, tzinfo=timezone.utc)
+    data["updated_at"] = at.isoformat().replace("+00:00", "Z")
+    return event_envelope(
+        event_type, data, "core-v2-network", "core", occurred_at=at, event_version=version
+    )
+
+
+def test_fr_net_06_core_v2_network_events_reach_notification_worker(
+    broker_url, database_factory, tmp_path, caplog
+):
+    database = database_factory("notification")
+    assert worker_for(broker_url, database, tmp_path / "alive").run() == 0
+
+    stop_v2 = network_event("core.stop.updated", 2, 5)
+    stop_id = stop_v2["data"]["stop_id"]
+    # A v1 event of the same stop, older than the v2 one, and a v2 line change after both.
+    stop_v1 = network_event("core.stop.updated", 1, 0, stop_id=stop_id)
+    line_v2 = network_event("core.line.updated", 2, 10)
+    broken = network_event("core.line.updated", 2, 12)
+    broken["data"]["stops"][0].pop("travel_minutes")
+
+    connection = pika.BlockingConnection(pika.URLParameters(broker_url))
+    publisher = EventPublisher(connection)
+    for event in (stop_v1, stop_v2, stop_v2):  # the v2 stop change is delivered twice
+        publisher.publish(event)
+    # Core's publisher refuses a broken event, so this one goes to the exchange directly.
+    publisher.channel().basic_publish(
+        exchange=EventPublisher.exchange, routing_key=broken["event_type"], body=body(broken)
+    )
+    publisher.publish(line_v2)
+    connection.close()
+
+    with caplog.at_level(logging.INFO, logger="notification.worker"):
+        assert worker_for(broker_url, database, tmp_path / "alive").run() == 0
+
+    outcomes = [
+        record.getMessage() for record in caplog.records if record.getMessage().startswith("core.")
+    ]
+    assert outcomes == [
+        f"core.stop.updated {stop_v1['event_id']}: accepted",
+        f"core.stop.updated {stop_v2['event_id']}: accepted",
+        f"core.stop.updated {stop_v2['event_id']}: duplicate",
+        f"core.line.updated {line_v2['event_id']}: accepted",
+    ]
+    with database.connect_owner() as owner:
+        processed = [str(row[0]) for row in owner.execute("SELECT event_id FROM processed_events")]
+        latest = {
+            row[0]: (str(row[1]), row[2], str(row[3]))
+            for row in owner.execute(
+                "SELECT resource_type, resource_id, occurred_at, event_id FROM latest_changes"
+            )
+        }
+    assert sorted(processed) == sorted(e["event_id"] for e in (stop_v1, stop_v2, line_v2))
+    assert latest == {
+        "stop": (stop_id, datetime(2026, 12, 7, 8, 5, tzinfo=timezone.utc), stop_v2["event_id"]),
+        "line": (
+            line_v2["data"]["line_id"],
+            datetime(2026, 12, 7, 8, 10, tzinfo=timezone.utc),
+            line_v2["event_id"],
+        ),
+    }
+    # The broken event left the queue for its dead-letter queue (NFR-SEC-08), not to be retried.
+    check = pika.BlockingConnection(pika.URLParameters(broker_url))
+    channel = check.channel()
+    waiting = channel.queue_declare(queue=NOTIFICATION_QUEUE, passive=True)
+    dead = channel.queue_declare(queue=NOTIFICATION_DEAD_LETTER_QUEUE, passive=True)
+    check.close()
+    assert (waiting.method.message_count, dead.method.message_count) == (0, 1)
+
+
+# --- The whole delivery chain (add-event-delivery-retries) ----------------------------------
+# Outbox row committed by core -> dispatcher (confirm, then mark) -> broker -> notification
+# worker (commit, then ack). NFR-REL-02, NFR-COM-06, NFR-REL-06.
+
+PUBLISHED_AT = datetime(2026, 12, 8, 12, 0, tzinfo=timezone.utc)
+GUARD_SECONDS = 20
+
+
+def commit_to_outbox(core_db, *events) -> None:
+    with core_db.connect_app() as connection:
+        outbox = Outbox(connection)
+        for event in events:
+            outbox.append(event)
+
+
+def dispatch(core_db, broker_url: str, tmp_path) -> int:
+    return Dispatcher(
+        partial(core_connect, core_db.app_url),
+        lambda: pika.BlockingConnection(dispatcher_parameters(broker_url)),
+        lambda: PUBLISHED_AT,
+        sleep=lambda seconds: None,
+        heartbeat_file=tmp_path / "dispatcher-alive",
+        stop_when_idle=True,
+    ).run()
+
+
+def processed_ids(database) -> list[str]:
+    with database.connect_owner() as owner:
+        return [str(row[0]) for row in owner.execute("SELECT event_id FROM processed_events")]
+
+
+def outcomes_of(caplog) -> list[str]:
+    return [
+        record.getMessage()
+        for record in caplog.records
+        if record.name == "notification.worker"
+        and record.levelno == logging.INFO
+        and record.getMessage().startswith("core.")
+    ]
+
+
+def notification_depths(broker_url: str) -> tuple[int, int, int]:
+    connection = pika.BlockingConnection(pika.URLParameters(broker_url))
+    channel = connection.channel()
+    depths = tuple(
+        channel.queue_declare(queue=queue, passive=True).method.message_count
+        for queue in (
+            NOTIFICATION_QUEUE,
+            f"{NOTIFICATION_QUEUE}.retry",
+            NOTIFICATION_DEAD_LETTER_QUEUE,
+        )
+    )
+    connection.close()
+    return depths
+
+
+def test_nfr_rel_02_committed_event_reaches_notification_through_dispatcher(
+    broker_url, database_factory, tmp_path, caplog
+):
+    core_db, notification_db = database_factory("core"), database_factory("notification")
+    cancelled = core_event("core.trip.cancelled", correlation_id="corr-chain")
+    commit_to_outbox(core_db, cancelled)
+
+    assert dispatch(core_db, broker_url, tmp_path) == 0
+    with caplog.at_level(logging.INFO, logger="notification.worker"):
+        assert worker_for(broker_url, notification_db, tmp_path / "alive").run() == 0
+
+    assert outcomes_of(caplog) == [f"core.trip.cancelled {cancelled['event_id']}: accepted"]
+    # The worker's own last line: pika's records may follow it once a module raised the root
+    # logger to INFO (core.app does at import), as in a full run.
+    last = [record for record in caplog.records if record.name == "notification.worker"][-1]
+    assert last.correlation_id == "corr-chain"
+    assert processed_ids(notification_db) == [cancelled["event_id"]]
+    with core_db.connect_owner() as owner:
+        assert owner.execute("SELECT published_at FROM outbox_events").fetchall() == [
+            (PUBLISHED_AT,)
+        ]
+    # Confirmed, consumed, committed and acknowledged: nothing left on notification's side.
+    assert notification_depths(broker_url) == (0, 0, 0)
+
+
+def test_nfr_com_06_republished_outbox_event_applied_once(
+    broker_url, database_factory, tmp_path, caplog
+):
+    core_db, notification_db = database_factory("core"), database_factory("notification")
+    delayed = core_event("core.trip.delayed")
+    commit_to_outbox(core_db, delayed)
+    assert dispatch(core_db, broker_url, tmp_path) == 0
+    # The dispatcher stopped after the confirm and before its mark committed: the row is pending
+    # again and the next run publishes the same event a second time.
+    with core_db.connect_owner(autocommit=True) as owner:
+        owner.execute("UPDATE outbox_events SET published_at = NULL")
+    assert dispatch(core_db, broker_url, tmp_path) == 0
+
+    with caplog.at_level(logging.INFO, logger="notification.worker"):
+        assert worker_for(broker_url, notification_db, tmp_path / "alive").run() == 0
+
+    assert outcomes_of(caplog) == [
+        f"core.trip.delayed {delayed['event_id']}: accepted",
+        f"core.trip.delayed {delayed['event_id']}: duplicate",
+    ]
+    assert processed_ids(notification_db) == [delayed["event_id"]]
+    assert notification_depths(broker_url) == (0, 0, 0)
+
+
+def test_nfr_rel_06_retried_event_behind_newer_change_recorded_stale(
+    broker_url, database_factory, tmp_path, caplog
+):
+    core_db, notification_db = database_factory("core"), database_factory("notification")
+    trip = str(uuid.uuid4())
+    delayed = core_event("core.trip.delayed", occurred_at="2026-12-08T10:00:00Z")
+    cancelled = core_event("core.trip.cancelled", occurred_at="2026-12-08T10:05:00Z")
+    delayed["data"]["trip_id"] = cancelled["data"]["trip_id"] = trip
+    commit_to_outbox(core_db, delayed, cancelled)
+    # Published in occurred_at order: delayed first.
+    assert dispatch(core_db, broker_url, tmp_path) == 0
+
+    attempts = []
+
+    def delayed_fails_once(event):
+        attempts.append(str(event.event_id))
+        if attempts == [delayed["event_id"]]:
+            raise RuntimeError("bug on the first attempt")
+        result = handle_event(notification_db.app_url, event)
+        if len(attempts) == 3:
+            consuming.stop.set()
+        return result
+
+    consuming = Worker(
+        lambda: pika.BlockingConnection(broker_parameters(broker_url)),
+        delayed_fails_once,
+        heartbeat=tmp_path / "alive",
+        idle_tick=0.05,
+        retry_delays=(0.05, 0.05, 0.05, 0.05),
+    )
+    guard = threading.Timer(GUARD_SECONDS, consuming.stop.set)
+    guard.start()
+    with caplog.at_level(logging.INFO, logger="notification.worker"):
+        assert consuming.run() == 0
+    assert guard.is_alive(), "the worker only stopped at the guard"
+    guard.cancel()
+
+    # The retry put the older change behind the newer one; the stale guard kept the newer one.
+    assert attempts == [delayed["event_id"], cancelled["event_id"], delayed["event_id"]]
+    assert outcomes_of(caplog) == [
+        f"core.trip.cancelled {cancelled['event_id']}: accepted",
+        f"core.trip.delayed {delayed['event_id']}: stale",
+    ]
+    with notification_db.connect_owner() as owner:
+        newest = owner.execute(
+            "SELECT occurred_at, event_id FROM latest_changes WHERE resource_id = %s", (trip,)
+        ).fetchone()
+    assert newest == (
+        datetime(2026, 12, 8, 10, 5, tzinfo=timezone.utc),
+        uuid.UUID(cancelled["event_id"]),
+    )
+    assert notification_depths(broker_url) == (0, 0, 0)

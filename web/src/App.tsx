@@ -1,7 +1,9 @@
 import { useMemo } from "react";
 import { CoreAccountsClient } from "./api/coreAccounts";
 import { CoreNetworkClient } from "./api/coreNetwork";
+import { NotificationClient } from "./api/notification";
 import { createServiceClients, type ServiceClients, type ServiceName } from "./api/services";
+import { TicketingClient } from "./api/ticketing";
 import { useServiceHealth } from "./api/useServiceHealth";
 import { AuthProvider, systemClock, useAuth, type Clock } from "./auth/AuthContext";
 import { DisruptionsPage } from "./consultation/DisruptionsPage";
@@ -12,7 +14,11 @@ import { StopPage } from "./consultation/StopPage";
 import { TripPage } from "./consultation/TripPage";
 import { useI18n } from "./i18n";
 import type { TranslationKey } from "./i18n/en";
+import { NotificationsPage } from "./notifications/NotificationsPage";
+import { SubscriptionsProvider } from "./notifications/SubscriptionsContext";
+import { SubscriptionsPage } from "./notifications/SubscriptionsPage";
 import { AccountPage } from "./pages/AccountPage";
+import { TicketsPage } from "./tickets/TicketsPage";
 import { matchRoute, NavLink, useRouter } from "./router";
 
 const SERVICE_LABEL_KEY: Record<ServiceName, TranslationKey> = {
@@ -27,6 +33,11 @@ function AppShell({ clients, nowSeconds }: { clients: ServiceClients; nowSeconds
   const { health, refresh } = useServiceHealth(clients);
   const { claims } = useAuth();
   const network = useMemo(() => new CoreNetworkClient(clients.core.http), [clients]);
+  const ticketing = useMemo(() => new TicketingClient(clients.ticketing.http), [clients]);
+  const notification = useMemo(
+    () => new NotificationClient(clients.notification.http),
+    [clients]
+  );
 
   const isStaff = claims?.role === "staff";
   const isStaffArea = path.startsWith("/staff");
@@ -46,7 +57,7 @@ function AppShell({ clients, nowSeconds }: { clients: ServiceClients; nowSeconds
     }
     const trip = matchRoute("/trips/:tripId", path);
     if (trip) {
-      return <TripPage key={trip.tripId} tripId={trip.tripId} />;
+      return <TripPage key={trip.tripId} tripId={trip.tripId} ticketing={ticketing} />;
     }
 
     switch (path) {
@@ -62,19 +73,11 @@ function AppShell({ clients, nowSeconds }: { clients: ServiceClients; nowSeconds
       case "/disruptions":
         return <DisruptionsPage />;
       case "/tickets":
-        return (
-          <section className="card" aria-labelledby="page-heading">
-            <h2 id="page-heading">{t("page.tickets.title")}</h2>
-            <p>{t("page.tickets.description")}</p>
-          </section>
-        );
+        return <TicketsPage ticketing={ticketing} />;
       case "/subscriptions":
-        return (
-          <section className="card" aria-labelledby="page-heading">
-            <h2 id="page-heading">{t("page.subscriptions.title")}</h2>
-            <p>{t("page.subscriptions.description")}</p>
-          </section>
-        );
+        return <SubscriptionsPage />;
+      case "/notifications":
+        return <NotificationsPage />;
       case "/account":
         return <AccountPage />;
       case "/staff":
@@ -178,6 +181,14 @@ function AppShell({ clients, nowSeconds }: { clients: ServiceClients; nowSeconds
           >
             {t("nav.subscriptions")}
           </NavLink>
+          <NavLink
+            to="/notifications"
+            currentPath={path}
+            onNavigate={navigate}
+            className="nav-link"
+          >
+            {t("nav.notifications")}
+          </NavLink>
           <NavLink to="/account" currentPath={path} onNavigate={navigate} className="nav-link">
             {t("nav.account")}
           </NavLink>
@@ -214,7 +225,7 @@ function AppShell({ clients, nowSeconds }: { clients: ServiceClients; nowSeconds
         )}
 
         <ConsultationProvider network={network} navigate={navigate} nowSeconds={nowSeconds}>
-          {renderPage()}
+          <SubscriptionsProvider client={notification}>{renderPage()}</SubscriptionsProvider>
         </ConsultationProvider>
 
         <section className="card" aria-labelledby="status-heading">

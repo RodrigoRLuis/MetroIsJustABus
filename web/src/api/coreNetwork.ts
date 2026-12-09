@@ -46,10 +46,19 @@ export interface DepartureList {
   items: Departure[];
 }
 
+export interface TemplateStopTime {
+  sequence: number;
+  /** The stop at this position of the line when core computed the timetable. */
+  stop_id: string;
+  local_time: string;
+}
+
 export interface TemplateTrip {
   schedule_trip_id: string;
+  /** Departure from the first stop, 00:00 to 23:59 of the service day. */
+  departure: string;
   capacity: number;
-  stop_times: Array<{ sequence: number; local_time: string }>;
+  stop_times: TemplateStopTime[];
 }
 
 export type DisruptionType = "delay" | "cancellation" | "diversion";
