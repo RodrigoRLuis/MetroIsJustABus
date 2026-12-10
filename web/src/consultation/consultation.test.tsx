@@ -460,8 +460,10 @@ describe("Network and disruption consultation", () => {
   it("test_fr_inf_04_asks_for_projected_trips_with_the_picked_date", async () => {
     const fetchMock = renderAt(`/lines/${LINE_3}`);
     await waitFor(() => expect(apiCalls(fetchMock, "/api/v1/trips")).not.toHaveLength(0));
+    // The trips are requested at once, but the date field renders only once the line has loaded.
+    const dateField = await screen.findByLabelText("Date");
 
-    fireEvent.change(screen.getByLabelText("Date"), { target: { value: "2027-01-15" } });
+    fireEvent.change(dateField, { target: { value: "2027-01-15" } });
 
     await waitFor(() =>
       expect(apiCalls(fetchMock, "/api/v1/trips").at(-1)?.url.searchParams.get("service_day_to")).toBe(
