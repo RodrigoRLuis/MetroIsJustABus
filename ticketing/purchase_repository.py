@@ -11,8 +11,8 @@ def purchase_transaction(url):
 
 
 def stored_key(key):
-    # A newline cannot occur in an HTTP header. This namespace keeps digest entries
-    # distinct from legacy raw keys while bounding each new PostgreSQL index entry.
+    # The newline originally distinguished digests from header values, which cannot contain it.
+    # Preserve the prefix so existing purchases can still be replayed.
     return "\nsha256:" + sha256(key.encode()).hexdigest()
 
 
@@ -30,8 +30,8 @@ class PurchaseRepository:
             "SELECT p.purchase_id, p.status, r.ticket_type_id, t.ticket_id FROM purchases p"
             " JOIN ticket_type_revisions r USING (revision_id)"
             " LEFT JOIN tickets t USING (purchase_id)"
-            " WHERE p.account_id=%s AND p.idempotency_key IN (%s,%s)",
-            (account, key, stored_key(key)),
+            " WHERE p.account_id=%s AND p.idempotency_key=%s",
+            (account, stored_key(key)),
         ).fetchone()
 
     def lock_type(self, type_id):

@@ -12,7 +12,9 @@ FR-TKT-04, FR-TKT-05. Apply ADR-009 in a local service dependency that receives 
 
 FR-TKT-03, FR-TKT-05, FR-TKT-08, NFR-REL-01. In one bounded PostgreSQL transaction acquire a transaction-scoped advisory lock derived consistently from the account and key, then look up the purchase. Compare the type via its immutable revision. Replay committed outcomes before checking current availability. The database unique constraint remains authoritative. For a fresh intent, take a shared row lock on the type before reading its latest revision in a subsequent statement at READ COMMITTED. This orders purchases against catalogue PUT. An application-only lock would fail across workers.
 
-Persist a declined purchase as failed and commit before mapping its outcome to HTTP 422. On approval, store the completed purchase and issued ticket together. Use database-generated UUIDs, purchased revision terms and one injected UTC instant for issuance and expiry. Roll back on infrastructure failure. Keep historical rows according to docs/ticketing.md. Roll back the application by redeploying the previous image while retaining the data. Use the existing schema, and exercise compatibility with persisted keys, including the index's storage bounds, before release.
+Persist a declined purchase as failed and commit before mapping its outcome to HTTP 422. On approval, store the completed purchase and issued ticket together. Use database-generated UUIDs, purchased revision terms and one injected UTC instant for issuance and expiry. Roll back on infrastructure failure. Keep historical rows according to docs/ticketing.md. Roll back the application by redeploying the previous image while retaining the data. Use the existing schema.
+
+Follow-up #94 (FR-TKT-05): look up purchases by account and SHA-256 digest only. Preserve the existing stored digest format so previously issued purchases still replay and long keys fit the PostgreSQL index. Ticketing has stored digests since the first released purchase flow.
 
 ### TD-003 — Preserve the v1 Web boundary
 
