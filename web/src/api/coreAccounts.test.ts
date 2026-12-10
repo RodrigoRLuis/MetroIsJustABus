@@ -1,8 +1,12 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { BackendClient } from "./client";
 import { CoreAccountsClient } from "./coreAccounts";
 
 describe("CoreAccountsClient", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it("test_fr_acc_01_register_and_login_api_calls", async () => {
     const calls: Array<{ url: string; method?: string; auth?: string; body?: string }> = [];
     const fetchMock = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
@@ -107,5 +111,57 @@ describe("CoreAccountsClient", () => {
     expect(patchCall[1]?.method).toBe("PATCH");
     expect(JSON.parse(String(patchCall[1]?.body))).toEqual({ display_name: "Ana Sousa" });
     expect((patchCall[1]?.headers as Record<string, string>).Authorization).toBe("Bearer token-abc");
+  });
+
+  it("test_fr_acc_03_change_password_request_sent_once", async () => {
+    const input = { current_password: "old-password-1", new_password: "new-password-22" };
+    let answer: "204" | "503" | "hang" = "204";
+    const fetchMock = vi.fn(
+      (_url: RequestInfo | URL, init?: RequestInit) =>
+        new Promise<Response>((resolve, reject) => {
+          if (answer === "204") resolve(new Response(null, { status: 204 }));
+          if (answer === "503") {
+            resolve(
+              new Response(
+                JSON.stringify({ error: { code: "DEPENDENCY_UNAVAILABLE", message: "down", correlation_id: "cid-503" } }),
+                { status: 503, headers: { "Content-Type": "application/json" } }
+              )
+            );
+          }
+          init?.signal?.addEventListener("abort", () =>
+            reject(Object.assign(new Error("aborted"), { name: "AbortError" }))
+          );
+        })
+    );
+    const accounts = new CoreAccountsClient(
+      new BackendClient({ baseUrl: "http://core.local", fetchImpl: fetchMock as unknown as typeof fetch })
+    );
+
+    // 204 resolves with no body.
+    await expect(accounts.changeOwnPassword("token-abc", input)).resolves.toBeUndefined();
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(String(url)).toBe("http://core.local/api/v1/accounts/me/password");
+    expect(init?.method).toBe("POST");
+    expect((init?.headers as Record<string, string>).Authorization).toBe("Bearer token-abc");
+    expect(JSON.parse(String(init?.body))).toEqual(input);
+
+    // 503 is not retried (TD-002: a repeat after a committed change would be answered 422).
+    answer = "503";
+    await expect(accounts.changeOwnPassword("token-abc", input)).rejects.toMatchObject({
+      code: "DEPENDENCY_UNAVAILABLE",
+      status: 503,
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    // No answer: times out after 1 s, sent once. Fake timers only here: reading a JSON body needs real ones.
+    vi.useFakeTimers();
+    answer = "hang";
+    const pending = accounts.changeOwnPassword("token-abc", input).catch((error: unknown) => error);
+    await vi.advanceTimersByTimeAsync(999);
+    expect(fetchMock.mock.calls[2][1]?.signal?.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await pending).toMatchObject({ code: "REQUEST_TIMEOUT" });
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 });
