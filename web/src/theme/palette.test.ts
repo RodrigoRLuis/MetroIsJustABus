@@ -83,7 +83,10 @@ describe("Colour tokens", () => {
 
   it("test_nfr_usa_03_no_colour_outside_the_tokens", () => {
     // Every rule after the two token blocks uses var(--…); a literal colour there would skip the dark theme.
-    const rules = css.slice(css.indexOf("}", css.indexOf(':root[data-theme="dark"] {')) + 1);
+    // Comments are left out: an issue number such as "#145" reads like a three-digit colour.
+    const rules = css
+      .slice(css.indexOf("}", css.indexOf(':root[data-theme="dark"] {')) + 1)
+      .replace(/\/\*[\s\S]*?\*\//g, "");
     expect(rules.match(/#[0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\(/g) ?? []).toEqual([]);
     // The well-known failures the issue warns about stay failures, so no one reaches for them.
     expect(contrast("#ffffff", light.brand)).toBeLessThan(3);
