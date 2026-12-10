@@ -13,8 +13,10 @@ from flask import Blueprint, current_app, g, jsonify, request
 from core.accounts.model import (
     Account,
     AccountGone,
+    CurrentPasswordIncorrect,
     EmailAlreadyRegistered,
     InvalidCredentials,
+    PasswordUnchanged,
     StaffAccountNotDeletable,
 )
 from core.accounts.repository import AccountRepository
@@ -84,9 +86,9 @@ def service(connection: Any, actor: uuid.UUID | None = None) -> AccountService:
     )
 
 
-def log(message: str, account: Account | None = None) -> None:
+def log(message: str, account_id: uuid.UUID | None = None) -> None:
     # Account ids only: emails, names, passwords, hashes and tokens never reach a log (NFR-SEC-06).
-    suffix = f" account_id={account.account_id}" if account else ""
+    suffix = f" account_id={account_id}" if account_id else ""
     logger.info(
         message + suffix, extra={"component": "core", "correlation_id": g.correlation_id}
     )
@@ -120,7 +122,7 @@ def register_account() -> Any:
     fields = new_account_fields()
     with connect(database_url()) as connection:
         account = service(connection).register(**fields)
-    log("Account registered", account)
+    log("Account registered", account.account_id)
     return jsonify(account_json(account)), 201
 
 
@@ -131,7 +133,7 @@ def create_staff_account() -> Any:
     actor = g.principal.account_id
     with connect(database_url()) as connection:
         account = service(connection, actor).create_staff(**fields, correlation_id=g.correlation_id)
-    log(f"Staff account created actor_account_id={actor}", account)
+    log(f"Staff account created actor_account_id={actor}", account.account_id)
     return jsonify(account_json(account)), 201
 
 
@@ -190,6 +192,25 @@ def delete_own_account() -> Any:
     return "", 204
 
 
+@blueprint.post("/api/v1/accounts/me/password")
+@require_auth()
+def change_own_password() -> Any:
+    # Same bounds as login (current) and registration (new); add-password-change TD-001.
+    fields = body(
+        {
+            "current_password": text(1, PASSWORD_MAX),
+            "new_password": text(PASSWORD_MIN, PASSWORD_MAX),
+        },
+        required={"current_password", "new_password"},
+    )
+    with connect(database_url()) as connection:
+        service(connection).change_password(
+            g.principal.account_id, fields["current_password"], fields["new_password"]
+        )
+    log("Password changed", g.principal.account_id)
+    return "", 204
+
+
 @blueprint.errorhandler(RequestInvalid)
 def request_invalid(error: RequestInvalid) -> Any:
     return error_response("VALIDATION_ERROR", str(error), 400)
@@ -204,6 +225,23 @@ def email_already_registered(error: EmailAlreadyRegistered) -> Any:
 def invalid_credentials(error: InvalidCredentials) -> Any:
     log("Login failed")
     return error_response("INVALID_CREDENTIALS", "Email or password is wrong.", 401)
+
+
+@blueprint.errorhandler(CurrentPasswordIncorrect)
+def current_password_incorrect(error: CurrentPasswordIncorrect) -> Any:
+    # 422, not 401: the token is valid, and a 401 would sign the user out (add-password-change
+    # TD-002). One message for every wrong value.
+    log("Password change refused", g.principal.account_id)
+    return error_response("CURRENT_PASSWORD_INCORRECT", "The current password is wrong.", 422)
+
+
+@blueprint.errorhandler(PasswordUnchanged)
+def password_unchanged(error: PasswordUnchanged) -> Any:
+    # 422: the body is valid on its own; the rule depends on the stored password (TD-001).
+    log("Password change refused", g.principal.account_id)
+    return error_response(
+        "PASSWORD_UNCHANGED", "The new password is the same as the current one.", 422
+    )
 
 
 @blueprint.errorhandler(AccountGone)

@@ -675,6 +675,7 @@ ACCOUNT_OPERATIONS = {
     "getOwnAccount": ("/api/v1/accounts/me", "get"),
     "updateOwnAccount": ("/api/v1/accounts/me", "patch"),
     "deleteOwnAccount": ("/api/v1/accounts/me", "delete"),
+    "changeOwnPassword": ("/api/v1/accounts/me/password", "post"),
 }
 
 
@@ -690,6 +691,45 @@ def test_fr_acc_05_delete_own_account_contract_declares_forbidden():
     assert error_code(document, delete, "403") == "FORBIDDEN"
     assert error_code(document, delete, "503") == "DEPENDENCY_UNAVAILABLE"
     assert "staff" in delete["responses"]["403"]["description"].lower()
+
+
+def test_fr_acc_03_change_own_password_contract():
+    document = contracts.load(contracts.CORE_OPENAPI)
+    change = document["paths"]["/api/v1/accounts/me/password"]["post"]
+    assert change["security"] == [{"bearerAuth": []}]  # passenger and staff alike (TD-001)
+    assert set(change["responses"]) == {"204", "400", "401", "422", "503"}
+    assert "content" not in change["responses"]["204"]
+    expected = {
+        "400": "VALIDATION_ERROR",
+        "401": "AUTHENTICATION_REQUIRED",
+        "503": "DEPENDENCY_UNAVAILABLE",
+    }
+    for status, code in expected.items():
+        assert error_code(document, change, status) == code, status
+    # Not 401: the token is valid (TD-002). An unchanged password is a business rule too (TD-001).
+    assert sorted(response_codes(document, change, "422")) == [
+        "CURRENT_PASSWORD_INCORRECT",
+        "PASSWORD_UNCHANGED",
+    ]
+    # Earlier tokens are not revoked (TD-005); clients must be able to tell the user.
+    assert "stay valid until they expire" in " ".join(change["description"].split())
+
+    schema = f"{CORE_SCHEMAS}/PasswordChange"
+    valid = {"current_password": "x", "new_password": "y" * 12}
+    assert contracts.errors(schema, valid) == []
+    assert contracts.errors(schema, dict(valid, new_password="y" * 200)) == []
+    for invalid in (
+        dict(valid, new_password="y" * 11),
+        dict(valid, new_password="y" * 201),
+        dict(valid, current_password=""),
+        dict(valid, current_password="x" * 201),
+        dict(valid, current_password=12345678),
+        {"new_password": "y" * 12},
+        {"current_password": "x"},
+        {},
+        dict(valid, email="ana@example.org"),
+    ):
+        assert contracts.errors(schema, invalid), invalid
 
 
 STAFF_ACCOUNT_OPERATIONS = {

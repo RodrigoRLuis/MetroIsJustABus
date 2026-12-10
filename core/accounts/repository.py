@@ -69,6 +69,29 @@ class AccountRepository:
         )
         return account(row) if row else None
 
+    def find_password_hash(self, account_id: uuid.UUID) -> str | None:
+        """The active account's hash, or None when the account is missing or deleted."""
+        row = self._one(
+            "SELECT password_hash FROM accounts WHERE id = %s AND deleted_at IS NULL",
+            (account_id,),
+        )
+        return row["password_hash"] if row else None
+
+    def replace_password_hash(
+        self, account_id: uuid.UUID, expected_hash: str, new_hash: str
+    ) -> bool:
+        """Compare-and-set: True only if the stored hash was still `expected_hash`.
+
+        Of two concurrent changes, the second waits for the first's row lock, then re-checks the
+        condition against the committed hash and matches no row (add-password-change TD-003).
+        """
+        row = self._one(
+            "UPDATE accounts SET password_hash = %s"
+            " WHERE id = %s AND password_hash = %s AND deleted_at IS NULL RETURNING id",
+            (new_hash, account_id, expected_hash),
+        )
+        return row is not None
+
     def anonymise_passenger(self, account_id: uuid.UUID, deleted_at: datetime) -> bool:
         """Clear the personal fields of an active passenger; True if this call deleted it.
 
