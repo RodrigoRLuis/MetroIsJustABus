@@ -67,6 +67,10 @@ The unit tests verify that it sends exactly one request at the failing step
   NFR-DAT-03 asks.
 - **Python version.** The README asks for Python 3.11 or later. The unit tests ran on 3.12 and the make
   target on the system's 3.14. CI runs the tests on 3.11.
+- **Subscription lookup (review fix).** The plan matched subscriptions by `409` on create. A paused
+  subscription answers `409` too, so the seed now reads `GET /api/v1/subscriptions` and warns about a
+  paused one (see "Review fixes"). TD-003's table, the cross-component table and task 3.2 were updated to
+  match, so this is no longer drift.
 - `.env.example` and the README match the delivered variables and behaviour. No drift found there.
 
 ## Review fixes (PR #184)

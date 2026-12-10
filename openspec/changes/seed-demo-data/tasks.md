@@ -75,15 +75,18 @@
 - [x] 3.2 Implement the passenger part:
   - register `Demo Passenger`, where `409 EMAIL_ALREADY_REGISTERED` means the account exists;
   - sign in;
-  - subscribe to line `10` and stop `Market Hall`, where `409` means the subscription exists;
+  - read the passenger's subscriptions with `GET /api/v1/subscriptions`. Keep an active one. Warn about a
+    paused one and leave it paused. Otherwise subscribe to line `10` and stop `Market Hall`, where `409` still
+    means the subscription exists;
   - `PUT` all four event types as preferences on every run.
 
   Verify: these tests pass:
   - `test_nfr_dep_03_registered_passenger_is_treated_as_existing`
   - `test_nfr_dep_03_existing_subscription_is_kept`
+  - `test_nfr_dep_03_paused_subscription_is_warned_not_resumed` (real run and dry run)
   - `test_nfr_dep_03_preferences_are_always_put`
 
-  (Refs: NFR-DEP-03, NFR-COM-06, TD-003)
+  (Refs: NFR-DEP-03, NFR-COM-06, TD-003, TD-006)
 - [x] 3.3 Implement `main`:
   - read the clock (service day in Europe/Lisbon) and the environment only here;
   - print the run's correlation id, then one line per entity (created, exists, published, skipped or

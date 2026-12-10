@@ -105,7 +105,7 @@ re-run after recovery creates new ones.
 | Schedule | name within its line, in `GET /api/v1/admin/schedules?line_id=` | draft: published. Published: skipped, with a warning if `valid_to` is past. Withdrawn: warning, not recreated |
 | Ticket type | name, among active types in `GET /api/v1/admin/ticket-types` | reused |
 | Passenger | `409 EMAIL_ALREADY_REGISTERED` on `POST /api/v1/accounts` | signs in with the configured password |
-| Subscription | `409` on `POST /api/v1/subscriptions` | kept |
+| Subscription | `(target_type, target_id)` in `GET /api/v1/subscriptions`, which lists paused ones too. `409` on create still means it exists | active: kept. Paused: warning, not resumed (as TD-006 for lines), because a paused one also answers `409` |
 | Preferences | always `PUT`, which is idempotent | replaced |
 
 Each ticket type create sends a fresh random `Idempotency-Key`, because ticketing requires one. The lookup by
@@ -218,7 +218,7 @@ against a running stack.
 |---|---|---|
 | seed -> core | `POST /api/v1/sessions`, `POST /api/v1/accounts`, `GET`/`POST /api/v1/admin/stops`, `GET`/`POST /api/v1/admin/lines`, `GET`/`POST /api/v1/admin/schedules`, `POST /api/v1/admin/schedules/{id}/publication` | synchronous REST, `contracts/openapi/core-v1.yaml` |
 | seed -> ticketing | `GET`/`POST /api/v1/admin/ticket-types` | synchronous REST, `contracts/openapi/ticketing-v1.yaml` |
-| seed -> notification | `POST /api/v1/subscriptions`, `PUT /api/v1/notification-preferences` | synchronous REST, `contracts/openapi/notification-v1.yaml` |
+| seed -> notification | `GET`/`POST /api/v1/subscriptions`, `PUT /api/v1/notification-preferences` | synchronous REST, `contracts/openapi/notification-v1.yaml` |
 
 - **Synchronous** (NFR-COM-04): the seed is a command-line tool that needs each answer before the next step.
   Lines need stop ids, schedules need line ids and subscriptions need the passenger's token.
