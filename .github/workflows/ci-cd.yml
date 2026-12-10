@@ -356,6 +356,8 @@ jobs:
           STATUS_CODE=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:8080/api/notification/health)
           echo "Notification proxy status when stopped: $STATUS_CODE"
           test "$STATUS_CODE" = "502"
+          # Later steps check the whole stack (the broker isolation check runs inside notification).
+          docker compose --env-file .env.example up -d --wait notification
 
           echo "All development deployment probes succeeded!"
 

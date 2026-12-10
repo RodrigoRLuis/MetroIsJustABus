@@ -324,6 +324,12 @@ def test_nfr_sec_05_dev_deploy_checks_broker_access():
     )
     assert names.index("Verify service readiness and health probes") < names.index(check["name"])
     assert names.index(check["name"]) < names.index("Teardown deployment")
+    # The isolation check runs inside notification: a step that stops it first starts it again.
+    for step in steps[: names.index(check["name"])]:
+        run = step.get("run", "")
+        if "stop notification" in run:
+            restart = run.index("up -d --wait notification")
+            assert run.index("stop notification") < restart, step["name"]
     script = (REPO_ROOT / "infra" / "deploy" / "check-broker-access.sh").read_text(encoding="utf-8")
     for port in ("5672", "15672", "15692"):
         assert port in script

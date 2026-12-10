@@ -352,3 +352,13 @@ runner is not shared.
   up; no value quoted.
 - **Verdict:** PASS for the passwords. Still open: `RABBITMQ_HOSTNAME` (4.4) before the merge, and the post-merge
   `list_permissions` / `list_connections user` check on the VM.
+- **Addendum (CI run 48606314342, commit 2208434):** the hardened check failed in CI with `FAIL: notification: the
+  name lookup did not run (exit status 1)`. Cause, from the job log: the earlier step `Probe backend health and
+  version endpoints` stops `notification` to test graceful degradation (added in #70) and never starts it again, so
+  the previous check had been passing on a stopped container, the false pass of finding P2. That step now ends with
+  `docker compose --env-file .env.example up -d --wait notification`, and
+  `test_nfr_sec_05_dev_deploy_checks_broker_access` asserts that any earlier step that stops `notification` starts
+  it again (fails with the line removed: mutation). Local repro on `sba-local`: with `notification` stopped the
+  script prints the same FAIL; after `up -d --wait notification`, both name checks, the permission check and the
+  Prometheus check pass (5672 is the user's unrelated `openspec-rabbitmq-test`). pytest on the two config files:
+  32 passed, 1 failed (the pre-existing Windows-only key-step test).
