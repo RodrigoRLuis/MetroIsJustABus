@@ -13,8 +13,8 @@ No requirement in `requirements.md` asks for staff to create staff accounts. The
 precedent and adds no new ID. Whether to add an explicit requirement was decided before the PR was opened: none is
 added (see design.md, Open Questions).
 
-Requirements: FR-ACC-02 (Must), FR-ACC-04 (Must), FR-HIS-03 (Should), NFR-SEC-01 (Must), NFR-SEC-06 (Must),
-NFR-SEC-08 (Must)
+Requirements: FR-ACC-02 (Must), FR-ACC-04 (Must), FR-HIS-02 (Should), FR-HIS-03 (Should), NFR-COM-05 (Must),
+NFR-COM-06 (Must), NFR-MNT-02 (Must), NFR-SEC-01 (Must), NFR-SEC-06 (Must), NFR-SEC-08 (Must)
 
 ## What Changes
 
@@ -58,9 +58,9 @@ NFR-SEC-08 (Must)
 - **Owning component:** core owns both capabilities (FR-ACC and FR-HIS for its own data).
 - **Code (core):** `core/accounts/api.py` (two handlers), `core/accounts/service.py` (staff creation and list,
   with the audit recorder), `core/accounts/repository.py` (list query), `core/audit/model.py` (`ENTITY_TYPES`).
-- **Migration:** `core/migrations/0NN_audit_account_entity.sql` and rollback, replacing
-  `audit_entries_entity_type_check`. The number is the next free one when this merges: 013 is taken by
-  `add-rolling-trip-generation`, so most likely 014. Additive: the previous release never writes `account`.
+- **Migration:** `core/migrations/014_audit_account_entity.sql` and rollback, replacing
+  `audit_entries_entity_type_check`. 013 is taken by `add-rolling-trip-generation` (PR #168). The migration declares
+  a dependency on 012 (design.md, TD-006). Additive: the previous release never writes `account`.
 - **Contracts:** `contracts/openapi/core-v1.yaml`, `contracts/schemas/audit-entry-v1.schema.json`. No event is added
   or changed, so ticketing and notification are unaffected.
 - **Web (consumer, not changed here):** the audit trail screen of PR #161 types `entity_type` as a closed union of

@@ -41,9 +41,10 @@ Work on the branch `feat/add-staff-account-creation`.
 ## 2. Database
 
 - [x] 2.1 Check the next free migration number on `main` and in open PRs (`013` is planned by
-  `add-rolling-trip-generation`). Add `core/migrations/0NN_audit_account_entity.sql`, which replaces
-  `audit_entries_entity_type_check` with the six values, and its rollback, which restores five values. The rollback
-  raises an exception and changes nothing while an `account` entry exists. Add to `test_core_schema.py`:
+  `add-rolling-trip-generation`). Add `core/migrations/014_audit_account_entity.sql`, which declares
+  `-- depends: 012_audit_entries` (TD-006) and replaces `audit_entries_entity_type_check` with the six values, and
+  its rollback, which restores five values. The rollback raises an exception and changes nothing while an `account`
+  entry exists. Add to `test_core_schema.py`:
   - `test_fr_his_03_audit_accepts_account_entity`;
   - `test_fr_his_03_account_entity_migration_rollback_and_reapply`;
   - `test_fr_his_03_account_entity_rollback_refused_while_account_entry_exists`.

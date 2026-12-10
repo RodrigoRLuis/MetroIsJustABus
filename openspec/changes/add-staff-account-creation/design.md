@@ -16,7 +16,7 @@ See proposal.md, Why. What already exists in core and shapes this design:
   (network, schedules, trips, disruptions) builds its service with an `AuditLog` bound to the signed-in staff id.
 - `audit_entries.entity_type` is limited by the check `audit_entries_entity_type_check` (migration 012), and by
   `ENTITY_TYPES` in `core/audit/model.py`, which the read filter validates against.
-- Migration 013 is planned by `add-rolling-trip-generation`, which is in progress.
+- Migration 013 is taken by `add-rolling-trip-generation` (PR #168), so this change takes 014.
 
 ## Goals / Non-Goals
 
@@ -109,13 +109,21 @@ the account exists.
 
 Serves FR-HIS-03, NFR-MNT-02.
 
-`core/migrations/0NN_audit_account_entity.sql` (`0NN` is the next free number at merge, most likely `014` after
-`add-rolling-trip-generation`'s `013`) drops `audit_entries_entity_type_check` and adds it again with `account`.
-The action check already contains `created`, so it is unchanged. The rollback restores the five-value check, and
-refuses with a clear error while an `account` entry exists. The check would fail otherwise, and deleting entries
-would break the append-only rule. This follows the pattern of the rollback-refusal test in
-`add-rolling-trip-generation`. Compatibility: the previous release never writes `account`, so it runs unchanged
-against the migrated schema.
+`core/migrations/014_audit_account_entity.sql` drops `audit_entries_entity_type_check` and adds it again with
+`account`. 013 is taken by `add-rolling-trip-generation` (PR #168). The action check already contains `created`, so
+it is unchanged.
+
+The migration declares `-- depends: 012_audit_entries`. yoyo rolls back a migration only together with the
+migrations that declare a dependency on it. Without that line, a rollback of 012 would drop `audit_entries` and leave
+014 marked as applied, so re-applying 012 would bring back the five-value check. With the line, a rollback of 012
+first rolls back 014. `test_fr_his_03_migration_012_rollback_drops_audit_entries` found this when it failed during
+implementation.
+
+The rollback restores the five-value check, and refuses with a clear error while an `account` entry exists. The
+check would fail otherwise, and deleting entries would break the append-only rule. Migrations 008 and 009 refuse
+their rollbacks the same way. Here `test_fr_his_03_account_entity_rollback_refused_while_account_entry_exists`
+covers it. Compatibility: the previous release never writes `account`, so it runs unchanged against the migrated
+schema.
 
 - *Alternative: drop the check altogether and rely on `ENTITY_TYPES`.* Rejected by invariant 4.
 
@@ -126,8 +134,8 @@ Serves FR-ACC-04, FR-HIS-03.
 `AccountService` gets an optional `audit: AuditRecorder` and two methods: `create_staff(email, password,
 display_name, correlation_id)`, which calls `create(..., STAFF)` and then `audit.record("account", ...)`, and
 `list_staff()`. The handler builds the service with `AuditLog(connection, g.principal.account_id)` inside one
-`connect()`, as the network handlers do. The handler logs `Staff account created account_id=<new>
-actor_account_id=<actor>`, never the email or name. `account_json` is reused for the response and the list items,
+`connect()`, as the network handlers do. The handler logs `Staff account created actor_account_id=<actor>
+account_id=<new>`, never the email or name. `account_json` is reused for the response and the list items,
 so the response matches the `Account` schema.
 
 ### Cross-component interactions
@@ -157,8 +165,8 @@ They hold no personal data (TD-005).
   The web adds the label `Staff account created` in #157 or #161, and an entry of an unknown type falls back to the
   raw type. Adding an enum value to the contract is backward-compatible for the HTTP shape, but not for an
   exhaustive UI.
-- [Migration number collision with `add-rolling-trip-generation`.] → The task checks the next free number on `main`
-  and open PRs right before committing the migration.
+- [Migration number collision with `add-rolling-trip-generation`.] → Checked on `main` and the open PRs: PR #168
+  takes 013, and no other open PR takes 014. Check again right before merge.
 - [argon2id hashing makes the endpoint cost about as much as registration.] → Acceptable for a staff-only action.
 
 ## Migration Plan
