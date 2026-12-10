@@ -18,13 +18,15 @@ test("test_nfr_tst_03_smoke_public_screens_load_their_data", async ({ page }) =>
   // Each screen reaches its backend: its list or its empty message shows, and no error notice does.
   await page.goto("/lines");
   await expect(page.getByRole("heading", { level: 3, name: "Lines", exact: true })).toBeVisible();
-  await expect(page.locator(".item-list").first().or(page.getByText("No lines are in service."))).toBeVisible();
+  // A line's link to its own page, not just any list on the screen.
+  const lineLink = page.getByRole("listitem").locator('a[href^="/lines/"]');
+  await expect(lineLink.first().or(page.getByText("No lines are in service."))).toBeVisible();
   await expect(page.getByRole("alert")).toHaveCount(0);
 
   await page.goto("/tickets");
-  await expect(
-    page.getByRole("heading", { level: 3 }).first().or(page.getByText("No ticket types are on sale right now."))
-  ).toBeVisible();
+  // A ticket type of the "Ticket types" list, not any level-3 heading on the screen.
+  const ticketType = page.getByRole("region", { name: "Ticket types" }).getByRole("listitem");
+  await expect(ticketType.first().or(page.getByText("No ticket types are on sale right now."))).toBeVisible();
   await expect(page.getByRole("alert")).toHaveCount(0);
 
   await page.goto("/disruptions");

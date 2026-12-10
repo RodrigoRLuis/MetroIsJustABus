@@ -6,7 +6,7 @@ The pipeline already builds every image, starts the full Compose stack on a clea
 
 The web app is React and TypeScript, tested with Vitest and Testing Library in jsdom (ADR-003). jsdom has no layout and no real focus order, so it cannot check contrast, rendered accessibility or keyboard paths.
 
-ADR-014 records the tool choice. This document covers how the tests run, how they get their data, and how they wait.
+ADR-015 records the tool choice. This document covers how the tests run, how they get their data, and how they wait.
 
 ## Goals / Non-Goals
 
@@ -22,7 +22,8 @@ ADR-014 records the tool choice. This document covers how the tests run, how the
 - Visual regression testing.
 - Load or performance testing (NFR-PRF-*).
 - Journeys for every screen. Ticket validation, occupancy and the audit trail keep their component and integration tests.
-- A manual accessibility audit (screen readers, zoom). Automated rules catch part of WCAG only. This change covers what they detect, plus the keyboard sign-in path.
+- A keyboard journey for every screen. Issue #62 asks that all screens can be used with the keyboard; the tests drive sign-in and ticket purchase, and axe checks the names, roles and focusable controls of the rest (proposal, Out of Scope).
+- A manual accessibility audit (screen readers, zoom). Automated rules catch part of WCAG only. This change covers what they detect, plus the keyboard sign-in and purchase paths.
 
 ## Decisions
 
@@ -125,7 +126,12 @@ Each screen is checked after a locator proves that its data has loaded, so axe s
 - passenger: profile, subscriptions, notifications and tickets;
 - staff: menu, disruptions, lines and ticket types.
 
-The keyboard test tabs from the top of the account page to the email field (at most 30 steps), types, tabs to the password, types and presses Enter.
+Two tests use the keyboard alone, with a `tabTo` helper that presses Tab until a control has the focus, within a bounded number of steps:
+
+- **Sign-in:** tab from the top of the account page to the email field (at most 30 steps), type, tab to the password, type and press Enter.
+- **Ticket purchase:** a signed-in passenger tabs to Tickets in the primary navigation (at most 30 steps) and presses Enter, tabs to a new type's Buy button (at most 300 steps, because a reused local stack keeps earlier runs' types) and presses Enter, then presses Enter on Confirm payment.
+
+The purchase test found a focus problem. Buy and Cancel replace the button that has the focus, so the browser moved the focus to the page body and the next Tab started from the top. `TicketsPage` now focuses Confirm payment when the confirmation opens, and that type's Buy button after Cancel. `test_nfr_usa_03_purchase_confirmation_keeps_keyboard_focus` checks both in the component tests.
 
 The tests run on a phone viewport (Pixel 7), the shell's first target.
 
@@ -136,6 +142,8 @@ Alternatives:
 - **Lighthouse.** Rejected. It also uses axe, but it scores pages instead of failing on each violation, and it adds a second browser driver.
 - **`jest-axe` in the component tests.** Rejected as the only check. jsdom computes no styles, so axe skips contrast, the rule most likely to fail.
 - **Every screen.** Rejected for now. The screens chosen hold the shared shell, every form pattern and every list pattern. The rest reuse them.
+- **Keep Buy in place and open the confirmation beside it.** Rejected. The focus would stay on Buy, but a keyboard user would still have to find Confirm payment, and the screen would show Buy and Confirm for the same type at once. Moving the focus to the control that replaces the pressed one is the usual pattern for inline confirmations.
+- **The `autoFocus` attribute on Confirm payment.** Rejected. It covers opening, not Cancel, so the two moves would use two mechanisms. Stable refs do both.
 
 ### TD-006: Asynchronous delivery is waited for by polling the screen, bounded
 
@@ -170,8 +178,9 @@ Implements: NFR-TST-05
 
 - **[Flaky journeys]** → Each locator waits on visible state, never on time. Data is unique per run (TD-003). Only the notification wait is asynchronous (TD-006). A failure keeps the trace.
 - **[Longer pipeline]** → About two minutes in the container job: Chromium install and about a minute of tests. Accepted for NFR-TST-03.
+- **[Production smoke depends on the npm registry]** → The smoke step runs `npm ci` from the public registry on every deploy. A registry outage fails the run although production is healthy. Accepted: the failure happens after the deploy's own probes, does not roll back, and its log names `npm ci`. A rerun once the registry is back is enough.
 - **[Production smoke needs the Playwright image]** → About 2 GB, pulled once. `prune_old_images` removes only `metroisjustabus/*` images, so the Playwright image stays cached between deploys.
-- **[Automated accessibility is partial]** → axe catches about a third to a half of WCAG issues. The keyboard test adds the main keyboard path. A manual audit stays outside this change.
+- **[Automated accessibility is partial]** → axe catches about a third to a half of WCAG issues. The keyboard tests add the two main keyboard paths. A manual audit stays outside this change.
 - **[Staff screens change]** → The journeys select by role and visible text, the same way the component tests do, so a renamed label breaks both levels together.
 
 ## Migration Plan

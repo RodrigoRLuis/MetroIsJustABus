@@ -257,7 +257,7 @@ jobs:
             fi
           done
 
-      # End-to-end journeys on the stack just deployed (NFR-TST-03, NFR-USA-03, ADR-014). They run before the
+      # End-to-end journeys on the stack just deployed (NFR-TST-03, NFR-USA-03, ADR-015). They run before the
       # probes below stop notification. The staff account that sets up their data is created with the bootstrap
       # command and a password generated for this run, masked and thrown away with the stack.
       - name: Set up Node.js for end-to-end tests
@@ -485,7 +485,7 @@ jobs:
           # The run still fails: the pushed commit is not what production runs.
           exit 1
 
-      # Read-only end-to-end smoke of the stack now serving (NFR-TST-03, ADR-014 TD-002): public screens and the
+      # Read-only end-to-end smoke of the stack now serving (NFR-TST-03, ADR-015 TD-002): public screens and the
       # proxied health endpoints, no account and no write. It runs in the Playwright image, so the VM needs no
       # Node or browser, on a copy of web/ so the checkout keeps no node_modules. A failure fails the run and
       # does not roll back: the probes above already passed, and the report says what to look at.

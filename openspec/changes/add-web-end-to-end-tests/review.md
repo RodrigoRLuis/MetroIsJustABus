@@ -1,9 +1,9 @@
 # Implementation Review
 
-Evidence from 2026-12-10 on `test/add-web-end-to-end-tests`, branched from `main` at `39008ed` and fast-forwarded to `c5415a6` (#151) before committing; lint, the 195 unit tests and the e2e test listing were rerun there.
+Evidence from 2026-12-10 on `test/add-web-end-to-end-tests` at `dc7756c` (`main` merged in, with #163) plus the review fixes of this commit, rerun after the second review.
 
 - **Web commands:** run in `web/` with Node.js 26.14.0 on Windows. CI uses Node.js 20.
-- **Stack under test:** the local Compose stack at `http://localhost:8080`, built from `feat/add-web-notification-time-windows` (#150). That branch is `main` plus the time windows section, so every screen and API the journeys use is the same as on `main`.
+- **Stack under test:** the local Compose stack at `http://localhost:8080`. Its `web` container was rebuilt from this branch's working tree (`docker compose build web`, then `docker compose up -d --no-deps web`). The backends were built from `main` before #163, which changed only ticketing tests and docs.
 - **Staff account:** created with `python -m core.accounts.bootstrap_staff` and passed in `E2E_STAFF_EMAIL` and `E2E_STAFF_PASSWORD`.
 
 `npm run e2e` below is `npx playwright test --project=journeys`.
@@ -19,11 +19,15 @@ Evidence from 2026-12-10 on `test/add-web-end-to-end-tests`, branched from `main
 | NFR-USA-03: axe finds no WCAG 2.0 or 2.1 A or AA violation on the visitor, passenger and staff screens of TD-005, once each screen has loaded (`test_nfr_usa_03_visitor_screens_pass_axe`, `test_nfr_usa_03_passenger_screens_pass_axe`, `test_nfr_usa_03_staff_screens_pass_axe`). No violation was found, so no fix to the app was needed | `npm run e2e` | 0 | PASS |
 | TD-005: the axe helper fails on real violations. A temporary probe added an unlabelled input and `#eeeeee` text to the account screen, and the helper failed naming `label` and `color-contrast`. The probe was deleted afterwards | temporary `e2e/journeys/zz-probe.spec.ts`, `npx playwright test e2e/journeys/zz-probe.spec.ts` | 1 (expected) | PASS |
 | NFR-USA-03: sign-in works with the keyboard alone: Tab to the email, type, Tab to the password, type, Enter (`test_nfr_usa_03_sign_in_with_the_keyboard_alone`) | `npm run e2e` | 0 | PASS |
-| TD-003: the data is unique per run. A second run on the same stack, right after the first, passes again (9 passed in 18.2 s) | `npm run e2e`, twice | 0 | PASS |
-| TD-002: the read-only smoke passes against a running stack (`test_nfr_tst_03_smoke_every_backend_answers_through_the_web_proxy`, `test_nfr_tst_03_smoke_public_screens_load_their_data`) | `npx playwright test --project=smoke` | 0 | PASS |
-| TD-007, NFR-TST-05: the app and the e2e code type-check, Vitest runs only `src/` (195 tests passed), and the production build passes | `npm run lint`, `npm test`, `npm run build` | 0 | PASS |
-| The change and every spec are valid | `openspec validate add-web-end-to-end-tests --strict`, `openspec validate --all --strict` (14 passed) | 0 | PASS |
-| TD-001, TD-004: the container job creates the run's staff account, runs the journeys on the CI stack and uploads the report on failure | [run 48451457797](https://github.com/RodrigoRLuis/MetroIsJustABus/actions/runs/48451457797): `bootstrap_staff` ran, 8 of 9 journeys passed, and the one failure uploaded `playwright-report` (artifact 16358687010). That failure was the test locator fixed below | 1 | PASS for the wiring. A green run of this PR is still due |
+| NFR-USA-03: a passenger buys a ticket with the keyboard alone: Tab to Tickets, Enter, Tab to the type's Buy, Enter, Enter on Confirm payment, and the ticket shows under My tickets (`test_nfr_usa_03_buy_a_ticket_with_the_keyboard_alone`) | `npx playwright test --project=journeys -g buy_a_ticket_with_the_keyboard --repeat-each=3` | 0 | PASS: 3 passed |
+| TD-005: the keyboard purchase test fails without the focus fix. Against the web container built before the fix, it failed at "Confirm payment is focused" (received: inactive) | `npx playwright test --project=journeys -g buy_a_ticket_with_the_keyboard`, before rebuilding `web` | 1 (expected) | PASS |
+| NFR-USA-03: the purchase confirmation keeps the keyboard focus: Confirm payment after Buy, Buy after Cancel (`test_nfr_usa_03_purchase_confirmation_keeps_keyboard_focus`). Mutations: removing the focus on Confirm, or the refocus on Cancel, each fail it | `npx vitest run src/tickets/tickets.test.tsx`, then each mutation with `-t keeps_keyboard_focus` | 0, then 1 and 1 | PASS |
+| NFR-USA-03: an unavailable backend's notice is an alert (scenario "A backend is unavailable"): `test_nfr_com_05_gateway_error_shows_unavailable_with_retry`, `test_fr_tkt_02_ticket_types_unavailable_shows_retry`, `test_fr_acc_02_signin_dependency_unavailable_stores_no_token`, `test_fr_sub_03_preferences_unavailable_keeps_subscriptions` and `test_fr_dis_02_disruption_list_down_offers_retry`, which now checks the alert role. Removing `role="alert"` from `StaffReadError` fails the last one | `npm test`, then the mutation with `-t disruption_list_down` | 0, then 1 | PASS |
+| TD-003: the data is unique per run. A second run on the same stack, right after the first, passes again (10 passed in 22.7 s, then 10 passed in 22.1 s) | `npm run e2e`, twice | 0 | PASS |
+| TD-002: the read-only smoke passes against a running stack (`test_nfr_tst_03_smoke_every_backend_answers_through_the_web_proxy`, `test_nfr_tst_03_smoke_public_screens_load_their_data`). It looks for a line's link in the lines list and an item of the "Ticket types" list. Pointing either locator at something that isn't there fails it | `npx playwright test --project=smoke`, then each mutation | 0, then 1 and 1 | PASS |
+| TD-007, NFR-TST-05: the app and the e2e code type-check, Vitest runs only `src/` (213 tests passed in 21 files), the production build passes, and Playwright lists 12 tests in 4 files | `npm run lint`, `npm test`, `npm run build`, `npx playwright test --list` | 0 | PASS |
+| The change and every spec are valid | `openspec validate add-web-end-to-end-tests --strict`, `openspec validate --all --strict` (15 passed) | 0 | PASS |
+| TD-001, TD-004: the container job creates the run's staff account, runs the journeys on the CI stack and uploads the report on failure | [run 48547579444](https://github.com/RodrigoRLuis/MetroIsJustABus/actions/runs/48547579444) on `dc7756c`: `bootstrap_staff` ran and 9 of 9 journeys passed. The upload on failure was shown by the first run, [48451457797](https://github.com/RodrigoRLuis/MetroIsJustABus/actions/runs/48451457797), which uploaded `playwright-report` (artifact 16358687010) | 0 | PASS. The keyboard purchase journey added in this commit runs in CI for the first time on its push |
 | TD-002: the smoke runs on the production VM after a healthy deploy, in `mcr.microsoft.com/playwright:v1.65.2-noble` | — | — | DEFERRED: `deploy-production` runs only on a push to `main`. Follow-up: check the first `main` run after merge. |
 | The reinstated-trip text delivered by the deployed system, deferred to #62 by `show-reinstated-trip-text` | — | — | DEFERRED: the journey needs a schedule that withdraws a trip and another that brings it back, a setup as large as this whole change. Follow-up: a new issue for a schedule-change journey, built on `seedNetwork`. |
 
@@ -37,3 +41,9 @@ Evidence from 2026-12-10 on `test/add-web-end-to-end-tests`, branched from `main
   - Locally the check had run before the data arrived, so it matched only the section.
   - The check now waits for the timetable's "Trip 1" column header, which is also what the axe scan needs loaded.
   - After the fix, the accessibility spec passed 3 times in a row and all 9 journeys passed on the local stack (`npx playwright test --project=journeys --repeat-each=3 accessibility`, then `npx playwright test --project=journeys`, exit 0).
+- **Second review of PR #160:**
+  - The comment at the top of `accessibility.spec.ts` said the purchase path was used with the keyboard, but only sign-in was. Writing that test found a real problem: Buy and Cancel replaced the focused button, so the focus fell back to the top of the page. The app now moves the focus (TD-005), and a component test and the journey both check it.
+  - Keyboard use of the other screens stays out of scope, stated in the proposal.
+  - The ADR was renumbered to 015, because #141 had already taken 014.
+  - The `web` image rebuild needed `COMPOSE_BAKE=false`: the default bake builder asked for an extra file-read permission on `web\Dockerfile`.
+

@@ -1,6 +1,6 @@
 import { defineConfig, devices } from "@playwright/test";
 
-// End-to-end tests against a running stack (NFR-TST-03, ADR-014). Nothing is started here: E2E_BASE_URL names
+// End-to-end tests against a running stack (NFR-TST-03, ADR-015). Nothing is started here: E2E_BASE_URL names
 // the web container of a stack that is already up, by default the local Compose one.
 //   journeys: full passenger and staff journeys and the accessibility checks; they write data, so they run only
 //             on the throwaway CI stack (or a local one). They need E2E_STAFF_EMAIL and E2E_STAFF_PASSWORD.

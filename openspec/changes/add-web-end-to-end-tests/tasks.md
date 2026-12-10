@@ -2,7 +2,7 @@
 
 ## 1. Tooling
 
-- [x] 1.1 Add `@playwright/test` 1.65.2, `@axe-core/playwright` 4.14.1 and `@types/node` 20.19.43 as exact web dev dependencies. Record the choice in ADR-014. (Refs: NFR-TST-03, NFR-USA-03, TD-005)
+- [x] 1.1 Add `@playwright/test` 1.65.2, `@axe-core/playwright` 4.14.1 and `@types/node` 20.19.43 as exact web dev dependencies. Record the choice in ADR-015. (Refs: NFR-TST-03, NFR-USA-03, TD-005)
 - [x] 1.2 Add `web/playwright.config.ts` with the `journeys` and `smoke` projects, one worker, no retries and a Pixel 7 viewport. Base URL from `E2E_BASE_URL`, default `http://localhost:8080`. Add `web/e2e/tsconfig.json`, and the `e2e` and `e2e:smoke` scripts. Make `lint` type-check the e2e code. Limit Vitest to `src/`. Verify with `npm run lint`, `npm test` and `npx playwright test --list`. (Refs: NFR-TST-03, NFR-TST-05, TD-001, TD-007)
 
 ## 2. Journeys
@@ -14,6 +14,7 @@
 ## 3. Accessibility
 
 - [x] 3.1 Axe and keyboard checks in `web/e2e/journeys/accessibility.spec.ts`: `test_nfr_usa_03_visitor_screens_pass_axe`, `test_nfr_usa_03_passenger_screens_pass_axe`, `test_nfr_usa_03_staff_screens_pass_axe` and `test_nfr_usa_03_sign_in_with_the_keyboard_alone`. Fix every violation they report in the app (none were found). Verify with `npm run e2e` and `npm test`. (Refs: NFR-USA-03, TD-005)
+- [x] 3.2 Keyboard purchase in `web/e2e/journeys/accessibility.spec.ts` (`test_nfr_usa_03_buy_a_ticket_with_the_keyboard_alone`). Fix what it finds in the app: `web/src/tickets/TicketsPage.tsx` moves the focus to Confirm payment when the confirmation opens and back to Buy on Cancel (`test_nfr_usa_03_purchase_confirmation_keeps_keyboard_focus` in `web/src/tickets/tickets.test.tsx`). Name the component tests of the "A backend is unavailable" scenario, and check the alert role in `test_fr_dis_02_disruption_list_down_offers_retry`. Verify with `npm run e2e`, `npm test` and a mutation run. (Refs: NFR-USA-03, TD-005)
 
 ## 4. Pipeline
 

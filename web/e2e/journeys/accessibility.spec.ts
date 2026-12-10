@@ -1,9 +1,18 @@
-import { expect, test, type Page } from "@playwright/test";
-import { newPassenger, registerPassenger, seedNetwork, staffCredentials, StaffApi, type SeededNetwork } from "../support/api";
+import { expect, test, type Locator, type Page } from "@playwright/test";
+import {
+  newPassenger,
+  registerPassenger,
+  runId,
+  seedNetwork,
+  staffCredentials,
+  StaffApi,
+  type SeededNetwork,
+} from "../support/api";
 import { expectNoAxeViolations, signIn } from "../support/ui";
 
 // Basic WCAG 2.1 AA on the deployed app (NFR-USA-03, TD-005): axe checks every main screen once its content has
-// loaded, and the sign-in and purchase paths are used with the keyboard alone.
+// loaded, and the sign-in and purchase paths are used with the keyboard alone. Keyboard use of the other screens
+// is not driven here: axe checks their names, roles and focusable controls (proposal, Out of scope).
 
 let network: SeededNetwork;
 
@@ -16,6 +25,14 @@ async function openLoaded(page: Page, path: string, ready: (page: Page) => Promi
   await page.goto(path);
   await ready(page);
   await expectNoAxeViolations(page);
+}
+
+/** Presses Tab until `target` has the focus, failing after `maxSteps` presses. */
+async function tabTo(page: Page, target: Locator, maxSteps: number) {
+  for (let step = 0; step < maxSteps && !(await target.evaluate((el) => el === document.activeElement)); step += 1) {
+    await page.keyboard.press("Tab");
+  }
+  await expect(target).toBeFocused();
 }
 
 const heading = (name: string) => async (page: Page) =>
@@ -61,12 +78,8 @@ test("test_nfr_usa_03_sign_in_with_the_keyboard_alone", async ({ page, request }
   await registerPassenger(request, passenger);
   await page.goto("/account");
 
-  // Tab from the top of the page to the email field, within a bounded number of steps.
   const email = page.getByLabel("Email");
-  for (let step = 0; step < 30 && !(await email.evaluate((el) => el === document.activeElement)); step += 1) {
-    await page.keyboard.press("Tab");
-  }
-  await expect(email).toBeFocused();
+  await tabTo(page, email, 30);
   await page.keyboard.type(passenger.email);
   await page.keyboard.press("Tab");
   await expect(page.getByLabel("Password")).toBeFocused();
@@ -74,4 +87,30 @@ test("test_nfr_usa_03_sign_in_with_the_keyboard_alone", async ({ page, request }
   await page.keyboard.press("Enter");
 
   await expect(page.getByRole("heading", { level: 2, name: "Your Profile" })).toBeVisible();
+});
+
+test("test_nfr_usa_03_buy_a_ticket_with_the_keyboard_alone", async ({ page, request }) => {
+  const typeName = `E2E ${runId()} keyboard`;
+  await (await StaffApi.signIn(request)).createTicketType(typeName);
+  const passenger = newPassenger();
+  await registerPassenger(request, passenger);
+  await signIn(page, passenger);
+
+  // From the profile, reach Tickets through the primary navigation.
+  const tickets = page
+    .getByRole("navigation", { name: "Primary navigation" })
+    .getByRole("link", { name: "Tickets", exact: true });
+  await tabTo(page, tickets, 30);
+  await page.keyboard.press("Enter");
+
+  // Earlier runs leave their types on a reused stack, so the Buy button may be many stops away.
+  await tabTo(page, page.getByRole("button", { name: `Buy ${typeName}` }), 300);
+  await page.keyboard.press("Enter");
+  const confirm = page.getByRole("group", { name: `Buy ${typeName}` });
+  await expect(confirm.getByRole("button", { name: "Confirm payment" })).toBeFocused();
+  await page.keyboard.press("Enter");
+
+  await expect(page.getByText("Ticket purchased. You can find it under My tickets.")).toBeVisible();
+  const mine = page.getByRole("region", { name: "My tickets" });
+  await expect(mine.getByTestId("ticket").filter({ hasText: typeName })).toHaveCount(1);
 });
