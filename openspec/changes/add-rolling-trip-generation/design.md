@@ -199,14 +199,15 @@ Serves: FR-INF-04, FR-INF-05, FR-INF-07.
   can act on.
 - `staff.schedule.publishQuestion` says that trips are generated for the next 7 days and then day by day.
 
-### TD-007: ADR-015
+### TD-007: ADR-017
 
-The window and the job change when trips exist for ticketing, notification and web. ADR-015 "Rolling trip
+The window and the job change when trips exist for ticketing, notification and web. ADR-017 "Rolling trip
 window" records TD-001, TD-002 and the projected trips of TD-004 and TD-005. It updates the trip-generation line
-of ADR-013's Context. Open PR #160 now also proposes `015-web-end-to-end-and-accessibility-testing.md`: whichever
-of the two merges second renumbers, and this change checks the numbering again just before merge.
+of ADR-013's Context. It was written as ADR-015; #160 merged first with
+`015-web-end-to-end-and-accessibility-testing.md`, and open PR #177 proposes `016-broker-access-control.md`, so it
+became ADR-017, the next number no open PR claims. This change checks the numbering again just before merge.
 
-The team accepts ADR-015 through an approving review of PR #168 by a non-author. Its Status then becomes
+The team accepts ADR-017 through an approving review of PR #168 by a non-author. Its Status then becomes
 Accepted in this PR, and review.md records the reviewer and date.
 
 ### TD-008: Test strategy
@@ -285,7 +286,7 @@ stored.
   ADR names the limit.
 - [The worker stays down for more than 6 days] → Today's trips would be missing, and ticketing could not
   validate them. ADR-013 turns the worker unhealthy after 5 failed runs. No alert covers the worker yet: #141's alerts
-  watch the broker and its queues only, as ADR-015 says.
+  watch the broker and its queues only, as ADR-017 says.
   Publication still generates the window immediately. The line page still shows the missing days as planned
   (TD-004).
 - [A line that fails with an unexpected error stops the pass] → A line leaves the queue only after its commit
@@ -303,7 +304,7 @@ stored.
 - [Trips stored after the window would need handling if they existed] → None exists, because no schedule has
   been published outside tests. Withdrawing such trips would not be harmless: notification treats
   `core.trip.withdrawn` and `core.trip.reinstated` as a `schedule_change` (`notification/events/matching.py`), so
-  every follower of the line would be notified for each trip. ADR-015 records this, should the window ever be
+  every follower of the line would be notified for each trip. ADR-017 records this, should the window ever be
   shortened on a system that has trips.
 
 ## Migration Plan
@@ -316,4 +317,4 @@ stored.
    so the days the window had not reached would have no trips. Before rolling back, run the new image's one-off
    `python -m core.trip_window --through-schedule-end` in the `core-worker` container. It calls `reconcile` for
    every active line up to the end of its published schedules, with the same locks as the task, and generates
-   the missing trips. The runbook in ADR-015 states this.
+   the missing trips. The runbook in ADR-017 states this.

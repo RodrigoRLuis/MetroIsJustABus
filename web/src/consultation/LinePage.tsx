@@ -40,7 +40,7 @@ export function LinePage({ lineId }: { lineId: string }) {
   const timetable = useResource(
     useCallback(() => network.getLineTimetable(lineId, date), [network, lineId, date])
   );
-  // Days after core's rolling window of 7 days come as projected trips (TD-006, ADR-015).
+  // Days after core's rolling window of 7 days come as projected trips (TD-006, ADR-017).
   const trips = useResource(
     useCallback(
       () => network.listTripsForDay(lineId, date, { includeProjected: true }),

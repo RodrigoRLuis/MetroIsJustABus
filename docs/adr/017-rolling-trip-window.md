@@ -1,10 +1,10 @@
-# ADR-015: Rolling Trip Window
+# ADR-017: Rolling Trip Window
 
 - Status: Proposed
 - Date: 2026-12-10
-- Number: 015, the next free number on `main` (001 to 014). Open PR #160 now also proposes
-  `015-web-end-to-end-and-accessibility-testing.md`: whichever of the two merges second renumbers, and the number
-  is checked again against `main` and #160 just before this one merges.
+- Number: 017. Written as 015; #160 merged first as [015](015-web-end-to-end-and-accessibility-testing.md), and
+  open PR #177 proposes `016-broker-access-control.md`, so this ADR takes the next number no open PR claims. The
+  number is checked again against `main` and the open PRs just before this one merges.
 - Change: `add-rolling-trip-generation` (issue #100), design TD-001 to TD-005, TD-009
 - Builds on: [ADR-013](013-core-background-worker.md), whose worker runs the task
 

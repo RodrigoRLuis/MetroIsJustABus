@@ -1,5 +1,5 @@
 """The rolling trip window: the core-worker task that keeps each active line's trips generated from
-today in Lisbon to 6 days later (add-rolling-trip-generation TD-001, TD-002; ADR-015).
+today in Lisbon to 6 days later (add-rolling-trip-generation TD-001, TD-002; ADR-017).
 
 Every run reconciles the whole window of one line, as a publication does, so a repeated run finds
 nothing missing and a missed run is made up by the next one. Run on its own with

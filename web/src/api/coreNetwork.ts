@@ -112,7 +112,7 @@ export interface Trip {
 
 /**
  * A trip of a day after core's rolling window of 7 days, computed on each request and never stored
- * (`ProjectedTrip` in core-v1.yaml, ADR-015). It has no trip_id, so nothing links to it.
+ * (`ProjectedTrip` in core-v1.yaml, ADR-017). It has no trip_id, so nothing links to it.
  */
 export interface ProjectedTrip {
   projected: true;
@@ -249,7 +249,7 @@ export class CoreNetworkClient {
 
   /**
    * With `includeProjected`, days after core's rolling window come as projected trips after the
-   * stored ones (ADR-015). Staff pages never ask for them: they list only trips they can act on.
+   * stored ones (ADR-017). Staff pages never ask for them: they list only trips they can act on.
    */
   private async listTrips(
     range: TripRange,

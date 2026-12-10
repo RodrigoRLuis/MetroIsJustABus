@@ -550,7 +550,7 @@ describe("Staff network and schedule screens", () => {
     renderStaff(`/staff/schedules/${DRAFT_ID}`, staffFetch());
     fireEvent.click(await screen.findByRole("button", { name: "Publish" }));
 
-    // ADR-015: publication stores the next 7 days; later days follow day by day.
+    // ADR-017: publication stores the next 7 days; later days follow day by day.
     expect(screen.getByRole("group", { name: "Publish" })).toHaveTextContent(
       "Publish this schedule? Trips are generated for the next 7 days, then day by day as each day " +
         "comes within 7 days, and passengers see them. Later days show as planned trips."

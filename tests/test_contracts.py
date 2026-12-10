@@ -145,7 +145,7 @@ def test_nfr_com_03_trip_events_share_trip_schema():
         TRIP_SCHEMA
     )
     page = openapi["components"]["schemas"]["TripPage"]["properties"]["items"]["items"]
-    # Stored trips are the event's snapshot; ProjectedTrip is the only other item (ADR-015).
+    # Stored trips are the event's snapshot; ProjectedTrip is the only other item (ADR-017).
     stored, projected = page["oneOf"]
     assert contracts.resolve(stored["$ref"], base)[0] == TRIP_SCHEMA
     assert projected == {"$ref": "#/components/schemas/ProjectedTrip"}

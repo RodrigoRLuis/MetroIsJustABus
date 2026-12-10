@@ -85,7 +85,7 @@ def trips_of(client, line_id: str, day: str) -> list[dict]:
 
 
 def test_fr_his_01_withdrawn_schedule_keeps_its_trips(client, staff, clock):
-    # Published before the first run leaves, so the 7-day window (ADR-015) holds all three days.
+    # Published before the first run leaves, so the 7-day window (ADR-017) holds all three days.
     clock.now = utc("2026-12-06T05:00:00Z")
     line_id = new_line(client, staff(), new_stops(client, staff(), 2), minutes=[0, 20])
     schedule_id = published(client, staff, line_id, "2026-12-06", "2026-12-08", ["07:15"])
@@ -105,7 +105,7 @@ def test_fr_his_01_withdrawn_schedule_keeps_its_trips(client, staff, clock):
 def test_fr_his_01_line_edit_keeps_started_trip_past_midnight(client, staff, clock):
     # The 23:30 run of service day 2026-12-07 passes its second stop at 24:10 (00:10Z the next
     # day, Lisbon is UTC in December) and is under way at 00:15Z when the line is edited. Published
-    # on 2026-12-02, so the 7-day window (ADR-015) holds both days.
+    # on 2026-12-02, so the 7-day window (ADR-017) holds both days.
     clock.now = utc("2026-12-02T09:00:00Z")
     stop_ids = new_stops(client, staff(), 3)
     line_id = new_line(client, staff(), stop_ids, minutes=[0, 40, 75])

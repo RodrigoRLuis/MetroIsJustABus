@@ -97,7 +97,7 @@ ports (`TEST_PG_CONTAINER`, `TEST_MQ_CONTAINER` and their ports overridden), so 
   - the numbering note: #160 now also proposes 015.
 
   Verify that the ADR links resolve. (Refs: FR-INF-05, NFR-AVL-02, NFR-MNT-03, TD-004, TD-007)
-- [ ] 2.6 The team reviews ADR-015 on PR #168. On an approving review by a non-author, set its Status to
+- [ ] 2.6 The team reviews ADR-017 (written as ADR-015) on PR #168. On an approving review by a non-author, set its Status to
   Accepted and record the reviewer and date in review.md, closing the DEFERRED row of 2.4. Just before merge,
   check the number against `main` and #160 again, and renumber if #160 has taken 015. (Refs: NFR-MNT-03, TD-007)
 
@@ -198,7 +198,7 @@ ports (`TEST_PG_CONTAINER`, `TEST_MQ_CONTAINER` and their ports overridden), so 
 ## Workflow follow-up
 
 - Open two issues with the team's agreement: an alert for `core-worker` (linked to #141), and moving a line
-  that fails on every `trip-window` run to the end of the pass (NFR-AVL-02). Cite them in ADR-015 (2.5) and
+  that fails on every `trip-window` run to the end of the pass (NFR-AVL-02). Cite them in ADR-017 (2.5) and
   review.md.
 
 - The PR needs green CI, one approval from a non-author, and the web owner's approval for the web and contract
