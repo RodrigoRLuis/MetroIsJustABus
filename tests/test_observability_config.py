@@ -1,6 +1,6 @@
 """Observability stack configuration checks that need no running containers.
 
-Change: add-broker-observability.
+Changes: add-broker-observability, add-service-request-metrics.
 Requirements: NFR-OBS-01, NFR-OBS-02, NFR-OBS-05, NFR-SEC-02, NFR-DAT-01, NFR-AVL-02.
 The alert rules themselves are unit-tested with `promtool test rules`
 (infra/observability/prometheus/alerts.test.yml).
@@ -122,6 +122,7 @@ def test_nfr_obs_05_consumer_missing_covers_only_deployed_consumers():
         "QueueGrowing",
         "ConsumerMissing",
         "DeadLetteredMessages",
+        "ServiceErrorRate",
     }
 
     # Only notification consumes its queue until ticketing's consumer ships (#38).
@@ -140,10 +141,12 @@ def test_nfr_obs_05_consumer_missing_covers_only_deployed_consumers():
         "QueueGrowing": "10m",
         "ConsumerMissing": "2m",
         "DeadLetteredMessages": "1m",
+        "ServiceErrorRate": "5m",
     }
     for name, rule in rules.items():
+        runbook = "service-operations" if name == "ServiceErrorRate" else "broker-operations"
         assert rule["for"] == expected_for[name], name
-        assert rule["annotations"]["runbook"] == f"docs/broker-operations.md#{name.lower()}", name
+        assert rule["annotations"]["runbook"] == f"docs/{runbook}.md#{name.lower()}", name
 
 
 def test_nfr_sec_02_alerting_config_has_no_credentials():
@@ -279,3 +282,50 @@ def test_nfr_obs_02_dashboard_shows_all_consumer_queues():
     used = {panel["datasource"]["uid"] for panel in panels}
     assert uids == {"prometheus", "loki", "alertmanager"}
     assert used <= uids
+
+
+BACKENDS = ("core", "ticketing", "notification")
+
+
+def test_nfr_obs_02_prometheus_scrapes_every_backend():
+    # add-service-request-metrics TD-003: one job per backend, named after it, on its Compose port.
+    jobs = {job["job_name"]: job for job in prometheus_config()["scrape_configs"]}
+    services = compose()["services"]
+    for name in BACKENDS:
+        port = services[name]["environment"]["PORT"]
+        assert jobs[name].get("metrics_path", "/metrics") == "/metrics", name
+        assert jobs[name]["static_configs"] == [{"targets": [f"{name}:{port}"]}], name
+        # The global 15 s interval and the 7-day retention apply, as for the broker.
+        assert "scrape_interval" not in jobs[name], name
+
+
+def test_nfr_obs_02_services_dashboard_shows_rate_errors_latency_and_health():
+    # add-service-request-metrics TD-005, checked like the Broker dashboard.
+    dashboard_path = OBSERVABILITY / "grafana" / "dashboards" / "services.json"
+    dashboard = json.loads(dashboard_path.read_text(encoding="utf-8"))
+    assert dashboard["uid"] == "services"
+    panels = dashboard["panels"]
+    exprs = [target["expr"] for panel in panels for target in panel.get("targets", [])]
+
+    def queries(*fragments: str) -> list[str]:
+        return [expr for expr in exprs if all(fragment in expr for fragment in fragments)]
+
+    assert queries("up{")
+    assert queries("rate(http_requests_total{", "sum by (job)")
+    assert queries("http_requests_total{", 'status=~"4.."')
+    assert queries("http_requests_total{", 'status=~"5.."')
+    assert queries("histogram_quantile(0.95", "http_request_duration_seconds_bucket", "le")
+    # Every query covers exactly the three backends, one series per service.
+    for expr in exprs:
+        jobs = label_regex(expr, "job")
+        assert [name for name in (*BACKENDS, "rabbitmq", "loki") if jobs.fullmatch(name)] == list(
+            BACKENDS
+        ), expr
+        assert "up{" in expr or "by (job" in expr, expr
+    assert len(exprs) == 5
+
+    datasources = read_yaml(
+        OBSERVABILITY / "grafana" / "provisioning" / "datasources" / "datasources.yml"
+    )
+    uids = {source["uid"] for source in datasources["datasources"]}
+    assert {panel["datasource"]["uid"] for panel in panels} <= uids

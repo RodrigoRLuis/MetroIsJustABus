@@ -1113,3 +1113,13 @@ def test_fr_his_02_list_trips_accepts_stop_id():
     assert stop["schema"] == {"$ref": "../schemas/common-v1.schema.json#/$defs/uuid"}
     assert "not served because of a diversion" in operation["description"]
     assert error_code(document, operation, "400") == "VALIDATION_ERROR"
+
+
+@pytest.mark.parametrize("component", ["core", "ticketing", "notification"])
+def test_nfr_obs_02_metrics_endpoint_documented_in_every_backend_contract(component):
+    # add-service-request-metrics TD-007: an internal runtime endpoint, like /health and /version.
+    document = contracts.load(contracts.CONTRACTS / "openapi" / f"{component}-v1.yaml")
+    operation = document["paths"]["/metrics"]["get"]
+    assert operation.get("security", document.get("security", [])) == []
+    assert "text/plain" in operation["responses"]["200"]["content"]
+    assert "404" in operation["description"]
