@@ -408,6 +408,58 @@ def test_fr_acc_03_repeated_password_change_incorrect(client):
     assert login(client, password=NEW_PASSWORD).status_code == 200
 
 
+def test_fr_acc_03_new_password_equal_to_current_unchanged(client, owner):
+    account_id = register(client).json["account_id"]
+    headers = bearer(client)
+    before = account_row(owner, account_id)
+
+    unchanged = change_password(client, headers, new=PASSWORD)
+    # A wrong current password is reported first, even when the new password equals it (TD-001).
+    wrong = change_password(client, headers, current="wrong-password-1", new="wrong-password-1")
+
+    assert_error(unchanged, 422, "PASSWORD_UNCHANGED")
+    assert_error(wrong, 422, "CURRENT_PASSWORD_INCORRECT")
+    for response in (unchanged, wrong):
+        assert contracts.validate_response(PASSWORD_PATH, "post", 422, response.json) == []
+    assert account_row(owner, account_id) == before
+    assert login(client).status_code == 200
+
+
+@pytest.mark.parametrize("moment", ["before_update", "after_update"])
+def test_fr_acc_03_connection_drop_mid_change_old_password_signs_in(
+    client, owner, monkeypatch, moment
+):
+    account_id = register(client).json["account_id"]
+    headers = bearer(client)
+    before = account_row(owner, account_id)
+    replace = AccountRepository.replace_password_hash
+
+    def end_connection(repository):
+        # The timeout makes the call wait until the backend is gone, so the request's next
+        # statement or its commit cannot reach it.
+        pid = repository.connection.info.backend_pid
+        assert owner.execute("SELECT pg_terminate_backend(%s, 5000)", (pid,)).fetchone()[0]
+
+    def dropping_replace(self, account_id, expected_hash, new_hash):
+        if moment == "before_update":
+            end_connection(self)
+        replaced = replace(self, account_id, expected_hash, new_hash)
+        if moment == "after_update":
+            assert replaced  # the update ran, inside the uncommitted transaction
+            end_connection(self)
+        return replaced
+
+    monkeypatch.setattr(AccountRepository, "replace_password_hash", dropping_replace)
+
+    response = change_password(client, headers)
+
+    assert_error(response, 503, "DEPENDENCY_UNAVAILABLE")
+    assert contracts.validate_response(PASSWORD_PATH, "post", 503, response.json) == []
+    assert account_row(owner, account_id) == before
+    assert login(client).status_code == 200
+    assert_error(login(client, password=NEW_PASSWORD), 401, "INVALID_CREDENTIALS")
+
+
 # FR-ACC-05 ------------------------------------------------------------------------------------
 
 

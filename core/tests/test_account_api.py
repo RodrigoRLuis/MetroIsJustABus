@@ -12,6 +12,7 @@ from core.accounts.model import (
     AccountGone,
     CurrentPasswordIncorrect,
     InvalidCredentials,
+    PasswordUnchanged,
     StaffAccountNotDeletable,
 )
 from core.accounts.service import AccountService
@@ -213,6 +214,13 @@ class LosingStore(FakeStore):
         return False
 
 
+class ReadOnlyStore(FakeStore):
+    """Fails the test on any password write."""
+
+    def replace_password_hash(self, account_id, expected_hash, new_hash):
+        raise AssertionError("the store must not be written")
+
+
 class FakeOutbox:
     def __init__(self):
         self.events = []
@@ -295,6 +303,36 @@ def test_fr_acc_03_change_password_lost_race_is_incorrect():
         AccountService(store, FixedClock(NOW)).change_password(
             account_id, "correct-horse-1", "new-password-22"
         )
+    assert store.accounts[account_id]["hash"] == before
+
+
+def test_fr_acc_03_change_password_unchanged_rejected(monkeypatch):
+    store = ReadOnlyStore()
+    account_id = store.add()
+    before = store.accounts[account_id]["hash"]
+    hashed = []
+    monkeypatch.setattr(passwords, "hash_password", lambda password: hashed.append(password))
+
+    with pytest.raises(PasswordUnchanged):
+        AccountService(store, FixedClock(NOW)).change_password(
+            account_id, "correct-horse-1", "correct-horse-1"
+        )
+
+    assert store.accounts[account_id]["hash"] == before
+    assert hashed == []  # rejected before the new password is hashed (TD-001)
+
+
+def test_fr_acc_03_change_password_unchanged_wrong_current_is_incorrect():
+    # A wrong current password is reported first, even when the new password equals it (TD-001).
+    store = ReadOnlyStore()
+    account_id = store.add()
+    before = store.accounts[account_id]["hash"]
+
+    with pytest.raises(CurrentPasswordIncorrect):
+        AccountService(store, FixedClock(NOW)).change_password(
+            account_id, "wrong-password-1", "wrong-password-1"
+        )
+
     assert store.accounts[account_id]["hash"] == before
 
 

@@ -15,6 +15,7 @@ from core.accounts.model import (
     CurrentPasswordIncorrect,
     EmailAlreadyRegistered,
     InvalidCredentials,
+    PasswordUnchanged,
     StaffAccountNotDeletable,
 )
 from core.accounts.repository import AccountRepository
@@ -198,6 +199,15 @@ def current_password_incorrect(error: CurrentPasswordIncorrect) -> Any:
     # TD-002). One message for every wrong value.
     log("Password change refused", g.principal.account_id)
     return error_response("CURRENT_PASSWORD_INCORRECT", "The current password is wrong.", 422)
+
+
+@blueprint.errorhandler(PasswordUnchanged)
+def password_unchanged(error: PasswordUnchanged) -> Any:
+    # 422: the body is valid on its own; the rule depends on the stored password (TD-001).
+    log("Password change refused", g.principal.account_id)
+    return error_response(
+        "PASSWORD_UNCHANGED", "The new password is the same as the current one.", 422
+    )
 
 
 @blueprint.errorhandler(AccountGone)

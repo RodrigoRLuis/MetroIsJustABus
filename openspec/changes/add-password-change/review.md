@@ -86,6 +86,75 @@ session. `PY` is the project virtualenv's interpreter (`.venv/bin/python` in the
 | All specs and changes, CI CLI 2.3.0 | `npx -y @fission-ai/openspec@latest validate --all --strict` | 0 (15 passed, includes `change/add-password-change`) | PASS |
 | #92 records that this endpoint should share the login limiter | `gh issue comment 92 --body-file …` (approved by the user before posting) | 0 ([comment](https://github.com/RodrigoRLuis/MetroIsJustABus/issues/92#issuecomment-7584433419)) | PASS |
 
+### 5.1 Contract: one 422 with two codes
+
+- **Claim:** the `422` of `changeOwnPassword` is an inline response with the named examples
+  `currentPasswordIncorrect` and `passwordUnchanged` (camelCase keys, like the other inline responses in
+  `core-v1.yaml`), carrying the codes `CURRENT_PASSWORD_INCORRECT` and `PASSWORD_UNCHANGED`. The shared
+  `CurrentPasswordIncorrect` response had no other user (`grep`) and is removed. The operation description
+  now says that `new_password` must differ. The contract test checks both codes under `422`.
+- **Command:** `PY -m pytest tests/test_contracts.py::test_fr_acc_03_change_own_password_contract -rA`
+- **Exit code:** 0 (1 passed)
+- **Verdict:** PASS
+- **Command:** `PY -m pytest tests/test_contracts.py -q` (document validity, shared error shape for both
+  examples, `401` on every `/accounts/me*` operation)
+- **Exit code:** 0 (279 passed)
+- **Verdict:** PASS
+
+### 5.2 Service and handler: `PASSWORD_UNCHANGED`
+
+- **Claim:** `PasswordUnchanged` is raised after `current_password` is verified and before the new password
+  is hashed. The handler maps it to `422 PASSWORD_UNCHANGED` and logs `Password change refused
+  account_id=<id>`. A wrong current password with an equal new password still raises
+  `CurrentPasswordIncorrect`.
+- **Command:** `PY -m pytest core/tests/test_account_api.py -k change_password -rA`
+- **Exit code:** 0 (20 passed, including `test_fr_acc_03_change_password_unchanged_rejected` and
+  `test_fr_acc_03_change_password_unchanged_wrong_current_is_incorrect`)
+- **Verdict:** PASS
+- **Claim:** `test_fr_acc_03_change_password_unchanged_rejected` fails without the rule.
+- **Command:** the same test with `if new_password == current_password:` temporarily replaced by `if False:`
+  in `service.py`, then the file restored from a copy and the whole unit file run again.
+- **Exit code:** 1 without the rule (`AssertionError: the store must not be written`); 0 after the restore
+  (45 passed). `grep` confirms the rule is back.
+- **Verdict:** PASS
+- **Command:** `PY -m ruff check core/accounts core/tests/test_account_api.py tests/test_contracts.py`
+- **Exit code:** 0
+- **Verdict:** PASS
+
+### 5.3 Integration tests (real PostgreSQL 17)
+
+- **Claim:** `test_fr_acc_03_new_password_equal_to_current_unchanged` and both cases of
+  `test_fr_acc_03_connection_drop_mid_change_old_password_signs_in` pass. The drop test wraps
+  `AccountRepository.replace_password_hash`. The owner connection (superuser) runs
+  `pg_terminate_backend(pid, 5000)` on the request's own backend, before or after the compare-and-set. The
+  timeout makes the call wait until the backend is gone.
+- **Command:** `TEST_POSTGRES_URL=postgresql://postgres:postgres@127.0.0.1:51532/postgres PY -m pytest core/tests/integration/test_accounts.py -m integration -rA -k password`
+  on a fresh `postgres:17-alpine` container named `pwc-test-pg` (unique name, free port)
+- **Exit code:** 0 (16 passed, the three new cases named PASSED)
+- **Verdict:** PASS
+- **Claim:** the `after_update` case guards the rollback, and the new tests are not flaky.
+- **Command:** `-k connection_drop` 3 times with `self.connection.commit()` temporarily added to the wrapper
+  between the compare-and-set and ending the connection; then the file restored from a copy; then
+  `-k "connection_drop or equal_to_current"` 5 times, the whole file once, and `ruff check` on the file.
+- **Exit code:** 1 ×3 with the commit (`after_update`: `assert 204 == 503`, because the update was already
+  committed and the request reported success; `before_update` passed); 0 ×5 after the restore (3 passed
+  each); 0 for the whole file (38 passed); ruff 0. `git diff --stat` shows only the 52 added lines.
+- **Verdict:** PASS
+
+### 5.4 Verification after the review follow-ups
+
+| Check | Command | Exit code | Verdict |
+| --- | --- | --- | --- |
+| Lint | `make lint` (ruff and the web build) | 0 | PASS |
+| Unit and contract tests | `make test` | 0 (1223 passed) | PASS |
+| Integration suite | `make test-integration TEST_PG_CONTAINER=pwc-int-pg TEST_MQ_CONTAINER=pwc-int-mq TEST_PG_PORT=53432 TEST_MQ_PORT=53672 TEST_MQ_MANAGEMENT_PORT=53673` | 0 (675 passed, 1 skipped, in 12 min: the 672 of 4.1 plus the 3 new cases) | PASS |
+| Change validation, local CLI 1.16.0 | `openspec validate add-password-change --strict` | 0 | PASS |
+| All specs and changes, CI CLI 2.3.0 | `npx -y @fission-ai/openspec@latest validate --all --strict` | 0 (15 passed) | PASS |
+
+A first integration run on ports 52432/52672/52673 failed before any test with Docker exit 125, because
+port 52672 was already in use. The Makefile's trap removed only this run's containers. The run above used
+ports checked free first.
+
 ## Spec scenarios (requirement "Own password change")
 
 | Scenario | Evidence | Verdict |
@@ -93,6 +162,7 @@ session. `PY` is the project virtualenv's interpreter (`.venv/bin/python` in the
 | Passenger changes their password | `test_fr_acc_03_passenger_changes_password_new_signs_in_old_refused` (204 with empty body, new signs in, old gets `401 INVALID_CREDENTIALS`, only this account's hash changed) | PASS |
 | Staff changes their password | `test_fr_acc_04_staff_changes_password` (204, new password signs in, `GET /accounts/me` gives role `staff`) | PASS |
 | Wrong current password | `test_fr_acc_03_wrong_current_password_same_error_unchanged` (blank, near miss, another account's password: `422 CURRENT_PASSWORD_INCORRECT`, one message, row unchanged, old password signs in, token still works); unit `test_fr_acc_03_change_password_wrong_current_unchanged` ×5 | PASS |
+| New password equal to the current one | `test_fr_acc_03_new_password_equal_to_current_unchanged` (`422 PASSWORD_UNCHANGED`, row unchanged, the password still signs in; wrong current with an equal new password gets `422 CURRENT_PASSWORD_INCORRECT`; both bodies match the contract); unit `test_fr_acc_03_change_password_unchanged_rejected` (store never written, new password never hashed; fails without the rule, see 5.2) and `test_fr_acc_03_change_password_unchanged_wrong_current_is_incorrect` | PASS |
 | New password breaks the rules or the body is invalid | unit `test_fr_acc_03_change_password_invalid_body_rejected_before_database` ×6 (database unreachable, so no read or write can have happened); contract `test_fr_acc_03_change_own_password_contract` | PASS |
 | Missing or invalid token | unit `test_fr_acc_03_change_password_no_token_unauthenticated` ×3 (no header, malformed, Basic; database unreachable, so no check or write ran); expired token on this endpoint in `test_fr_acc_02_earlier_token_valid_until_expiry_after_password_change` (row unchanged); a forged token is rejected by the shared verifier every `require_auth()` route uses, `tests/test_auth.py::test_nfr_sec_01_token_signed_with_other_key_rejected` (in `make test`) | PASS |
 | Token of a deleted account | `test_fr_acc_03_deleted_account_token_cannot_change_password` (401, hash still NULL); unit `test_fr_acc_03_change_password_missing_or_deleted_account_gone` | PASS |
@@ -100,7 +170,7 @@ session. `PY` is the project virtualenv's interpreter (`.venv/bin/python` in the
 | Concurrent password changes | `test_fr_acc_03_concurrent_password_changes_one_wins` (one 204, one `422`, only the winner's password signs in; fails without the guard, see 3.1); unit `test_fr_acc_03_change_password_lost_race_is_incorrect` | PASS |
 | Repeated request after a success | `test_fr_acc_03_repeated_password_change_incorrect` | PASS |
 | Database down during a password change: `503 DEPENDENCY_UNAVAILABLE` | unit `test_fr_acc_03_change_password_database_down_dependency_unavailable` | PASS |
-| Database down: the old password still signs in once the database is back | No test makes the database fail between the read and the compare-and-set. The unit test fails at connect, so nothing can be written, and a failure inside the transaction rolls it back (`core/database.py` uses `with connection:`). | DEFERRED. Reason: argued from the code, not measured. Follow-up: if the reviewer wants direct evidence, add an integration test that ends the backend connection (`pg_terminate_backend`) during the request and then logs in with the old password. |
+| Database down: once the database is back, the old password still signs in and the new one does not | `test_fr_acc_03_connection_drop_mid_change_old_password_signs_in[before_update]` and `[after_update]` (the request's own backend is ended with `pg_terminate_backend` before or after the compare-and-set: `503 DEPENDENCY_UNAVAILABLE` matching the contract, row unchanged, old password signs in, new one gets `401 INVALID_CREDENTIALS`; `after_update` fails when the update is committed first, see 5.3). Was DEFERRED in 4.1 | PASS |
 | Passwords never in logs or responses | `test_nfr_sec_06_password_change_secrets_not_in_logs_or_responses` (both passwords of each request, old and new hash absent from captured log lines and both bodies; both TD-006 lines present with the account id) | PASS |
 
 ## Notes for the reviewer

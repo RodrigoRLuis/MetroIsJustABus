@@ -597,11 +597,15 @@ def test_fr_acc_03_change_own_password_contract():
     expected = {
         "400": "VALIDATION_ERROR",
         "401": "AUTHENTICATION_REQUIRED",
-        "422": "CURRENT_PASSWORD_INCORRECT",  # not 401: the token is valid (TD-002)
         "503": "DEPENDENCY_UNAVAILABLE",
     }
     for status, code in expected.items():
         assert error_code(document, change, status) == code, status
+    # Not 401: the token is valid (TD-002). An unchanged password is a business rule too (TD-001).
+    assert sorted(response_codes(document, change, "422")) == [
+        "CURRENT_PASSWORD_INCORRECT",
+        "PASSWORD_UNCHANGED",
+    ]
     # Earlier tokens are not revoked (TD-005); clients must be able to tell the user.
     assert "stay valid until they expire" in " ".join(change["description"].split())
 

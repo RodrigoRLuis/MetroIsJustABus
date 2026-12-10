@@ -11,6 +11,7 @@ from core.accounts.model import (
     CurrentPasswordIncorrect,
     EmailBelongsToNonStaff,
     InvalidCredentials,
+    PasswordUnchanged,
     StaffAccountNotDeletable,
 )
 from core.accounts.tokens import TokenIssuer
@@ -96,7 +97,8 @@ class AccountService:
     def change_password(
         self, account_id: uuid.UUID, current_password: str, new_password: str
     ) -> None:
-        """Replace the own password if `current_password` matches (add-password-change TD-003).
+        """Replace the own password if `current_password` matches and `new_password` differs from
+        it (add-password-change TD-001, TD-003).
 
         Both argon2id runs happen before the guarded UPDATE, so no row lock is held while hashing.
         Losing a race to a concurrent change is answered like a wrong current password, because
@@ -107,6 +109,10 @@ class AccountService:
             raise AccountGone()
         if not passwords.verify_password(current_hash, current_password):
             raise CurrentPasswordIncorrect()
+        # Only after the check: a verified current_password is the stored password, so comparing the
+        # two fields needs no second argon2id run, and a wrong one is still reported first (TD-001).
+        if new_password == current_password:
+            raise PasswordUnchanged()
         new_hash = passwords.hash_password(new_password)
         if not self.store.replace_password_hash(account_id, current_hash, new_hash):
             raise CurrentPasswordIncorrect()

@@ -37,3 +37,8 @@ class EmailBelongsToNonStaff(Exception):
 class CurrentPasswordIncorrect(Exception):
     """The sent current password is not the stored one, or a concurrent change replaced it first
     (422, add-password-change TD-002, TD-003). Carries no data, so no password reaches a log."""
+
+
+class PasswordUnchanged(Exception):
+    """The verified current password was sent again as the new one, so nothing would change
+    (422, add-password-change TD-001). Carries no data, so no password reaches a log."""
