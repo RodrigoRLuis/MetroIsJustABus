@@ -6,13 +6,17 @@ from flask import Blueprint, current_app, g, request
 from platform_common.auth import require_auth
 from platform_common.runtime import error_response
 from ticketing.catalogue import InvalidInput
-from ticketing.http_api import register_error_handlers, unavailable
+from ticketing.http_api import register_error_handlers
 from ticketing.purchase_repository import purchase_transaction
-from ticketing.purchases import PurchaseIncomplete, PurchaseService, TypeUnavailable
+from ticketing.purchases import (
+    PurchaseCancelled,
+    PurchaseIncomplete,
+    PurchaseService,
+    TypeUnavailable,
+)
 
 purchases = Blueprint("purchases", __name__, url_prefix="/api/v1")
 register_error_handlers(purchases)
-purchases.register_error_handler(PurchaseIncomplete, unavailable)
 
 
 @purchases.post("/purchases")
@@ -48,3 +52,15 @@ def purchase():
 @purchases.errorhandler(TypeUnavailable)
 def type_unavailable(error):
     return error_response("TICKET_TYPE_UNAVAILABLE", "Ticket type unavailable for purchase.", 422)
+
+
+@purchases.errorhandler(PurchaseIncomplete)
+def reconciliation_required(error):
+    return error_response(
+        "PURCHASE_RECONCILIATION_REQUIRED", "The purchase requires manual reconciliation", 503
+    )
+
+
+@purchases.errorhandler(PurchaseCancelled)
+def cancelled(error):
+    return error_response("PURCHASE_CANCELLED", "The incomplete purchase was cancelled", 422)

@@ -211,6 +211,43 @@ describe("Ticket screens", () => {
     expect(window.sessionStorage.getItem(PENDING)).toBeNull();
   });
 
+  it("test_fr_tkt_05_reconcile_purchase_and_start_a_new_intent", async () => {
+    const fetchMock = renderTickets(
+      purchaseAnswers(
+        () => errorResponse("PURCHASE_RECONCILIATION_REQUIRED", 503),
+        () => errorResponse("DEPENDENCY_UNAVAILABLE", 503),
+        () => errorResponse("PURCHASE_CANCELLED", 422),
+        () => json(PURCHASE, 201)
+      ),
+      tokenFor(PASSENGER_ID)
+    );
+
+    await buy("Single journey", "€1.60");
+    expect(await screen.findByText(/This purchase needs manual review/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Buy Day pass" })).toBeDisabled();
+    const saved = window.sessionStorage.getItem(PENDING);
+    expect(saved).not.toBeNull();
+    expect(purchases(fetchMock)).toHaveLength(1);
+
+    fireEvent.click(screen.getByRole("button", { name: "Retry purchase" }));
+    expect(await screen.findByText(/The ticket may already have been issued/)).toBeInTheDocument();
+    expect(window.sessionStorage.getItem(PENDING)).toBe(saved);
+    expect(screen.getByRole("button", { name: "Buy Day pass" })).toBeDisabled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Retry purchase" }));
+    expect(await screen.findByText(/Your purchase was cancelled/)).toBeInTheDocument();
+    expect(window.sessionStorage.getItem(PENDING)).toBeNull();
+    const [first, retry, cancelled] = purchases(fetchMock);
+    for (const call of [retry, cancelled]) {
+      expect(call.headers["Idempotency-Key"]).toBe(first.headers["Idempotency-Key"]);
+      expect(call.body).toEqual(first.body);
+    }
+
+    await buy("Single journey", "€1.60");
+    expect(await screen.findByText(/Ticket purchased/)).toBeInTheDocument();
+    expect(purchases(fetchMock)[3].headers["Idempotency-Key"]).not.toBe(first.headers["Idempotency-Key"]);
+  });
+
   it("test_fr_tkt_05_unconfirmed_purchase_cannot_be_dismissed_or_bought_again", async () => {
     // The first request may have committed in Ticketing, so a second key could issue a second ticket.
     const fetchMock = renderTickets(

@@ -56,12 +56,15 @@ export function loadIntent(accountId: string): PurchaseIntent | null {
   return null;
 }
 
-export type PurchaseFailure = "declined" | "unavailable" | "unconfirmed" | "expired" | "failed";
+export type PurchaseFailure = "declined" | "cancelled" | "unavailable" | "unconfirmed" | "expired" | "failed";
 
 /** Maps a failed purchase to what the screen does next (design TD-002). Branches on code, never message. */
 export function purchaseFailure(error: ApiError): PurchaseFailure {
   if (error.code === "PAYMENT_DECLINED") {
     return "declined";
+  }
+  if (error.code === "PURCHASE_CANCELLED") {
+    return "cancelled";
   }
   if (error.code === "TICKET_TYPE_UNAVAILABLE" || error.status === 404) {
     return "unavailable";
