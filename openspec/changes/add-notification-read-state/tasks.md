@@ -68,7 +68,7 @@ Assumptions recorded while planning (confirm in review):
   tests still pass, and unit tests in `notification/tests/test_notification_api.py` cover a local time, an offset,
   `+00:00`, a missing field, an extra field, a non-object body and seven fractional digits, each answering `400
   VALIDATION_ERROR`. (Refs: NFR-SEC-08, NFR-DAT-03, TD-005, TD-008)
-- [ ] 3.3 Implement the three operations in the repository, the service and the API, as TD-004, TD-006 and
+- [x] 3.3 Implement the three operations in the repository, the service and the API, as TD-004, TD-006 and
   TD-008 describe, and set `x-implemented: true`.
 
   Unit tests in `notification/tests/test_notification_api.py`:
