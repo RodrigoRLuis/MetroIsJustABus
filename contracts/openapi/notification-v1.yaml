@@ -39,6 +39,18 @@ paths:
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Version"}
+  /metrics:
+    get:
+      tags: [runtime]
+      operationId: getMetrics
+      x-implemented: true
+      description: Request counts and durations in the Prometheus text format, for the metrics collector. Internal only - the web proxy answers 404 for this path (add-service-request-metrics TD-004).
+      responses:
+        "200":
+          description: Prometheus text exposition format
+          content:
+            text/plain:
+              schema: {type: string}
 
   /api/v1/subscriptions:
     get:
