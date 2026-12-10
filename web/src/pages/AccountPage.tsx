@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { ApiError } from "../api/client";
 import { useAuth } from "../auth/AuthContext";
+import { isUnavailable } from "../consultation/shared";
 import { useI18n } from "../i18n";
 import type { TranslationKey } from "../i18n/en";
 
@@ -63,11 +64,14 @@ function passwordChangeError(error: unknown, t: (key: TranslationKey) => string)
     CURRENT_PASSWORD_INCORRECT: "auth.password.error.incorrect",
     PASSWORD_UNCHANGED: "auth.password.rule.unchanged",
     VALIDATION_ERROR: "auth.error.validation",
-    // No answer, or core down: the change may have committed (TD-002).
-    DEPENDENCY_UNAVAILABLE: "auth.password.error.unknown",
-    REQUEST_TIMEOUT: "auth.password.error.unknown",
   };
-  const key = Object.hasOwn(keys, error.code) ? keys[error.code] : "auth.error.generic";
+  // No answer, core down, or nginx's 502/504 for a core that crashed or did not answer: the change may have
+  // committed (TD-002).
+  const key = isUnavailable(error)
+    ? "auth.password.error.unknown"
+    : Object.hasOwn(keys, error.code)
+      ? keys[error.code]
+      : "auth.error.generic";
   return withCorrelation(t(key), error, t);
 }
 
@@ -137,7 +141,6 @@ function ChangePasswordSection() {
             type="password"
             autoComplete="current-password"
             required
-            maxLength={PASSWORD_MAX}
             value={current}
             onChange={(e) => setCurrent(e.target.value)}
           />

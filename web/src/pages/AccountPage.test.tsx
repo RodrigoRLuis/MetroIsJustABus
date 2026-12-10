@@ -503,6 +503,9 @@ describe("AccountPage flows", () => {
         () => Promise.reject(new TypeError("Failed to fetch")),
         // What fetch raises when the client's 1 s timer aborts the request.
         () => Promise.reject(Object.assign(new Error("The operation was aborted."), { name: "AbortError" })),
+        // nginx's own HTML pages when core crashed mid-request or did not answer in time.
+        () => new Response("<html><body>502 Bad Gateway</body></html>", { status: 502, headers: { "Content-Type": "text/html" } }),
+        () => new Response("<html><body>504 Gateway Time-out</body></html>", { status: 504, headers: { "Content-Type": "text/html" } }),
       ];
       let call = 0;
       const { changes } = renderSignedIn(() => answers[call++]());
@@ -521,14 +524,16 @@ describe("AccountPage flows", () => {
       );
       expectFieldsEmpty();
 
-      await fill(CURRENT, NEXT);
-      await waitFor(() => expect(changes()).toHaveLength(3));
-      await waitFor(() =>
-        expect(within(section()).getByRole("alert")).toHaveTextContent("may have gone through")
-      );
-      expectFieldsEmpty();
+      for (const sent of [3, 4, 5]) {
+        await fill(CURRENT, NEXT);
+        await waitFor(() => expect(changes()).toHaveLength(sent));
+        await waitFor(() =>
+          expect(within(section()).getByRole("alert")).toHaveTextContent("may have gone through")
+        );
+        expectFieldsEmpty();
+      }
       // One request per submit, never an automatic resend.
-      expect(changes()).toHaveLength(3);
+      expect(changes()).toHaveLength(5);
     });
 
     it("test_nfr_sec_01_password_change_401_ends_session", async () => {

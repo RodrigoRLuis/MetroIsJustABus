@@ -23,7 +23,7 @@ Implements: FR-ACC-03, FR-ACC-02, NFR-SEC-01, NFR-SEC-08, NFR-COM-05, NFR-COM-06
 - **THEN** the screen says which one, with the correlation id, the session stays, and the three fields are empty
 
 #### Scenario: Core unavailable or no answer
-- **WHEN** core answers `503`, or the request times out after 1 s or fails on the network
+- **WHEN** core answers `503`, the proxy answers `502` or `504` because core crashed or did not answer, or the request times out after 1 s or fails on the network
 - **THEN** the screen says the change could not be confirmed and may have gone through, and that a refused current password then means the new one is in use
 - **AND** nothing is resent automatically, and the three fields are empty
 

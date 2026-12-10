@@ -73,7 +73,7 @@ The screen maps the answers as follows:
 | `422 CURRENT_PASSWORD_INCORRECT` | The current password is wrong. Nothing was changed. |
 | `422 PASSWORD_UNCHANGED` | The new password must be different from the current one. |
 | `400 VALIDATION_ERROR` | The existing "check the submitted fields" message. |
-| `503`, timeout, network failure | The change could not be confirmed and may have gone through. Try again; if the current password is then refused, the new one is already in use. |
+| `503`, nginx's `502` or `504` for an unreachable core, timeout, network failure | The change could not be confirmed and may have gone through. Try again; if the current password is then refused, the new one is already in use. |
 | `401` | The session ends and the screen asks the person to sign in again. |
 
 After every answer the three fields are cleared, whether it succeeded or failed. The form stays, so the person can type again and resend.
@@ -93,7 +93,7 @@ Alternatives:
 - **web → core, `POST /api/v1/accounts/me/password`**, `contracts/openapi/core-v1.yaml`.
   - Synchronous: the person waits for the outcome on screen (NFR-COM-04).
   - 1 s timeout, no retry (TD-002).
-  - Core down: the unknown-outcome message, and the rest of the app keeps working.
+  - Core down: the unknown-outcome message, also for the `502` or `504` that nginx answers when core crashed or did not answer (the shared `isUnavailable` rule), and the rest of the app keeps working.
   - Duplicates: never sent automatically. A manual repeat after a committed change gets `422 CURRENT_PASSWORD_INCORRECT`, which the message explains.
   - Consistency: core changes the password in one transaction; web holds no state.
 
