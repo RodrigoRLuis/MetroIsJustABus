@@ -128,6 +128,20 @@ describe("Ticket screens", () => {
     await waitFor(() => expect(ticketingCalls(fetchMock, "/api/v1/tickets")).toHaveLength(2));
   });
 
+  it("test_nfr_usa_03_purchase_confirmation_keeps_keyboard_focus", async () => {
+    const fetchMock = renderTickets(ticketingFetch(), tokenFor(PASSENGER_ID));
+
+    // Buy is replaced by the confirmation, so focus moves to Confirm payment instead of the top of the page.
+    fireEvent.click(await screen.findByRole("button", { name: "Buy Single journey" }));
+    const confirm = screen.getByRole("group", { name: "Buy Single journey" });
+    expect(within(confirm).getByRole("button", { name: "Confirm payment" })).toHaveFocus();
+
+    // Cancel is replaced by Buy again, which takes the focus back.
+    fireEvent.click(within(confirm).getByRole("button", { name: "Cancel" }));
+    expect(screen.getByRole("button", { name: "Buy Single journey" })).toHaveFocus();
+    expect(purchases(fetchMock)).toHaveLength(0);
+  });
+
   it("test_fr_tkt_04_declined_payment_offers_new_attempt_with_new_key", async () => {
     const fetchMock = renderTickets(
       purchaseAnswers(
