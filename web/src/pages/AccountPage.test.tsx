@@ -220,7 +220,17 @@ describe("AccountPage flows", () => {
 
     renderAccountPage(fetchMock as unknown as typeof fetch);
 
-    fireEvent.click(await screen.findByRole("button", { name: "Delete my account" }));
+    // Each button sits to the right of what it acts on (redesign-web-shell TD-015): Save profile beside the
+    // name, Delete my account beside its explanation, Sign out at the right of the card.
+    const deleteButton = await screen.findByRole("button", { name: "Delete my account" });
+    const save = screen.getByRole("button", { name: "Save profile" });
+    expect(save.parentElement).toHaveClass("inline-form");
+    expect(save.previousElementSibling).toContainElement(screen.getByRole("textbox", { name: "Display name" }));
+    expect(deleteButton.parentElement).toHaveClass("split-row");
+    expect(deleteButton.previousElementSibling?.tagName).toBe("P");
+    expect(screen.getByRole("button", { name: "Sign out" }).parentElement).toHaveClass("btn-row", "btn-row--end");
+
+    fireEvent.click(deleteButton);
     fireEvent.click(screen.getByRole("button", { name: "Confirm deletion" }));
 
     await waitFor(() => {

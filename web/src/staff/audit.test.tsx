@@ -17,6 +17,7 @@ import {
   SCHEDULE_ID,
 } from "../test/opsFixtures";
 import { PASSENGER_ID, STAFF_ID, tokenFor } from "../test/ticketFixtures";
+import { switchToPortuguese } from "../test/appMenu";
 
 // The staff audit trail screen (FR-HIS-03, #145). NOW is 2026-12-07T10:00:00Z, in Lisbon too (UTC+0 in December).
 
@@ -277,7 +278,7 @@ describe("Staff audit trail screen", () => {
   it("test_nfr_usa_04_audit_trail_in_portuguese", async () => {
     renderStaff("/staff/audit");
     await waitFor(() => expect(entries()).toHaveLength(2));
-    fireEvent.click(screen.getByRole("button", { name: "PT" }));
+    switchToPortuguese();
     expect(await screen.findByRole("heading", { level: 2, name: "Registo de alterações" })).toBeInTheDocument();
     expect(entries()[0]).toHaveTextContent("Perturbação registada");
     expect(entries()[0]).toHaveTextContent("(você)");

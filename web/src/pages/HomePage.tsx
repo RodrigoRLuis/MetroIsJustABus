@@ -1,31 +1,63 @@
-import { useCallback, useEffect, useMemo } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Disruption } from "../api/coreNetwork";
 import type { Ticket, TicketingClient } from "../api/ticketing";
 import { useResource } from "../api/useResource";
 import { useAuth } from "../auth/AuthContext";
-import { DisruptionSummary, isCurrent } from "../consultation/DisruptionsPage";
+import { DisruptionSummary } from "../consultation/DisruptionsPage";
 import { ErrorNotice, Link, Loading, useConsultation } from "../consultation/shared";
 import { formatLisbonDateTime } from "../format/time";
-import { useI18n } from "../i18n";
+import { fill, useI18n } from "../i18n";
 import { NotificationError, useSubscriptions } from "../notifications/SubscriptionsContext";
 import { canBoard, TicketingError } from "../tickets/TicketsPage";
+import { ICONS } from "../shell/Shell";
 
 const HOME_LIMIT = 3;
 
-/** Active disruptions first, then planned ones, each group by start (TD-006). */
-export function currentDisruptions(disruptions: Disruption[]): Disruption[] {
-  const rank = (d: Disruption) => (d.status === "active" ? 0 : 1);
+/** How many disruptions the home block shows before its list scrolls (redesign-web-shell TD-006). */
+export const HOME_DISRUPTIONS_VISIBLE = 3;
+/** How far, in pixels, the fourth disruption shows under the third, as a sign that the list scrolls. */
+const HOME_DISRUPTIONS_PEEK = 40;
+
+/** The disruptions in effect now, the active ones, by start; planned ones are on the Disruptions screen (TD-006). */
+export function disruptionsInEffect(disruptions: Disruption[]): Disruption[] {
   return disruptions
-    .filter(isCurrent)
-    .sort((a, b) => rank(a) - rank(b) || a.starts_at.localeCompare(b.starts_at))
-    .slice(0, HOME_LIMIT);
+    .filter((d) => d.status === "active")
+    .sort((a, b) => a.starts_at.localeCompare(b.starts_at));
 }
 
+/**
+ * Every disruption in effect, in a list as tall as the first three: the rest scroll inside it (TD-006). A list that
+ * scrolls is a Tab stop with a name, so a keyboard user can scroll it too (WCAG 2.1.1).
+ */
 function DisruptionsBlock() {
   const { t } = useI18n();
   const { network } = useConsultation();
   const disruptions = useResource(useCallback(() => network.listDisruptions(), [network]));
-  const shown = currentDisruptions(disruptions.data ?? []);
+  const shown = disruptionsInEffect(disruptions.data ?? []);
+  const scrolls = shown.length > HOME_DISRUPTIONS_VISIBLE;
+  const listRef = useRef<HTMLUListElement>(null);
+  const [maxHeight, setMaxHeight] = useState<number | undefined>(undefined);
+  useLayoutEffect(() => {
+    const list = listRef.current;
+    if (!list || !scrolls) {
+      setMaxHeight(undefined);
+      return;
+    }
+    // The list is the items' offset parent (styles.css): the next item's top is where the first three end. The
+    // next one peeks in by HOME_DISRUPTIONS_PEEK, so the list shows there is more even where scroll bars hide.
+    const measure = () => {
+      const next = list.children[HOME_DISRUPTIONS_VISIBLE];
+      const height = next instanceof HTMLElement ? next.offsetTop : 0;
+      setMaxHeight(height > 0 ? height + HOME_DISRUPTIONS_PEEK : undefined);
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") {
+      return;
+    }
+    const observer = new ResizeObserver(measure);
+    observer.observe(list);
+    return () => observer.disconnect();
+  }, [scrolls, shown.length]);
   return (
     <section className="card" aria-labelledby="home-disruptions">
       <h3 id="home-disruptions">{t("home.disruptions.title")}</h3>
@@ -36,11 +68,19 @@ function DisruptionsBlock() {
       ) : shown.length === 0 ? (
         <p>{t("home.disruptions.none")}</p>
       ) : (
-        <>
+        <ul
+          ref={listRef}
+          className={scrolls ? "home-disruptions home-disruptions--scroll" : "home-disruptions"}
+          style={scrolls && maxHeight ? { maxHeight } : undefined}
+          tabIndex={scrolls ? 0 : undefined}
+          aria-label={scrolls ? fill(t("home.disruptions.scroll"), { count: shown.length }) : undefined}
+        >
           {shown.map((disruption) => (
-            <DisruptionSummary key={disruption.disruption_id} disruption={disruption} />
+            <li key={disruption.disruption_id}>
+              <DisruptionSummary disruption={disruption} />
+            </li>
           ))}
-        </>
+        </ul>
       )}
       <p>
         <Link to="/disruptions">{t("home.disruptions.all")}</Link>
@@ -95,7 +135,7 @@ function TicketsBlock({ ticketing, token }: { ticketing: TicketingClient; token:
         </ul>
       )}
       <p>
-        <Link to="/tickets">{t("home.tickets.all")}</Link>
+        <Link to="/tickets/mine">{t("home.tickets.all")}</Link>
       </p>
     </section>
   );
@@ -166,13 +206,22 @@ export function HomePage({ ticketing }: { ticketing: TicketingClient }) {
         <nav aria-label={t("home.actions")}>
           <ul className="quick-actions">
             <li>
-              <Link to="/lines">{t("home.action.lines")}</Link>
+              <Link to="/lines">
+                {ICONS.lines}
+                {t("home.action.lines")}
+              </Link>
             </li>
             <li>
-              <Link to="/disruptions">{t("home.action.disruptions")}</Link>
+              <Link to="/disruptions">
+                {ICONS.disruptions}
+                {t("home.action.disruptions")}
+              </Link>
             </li>
             <li>
-              <Link to="/tickets">{t("home.action.tickets")}</Link>
+              <Link to="/tickets">
+                {ICONS.tickets}
+                {t("home.action.tickets")}
+              </Link>
             </li>
           </ul>
         </nav>

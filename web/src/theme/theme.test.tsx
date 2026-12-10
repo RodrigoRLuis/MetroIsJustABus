@@ -7,6 +7,7 @@ import { createServiceClients } from "../api/services";
 import { I18nProvider } from "../i18n";
 import { networkFetch } from "../test/networkFixtures";
 import { THEME_STORAGE_KEY } from "./ThemeContext";
+import { openAppMenu } from "../test/appMenu";
 
 // Vitest runs from web/; jsdom gives import.meta.url no file scheme.
 const initScript = readFileSync(resolve(process.cwd(), "public/theme-init.js"), "utf-8");
@@ -68,7 +69,7 @@ function installStorage(): Storage {
 }
 
 const theme = () => document.documentElement.getAttribute("data-theme");
-const footerButton = (name: string) => within(screen.getByRole("contentinfo")).getByRole("button", { name });
+const menuButton = (name: string) => within(openAppMenu()).getByRole("button", { name });
 
 describe("Colour themes", () => {
   const originalMatchMedia = window.matchMedia;
@@ -89,7 +90,7 @@ describe("Colour themes", () => {
     renderApp();
 
     expect(theme()).toBe("dark");
-    expect(footerButton("System")).toHaveAttribute("aria-pressed", "true");
+    expect(menuButton("System")).toHaveAttribute("aria-pressed", "true");
     expect(window.localStorage.getItem(THEME_STORAGE_KEY)).toBeNull();
   });
 
@@ -97,16 +98,16 @@ describe("Colour themes", () => {
     systemScheme(true);
     const first = renderApp();
 
-    fireEvent.click(footerButton("Light"));
+    fireEvent.click(menuButton("Light"));
     expect(theme()).toBe("light");
-    expect(footerButton("Light")).toHaveAttribute("aria-pressed", "true");
+    expect(menuButton("Light")).toHaveAttribute("aria-pressed", "true");
     expect(window.localStorage.getItem(THEME_STORAGE_KEY)).toBe("light");
     first.unmount();
 
     // A reload keeps the choice whatever the system says.
     renderApp();
     expect(theme()).toBe("light");
-    fireEvent.click(footerButton("Dark"));
+    fireEvent.click(menuButton("Dark"));
     expect(theme()).toBe("dark");
     expect(window.localStorage.getItem(THEME_STORAGE_KEY)).toBe("dark");
 
@@ -114,7 +115,7 @@ describe("Colour themes", () => {
     vi.spyOn(window.localStorage, "setItem").mockImplementation(() => {
       throw new Error("blocked");
     });
-    fireEvent.click(footerButton("Light"));
+    fireEvent.click(menuButton("Light"));
     expect(theme()).toBe("light");
   });
 
@@ -127,7 +128,7 @@ describe("Colour themes", () => {
     expect(theme()).toBe("dark");
 
     // With an explicit choice, the system setting no longer matters.
-    fireEvent.click(footerButton("Light"));
+    fireEvent.click(menuButton("Light"));
     act(() => system.set(false));
     act(() => system.set(true));
     expect(theme()).toBe("light");

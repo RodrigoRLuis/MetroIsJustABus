@@ -23,6 +23,8 @@ import {
   useSubscriptions,
 } from "./SubscriptionsContext";
 import { TimeWindowsSection } from "./TimeWindowsSection";
+import { useListSearch } from "../shell/ListSearch";
+import { useShowMore } from "../shell/ShowMore";
 
 export const TARGET_KEY: Record<TargetType, TranslationKey> = {
   line: "subs.type.line",
@@ -263,9 +265,11 @@ function PreferencesSection() {
             ))}
           </fieldset>
           {selected.length === 0 && <p role="note">{t("prefs.none")}</p>}
-          <button type="submit" className="btn-primary" disabled={saving}>
-            {t("prefs.save")}
-          </button>
+          <div className="btn-row btn-row--end">
+            <button type="submit" className="btn-primary" disabled={saving}>
+              {t("prefs.save")}
+            </button>
+          </div>
           {saved && (
             <p className="feedback-ok" role="status">
               {t("prefs.saved")}
@@ -296,6 +300,24 @@ export function SubscriptionsPage() {
     useMemo(() => (signedIn ? () => network.listDisruptions() : null), [network, signedIn])
   );
 
+  // Found by the name of what it follows, its kind and its state, in the browser (redesign-web-shell TD-014).
+  const subscriptionText = (subscription: Subscription) => {
+    const target =
+      subscription.target_type === "line"
+        ? lines.data?.find((l) => l.line_id === subscription.target_id)
+        : subscription.target_type === "stop"
+          ? stops.data?.find((s) => s.stop_id === subscription.target_id)
+          : undefined;
+    const name = target ? ("code" in target ? `${target.code} ${target.name}` : target.name) : "";
+    const state = t(subscription.active ? "subs.active" : "subs.paused");
+    return `${name} ${t(TARGET_KEY[subscription.target_type])} ${state}`;
+  };
+  const search = useListSearch(subscriptions.items, subscriptionText, t("subs.search"));
+  const { visible: shownSubscriptions, more: shownSubscriptionsMore, listRef: shownSubscriptionsRef } = useShowMore(
+    search.results,
+    search.query
+  );
+
   return (
     <>
       <section className="card" aria-labelledby="page-heading">
@@ -310,22 +332,22 @@ export function SubscriptionsPage() {
         ) : subscriptions.items.length === 0 ? (
           <p>{t("subs.empty")}</p>
         ) : (
-          <ul className="item-list subscription-list">
-            {subscriptions.items.map((subscription) => (
-              <SubscriptionItem
-                key={subscription.subscription_id}
-                subscription={subscription}
-                lines={lines}
-                stops={stops}
-                disruptions={disruptions.data}
-              />
-            ))}
-          </ul>
-        )}
-        {signedIn && (
-          <p>
-            <Link to="/notifications">{t("subs.toHistory")}</Link>
-          </p>
+          <>
+            {search.form}
+            {shownSubscriptions.length === 0 && search.noMatch}
+            <ul ref={shownSubscriptionsRef} className="item-list subscription-list">
+              {shownSubscriptions.map((subscription) => (
+                <SubscriptionItem
+                  key={subscription.subscription_id}
+                  subscription={subscription}
+                  lines={lines}
+                  stops={stops}
+                  disruptions={disruptions.data}
+                />
+              ))}
+            </ul>
+            {shownSubscriptionsMore}
+          </>
         )}
       </section>
       {signedIn && <PreferencesSection />}

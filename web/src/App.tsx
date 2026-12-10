@@ -54,11 +54,15 @@ function AppShell({ clients, nowSeconds }: { clients: ServiceClients; nowSeconds
       case "/":
         return <HomePage ticketing={ticketing} />;
       case "/lines":
-        return <LinesPage />;
+        return <LinesPage tab="lines" />;
+      case "/stops":
+        return <LinesPage tab="stops" />;
       case "/disruptions":
         return <DisruptionsPage />;
       case "/tickets":
-        return <TicketsPage ticketing={ticketing} />;
+        return <TicketsPage ticketing={ticketing} tab="buy" />;
+      case "/tickets/mine":
+        return <TicketsPage ticketing={ticketing} tab="mine" />;
       case "/subscriptions":
         return <SubscriptionsPage />;
       case "/notifications":
@@ -89,7 +93,7 @@ function AppShell({ clients, nowSeconds }: { clients: ServiceClients; nowSeconds
           <div className="app-shell">
             <TopBar path={path} navigate={navigate} />
             <main className="app-main">{renderPage()}</main>
-            <Footer path={path} navigate={navigate} />
+            <Footer />
           </div>
         </UnreadNotificationsProvider>
       </SubscriptionsProvider>

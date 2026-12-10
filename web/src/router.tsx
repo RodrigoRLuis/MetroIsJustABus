@@ -4,10 +4,12 @@ export const PASSENGER_ROUTES = [
   "/",
   "/lines",
   "/lines/:lineId",
+  "/stops",
   "/stops/:stopId",
   "/trips/:tripId",
   "/disruptions",
   "/tickets",
+  "/tickets/mine",
   "/subscriptions",
   "/notifications",
   "/account",
@@ -85,6 +87,7 @@ export function NavLink({
   className = "",
   sections = [],
   ariaLabel,
+  exact = false,
 }: {
   to: string;
   currentPath: string;
@@ -95,13 +98,16 @@ export function NavLink({
   sections?: string[];
   /** A name other than the link text, for an icon link whose text is a badge (the notification bell). */
   ariaLabel?: string;
+  /** Active on its own page only, as a tab is: "/tickets" must not stay active on "/tickets/mine". */
+  exact?: boolean;
 }) {
   // On its own page the link is the current page; on a detail page of its section it stays
   // highlighted but is only the current location, so screen readers do not announce it as the page.
   const isPage = currentPath === to;
-  const inSection = [to, ...sections].some(
-    (prefix) => prefix !== "/" && currentPath.startsWith(`${prefix}/`)
-  );
+  const inSection =
+    !exact &&
+    (sections.includes(currentPath) ||
+      [to, ...sections].some((prefix) => prefix !== "/" && currentPath.startsWith(`${prefix}/`)));
   const isActive = isPage || inSection;
 
   const handleClick = (event: MouseEvent<HTMLAnchorElement>) => {

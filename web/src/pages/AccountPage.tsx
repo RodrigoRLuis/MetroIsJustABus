@@ -175,7 +175,8 @@ export function AccountPage() {
               </dd>
             </dl>
 
-            <form className="form-stack" onSubmit={(e) => void handleUpdateProfile(e)}>
+            {/* Save profile sits to the right of the name it saves (redesign-web-shell TD-015). */}
+            <form className="inline-form" onSubmit={(e) => void handleUpdateProfile(e)}>
               <label className="form-field">
                 <span>{t("auth.displayName")}</span>
                 <input
@@ -188,12 +189,9 @@ export function AccountPage() {
                   onChange={(e) => setProfileName(e.target.value)}
                 />
               </label>
-
-              <div className="btn-row">
-                <button type="submit" className="btn-primary" disabled={submitting}>
-                  {t("auth.updateProfileSubmit")}
-                </button>
-              </div>
+              <button type="submit" className="btn-primary" disabled={submitting}>
+                {t("auth.updateProfileSubmit")}
+              </button>
             </form>
 
             {/* FR-ACC-05 covers passengers; staff accounts are not self-deleted here. */}
@@ -202,36 +200,39 @@ export function AccountPage() {
                 <hr className="divider" />
 
                 <h3>{t("auth.deleteTitle")}</h3>
-                <p>{t("auth.deleteDescription")}</p>
-                {confirmingDelete ? (
-                  <div className="btn-row" role="group" aria-label={t("auth.deleteTitle")}>
-                    <span>{t("auth.deleteConfirmPrompt")}</span>
+                {/* The button to the right of what it does; under it on a narrow screen (TD-015). */}
+                <div className="split-row">
+                  <p>{t("auth.deleteDescription")}</p>
+                  {confirmingDelete ? (
+                    <div className="btn-row" role="group" aria-label={t("auth.deleteTitle")}>
+                      <span>{t("auth.deleteConfirmPrompt")}</span>
+                      <button
+                        type="button"
+                        className="btn-danger"
+                        disabled={submitting}
+                        onClick={() => void handleDeleteAccount()}
+                      >
+                        {t("auth.deleteConfirmSubmit")}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-secondary"
+                        disabled={submitting}
+                        onClick={() => setConfirmingDelete(false)}
+                      >
+                        {t("auth.deleteCancel")}
+                      </button>
+                    </div>
+                  ) : (
                     <button
                       type="button"
                       className="btn-danger"
-                      disabled={submitting}
-                      onClick={() => void handleDeleteAccount()}
+                      onClick={() => setConfirmingDelete(true)}
                     >
-                      {t("auth.deleteConfirmSubmit")}
+                      {t("auth.deleteButton")}
                     </button>
-                    <button
-                      type="button"
-                      className="btn-secondary"
-                      disabled={submitting}
-                      onClick={() => setConfirmingDelete(false)}
-                    >
-                      {t("auth.deleteCancel")}
-                    </button>
-                  </div>
-                ) : (
-                  <button
-                    type="button"
-                    className="btn-danger"
-                    onClick={() => setConfirmingDelete(true)}
-                  >
-                    {t("auth.deleteButton")}
-                  </button>
-                )}
+                  )}
+                </div>
               </>
             )}
           </>
@@ -248,9 +249,11 @@ export function AccountPage() {
 
         <hr className="divider" />
         {/* Outside the profile branch so sign-out stays reachable when loading fails (TD-004). */}
-        <button type="button" className="btn-secondary" onClick={signOut}>
-          {t("auth.signOut")}
-        </button>
+        <div className="btn-row btn-row--end">
+          <button type="button" className="btn-secondary" onClick={signOut}>
+            {t("auth.signOut")}
+          </button>
+        </div>
       </section>
     );
   }

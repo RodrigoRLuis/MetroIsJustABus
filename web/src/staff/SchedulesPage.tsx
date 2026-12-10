@@ -6,6 +6,8 @@ import { useI18n } from "../i18n";
 import type { TranslationKey } from "../i18n/en";
 import { scheduleRule } from "./rules";
 import { StaffReadError, useStaff, useStaffResource, useStaffWrite, WriteFeedback } from "./shared";
+import { useListSearch } from "../shell/ListSearch";
+import { useShowMore } from "../shell/ShowMore";
 
 export const WEEKDAYS = [1, 2, 3, 4, 5, 6, 7] as const;
 
@@ -260,6 +262,13 @@ export function SchedulesPage() {
     return line ? `${line.code} ${line.name}` : lineId;
   };
 
+  // Searched in the browser; the form stays under the top bar (redesign-web-shell TD-014).
+  const scheduleSearch = useListSearch(schedules.data, (schedule) => `${schedule.name} ${lineLabel(schedule.line_id)}`, t("staff.schedules.search"));
+  const { visible: shownSchedules, more: shownSchedulesMore, listRef: shownSchedulesRef } = useShowMore(
+    scheduleSearch.results,
+    scheduleSearch.query
+  );
+
   return (
     <>
       <section className="card" aria-labelledby="page-heading">
@@ -304,27 +313,33 @@ export function SchedulesPage() {
             ))}
           </select>
         </label>
+        {scheduleSearch.form}
         {schedules.error ? (
           <StaffReadError error={schedules.error} onRetry={schedules.reload} />
         ) : schedules.loading || !schedules.data ? (
           <Loading />
         ) : schedules.data.length === 0 ? (
           <p>{t("staff.schedules.none")}</p>
+        ) : shownSchedules.length === 0 ? (
+          scheduleSearch.noMatch
         ) : (
-          <ul className="item-list staff-list">
-            {schedules.data.map((schedule) => (
-              <li key={schedule.schedule_id} data-testid="staff-schedule">
-                <h3>
-                  <Link to={`/staff/schedules/${schedule.schedule_id}`}>{schedule.name}</Link>{" "}
-                  <ScheduleStatusLabel status={schedule.status} />
-                </h3>
-                <p>
-                  {lineLabel(schedule.line_id)} · {schedule.valid_from} – {schedule.valid_to} ·{" "}
-                  {scheduleDays(schedule, t)} · {t("staff.schedules.priority")} {schedule.priority}
-                </p>
-              </li>
-            ))}
-          </ul>
+          <>
+            <ul ref={shownSchedulesRef} className="item-list staff-list">
+              {shownSchedules.map((schedule) => (
+                <li key={schedule.schedule_id} data-testid="staff-schedule">
+                  <h3>
+                    <Link to={`/staff/schedules/${schedule.schedule_id}`}>{schedule.name}</Link>{" "}
+                    <ScheduleStatusLabel status={schedule.status} />
+                  </h3>
+                  <p>
+                    {lineLabel(schedule.line_id)} · {schedule.valid_from} – {schedule.valid_to} ·{" "}
+                    {scheduleDays(schedule, t)} · {t("staff.schedules.priority")} {schedule.priority}
+                  </p>
+                </li>
+              ))}
+            </ul>
+            {shownSchedulesMore}
+          </>
         )}
       </section>
     </>

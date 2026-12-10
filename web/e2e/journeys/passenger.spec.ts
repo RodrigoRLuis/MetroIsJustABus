@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { newPassenger, registerPassenger, runId, seedNetwork, StaffApi, type SeededNetwork } from "../support/api";
-import { goTo, openNotifications, signIn } from "../support/ui";
+import { goTo, openNotifications, revealInList, searchList, signIn } from "../support/ui";
 
 // Passenger journeys on the deployed stack (NFR-TST-03, TD-001). Each test sets up its own data through the
 // staff API and drives the screens the way a passenger does.
@@ -22,9 +22,12 @@ test.describe("passenger journeys", () => {
 
     await page.goto("/");
     await goTo(page, "Lines & Stops");
-    const lineLink = page.getByRole("link", { name: `${network.lineCode} ${network.lineName}` });
-    // The line list marks the line as disrupted (FR-DIS-04).
-    await expect(lineLink.locator("xpath=..").getByTestId("disruption-badge")).toBeVisible();
+    // Found by its code from the search form; the line's name is the link in its row (TD-014).
+    await searchList(page, "Search lines by code or name", network.lineCode);
+    const lineLink = page.getByRole("link", { name: network.lineName, exact: true });
+    await expect(lineLink).toBeVisible();
+    // The line table marks the line as disrupted (FR-DIS-04).
+    await expect(lineLink.locator("xpath=ancestor::tr").getByTestId("disruption-badge")).toBeVisible();
     await lineLink.click();
 
     await expect(page.getByRole("heading", { level: 2, name: `${network.lineCode} ${network.lineName}` })).toBeVisible();
@@ -53,13 +56,16 @@ test.describe("passenger journeys", () => {
 
     await signIn(page, passenger);
     await goTo(page, "Tickets");
-    await page.getByRole("button", { name: `Buy ${typeName}` }).click();
+    const buy = page.getByRole("button", { name: `Buy ${typeName}` });
+    await revealInList(page, buy);
+    await buy.click();
     const confirm = page.getByRole("group", { name: `Buy ${typeName}` });
     await expect(confirm).toContainText("Payment is simulated");
     await confirm.getByRole("button", { name: "Confirm payment" }).click();
 
     await expect(page.getByText("Ticket purchased. You can find it under My tickets.")).toBeVisible();
-    // The ticket shows in the passenger's own list (FR-TKT-06).
+    // The ticket shows in the passenger's own list, on the My tickets tab (FR-TKT-06, redesign-web-shell TD-010).
+    await page.getByRole("navigation", { name: "Buy or see tickets" }).getByRole("link", { name: "My tickets" }).click();
     const mine = page.getByRole("region", { name: "My tickets" });
     await expect(mine.getByTestId("ticket").filter({ hasText: typeName })).toHaveCount(1);
   });
@@ -70,7 +76,9 @@ test.describe("passenger journeys", () => {
     await signIn(page, passenger);
 
     await goTo(page, "Lines & Stops");
-    await page.getByRole("link", { name: `${network.lineCode} ${network.lineName}` }).click();
+    const line = page.getByRole("link", { name: network.lineName, exact: true });
+    await revealInList(page, line);
+    await line.click();
     const follow = page.getByTestId("follow");
     await follow.getByRole("button", { name: "Follow this line" }).click();
     await expect(follow).toContainText("You follow this line and get notified about its changes.");

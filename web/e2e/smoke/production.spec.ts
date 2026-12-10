@@ -16,7 +16,7 @@ test("test_nfr_tst_03_smoke_public_screens_load_their_data", async ({ page }) =>
   await expect(page.getByRole("heading", { level: 2, name: "Welcome to MetroIsJustABus" })).toBeVisible();
   await expect(page.getByRole("navigation", { name: "Quick actions" }).getByRole("link")).toHaveCount(3);
   // The home page's disruption block reaches core: its summaries or its empty message show, and no error notice.
-  const homeDisruptions = page.getByRole("region", { name: "Disruptions now" });
+  const homeDisruptions = page.getByRole("region", { name: "Disruptions in effect" });
   await expect(
     homeDisruptions
       .getByTestId("disruption-summary")

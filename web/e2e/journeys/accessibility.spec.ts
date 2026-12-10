@@ -8,7 +8,7 @@ import {
   StaffApi,
   type SeededNetwork,
 } from "../support/api";
-import { expectNoAxeViolations, signIn } from "../support/ui";
+import { expectNoAxeViolations, revealInList, signIn } from "../support/ui";
 
 // Basic WCAG 2.1 AA on the deployed app (NFR-USA-03, TD-005): axe checks every main screen once its content has
 // loaded, and the sign-in and purchase paths are used with the keyboard alone. Keyboard use of the other screens
@@ -48,7 +48,11 @@ for (const colorScheme of ["light", "dark"] as const) {
       await openLoaded(page, "/", heading("Welcome to MetroIsJustABus"));
       await expect(page.locator("html")).toHaveAttribute("data-theme", colorScheme);
       await openLoaded(page, "/lines", async (p) => {
-        await expect(p.getByRole("link", { name: `${network.lineCode} ${network.lineName}` })).toBeVisible();
+        await revealInList(p, p.getByRole("link", { name: network.lineName, exact: true }));
+      });
+      await openLoaded(page, "/stops", async (p) => {
+        await expect(p.getByRole("searchbox", { name: "Search stops by name" })).toBeVisible();
+        await revealInList(p, p.getByRole("link", { name: network.stopNames[0], exact: true }));
       });
       await openLoaded(page, `/lines/${network.lineId}`, async (p) => {
         // The timetable itself, not the "Schedule" section: both are regions with that name once it loads.
@@ -61,6 +65,10 @@ for (const colorScheme of ["light", "dark"] as const) {
       await openLoaded(page, "/status", async (p) => {
         await expect(p.getByTestId("status-notification")).toContainText("Operational");
       });
+      // The open gear menu, with the language, the theme and System status (TD-002).
+      await page.getByRole("button", { name: "Menu", exact: true }).click();
+      await expect(page.getByRole("group", { name: "Language" })).toBeVisible();
+      await expectNoAxeViolations(page);
     });
 
     test("test_nfr_usa_03_passenger_screens_pass_axe", async ({ page, request }) => {
@@ -77,7 +85,7 @@ for (const colorScheme of ["light", "dark"] as const) {
       });
       await openLoaded(page, "/subscriptions", heading("Subscriptions"));
       await openLoaded(page, "/notifications", heading("Notifications"));
-      await openLoaded(page, "/tickets", heading("My tickets"));
+      await openLoaded(page, "/tickets/mine", heading("My tickets"));
     });
 
     test("test_nfr_usa_03_staff_screens_pass_axe", async ({ page }) => {
@@ -126,14 +134,31 @@ test("test_nfr_usa_03_buy_a_ticket_with_the_keyboard_alone", async ({ page, requ
   await tabTo(page, tickets, 30);
   await page.keyboard.press("Enter");
 
-  // Earlier runs leave their types on a reused stack, so the Buy button may be many stops away.
-  await tabTo(page, page.getByRole("button", { name: `Buy ${typeName}` }), 300);
+  // Earlier runs leave their types on a reused stack, so the type may be past the first step of the list: Show more,
+  // pressed with the keyboard, reveals it and moves the focus to the first item it revealed (TD-011).
+  const buy = page.getByRole("button", { name: `Buy ${typeName}` });
+  const more = page.getByRole("button", { name: /^Show more/ });
+  await expect(buy.or(more).first()).toBeVisible();
+  if ((await buy.count()) === 0) {
+    await tabTo(page, more.first(), 300);
+    for (let press = 0; press < 100 && (await buy.count()) === 0; press += 1) {
+      await page.keyboard.press("Enter");
+      if ((await buy.count()) === 0) {
+        await tabTo(page, more.first(), 300);
+      }
+    }
+  }
+  await tabTo(page, buy, 300);
   await page.keyboard.press("Enter");
   const confirm = page.getByRole("group", { name: `Buy ${typeName}` });
   await expect(confirm.getByRole("button", { name: "Confirm payment" })).toBeFocused();
   await page.keyboard.press("Enter");
 
   await expect(page.getByText("Ticket purchased. You can find it under My tickets.")).toBeVisible();
+  // The confirmation is gone, so the focus starts again from the top of the page: Tab reaches the My tickets tab
+  // (redesign-web-shell TD-010).
+  await tabTo(page, page.getByRole("navigation", { name: "Buy or see tickets" }).getByRole("link", { name: "My tickets" }), 60);
+  await page.keyboard.press("Enter");
   const mine = page.getByRole("region", { name: "My tickets" });
   await expect(mine.getByTestId("ticket").filter({ hasText: typeName })).toHaveCount(1);
 });

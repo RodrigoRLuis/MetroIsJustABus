@@ -449,6 +449,18 @@ describe("Staff operation screens", () => {
 
   // ---- Ticket types ----
 
+  it("test_fr_tkt_01_staff_ticket_types_searched_by_name", async () => {
+    renderStaff("/staff/ticket-types");
+    await item("staff-ticket-type", "Single journey");
+    const box = screen.getByRole("searchbox", { name: "Search ticket types" });
+    expect(box.closest("form")).toHaveClass("search-form--sticky");
+    fireEvent.change(box, { target: { value: "single" } });
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    expect(screen.getAllByTestId("staff-ticket-type").map((li) => li.textContent)).toEqual([
+      expect.stringContaining("Single journey"),
+    ]);
+  });
+
   it("test_fr_tkt_01_staff_create_ticket_type_in_cents_with_key", async () => {
     const fetchMock = renderStaff("/staff/ticket-types");
     await item("staff-ticket-type", "Single journey");

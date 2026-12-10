@@ -10,6 +10,7 @@ import {
   renderAt,
 } from "../test/notificationFixtures";
 import { PASSENGER_ID, STAFF_ID, tokenFor } from "../test/ticketFixtures";
+import { switchToPortuguese } from "../test/appMenu";
 
 const passenger = tokenFor(PASSENGER_ID);
 const onePage = (items = NOTIFICATIONS) => ({ "": { items, next_cursor: null } });
@@ -25,6 +26,10 @@ describe("Notification history screen", () => {
 
     const item = await screen.findByTestId("notification");
     expect(item).toHaveTextContent("Delay A trip you follow is delayed.");
+    // Refresh is to the right of the description (redesign-web-shell TD-015).
+    const refresh = screen.getByRole("button", { name: "Refresh" });
+    expect(refresh.parentElement).toHaveClass("split-row");
+    expect(refresh.previousElementSibling).toHaveTextContent("Changes to the lines, stops and trips you follow");
     await waitFor(() => expect(item).toHaveTextContent("Line 3 · Trip 07:15 · 2026-12-07"));
     expect(within(item).getByRole("link")).toHaveAttribute("href", `/trips/${TRIP_DELAYED}`);
     // The change and its delivery, in Lisbon time (UTC in December).
@@ -74,7 +79,7 @@ describe("Notification history screen", () => {
     await waitFor(() => expect(cancelled).toHaveTextContent("Line 3 · Trip 07:15 · 2026-12-07"));
     expect(again).toHaveTextContent("Line 3 · Trip 07:15 · 2026-12-07");
 
-    fireEvent.click(screen.getByRole("button", { name: "PT" }));
+    switchToPortuguese();
     expect(cancelled).toHaveTextContent("Uma viagem que segue voltou ao horário, mas continua cancelada.");
     expect(again).toHaveTextContent("Uma viagem que segue volta a realizar-se.");
   });
@@ -277,7 +282,7 @@ describe("Notification history screen", () => {
       await waitFor(() => expect(screen.queryByTestId("unread-badge")).not.toBeInTheDocument());
       expect(within(unread).getByText("Unread")).toBeInTheDocument();
 
-      fireEvent.click(screen.getByRole("button", { name: "PT" }));
+      switchToPortuguese();
       expect(within(unread).getByText("Por ler")).toBeInTheDocument();
     });
 

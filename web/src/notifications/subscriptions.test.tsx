@@ -57,6 +57,29 @@ describe("Subscriptions screen", () => {
     expect(list.headers.Authorization).toBe(`Bearer ${passenger}`);
   });
 
+  it("test_fr_sub_02_subscriptions_searched_and_no_history_link", async () => {
+    renderAt("/subscriptions", notificationFetch({ subscriptions: all() }), passenger, early);
+    await waitFor(() => expect(screen.getAllByTestId("subscription")[1]).toHaveTextContent("Cais do Sodré"));
+
+    // By the name of what is followed, its kind or its state, from a form that stays in view (TD-014).
+    const box = screen.getByRole("searchbox", { name: "Search subscriptions" });
+    expect(box.closest("form")).toHaveClass("search-form--sticky");
+    fireEvent.change(box, { target: { value: "sodre" } });
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    expect(screen.getAllByTestId("subscription")).toHaveLength(1);
+    expect(screen.getByTestId("subscription")).toHaveTextContent("Cais do Sodré");
+    fireEvent.change(box, { target: { value: "trip" } });
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    expect(screen.getAllByTestId("subscription")).toHaveLength(1);
+    expect(screen.getByTestId("subscription")).toHaveTextContent("TypeTrip");
+
+    // The notifications are in the top bar's bell, not a link here; Save preferences is on the right (TD-015).
+    expect(screen.queryByRole("link", { name: "See your notifications" })).not.toBeInTheDocument();
+    expect((await screen.findByRole("button", { name: "Save preferences" })).parentElement).toHaveClass(
+      "btn-row--end"
+    );
+  });
+
   it("test_fr_sub_02_disruption_highlight_in_list", async () => {
     renderAt("/subscriptions", notificationFetch({ subscriptions: all() }), passenger, early);
 

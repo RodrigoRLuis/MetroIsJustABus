@@ -83,9 +83,10 @@ export function disruptionTypeLabel(type: Disruption["type"], t: (key: Translati
 
 /**
  * Marks an affected line, stop or trip. The text says what is wrong, so the highlight does not rely
- * on colour alone (WCAG 2.1 AA, 1.4.1).
+ * on colour alone (WCAG 2.1 AA, 1.4.1). In a table under a Disruptions heading, `compact` drops the word
+ * "Disruption" for the types alone; a planned one keeps "Planned:" (redesign-web-shell TD-010).
  */
-export function DisruptionBadge({ disruptions }: { disruptions: Disruption[] }) {
+export function DisruptionBadge({ disruptions, compact = false }: { disruptions: Disruption[]; compact?: boolean }) {
   const { t } = useI18n();
   if (disruptions.length === 0) {
     return null;
@@ -97,7 +98,11 @@ export function DisruptionBadge({ disruptions }: { disruptions: Disruption[] }) 
       className={`disruption-badge ${active ? "disruption-badge--active" : "disruption-badge--planned"}`}
       data-testid="disruption-badge"
     >
-      {active ? t("disruption.badge.active") : t("disruption.badge.planned")}: {types}
+      {compact
+        ? active
+          ? types
+          : `${t("disruption.badge.plannedShort")}: ${types}`
+        : `${active ? t("disruption.badge.active") : t("disruption.badge.planned")}: ${types}`}
     </span>
   );
 }

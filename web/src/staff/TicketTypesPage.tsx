@@ -15,6 +15,8 @@ import {
   useStaffWrite,
   WriteFeedback,
 } from "./shared";
+import { useListSearch } from "../shell/ListSearch";
+import { useShowMore } from "../shell/ShowMore";
 
 export function formatMoney(price: Money, locale: string): string {
   return new Intl.NumberFormat(localeTag(locale), { style: "currency", currency: price.currency }).format(
@@ -257,6 +259,17 @@ export function TicketTypesPage() {
   const replace = (typeId: string) => (input: TicketTypeInput, done: TranslationKey) =>
     void run(() => ticketing.replaceTicketType(token, typeId, input), { write: "change", done, reload });
 
+  // Searched in the browser; the form stays under the top bar (redesign-web-shell TD-014).
+  const typeSearch = useListSearch(
+    types,
+    (type) => (isPublished(type) ? type.name : type.ticket_type_id),
+    t("staff.ticketTypes.search")
+  );
+  const { visible: shownTypes, more: shownTypesMore, listRef: shownTypesRef } = useShowMore(
+    typeSearch.results,
+    typeSearch.query
+  );
+
   return (
     <>
       <section className="card" aria-labelledby="page-heading">
@@ -279,23 +292,29 @@ export function TicketTypesPage() {
             {t("staff.ticketTypes.inactiveNotServed")}
           </p>
         )}
+        {typeSearch.form}
         {list.error ? (
           <StaffReadError error={list.error} onRetry={reload} />
         ) : list.loading || !list.data ? (
           <Loading />
         ) : types.length === 0 ? (
           <p>{t("staff.ticketTypes.none")}</p>
+        ) : shownTypes.length === 0 ? (
+          typeSearch.noMatch
         ) : (
-          <ul className="item-list staff-list">
-            {types.map((type) => (
-              <TypeItem
-                key={`${type.ticket_type_id}-${type.revision}-${type.active}`}
-                type={type}
-                busy={busy}
-                onReplace={replace(type.ticket_type_id)}
-              />
-            ))}
-          </ul>
+          <>
+            <ul ref={shownTypesRef} className="item-list staff-list">
+              {shownTypes.map((type) => (
+                <TypeItem
+                  key={`${type.ticket_type_id}-${type.revision}-${type.active}`}
+                  type={type}
+                  busy={busy}
+                  onReplace={replace(type.ticket_type_id)}
+                />
+              ))}
+            </ul>
+            {shownTypesMore}
+          </>
         )}
       </section>
     </>

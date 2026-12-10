@@ -11,6 +11,7 @@ import {
   SUB_LINE,
 } from "../test/notificationFixtures";
 import { PASSENGER_ID, tokenFor } from "../test/ticketFixtures";
+import { switchToPortuguese } from "../test/appMenu";
 
 const passenger = tokenFor(PASSENGER_ID);
 const WINDOWS_PATH = "/api/v1/notification-preferences/time-windows";
@@ -54,6 +55,18 @@ describe("Notification time windows", () => {
     expect(windows(scope)).toHaveLength(0);
     const [read] = notificationCalls(fetchMock, WINDOWS_PATH);
     expect(read.headers.Authorization).toBe(`Bearer ${passenger}`);
+  });
+
+  it("test_fr_sub_04_add_window_centred_and_save_on_the_right", async () => {
+    renderAt("/subscriptions", notificationFetch(), passenger);
+    const scope = await section();
+    // Add window in the middle under the list, Save windows on the right (redesign-web-shell TD-015).
+    const add = await within(scope).findByRole("button", { name: "Add a window" });
+    expect(add.parentElement).toHaveClass("btn-row", "btn-row--center");
+    expect(within(scope).getByRole("button", { name: "Save windows" }).parentElement).toHaveClass(
+      "btn-row",
+      "btn-row--end"
+    );
   });
 
   it("test_fr_sub_04_window_added_and_saved", async () => {
@@ -256,7 +269,7 @@ describe("Notification time windows", () => {
 
     const scope = await section();
     await within(scope).findAllByTestId("time-window");
-    fireEvent.click(screen.getByRole("button", { name: "PT" }));
+    switchToPortuguese();
 
     const spans = within(scope).getAllByTestId("window-span");
     expect(spans.map((span) => span.textContent)).toEqual([

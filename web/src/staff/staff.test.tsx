@@ -158,6 +158,35 @@ describe("Staff network and schedule screens", () => {
     ]);
   });
 
+  it("test_fr_net_01_staff_lists_have_a_sticky_search", async () => {
+    // Each staff list is searched in the browser, from a form that stays under the top bar (TD-014).
+    renderStaff("/staff/stops");
+    await item("staff-stop", "Santos");
+    const stops = screen.getByRole("searchbox", { name: "Search stops" });
+    expect(stops.closest("form")).toHaveClass("search-form--sticky");
+    fireEvent.change(stops, { target: { value: "SODRE" } });
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    expect(screen.getAllByTestId("staff-stop").map((li) => li.querySelector("h3")?.textContent)).toEqual([
+      expect.stringContaining("Cais do Sodré"),
+    ]);
+    cleanup();
+
+    renderStaff("/staff/lines");
+    await item("staff-line", "Alcântara");
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search lines" }), { target: { value: "belem" } });
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    expect(screen.getAllByTestId("staff-line")).toHaveLength(1);
+    expect(screen.getByTestId("staff-line")).toHaveTextContent("Belém");
+    cleanup();
+
+    renderStaff("/staff/schedules");
+    await screen.findAllByTestId("staff-schedule");
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search schedules" }), { target: { value: "no such" } });
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    expect(screen.queryAllByTestId("staff-schedule")).toHaveLength(0);
+    expect(screen.getByText("Nothing matches your search.")).toBeInTheDocument();
+  });
+
   it("test_fr_net_01_stop_in_use_stays_active", async () => {
     const fetchMock = renderStaff(
       "/staff/stops",
@@ -579,6 +608,23 @@ describe("Staff network and schedule screens", () => {
       adminCalls(fetchMock, `/api/v1/admin/trips/${TRIP_TO_COME}/capacity`, "PUT").map((c) => c.body)
     ).toEqual([{ capacity: 100 }]);
     await waitFor(() => expect(tripsRead(fetchMock)).toBe(2));
+  });
+
+  it("test_fr_occ_01_trips_searched_by_departure_time", async () => {
+    // No line chosen, no list and no search; then the trips are found by their departure time (TD-014).
+    renderStaff("/staff/trips");
+    expect(screen.queryByRole("searchbox", { name: "Search trips by departure time" })).not.toBeInTheDocument();
+    cleanup();
+    await openTrips();
+    await item("staff-trip", "18:30");
+    const before = screen.getAllByTestId("staff-trip").length;
+    expect(before).toBeGreaterThan(1);
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search trips by departure time" }), {
+      target: { value: "18:30" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    expect(screen.getAllByTestId("staff-trip").every((trip) => trip.textContent?.includes("18:30"))).toBe(true);
+    expect(screen.getAllByTestId("staff-trip").length).toBeLessThan(before);
   });
 
   it("test_fr_occ_01_started_or_cancelled_trip_read_only", async () => {

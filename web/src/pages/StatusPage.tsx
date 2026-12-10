@@ -46,9 +46,11 @@ export function StatusPage({ clients }: { clients: ServiceClients }) {
           );
         })}
       </ul>
-      <button type="button" className="btn-secondary" onClick={() => void refresh()}>
-        {t("status.checkAgain")}
-      </button>
+      <div className="btn-row btn-row--center">
+        <button type="button" className="btn-secondary" onClick={() => void refresh()}>
+          {t("status.checkAgain")}
+        </button>
+      </div>
     </section>
   );
 }

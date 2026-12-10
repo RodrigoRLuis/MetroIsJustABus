@@ -6,6 +6,8 @@ import { lisbonClockTime, lisbonDate } from "../format/time";
 import { useI18n } from "../i18n";
 import type { TranslationKey } from "../i18n/en";
 import { StaffReadError, useStaff, useStaffResource, useStaffWrite, WriteFeedback } from "./shared";
+import { useListSearch } from "../shell/ListSearch";
+import { useShowMore } from "../shell/ShowMore";
 
 const TRIP_STATUS_KEY: Record<Trip["status"], TranslationKey> = {
   scheduled: "staff.trips.status.scheduled",
@@ -74,6 +76,13 @@ export function TripsPage() {
   const { busy, feedback, run } = useStaffWrite();
   const nowMs = nowSeconds() * 1000;
 
+  // Searched in the browser; the form stays under the top bar (redesign-web-shell TD-014).
+  const tripSearch = useListSearch(trips.data, (trip) => (trip.stops[0] ? lisbonClockTime(trip.stops[0].scheduled_at, trip.service_day).time : trip.trip_id), t("staff.trips.search"));
+  const { visible: shownTrips, more: shownTripsMore, listRef: shownTripsRef } = useShowMore(
+    tripSearch.results,
+    tripSearch.query
+  );
+
   return (
     <section className="card" aria-labelledby="page-heading">
       <h2 id="page-heading">{t("staff.trips.title")}</h2>
@@ -108,6 +117,7 @@ export function TripsPage() {
 
       <WriteFeedback feedback={feedback} />
 
+      {lineId && tripSearch.form}
       {!lineId ? (
         <p>{t("staff.trips.chooseLine")}</p>
       ) : trips.error ? (
@@ -116,46 +126,51 @@ export function TripsPage() {
         <Loading />
       ) : trips.data.length === 0 ? (
         <p>{t("staff.trips.none")}</p>
+      ) : shownTrips.length === 0 ? (
+        tripSearch.noMatch
       ) : (
-        <ul className="item-list staff-list">
-          {trips.data.map((trip) => {
-            const first = trip.stops[0];
-            const departure = first ? lisbonClockTime(first.scheduled_at, trip.service_day) : null;
-            const name = `${t("staff.trips.trip")} ${departure?.time ?? trip.trip_id}`;
-            return (
-              <li key={trip.trip_id} data-testid="staff-trip">
-                <h3>
-                  {departure ? <ClockTimeText value={departure} /> : trip.trip_id}{" "}
-                  <span className={`status-tag status-tag--${trip.status}`}>
-                    {t(TRIP_STATUS_KEY[trip.status])}
-                  </span>
-                </h3>
-                <p>
-                  {t("staff.schedules.capacity")}: {trip.capacity}
-                </p>
-                {capacityChangeable(trip, nowMs) ? (
-                  <CapacityForm
-                    key={`${trip.trip_id}-${trip.capacity}`}
-                    trip={trip}
-                    busy={busy}
-                    label={`${t("staff.trips.newCapacity")}: ${name}`}
-                    onSubmit={(capacity) =>
-                      void run(() => admin.overrideCapacity(token, trip.trip_id, capacity), {
-                        write: "change",
-                        done: "staff.trips.capacityChanged",
-                        reload: trips.reload,
-                        // TRIP_STATE_INVALID: the trip started or was cancelled meanwhile.
-                        reloadWhenRejected: true,
-                      })
-                    }
-                  />
-                ) : (
-                  <p className="form-hint">{t("staff.trips.readOnly")}</p>
-                )}
-              </li>
-            );
-          })}
-        </ul>
+        <>
+          <ul ref={shownTripsRef} className="item-list staff-list">
+            {shownTrips.map((trip) => {
+              const first = trip.stops[0];
+              const departure = first ? lisbonClockTime(first.scheduled_at, trip.service_day) : null;
+              const name = `${t("staff.trips.trip")} ${departure?.time ?? trip.trip_id}`;
+              return (
+                <li key={trip.trip_id} data-testid="staff-trip">
+                  <h3>
+                    {departure ? <ClockTimeText value={departure} /> : trip.trip_id}{" "}
+                    <span className={`status-tag status-tag--${trip.status}`}>
+                      {t(TRIP_STATUS_KEY[trip.status])}
+                    </span>
+                  </h3>
+                  <p>
+                    {t("staff.schedules.capacity")}: {trip.capacity}
+                  </p>
+                  {capacityChangeable(trip, nowMs) ? (
+                    <CapacityForm
+                      key={`${trip.trip_id}-${trip.capacity}`}
+                      trip={trip}
+                      busy={busy}
+                      label={`${t("staff.trips.newCapacity")}: ${name}`}
+                      onSubmit={(capacity) =>
+                        void run(() => admin.overrideCapacity(token, trip.trip_id, capacity), {
+                          write: "change",
+                          done: "staff.trips.capacityChanged",
+                          reload: trips.reload,
+                          // TRIP_STATE_INVALID: the trip started or was cancelled meanwhile.
+                          reloadWhenRejected: true,
+                        })
+                      }
+                    />
+                  ) : (
+                    <p className="form-hint">{t("staff.trips.readOnly")}</p>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+          {shownTripsMore}
+        </>
       )}
     </section>
   );

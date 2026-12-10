@@ -11,6 +11,8 @@ import {
   useStaffWrite,
   WriteFeedback,
 } from "./shared";
+import { useListSearch } from "../shell/ListSearch";
+import { useShowMore } from "../shell/ShowMore";
 
 interface StopFields {
   name: string;
@@ -126,6 +128,13 @@ export function StopsPage() {
         .map((key) => [key, input[key]])
     );
 
+  // Searched in the browser; the form stays under the top bar (redesign-web-shell TD-014).
+  const stopSearch = useListSearch(stops.data, (stop) => stop.name, t("staff.stops.search"));
+  const { visible: shownStops, more: shownStopsMore, listRef: shownStopsRef } = useShowMore(
+    stopSearch.results,
+    stopSearch.query
+  );
+
   return (
     <>
       <section className="card" aria-labelledby="page-heading">
@@ -147,76 +156,82 @@ export function StopsPage() {
 
       <section className="card" aria-labelledby="stop-list-heading">
         <h2 id="stop-list-heading">{t("staff.stops.listTitle")}</h2>
+        {stopSearch.form}
         {stops.error ? (
           <StaffReadError error={stops.error} onRetry={stops.reload} />
         ) : stops.loading || !stops.data ? (
           <Loading />
         ) : stops.data.length === 0 ? (
           <p>{t("staff.stops.none")}</p>
+        ) : shownStops.length === 0 ? (
+          stopSearch.noMatch
         ) : (
-          <ul className="item-list staff-list">
-            {stops.data.map((stop) => (
-              <li key={stop.stop_id} data-testid="staff-stop">
-                <h3>
-                  {stop.name} <StatusLabel status={stop.status} />
-                </h3>
-                <p className="form-hint">
-                  {stop.latitude}, {stop.longitude}
-                </p>
-                {stop.status === "active" &&
-                  (editing === stop.stop_id ? (
-                    <StopForm
-                      initial={stop}
-                      submitLabel={t("staff.save")}
-                      busy={busy}
-                      onCancel={() => setEditing(null)}
-                      onSubmit={async (input) => {
-                        const update = changed(stop, input);
-                        if (Object.keys(update).length === 0) {
-                          setEditing(null);
-                          return true;
-                        }
-                        const ok = await run(() => admin.updateStop(token, stop.stop_id, update), {
-                          write: "change",
-                          done: "staff.stops.updated",
-                          reload: stops.reload,
-                        });
-                        if (ok) {
-                          setEditing(null);
-                        }
-                        return ok;
-                      }}
-                    />
-                  ) : (
-                    <div className="btn-row">
-                      <button
-                        type="button"
-                        className="btn-secondary"
-                        disabled={busy}
-                        aria-label={`${t("staff.edit")} ${stop.name}`}
-                        onClick={() => setEditing(stop.stop_id)}
-                      >
-                        {t("staff.edit")}
-                      </button>
-                      <ConfirmAction
-                        label={`${t("staff.deactivate")} ${stop.name}`}
-                        question={t("staff.stops.deactivateQuestion")}
-                        confirmLabel={t("staff.deactivate")}
-                        danger
+          <>
+            <ul ref={shownStopsRef} className="item-list staff-list">
+              {shownStops.map((stop) => (
+                <li key={stop.stop_id} data-testid="staff-stop">
+                  <h3>
+                    {stop.name} <StatusLabel status={stop.status} />
+                  </h3>
+                  <p className="form-hint">
+                    {stop.latitude}, {stop.longitude}
+                  </p>
+                  {stop.status === "active" &&
+                    (editing === stop.stop_id ? (
+                      <StopForm
+                        initial={stop}
+                        submitLabel={t("staff.save")}
                         busy={busy}
-                        onConfirm={() =>
-                          void run(() => admin.deactivateStop(token, stop.stop_id), {
+                        onCancel={() => setEditing(null)}
+                        onSubmit={async (input) => {
+                          const update = changed(stop, input);
+                          if (Object.keys(update).length === 0) {
+                            setEditing(null);
+                            return true;
+                          }
+                          const ok = await run(() => admin.updateStop(token, stop.stop_id, update), {
                             write: "change",
-                            done: "staff.stops.deactivated",
+                            done: "staff.stops.updated",
                             reload: stops.reload,
-                          })
-                        }
+                          });
+                          if (ok) {
+                            setEditing(null);
+                          }
+                          return ok;
+                        }}
                       />
-                    </div>
-                  ))}
-              </li>
-            ))}
-          </ul>
+                    ) : (
+                      <div className="btn-row">
+                        <button
+                          type="button"
+                          className="btn-secondary"
+                          disabled={busy}
+                          aria-label={`${t("staff.edit")} ${stop.name}`}
+                          onClick={() => setEditing(stop.stop_id)}
+                        >
+                          {t("staff.edit")}
+                        </button>
+                        <ConfirmAction
+                          label={`${t("staff.deactivate")} ${stop.name}`}
+                          question={t("staff.stops.deactivateQuestion")}
+                          confirmLabel={t("staff.deactivate")}
+                          danger
+                          busy={busy}
+                          onConfirm={() =>
+                            void run(() => admin.deactivateStop(token, stop.stop_id), {
+                              write: "change",
+                              done: "staff.stops.deactivated",
+                              reload: stops.reload,
+                            })
+                          }
+                        />
+                      </div>
+                    ))}
+                </li>
+              ))}
+            </ul>
+            {shownStopsMore}
+          </>
         )}
       </section>
     </>

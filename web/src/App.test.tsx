@@ -4,6 +4,7 @@ import { App } from "./App";
 import { createServiceClients } from "./api/services";
 import { SESSION_STORAGE_KEY } from "./auth/AuthContext";
 import { I18nProvider } from "./i18n";
+import { chooseInAppMenu } from "./test/appMenu";
 
 // Fixed clock (config.yaml: no real clocks in tests); tokens expire 30 minutes after it.
 const NOW = Date.UTC(2026, 11, 1, 12, 0, 0) / 1000;
@@ -146,8 +147,8 @@ describe("App shell, routing, role gating, and graceful degradation", () => {
     const fetchMock = notificationDownFetch();
     renderApp(fetchMock);
 
-    // Linked from the footer, for visitors too.
-    fireEvent.click(within(screen.getByRole("contentinfo")).getByRole("link", { name: "System status" }));
+    // Linked from the top bar menu, for visitors too.
+    chooseInAppMenu("System status", "link");
     expect(screen.getByRole("heading", { level: 2, name: "System status" })).toBeInTheDocument();
 
     await waitFor(() => expect(screen.getByTestId("status-notification")).toHaveTextContent("Service unavailable"));
@@ -160,6 +161,8 @@ describe("App shell, routing, role gating, and graceful degradation", () => {
     const healthReads = () => fetchMock.mock.calls.filter(([url]) => String(url).endsWith("/health")).length;
     // One read per backend, and the client's one retry of notification's failed GET.
     expect(healthReads()).toBe(4);
+    // In the middle of the card (redesign-web-shell TD-015).
+    expect(screen.getByRole("button", { name: "Check again" }).parentElement).toHaveClass("btn-row", "btn-row--center");
     fireEvent.click(screen.getByRole("button", { name: "Check again" }));
     await waitFor(() => expect(healthReads()).toBe(8));
   });

@@ -269,15 +269,18 @@ export function NotificationsPage() {
   return (
     <section className="card" aria-labelledby="page-heading">
       <h2 id="page-heading">{t("notify.title")}</h2>
-      <p>{t("notify.description")}</p>
-      <button
-        type="button"
-        className="btn-secondary"
-        disabled={state.loading}
-        onClick={() => void load()}
-      >
-        {t("notify.refresh")}
-      </button>
+      {/* Refresh to the right of the description, under it on a narrow screen (redesign-web-shell TD-015). */}
+      <div className="split-row">
+        <p>{t("notify.description")}</p>
+        <button
+          type="button"
+          className="btn-secondary"
+          disabled={state.loading}
+          onClick={() => void load()}
+        >
+          {t("notify.refresh")}
+        </button>
+      </div>
       {state.items.length > 0 && (
         <ul className="item-list notification-list">
           {state.items.map((notification) => (
