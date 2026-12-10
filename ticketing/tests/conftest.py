@@ -6,6 +6,7 @@ import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 
+from testsupport.clock import FixedClock
 from ticketing.app import create_app
 
 NOW = 1800000000
@@ -21,13 +22,12 @@ def keys():
 
 
 @pytest.fixture
-def token(keys, monkeypatch):
-    class FixedClock(datetime):
-        @classmethod
-        def now(cls, tz=None):
-            return datetime.fromtimestamp(NOW, tz)
+def auth_clock():
+    return FixedClock(datetime.fromtimestamp(NOW, timezone.utc))
 
-    monkeypatch.setattr(jwt.api_jwt, "datetime", FixedClock)
+
+@pytest.fixture
+def token(keys):
     subject = str(uuid4())
 
     def sign(**overrides):
@@ -51,17 +51,20 @@ def database(database_factory):
 
 
 @pytest.fixture
-def app_factory(keys):
+def app_factory(keys, auth_clock):
     pools = []
 
-    def configure(database):
-        app = create_app(database_url=database.app_url)
-        pool = app.extensions["ticketing.catalogue_pool"]
-        pools.append(pool)
-        pool.wait()
+    def configure(database=None):
+        app = create_app(
+            public_key=keys[1].decode("ascii"), clock=auth_clock,
+            database_url=database.app_url if database is not None else "",
+        )
+        pool = app.extensions.get("ticketing.catalogue_pool")
+        if pool is not None:
+            pools.append(pool)
+            pool.wait()
         app.config.update(
             TESTING=True,
-            JWT_PUBLIC_KEY=keys[1],
             OCCUPANCY_CLOCK=lambda: datetime(2026, 12, 8, 12, tzinfo=timezone.utc),
         )
         return app

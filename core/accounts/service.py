@@ -8,8 +8,10 @@ from core.accounts import passwords
 from core.accounts.model import (
     Account,
     AccountGone,
+    CurrentPasswordIncorrect,
     EmailBelongsToNonStaff,
     InvalidCredentials,
+    PasswordUnchanged,
     StaffAccountNotDeletable,
 )
 from core.accounts.tokens import TokenIssuer
@@ -31,6 +33,12 @@ class AccountStore(Protocol):
     def find_active(self, account_id: uuid.UUID) -> Account | None: ...
 
     def update_display_name(self, account_id: uuid.UUID, display_name: str) -> Account | None: ...
+
+    def find_password_hash(self, account_id: uuid.UUID) -> str | None: ...
+
+    def replace_password_hash(
+        self, account_id: uuid.UUID, expected_hash: str, new_hash: str
+    ) -> bool: ...
 
     def anonymise_passenger(self, account_id: uuid.UUID, deleted_at: datetime) -> bool: ...
 
@@ -85,6 +93,29 @@ class AccountService:
         if account is None:
             raise AccountGone()
         return account
+
+    def change_password(
+        self, account_id: uuid.UUID, current_password: str, new_password: str
+    ) -> None:
+        """Replace the own password if `current_password` matches and `new_password` differs from
+        it (add-password-change TD-001, TD-003).
+
+        Both argon2id runs happen before the guarded UPDATE, so no row lock is held while hashing.
+        Losing a race to a concurrent change is answered like a wrong current password, because
+        the password the caller sent is no longer the stored one. Not idempotent (TD-004).
+        """
+        current_hash = self.store.find_password_hash(account_id)
+        if current_hash is None:
+            raise AccountGone()
+        if not passwords.verify_password(current_hash, current_password):
+            raise CurrentPasswordIncorrect()
+        # Only after the check: a verified current_password is the stored password, so comparing the
+        # two fields needs no second argon2id run, and a wrong one is still reported first (TD-001).
+        if new_password == current_password:
+            raise PasswordUnchanged()
+        new_hash = passwords.hash_password(new_password)
+        if not self.store.replace_password_hash(account_id, current_hash, new_hash):
+            raise CurrentPasswordIncorrect()
 
     def delete_own(self, account_id: uuid.UUID, correlation_id: str) -> None:
         """Anonymise a passenger and append core.account.deleted in the same transaction (TD-006).

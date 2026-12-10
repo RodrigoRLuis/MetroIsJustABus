@@ -3,6 +3,8 @@ NFR-SEC-01, NFR-SEC-06, NFR-REL-02; TD-001, TD-004, TD-005, TD-006)."""
 
 import logging
 import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import datetime, timezone
 
 import jwt
@@ -22,6 +24,8 @@ PASSWORD = "correct-horse-1"
 ACCOUNTS = "/api/v1/accounts"
 SESSIONS = "/api/v1/sessions"
 ME = "/api/v1/accounts/me"
+PASSWORD_PATH = "/api/v1/accounts/me/password"
+NEW_PASSWORD = "new-password-22"
 TOKEN_SCHEMA = contracts.uri(contracts.CONTRACTS / "tokens" / "access-token-v1.schema.json")
 DELETED_EVENT_SCHEMA = contracts.uri(
     contracts.CONTRACTS / "events" / "core.account.deleted-v1.schema.json"
@@ -282,6 +286,180 @@ def test_fr_acc_03_deleted_account_token_unauthenticated(client):
         assert_error(response, 401, "AUTHENTICATION_REQUIRED")
 
 
+# FR-ACC-03 password change (add-password-change) -------------------------------------------------
+
+
+def change_password(client, headers, current=PASSWORD, new=NEW_PASSWORD):
+    return client.post(
+        PASSWORD_PATH, headers=headers, json={"current_password": current, "new_password": new}
+    )
+
+
+def password_hashes(owner) -> dict:
+    return dict(owner.execute("SELECT id, password_hash FROM accounts").fetchall())
+
+
+def test_fr_acc_03_passenger_changes_password_new_signs_in_old_refused(client, owner):
+    account_id = register(client).json["account_id"]
+    register(client, email="rui@example.org")
+    before = password_hashes(owner)
+
+    response = change_password(client, bearer(client))
+
+    assert response.status_code == 204
+    assert response.get_data() == b""
+    assert login(client, password=NEW_PASSWORD).status_code == 200
+    assert_error(login(client), 401, "INVALID_CREDENTIALS")
+    after = password_hashes(owner)
+    changed = {key for key in before if before[key] != after[key]}
+    assert {str(key) for key in changed} == {account_id}
+    assert after[changed.pop()].startswith("$argon2id$")
+
+
+def test_fr_acc_04_staff_changes_password(client, core_db, clock):
+    create_staff(core_db, clock)
+
+    response = change_password(client, bearer(client, email="staff@example.org"))
+
+    assert response.status_code == 204
+    headers = bearer(client, email="staff@example.org", password=NEW_PASSWORD)
+    assert client.get(ME, headers=headers).json["role"] == "staff"
+
+
+def test_fr_acc_03_wrong_current_password_same_error_unchanged(client, owner):
+    account_id = register(client).json["account_id"]
+    register(client, email="rui@example.org", password="rui-password-77")
+    headers = bearer(client)
+    before = account_row(owner, account_id)
+
+    responses = [
+        change_password(client, headers, current=current)
+        for current in (" ", "correct-horse-2", "rui-password-77")  # blank, near miss, another's
+    ]
+
+    for response in responses:
+        assert_error(response, 422, "CURRENT_PASSWORD_INCORRECT")
+        assert contracts.validate_response(PASSWORD_PATH, "post", 422, response.json) == []
+    assert len({response.json["error"]["message"] for response in responses}) == 1
+    assert account_row(owner, account_id) == before
+    assert login(client).status_code == 200
+    # A 422 does not end the session: the same token still works.
+    assert client.get(ME, headers=headers).status_code == 200
+
+
+def test_fr_acc_03_deleted_account_token_cannot_change_password(client, owner):
+    account_id = register(client).json["account_id"]
+    headers = bearer(client)
+    assert client.delete(ME, headers=headers).status_code == 204
+
+    response = change_password(client, headers)
+
+    assert_error(response, 401, "AUTHENTICATION_REQUIRED")
+    assert contracts.validate_response(PASSWORD_PATH, "post", 401, response.json) == []
+    assert account_row(owner, account_id)["password_hash"] is None
+
+
+def test_fr_acc_02_earlier_token_valid_until_expiry_after_password_change(client, owner, clock):
+    account_id = register(client).json["account_id"]
+    earlier = bearer(client)  # iat is NOW
+    assert change_password(client, earlier).status_code == 204
+
+    clock.advance(60)
+    assert client.get(ME, headers=earlier).status_code == 200
+
+    clock.advance(1801 - 60)  # 1801 s after iat: expired (ADR-005)
+    assert_error(client.get(ME, headers=earlier), 401, "AUTHENTICATION_REQUIRED")
+    # An expired token cannot change the password either; nothing is written.
+    before = account_row(owner, account_id)
+    response = change_password(client, earlier, current=NEW_PASSWORD, new="third-password-3")
+    assert_error(response, 401, "AUTHENTICATION_REQUIRED")
+    assert account_row(owner, account_id) == before
+
+
+def test_fr_acc_03_concurrent_password_changes_one_wins(app, owner):
+    client = app.test_client()
+    register(client)
+    headers = bearer(client)
+    first, second = app.test_client(), app.test_client()
+
+    responses = in_parallel(
+        lambda: change_password(first, headers, new="first-password-1"),
+        lambda: change_password(second, headers, new="second-password-2"),
+    )
+
+    assert sorted(response.status_code for response in responses) == [204, 422]
+    loser = next(response for response in responses if response.status_code == 422)
+    assert loser.json["error"]["code"] == "CURRENT_PASSWORD_INCORRECT"
+    winner = "first-password-1" if responses[0].status_code == 204 else "second-password-2"
+    loser_password = ({"first-password-1", "second-password-2"} - {winner}).pop()
+    assert login(client, password=winner).status_code == 200
+    assert_error(login(client, password=loser_password), 401, "INVALID_CREDENTIALS")
+    assert_error(login(client), 401, "INVALID_CREDENTIALS")
+
+
+def test_fr_acc_03_repeated_password_change_incorrect(client):
+    register(client)
+    headers = bearer(client)
+
+    assert change_password(client, headers).status_code == 204
+    repeated = change_password(client, headers)
+
+    assert_error(repeated, 422, "CURRENT_PASSWORD_INCORRECT")
+    assert login(client, password=NEW_PASSWORD).status_code == 200
+
+
+def test_fr_acc_03_new_password_equal_to_current_unchanged(client, owner):
+    account_id = register(client).json["account_id"]
+    headers = bearer(client)
+    before = account_row(owner, account_id)
+
+    unchanged = change_password(client, headers, new=PASSWORD)
+    # A wrong current password is reported first, even when the new password equals it (TD-001).
+    wrong = change_password(client, headers, current="wrong-password-1", new="wrong-password-1")
+
+    assert_error(unchanged, 422, "PASSWORD_UNCHANGED")
+    assert_error(wrong, 422, "CURRENT_PASSWORD_INCORRECT")
+    for response in (unchanged, wrong):
+        assert contracts.validate_response(PASSWORD_PATH, "post", 422, response.json) == []
+    assert account_row(owner, account_id) == before
+    assert login(client).status_code == 200
+
+
+@pytest.mark.parametrize("moment", ["before_update", "after_update"])
+def test_fr_acc_03_connection_drop_mid_change_old_password_signs_in(
+    client, owner, monkeypatch, moment
+):
+    account_id = register(client).json["account_id"]
+    headers = bearer(client)
+    before = account_row(owner, account_id)
+    replace = AccountRepository.replace_password_hash
+
+    def end_connection(repository):
+        # The timeout makes the call wait until the backend is gone, so the request's next
+        # statement or its commit cannot reach it.
+        pid = repository.connection.info.backend_pid
+        assert owner.execute("SELECT pg_terminate_backend(%s, 5000)", (pid,)).fetchone()[0]
+
+    def dropping_replace(self, account_id, expected_hash, new_hash):
+        if moment == "before_update":
+            end_connection(self)
+        replaced = replace(self, account_id, expected_hash, new_hash)
+        if moment == "after_update":
+            assert replaced  # the update ran, inside the uncommitted transaction
+            end_connection(self)
+        return replaced
+
+    monkeypatch.setattr(AccountRepository, "replace_password_hash", dropping_replace)
+
+    response = change_password(client, headers)
+
+    assert_error(response, 503, "DEPENDENCY_UNAVAILABLE")
+    assert contracts.validate_response(PASSWORD_PATH, "post", 503, response.json) == []
+    assert account_row(owner, account_id) == before
+    assert login(client).status_code == 200
+    assert_error(login(client, password=NEW_PASSWORD), 401, "INVALID_CREDENTIALS")
+
+
 # FR-ACC-05 ------------------------------------------------------------------------------------
 
 
@@ -409,7 +587,8 @@ class ListHandler(logging.Handler):
         self.lines.append(self.format(record))
 
 
-def test_nfr_sec_06_no_password_hash_or_token_in_logs(client, owner):
+@contextmanager
+def captured_logs() -> Iterator[ListHandler]:
     # Attached after create_app, which replaces the root handlers with the JSON one.
     root = logging.getLogger()
     handler = ListHandler()
@@ -418,13 +597,18 @@ def test_nfr_sec_06_no_password_hash_or_token_in_logs(client, owner):
     root.addHandler(handler)
     root.setLevel(logging.DEBUG)
     try:
+        yield handler
+    finally:
+        root.removeHandler(handler)
+        root.setLevel(previous_level)
+
+
+def test_nfr_sec_06_no_password_hash_or_token_in_logs(client, owner):
+    with captured_logs() as handler:
         account_id = register(client).json["account_id"]
         assert login(client, password="wrong-password-1").status_code == 401
         token = login(client).json["access_token"]
         assert client.get(ME, headers={"Authorization": f"Bearer {token}"}).status_code == 200
-    finally:
-        root.removeHandler(handler)
-        root.setLevel(previous_level)
 
     password_hash = account_row(owner, account_id)["password_hash"]
     log = "\n".join(handler.lines)
@@ -432,3 +616,22 @@ def test_nfr_sec_06_no_password_hash_or_token_in_logs(client, owner):
     assert any("Login failed" in line for line in handler.lines)
     for secret in (PASSWORD, "wrong-password-1", password_hash, token, "ana@example.org"):
         assert secret not in log
+
+
+def test_nfr_sec_06_password_change_secrets_not_in_logs_or_responses(client, owner):
+    account_id = register(client).json["account_id"]
+    headers = bearer(client)
+    old_hash = account_row(owner, account_id)["password_hash"]
+
+    with captured_logs() as handler:
+        changed = change_password(client, headers)
+        refused = change_password(client, headers, current="wrong-password-1", new="other-pass-33")
+
+    assert (changed.status_code, refused.status_code) == (204, 422)
+    new_hash = account_row(owner, account_id)["password_hash"]
+    assert any(f"Password changed account_id={account_id}" in line for line in handler.lines)
+    assert any(f"Password change refused account_id={account_id}" in line for line in handler.lines)
+    bodies = [response.get_data(as_text=True) for response in (changed, refused)]
+    exposed = "\n".join(handler.lines + bodies)
+    for secret in (PASSWORD, NEW_PASSWORD, "wrong-password-1", "other-pass-33", old_hash, new_hash):
+        assert secret not in exposed

@@ -167,6 +167,8 @@ describe("Staff operation screens", () => {
     );
     const list = region("All disruptions");
     expect(await within(list).findByText(/temporarily unavailable.*cid-down/)).toBeInTheDocument();
+    // Announced to assistive technology (NFR-USA-03).
+    expect(within(list).getByRole("alert")).toHaveTextContent(/temporarily unavailable.*cid-down/);
     fireEvent.click(within(list).getByRole("button", { name: "Retry" }));
     expect(await item("staff-disruption", PLANNED.description)).toBeInTheDocument();
     expect(screen.getByRole("navigation", { name: "Staff sections" })).toBeInTheDocument();
