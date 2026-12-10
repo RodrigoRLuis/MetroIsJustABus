@@ -7,6 +7,7 @@ import { useI18n } from "../i18n";
 import type { TranslationKey } from "../i18n/en";
 import { matchRoute, NavLink } from "../router";
 import { ActivityPage } from "./ActivityPage";
+import { AuditPage } from "./AuditPage";
 import { DisruptionPage } from "./DisruptionPage";
 import { DisruptionsPage } from "./DisruptionsPage";
 import { LinesPage } from "./LinesPage";
@@ -55,6 +56,7 @@ const SECTIONS: Array<{ to: string; label: TranslationKey; description: Translat
     label: "staff.menu.activity",
     description: "staff.menu.activityDescription",
   },
+  { to: "/staff/audit", label: "staff.menu.audit", description: "staff.menu.auditDescription" },
 ];
 
 function AccessNotice({ onSignIn }: { onSignIn?: () => void }) {
@@ -131,6 +133,8 @@ export function StaffArea({
         return <OccupancyPage />;
       case "/staff/activity":
         return <ActivityPage />;
+      case "/staff/audit":
+        return <AuditPage />;
       default:
         return (
           <section className="card" aria-labelledby="page-heading">

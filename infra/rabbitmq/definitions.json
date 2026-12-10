@@ -4,6 +4,36 @@
       "name": "/"
     }
   ],
+  "permissions": [
+    {
+      "user": "core",
+      "vhost": "/",
+      "configure": "^$",
+      "write": "^core\\.events\\.v1$",
+      "read": "^$"
+    },
+    {
+      "user": "ticketing",
+      "vhost": "/",
+      "configure": "^$",
+      "write": "^$",
+      "read": "^ticketing\\.core-events\\.v1$"
+    },
+    {
+      "user": "notification",
+      "vhost": "/",
+      "configure": "^$",
+      "write": "^notification\\.retry$",
+      "read": "^notification\\.core-events\\.v1$"
+    },
+    {
+      "user": "dlq-replay",
+      "vhost": "/",
+      "configure": "^$",
+      "write": "^amq\\.default$",
+      "read": "^(ticketing|notification)\\.core-events\\.v1\\.dlq$"
+    }
+  ],
   "exchanges": [
     {
       "name": "core.events.v1",
