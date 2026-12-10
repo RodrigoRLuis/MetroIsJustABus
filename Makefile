@@ -1,4 +1,4 @@
-.PHONY: test test-integration test-performance lint validate compose-up compose-down dev-keys
+.PHONY: test test-integration test-performance lint validate compose-up compose-down dev-keys demo-seed
 
 PYTHON_SOURCES := shared core ticketing notification tests testsupport conftest.py infra
 
@@ -71,3 +71,9 @@ compose-down:
 # Writes a local RS256 key pair into the git-ignored .env (created from .env.example if missing).
 dev-keys:
 	python infra/dev_keys.py .env
+
+# Demo data through the public APIs (seed-demo-data). Credentials come only from the git-ignored file
+# DEMO_ENV_FILE, never from arguments (TD-009). Dry run first: `make demo-seed ARGS=--dry-run`.
+DEMO_ENV_FILE ?= .env
+demo-seed:
+	set -a; . "$(abspath $(DEMO_ENV_FILE))"; set +a; python -m infra.demo.seed $(ARGS)
