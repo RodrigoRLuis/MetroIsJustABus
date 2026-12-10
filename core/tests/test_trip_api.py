@@ -524,7 +524,8 @@ def test_fr_inf_05_projected_paging_yields_each_trip_once():
     filters = {"service_day_from": date(2026, 12, 14), "service_day_to": date(2026, 12, 24),
                "include_projected": True}
     whole, _ = world.page(limit=500, **filters)
-    assert len(whole) == 3 * 20 + 8 * (20 + 9)
+    # The task ran for LINE only: L7's days within the window are projected too (TD-004).
+    assert len(whole) == 3 * 20 + 3 * 9 + 8 * (20 + 9)
 
     for limit in (50, 60, 7):
         items, sizes = every_page(world, limit, **filters)
@@ -595,3 +596,133 @@ def test_fr_inf_05_narrowed_disruptions_give_the_same_projected_trip():
         full = effects.apply(trip, times, None, [case], WINDOW_NOW)
         narrowed = effects.apply(trip, times, None, spanning([case], times), WINDOW_NOW)
         assert (narrowed.status, narrowed.stops) == (full.status, full.stops), case
+
+
+# Days the window has entered but not stored yet (review of PR #168; TD-004, TD-005)
+
+
+def test_fr_inf_05_day_entered_window_projected_until_generated():
+    # The task last ran at 2026-12-09T23:10Z, when the window ended on 2026-12-15.
+    world = World(now=datetime(2026, 12, 9, 23, 10, tzinfo=timezone.utc))
+    line_trips(world, valid_from=date(2026, 12, 1), departures=SIXTY_A_DAY)
+    world.run_window()
+    # 00:20Z on 2026-12-10: 2026-12-16 has entered the window, and the next run has not come.
+    world.clock.now = datetime(2026, 12, 10, 0, 20, tzinfo=timezone.utc)
+    day = date(2026, 12, 16)
+    assert window_end(world.clock()) == day
+    filters = {"line_id": LINE, "service_day_from": day, "service_day_to": day,
+               "include_projected": True}
+
+    items, position = world.page(**filters)
+
+    assert len(items) == 60 and projected(items) == items
+    assert {item["service_day"] for item in items} == {"2026-12-16"}
+    assert valid_page(items, position)
+
+    world.run_window()
+    items, position = world.page(**filters)
+
+    assert len(items) == 60 and projected(items) == []
+    assert valid_page(items, position)
+
+
+def test_fr_inf_05_worker_down_days_projected():
+    # The worker stops at 2026-12-10T10:00Z, after storing the trips up to 2026-12-16.
+    world = World(now=datetime(2026, 12, 10, 10, 0, tzinfo=timezone.utc))
+    line_trips(world)
+    world.run_window()
+    world.clock.now = datetime(2026, 12, 12, 10, 0, tzinfo=timezone.utc)
+    store = world.lines[LINE]
+    store.trip_key_reads.clear()
+
+    items, position = world.page(
+        line_id=LINE, service_day_from=date(2026, 12, 12), service_day_to=date(2026, 12, 20),
+        include_projected=True,
+    )
+
+    stored = [item for item in items if "trip_id" in item]
+    later = projected(items)
+    assert items == stored + later
+    assert sorted(item["service_day"] for item in stored) == [
+        f"2026-12-{day}" for day in range(12, 17) for _ in range(2)
+    ]
+    assert [item["service_day"] for item in later] == [
+        f"2026-12-{day}" for day in range(17, 21) for _ in range(2)
+    ]
+    # Stored trips' keys are read once, for the requested days within the window only.
+    assert store.trip_key_reads == [(date(2026, 12, 12), date(2026, 12, 18))]
+    assert valid_page(items, position)
+
+
+def test_fr_inf_05_departed_run_of_ungenerated_today_not_projected():
+    # The worker stopped after storing the trips up to 2026-12-16; today 2026-12-17 was never
+    # generated.
+    world = World(now=datetime(2026, 12, 10, 10, 0, tzinfo=timezone.utc))
+    line_trips(world, departures=("08:00", "18:00"))
+    world.run_window()
+    world.clock.now = datetime(2026, 12, 17, 13, 0, tzinfo=timezone.utc)
+    day = date(2026, 12, 17)
+
+    items = day_items(world, day, line_id=LINE)
+
+    assert [(item.get("projected"), item["stops"][0]["local_time"]) for item in items] == [
+        (True, "18:00")
+    ]
+    # The task, once back, generates exactly what was projected: never the departed run.
+    world.run_window()
+    items = day_items(world, day, line_id=LINE)
+    assert [("trip_id" in item, item["stops"][0]["local_time"]) for item in items] == [
+        (True, "18:00")
+    ]
+
+
+class RunsBetweenReads(World):
+    """The trip-window task commits once, after a response's stored part is read and before its
+    projected part is."""
+
+    def __init__(self, now):
+        super().__init__(now)
+        self.pending_run = False
+
+    def project(self, line_id, first, last, now):
+        if self.pending_run:
+            self.pending_run = False
+            self.run_window()
+        return super().project(line_id, first, last, now)
+
+
+def listed_both_ways(world, items) -> set:
+    trips = world.lines[LINE].trips
+    stored = {
+        (str(trips[uuid.UUID(item["trip_id"])].schedule_trip_id), item["service_day"])
+        for item in items if "trip_id" in item
+    }
+    return stored & {(item["schedule_trip_id"], item["service_day"]) for item in projected(items)}
+
+
+def test_fr_inf_05_response_never_lists_a_trip_stored_and_projected():
+    world = RunsBetweenReads(now=datetime(2026, 12, 9, 23, 10, tzinfo=timezone.utc))
+    line_trips(world, valid_from=date(2026, 12, 1), departures=SIXTY_A_DAY)
+    world.run_window()
+    world.clock.now = datetime(2026, 12, 10, 0, 20, tzinfo=timezone.utc)
+    filters = {"line_id": LINE, "service_day_from": date(2026, 12, 15),
+               "service_day_to": date(2026, 12, 17), "include_projected": True}
+    # Without a run in between: 2026-12-15 stored, 2026-12-16 and 2026-12-17 projected.
+    items, _ = world.page(**filters)
+    assert len(items) == 3 * 60 and len(projected(items)) == 2 * 60
+    assert listed_both_ways(world, items) == set()
+
+    # The task stores 2026-12-16 while a client pages: after the stored pages of 2026-12-15 and
+    # before the first projected page.
+    world.pending_run = True
+    items, sizes = every_page(world, 50, **filters)
+
+    assert max(sizes) <= 50 and world.pending_run is False
+    assert listed_both_ways(world, items) == set()
+    assert len({identity(item) for item in items}) == len(items)
+    # 2026-12-16 is missing from these pages, and the next request lists it as stored trips.
+    assert sorted({item["service_day"] for item in items}) == ["2026-12-15", "2026-12-17"]
+    items, _ = world.page(**filters)
+    assert [len(items), len(projected(items))] == [3 * 60, 60]
+    assert {item["service_day"] for item in projected(items)} == {"2026-12-17"}
+    assert listed_both_ways(world, items) == set()

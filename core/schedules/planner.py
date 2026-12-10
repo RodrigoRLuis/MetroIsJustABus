@@ -65,6 +65,13 @@ class PlannerStore(Protocol):
 
     def trips_on_days(self, line_id: uuid.UUID, first: date, last: date) -> list[PlannedTrip]: ...
 
+    def trip_keys(
+        self, line_id: uuid.UUID, first: date, last: date
+    ) -> list[tuple[uuid.UUID, date]]:
+        """The (schedule_trip_id, service_day) of the line's stored trips on the days, in any
+        status, without locking them: what a projection needs to leave them out."""
+        ...
+
     def unstarted_trips(
         self, line_id: uuid.UUID, now: datetime, first: date
     ) -> list[PlannedTrip]: ...
@@ -310,17 +317,25 @@ class TripPlanner:
     def project(
         self, line_id: uuid.UUID, first: date, last: date, now: datetime
     ) -> Iterator[tuple[date, list[ProjectedTrip]]]:
-        """TD-004 of add-rolling-trip-generation: the trips the window will generate on each day
-        of the range after the window, computed as generation does (the day's winner, `stop_times`
-        on the line's current stops, `effects.apply` for a new trip) and writing nothing. No stored
-        trip is read: none is stored after the window. The line's data is read once, on the first
-        day asked for; the days are computed one at a time, so a caller that stops early pays
-        less. Yields each day that has trips, in order."""
-        first = max(first, window_end(now) + timedelta(days=1))
+        """TD-004 of add-rolling-trip-generation: the trips the window has not stored yet on each
+        day of the range from today, as generation will create them (`unstored`: the day's
+        winner's template trips with no stored trip and a first stop after now; `stop_times` on
+        the line's current stops; `effects.apply` for a new trip), writing nothing. Within the
+        window these are the trips of a day the `trip-window` task has not reached yet; after it,
+        where nothing is stored (TD-003), every template trip of the winner. The line's data is
+        read once, on the first day asked for, stored trips' keys only for the days within the
+        window; the days are computed one at a time, so a caller that stops early pays less.
+        Yields each day that has trips, in order."""
+        first = max(first, lisbon_date(now))
         if first > last or self.store.line_status(line_id) != ACTIVE:
             return
         stops = self.store.line_stops(line_id)
         schedules = self.store.published_schedules(line_id, first, last)
+        stored: dict[date, set[uuid.UUID]] = defaultdict(set)
+        last_stored = min(last, window_end(now))
+        if first <= last_stored:
+            for schedule_trip_id, day in self.store.trip_keys(line_id, first, last_stored):
+                stored[day].add(schedule_trip_id)
         # A disruption that names trips cannot name an unstored one (TD-004).
         disruptions = [
             disruption
@@ -332,8 +347,7 @@ class TripPlanner:
             if winner is None:
                 continue
             projected = []
-            for template in winner.trips:
-                times = stop_times(day, template.departure_minutes, stops)
+            for template, times in unstored(winner, day, stored[day], stops, now):
                 trip = PlannedTrip(
                     UNSTORED_TRIP_ID, line_id, winner.schedule_id, template.schedule_trip_id, day,
                     SCHEDULED, template.capacity, template.departure_minutes, times[0].expected_at,
@@ -343,7 +357,8 @@ class TripPlanner:
                     line_id, winner.schedule_id, template.schedule_trip_id, day, state.status,
                     template.capacity, state.stops,
                 ))
-            yield day, projected
+            if projected:
+                yield day, projected
 
     # Steps -------------------------------------------------------------------------------------
 
@@ -361,17 +376,12 @@ class TripPlanner:
     def _missing(
         self, context: LineDays, winner: Schedule, day: date, now: datetime
     ) -> list[tuple[PlannedTrip, list[StopTime]]]:
-        """New trips for the winner's template trips that have no trip on the day yet, in any
-        status, and whose first stop is after now."""
+        """New trips for the template trips `unstored` gives."""
         existing = {trip.schedule_trip_id for trip in context.trips[day]}
-        result = []
-        for template in winner.trips:
-            if template.schedule_trip_id in existing:
-                continue
-            times = stop_times(day, template.departure_minutes, context.stops)
-            if times[0].scheduled_at > now:
-                result.append((new_trip(winner, template, day, times), times))
-        return result
+        return [
+            (new_trip(winner, template, day, times), times)
+            for template, times in unstored(winner, day, existing, context.stops, now)
+        ]
 
     def _insert(
         self, trips: list[tuple[PlannedTrip, list[StopTime]]], now: datetime, cid: str
@@ -497,6 +507,26 @@ class TripPlanner:
         self.outbox.append(
             event_envelope(event_type, data, correlation_id, "core", occurred_at=now)
         )
+
+
+def unstored(
+    winner: Schedule,
+    day: date,
+    stored: set[uuid.UUID],
+    stops: Sequence[LineStop],
+    now: datetime,
+) -> list[tuple[TemplateTrip, list[StopTime]]]:
+    """The winner's template trips that have no trip on the day yet, in any status, and whose
+    first stop is after now, with their stop times: what generation creates and what projection
+    lists (TD-004 of add-rolling-trip-generation), so the two cannot disagree."""
+    result = []
+    for template in winner.trips:
+        if template.schedule_trip_id in stored:
+            continue
+        times = stop_times(day, template.departure_minutes, stops)
+        if times[0].scheduled_at > now:
+            result.append((template, times))
+    return result
 
 
 def spanning(disruptions: list[Disruption], times: list[StopTime]) -> list[Disruption]:

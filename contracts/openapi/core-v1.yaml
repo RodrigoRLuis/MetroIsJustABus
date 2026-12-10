@@ -358,19 +358,24 @@ paths:
         none for an unknown stop (TD-009 of add-history-and-audit). All filters combine.
 
         Core stores trips only within the rolling window: today in Lisbon and the 6 days after it
-        (ADR-015). With include_projected=true, each requested day after the window is listed through
-        ProjectedTrip items instead: one per template trip of the schedule that wins the day, computed on
+        (ADR-015). With include_projected=true, each requested day from today in Lisbon also lists, as
+        ProjectedTrip items, the trips core has not stored yet: one per template trip of the schedule that
+        wins the day with no stored trip that day, in any status, and a first stop after now. Within the
+        window these are only the template trips not stored yet, such as those of a day that has entered
+        the window before core generated it; after the window they are all of them. Each is computed on
         each request from the line's current stops with the effects of the disruptions that cover it by
         line, stop and time, marked projected and without trip_id or updated_at, because it is not
         stored. Deactivated lines and days without a winning schedule have none. The stored part then
         covers only the requested days within the window. The page holds the stored trips in the order
         above, then the projected trips ordered by service_day, departure from the first stop, line_id
         and schedule_trip_id; one limit covers both, so a page can hold the last stored trips and the
-        first projected ones. A later page of projected trips is computed from the schedules published at
-        that time. include_projected requires service_day_to and cannot be combined with updated_since,
-        because catch-up reads see stored trips only: either answers 400 VALIDATION_ERROR. Without
-        include_projected the list holds stored trips only, as before (TD-005 of
-        add-rolling-trip-generation).
+        first projected ones. No response lists a template trip and day both as a stored and as a
+        projected trip. A later page of projected trips is computed from the schedules published, and the
+        trips stored, at that time, so a trip stored while a client pages may be missing from the later
+        projected pages; the next request lists it. include_projected requires service_day_to and cannot
+        be combined with updated_since, because catch-up reads see stored trips only: either answers 400
+        VALIDATION_ERROR. Without include_projected the list holds stored trips only, as before (TD-005
+        of add-rolling-trip-generation).
       x-implemented: true
       x-feature: FEAT-CORE-01
       x-consumers: [ticketing, web]
@@ -398,8 +403,9 @@ paths:
         - name: include_projected
           in: query
           description: >-
-            true lists the days after the rolling window as projected trips (ADR-015). Requires
-            service_day_to; not with updated_since.
+            true also lists, as projected trips, the trips of the requested days from today that core
+            has not stored yet: within the rolling window only the template trips not stored yet, after it
+            all of them (ADR-015). Requires service_day_to; not with updated_since.
           schema: {type: boolean, default: false}
         - name: cursor
           in: query
@@ -1737,8 +1743,8 @@ components:
           type: [string, "null"]
     ProjectedTrip:
       description: >-
-        A trip of a day after the rolling window, as core will generate it when the day enters the window
-        (ADR-015). Computed on each request and never stored, so it has no trip_id or updated_at and is
+        A trip core has not stored yet, as core will generate it when its day is in the rolling window
+        (ADR-015): a day after the window, or a day of the window core has not generated yet. Computed on each request and never stored, so it has no trip_id or updated_at and is
         the data of no event. A later request may show other times or another status if the line, its
         schedules or its disruptions change.
       type: object

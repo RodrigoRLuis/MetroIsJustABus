@@ -1,19 +1,20 @@
 """Trip snapshots (TD-012, TD-014), the capacity override (FR-OCC-01; TD-004, TD-009 of
 add-schedules-and-trips), the next departures at a stop (FR-INF-06; TD-007 of
-add-passenger-consultation) and projected trips past the rolling window (FR-INF-05; TD-004,
-TD-005 of add-rolling-trip-generation): no HTTP, no SQL."""
+add-passenger-consultation) and projected trips, those the rolling window has not stored yet
+(FR-INF-05; TD-004, TD-005 of add-rolling-trip-generation): no HTTP, no SQL."""
 
 import heapq
 import itertools
 import uuid
 from collections.abc import Iterator
 from dataclasses import replace
-from datetime import date, datetime, timedelta
+from datetime import date, datetime
 from typing import Any, Protocol
 
 from core.audit.log import AuditRecorder
 from core.network.model import ACTIVE, Stop, StopNotFound
 from core.trips.model import Position, ProjectedPosition, ProjectedTrip, TripFilter
+from core.trips.timing import lisbon_date
 from platform_common.auth import Clock
 from platform_common.events import event_envelope
 from platform_common.runtime import utc_instant as utc
@@ -182,8 +183,10 @@ class TripService:
     ) -> tuple[list[dict[str, Any]], Position | ProjectedPosition | None]:
         """Return one page and the position after it, or None on the last page. With
         include_projected, the stored trips of the requested days within the window come first,
-        then the projected trips of the later days, under one limit (TD-005 of
-        add-rolling-trip-generation). The caller has checked that service_day_to is given."""
+        then the projected trips of the requested days from today, under one limit (TD-005 of
+        add-rolling-trip-generation). The projected part reads stored trips after the stored part
+        does, so a trip committed in between is left out of both rather than listed twice. The
+        caller has checked that service_day_to is given."""
         if not filters.include_projected:
             return self._stored(filters, after, limit)
         assert self.clock is not None and self.projection is not None
@@ -196,7 +199,7 @@ class TripService:
             items, position = self._stored(within, after, limit)
             if position is not None:
                 return items, position
-        first = max(filters.service_day_from or date.min, end + timedelta(days=1))
+        first = max(filters.service_day_from or date.min, lisbon_date(now))
         room = limit - len(items)
         start = after if isinstance(after, ProjectedPosition) else None
         projected = self._projected(filters, first, start, room + 1, now)

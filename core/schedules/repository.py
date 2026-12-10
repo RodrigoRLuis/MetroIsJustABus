@@ -231,6 +231,17 @@ class ScheduleRepository:
         )
         return [planned_trip(row) for row in rows]
 
+    def trip_keys(
+        self, line_id: uuid.UUID, first: date, last: date
+    ) -> list[tuple[uuid.UUID, date]]:
+        # A read for the projected list: no lock, so it never waits for nor holds back a writer.
+        rows = self._rows(
+            "SELECT schedule_trip_id, service_day FROM trips"
+            " WHERE line_id = %s AND service_day BETWEEN %s AND %s",
+            (line_id, first, last),
+        )
+        return [(row["schedule_trip_id"], row["service_day"]) for row in rows]
+
     def find_trips(self, trip_ids: Sequence[uuid.UUID]) -> list[PlannedTrip]:
         rows = self._rows(
             PLANNED_TRIP + " WHERE trips.id = ANY(%s::uuid[]) ORDER BY trips.id",

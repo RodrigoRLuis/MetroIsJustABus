@@ -14,7 +14,8 @@ class TripFilter:
     updated_since: datetime | None = None
     # Trips with a stop time at the stop, served or not (TD-009 of add-history-and-audit).
     stop_id: uuid.UUID | None = None
-    # The days after the rolling window as projected trips (TD-005 of add-rolling-trip-generation).
+    # Also the trips the rolling window has not stored yet, as projected trips (TD-005 of
+    # add-rolling-trip-generation).
     include_projected: bool = False
 
 
@@ -40,7 +41,7 @@ class ProjectedPosition:
 
 @dataclass(frozen=True)
 class ProjectedTrip:
-    """A trip of a day after the rolling window, as the window will generate it; never stored
+    """A trip the rolling window has not stored yet, as it will generate it; never stored
     (TD-004 of add-rolling-trip-generation)."""
 
     line_id: uuid.UUID

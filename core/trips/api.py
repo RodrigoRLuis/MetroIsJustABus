@@ -161,8 +161,8 @@ def optional(name: str, parse: Any) -> Any:
 
 def service(connection: Any, actor: uuid.UUID | None = None) -> TripService:
     """The capacity override passes the signed-in account as actor of its audit entry (TD-005
-    of add-history-and-audit); reads pass none. The planner projects trips past the window
-    (TD-004 of add-rolling-trip-generation)."""
+    of add-history-and-audit); reads pass none. The planner projects the trips the window has not
+    stored yet (TD-004 of add-rolling-trip-generation)."""
     outbox = Outbox(connection)
     return TripService(
         TripRepository(connection),

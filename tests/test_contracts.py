@@ -1133,6 +1133,10 @@ def test_fr_inf_05_list_trips_contract_declares_projected_trips():
         "then the projected trips ordered by service_day, departure from the first stop,"
         " line_id and schedule_trip_id",
         "one limit covers both",
+        # The revised rule after the review of PR #168: the window's days not stored yet too.
+        "each requested day from today in Lisbon",
+        "Within the window these are only the template trips not stored yet",
+        "No response lists a template trip and day both as a stored and as a projected trip",
     ):
         assert rule in description, rule
 

@@ -35,6 +35,8 @@ class MemoryPlannerStore:
         self.updated: dict[uuid.UUID, datetime] = {}
         self.disruptions: list = []
         self.links: dict[uuid.UUID, set[uuid.UUID]] = {}
+        # The day ranges of trip_keys calls: projection reads stored keys only within the window.
+        self.trip_key_reads: list[tuple[date, date]] = []
 
     def line_status(self, line_id):
         return self.status
@@ -54,6 +56,13 @@ class MemoryPlannerStore:
 
     def trips_on_days(self, line_id, first, last):
         return [trip for trip in self.trips.values() if first <= trip.service_day <= last]
+
+    def trip_keys(self, line_id, first, last):
+        self.trip_key_reads.append((first, last))
+        return [
+            (trip.schedule_trip_id, trip.service_day) for trip in self.trips.values()
+            if first <= trip.service_day <= last
+        ]
 
     def unstarted_trips(self, line_id, now, first):
         return [
