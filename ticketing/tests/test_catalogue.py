@@ -79,10 +79,8 @@ def test_fr_tkt_01_invalid_configuration(invalid):
         validate_terms({**TERMS, **invalid})
 
 
-def test_nfr_sec_01_staff_access(keys, token):
-    app = create_app()
-    app.config.update(JWT_PUBLIC_KEY=keys[1])
-    client = app.test_client()
+def test_nfr_sec_01_staff_access(app_factory, token):
+    client = app_factory().test_client()
     for credentials, status in [
         (None, 401),
         ("bad", 401),
@@ -109,10 +107,8 @@ def test_fr_tkt_02_catalogue_database_unavailable():
     assert response.json["error"]["code"] == "DEPENDENCY_UNAVAILABLE"
 
 
-def test_fr_acc_04_nfr_sec_01_staff_catalogue_access(keys, token):
-    app = create_app()
-    app.config.update(JWT_PUBLIC_KEY=keys[1], TICKETING_DATABASE_URL=None)
-    client = app.test_client()
+def test_fr_acc_04_nfr_sec_01_staff_catalogue_access(app_factory, token):
+    client = app_factory().test_client()
     for credentials, status, code in (
         ({}, 401, "AUTHENTICATION_REQUIRED"),
         ({"Authorization": "Bearer invalid"}, 401, "AUTHENTICATION_REQUIRED"),
@@ -124,17 +120,14 @@ def test_fr_acc_04_nfr_sec_01_staff_catalogue_access(keys, token):
 
 
 @pytest.mark.parametrize("query", ["active=", "active=1", "active=true&active=false"])
-def test_fr_tkt_10_staff_catalogue_rejects_invalid_filter(keys, headers, query):
-    app = create_app()
-    app.config.update(JWT_PUBLIC_KEY=keys[1], TICKETING_DATABASE_URL=None)
-    response = app.test_client().get(f"{ADMIN}?{query}", headers=headers)
+def test_fr_tkt_10_staff_catalogue_rejects_invalid_filter(app_factory, headers, query):
+    response = app_factory().test_client().get(f"{ADMIN}?{query}", headers=headers)
     assert response.status_code == 400
     assert response.json["error"]["code"] == "INVALID_INPUT"
 
 
-def test_nfr_com_05_staff_catalogue_database_unavailable(keys, headers, monkeypatch):
-    app = create_app()
-    app.config.update(JWT_PUBLIC_KEY=keys[1])
+def test_nfr_com_05_staff_catalogue_database_unavailable(app_factory, headers, monkeypatch):
+    app = app_factory()
     for failure in (psycopg.OperationalError, psycopg.errors.QueryCanceled):
         monkeypatch.setattr("ticketing.catalogue_repository.ticketing_connection",
                             Mock(side_effect=failure))

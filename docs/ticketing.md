@@ -4,6 +4,8 @@ The [Ticketing v1 contract](../contracts/openapi/ticketing-v1.yaml) describes th
 
 ## Ticket type catalogue
 
+Ticketing validates `JWT_PUBLIC_KEY` at startup and verifies Core's access tokens locally through the shared verifier from ADR-005. Protected endpoints require the role declared in the OpenAPI contract. Purchases continue to scope the idempotency key to the passenger account UUID in the verified token.
+
 Anyone can list active types at `GET /api/v1/ticket-types` or read one by appending its UUID. An empty catalogue returns 200 with an empty list. Inactive and unknown types return 404 on detail.
 
 Staff use a Core bearer token with `GET /api/v1/admin/ticket-types` to list active and inactive types in UUID order. Send `active=true` or `active=false` to filter by status. Each type includes its latest published revision. When a type has no published revision, the response contains its UUID, active flag and `revision: null`.

@@ -5,7 +5,6 @@ from uuid import uuid4
 import pytest
 
 from testsupport import contracts
-from ticketing.app import create_app
 
 TICKETS = "/api/v1/tickets"
 STAFF_TICKETS = "/api/v1/admin/tickets"
@@ -224,10 +223,8 @@ def test_nfr_dat_03_staff_ticket_purchase_bounds(app, headers, token, type_id, s
     assert [row["ticket_id"] for row in response.json["items"]] == [first]
 
 
-def test_fr_acc_04_nfr_sec_01_staff_ticket_access(keys, token):
-    app = create_app()
-    app.config.update(JWT_PUBLIC_KEY=keys[1], TICKETING_DATABASE_URL=None)
-    client = app.test_client()
+def test_fr_acc_04_nfr_sec_01_staff_ticket_access(app_factory, token):
+    client = app_factory().test_client()
     for auth, status, code in (
         ({}, 401, "AUTHENTICATION_REQUIRED"),
         ({"Authorization": "Bearer invalid"}, 401, "AUTHENTICATION_REQUIRED"),
@@ -244,10 +241,8 @@ def test_fr_acc_04_nfr_sec_01_staff_ticket_access(keys, token):
     "?from=2026-01-01", "?from=2026-01-02T00:00:00Z&until=2026-01-01T00:00:00Z",
     "?from=2026-01-01T00:00:00Z&until=2026-01-01T00:00:00Z",
 ])
-def test_fr_tkt_10_staff_ticket_invalid_queries(keys, headers, suffix):
-    app = create_app()
-    app.config.update(JWT_PUBLIC_KEY=keys[1], TICKETING_DATABASE_URL=None)
-    response = app.test_client().get(STAFF_TICKETS + suffix, headers=headers)
+def test_fr_tkt_10_staff_ticket_invalid_queries(app_factory, headers, suffix):
+    response = app_factory().test_client().get(STAFF_TICKETS + suffix, headers=headers)
     assert (response.status_code, response.json["error"]["code"]) == (400, "INVALID_INPUT")
 
 
