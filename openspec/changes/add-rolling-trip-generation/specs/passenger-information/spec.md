@@ -2,12 +2,12 @@
 
 ## ADDED Requirements
 
-### Requirement: Core projects trips past the generated window
+### Requirement: Core projects the trips the window has not generated yet
 
-With `include_projected=true`, `GET /api/v1/trips` SHALL list each requested day after the rolling window only
-through projected trips: one per template trip of the winning schedule, computed from the line's current stops
-with the effects of the disruptions that cover it, marked `projected: true`, without `trip_id` and `updated_at`.
-Without the parameter the list SHALL be unchanged.
+With `include_projected=true`, `GET /api/v1/trips` SHALL list, for each requested day from today in Lisbon, the
+trips the rolling generation has not stored yet: one projected trip, without `trip_id`, per template trip of the
+winning schedule with no stored trip that day and a first stop after now, with the effects of covering
+disruptions. Without the parameter the list SHALL be unchanged.
 
 Implements: FR-INF-04, FR-INF-05, FR-INF-07, FR-DIS-04, FR-DIS-05, NFR-COM-08
 
@@ -25,6 +25,30 @@ Implements: FR-INF-04, FR-INF-05, FR-INF-07, FR-DIS-04, FR-DIS-05, NFR-COM-08
 
 - **WHEN** a client requests the same list without `include_projected`
 - **THEN** core returns only the stored trips of `2026-12-15` and `2026-12-16`, as before this change.
+
+#### Scenario: A day that has entered the window but is not generated yet
+
+- **GIVEN** a published schedule of line `3` with 60 template trips a day, and the rolling generation last ran at
+  `2026-12-09T23:10:00Z`, so trips are stored up to `2026-12-15`
+- **WHEN** at `2026-12-10T00:20:00Z`, before the next run, a client requests trips of line `3` for `2026-12-16`
+  with `include_projected=true`
+- **THEN** core returns 60 projected trips for `2026-12-16`
+- **AND** after the next run the same request returns the 60 stored trips of `2026-12-16` and no projected trip.
+
+#### Scenario: The worker is down for days
+
+- **GIVEN** core's worker stopped at `2026-12-10T10:00:00Z`, when the trips of line `3` were stored up to
+  `2026-12-16`
+- **WHEN** at `2026-12-12T10:00:00Z` a client requests `2026-12-12` to `2026-12-20` with `include_projected=true`
+- **THEN** core returns the stored trips of `2026-12-12` to `2026-12-16`, then the projected trips of `2026-12-17`
+  to `2026-12-20`.
+
+#### Scenario: Today was never generated
+
+- **GIVEN** core's worker has been stopped for more than 6 days, so no trip of today `2026-12-17` is stored, and
+  the winning schedule has runs departing at `08:00` and `18:00`
+- **WHEN** at `2026-12-17T13:00:00Z` a client requests `2026-12-17` with `include_projected=true`
+- **THEN** core returns the `18:00` run as a projected trip and leaves out the `08:00` run, which has departed.
 
 #### Scenario: Projected trip inside a cancellation
 
@@ -75,16 +99,16 @@ Implements: FR-INF-04, FR-INF-05, FR-INF-07, FR-DIS-04, FR-DIS-05, NFR-COM-08
 
 When projected trips are requested, `GET /api/v1/trips` SHALL return the stored trips in their usual order and
 then the projected trips ordered by service day, departure from the first stop, line and template trip, through
-the same opaque cursor and `limit`. It SHALL refuse `include_projected` without `service_day_to` or together with
-`updated_since`.
+the same opaque cursor and `limit`. No response SHALL list a template trip and day both stored and projected. It
+SHALL refuse `include_projected` without `service_day_to` or together with `updated_since`.
 
 Implements: FR-INF-05, NFR-COM-03, NFR-PRF-01
 
 #### Scenario: Paging through stored and projected trips
 
 - **WHEN** a client follows every `next_cursor` of a list with `include_projected=true` and `limit` `50`
-- **THEN** it receives every stored trip of the range's days within the window once, then every projected trip of
-  the later days once
+- **THEN** it receives every stored trip of the range's days within the window once, then every projected trip
+  once
 - **AND** no page holds more than 50 items.
 
 #### Scenario: Unbounded or catch-up request
@@ -98,6 +122,15 @@ Implements: FR-INF-05, NFR-COM-03, NFR-PRF-01
 - **WHEN** staff publish or withdraw a schedule of the line while a client is paging through its projected trips
 - **THEN** the later pages are computed from the schedules published at the time of each page
 - **AND** every page still answers `200` with items in the documented order.
+
+#### Scenario: The rolling generation runs while a client pages
+
+- **WHEN** the rolling generation stores the trips of a day while a client pages through that day with
+  `include_projected=true`
+- **THEN** every page answers `200` with items in the documented order, and no response lists a template trip and
+  day both as a stored and as a projected trip
+- **AND** a trip stored after the client read the stored pages may be missing from the later projected pages, and
+  the next request lists it.
 
 #### Scenario: Database unavailable while projecting
 
@@ -130,7 +163,8 @@ Implements: FR-INF-04, FR-INF-05, NFR-DAT-03
 
 #### Scenario: Passenger views projected trips of a later date
 
-- **WHEN** core returns trips with `projected` `true` for the picked date
+- **WHEN** core returns trips with `projected` `true` for the picked date, which is after the rolling window or a
+  day of the window that core has not generated yet
 - **THEN** each is listed with its scheduled times and status, marked as planned, without a link to a trip page, and with the disruptions of its line or stops highlighted
 
 #### Scenario: Schedule cannot be loaded

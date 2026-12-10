@@ -119,9 +119,18 @@ Alternatives:
 Serves: FR-INF-04, FR-INF-05, FR-INF-07, FR-DIS-04, FR-DIS-05.
 
 `TripPlanner.project(line_id, first, last, now)` reads what it needs for the line once: status, current stops,
-published schedules over the range and covering disruptions. For each day after the window, it takes the winning
-schedule's template trips, computes their stop times with `stop_times` and applies `effects.apply`, writing
-nothing. No stored trip is read, because none is stored after the window (TD-003).
+published schedules over the range, covering disruptions and, for the days of the range within the window only,
+the `(schedule_trip_id, service_day)` of the line's stored trips. For each day from today in Lisbon, it takes the
+winning schedule's template trips that have no stored trip on the day, in any status, and whose first stop is
+after now. That is the rule of `_missing`, shared rather than copied. It computes their stop times with
+`stop_times` and applies `effects.apply`, writing nothing. After the window no stored trip is read, because none
+is stored there (TD-003), so every template trip of the winner is projected.
+
+Projected trips cover the window's days too (review of PR #168). A day enters the window at Lisbon midnight but is
+stored only by the next `trip-window` run, up to an hour later, and not at all while the worker is down.
+Projecting only after the window left those days empty on the line page (FR-INF-05), although the schedule and the
+planner already know their trips. Projecting what the next run will generate fills them, and the rule yields
+nothing for a day once the run has stored it.
 
 This is the computation that generation and reinstatement do when the day enters the window: the same winner, the
 same stop-time function and the same effects. `test_fr_inf_05_projection_matches_what_the_window_later_generates`
@@ -134,6 +143,9 @@ planner's internals, and its unit tests use a fake.
 
 - Rejected: compute projected trips in `core/trips/` from the timetable read. It would repeat the winner and
   effects rules, and the two could drift apart.
+- Rejected: document the gap as an accepted limit. The line page would lose the newest day for up to an hour every
+  night, and every day the worker misses.
+- Rejected: run the task at Lisbon midnight. It shortens the nightly gap, but not a worker outage or a failed run.
 
 ### TD-005: Contract: opt-in `include_projected`, a separate item schema, cursor version 2
 
@@ -144,15 +156,22 @@ Serves: NFR-COM-03, NFR-COM-08, FR-INF-05.
 - `TripPage.items` becomes `oneOf: [Trip, ProjectedTrip]`. `ProjectedTrip` has `projected` (const `true`),
   `line_id`, `schedule_id`, `schedule_trip_id`, `service_day`, `status` (`scheduled` or `cancelled`),
   `capacity` and `stops`. The `Trip` schema, and therefore every event, is unchanged.
-- With `include_projected=true`, the stored part covers only the requested days within the window, because the
-  days after it are listed through projected trips (TD-004).
+- With `include_projected=true`, the stored part covers the requested days within the window. The projected part
+  covers the requested days from today: within the window only the template trips not stored yet, after it all
+  of them (TD-004).
+- The projected part reads stored trips after the stored part does. A trip committed in between is therefore
+  left out, never listed twice, and no response holds a template trip and day both ways. A trip stored while a
+  client pages may be missing from the later projected pages; the next request lists it. Web's merge needs no
+  change.
 - Order: the stored trips as today, then the projected trips by service day, first departure, `line_id` and
   `schedule_trip_id`. One `limit` covers both, so a page can hold the last stored trips and the first projected
   ones.
 - A cursor into the projected part is version 2, `{"v": 2, "d": day, "m": departure_minutes, "l": line_id,
-  "s": schedule_trip_id}`, encoded like version 1. Cursors of version 1 keep their meaning. A page of projected
-  trips reads the lines matching the filter (the line, or the active lines serving the stop) once for the
-  remaining range, and stops at `limit + 1` items. A later page is recomputed from the schedules published at
+  "s": schedule_trip_id}`, encoded like version 1. Cursors of version 1 keep their meaning. The projected part
+  starts at `max(service_day_from, today)` instead of the day after the window; the cursor format is unchanged.
+  A page of projected trips reads the lines matching the filter (the line, or the active lines serving the stop)
+  once for the remaining range, plus their stored trips' keys for the remaining days within the window, and stops
+  at `limit + 1` items. A later page is recomputed from the schedules published at
   that time, and the spec accepts that.
 - `publishSchedule` and `listTrips` descriptions state the window.
 
@@ -173,7 +192,9 @@ Serves: FR-INF-04, FR-INF-05, FR-INF-07.
 - `listTripsInRange` takes `includeProjected` and merges projected items by
   `schedule_trip_id + service_day`. Stored trips still merge by `trip_id`.
 - `LinePage` asks for projected trips. It renders them like stored trips, marked "planned" through a translation
-  key, without the link to `/trips/{trip_id}`, and highlights the disruptions of their line and stops.
+  key, without the link to `/trips/{trip_id}`, and highlights the disruptions of their line and stops. Projected
+  trips can also come for a date within the window that core has not generated yet (TD-004); the page renders
+  them the same way, with no web change.
 - Staff pages (trips, disruptions, occupancy, activity) do not pass the parameter, so they list only trips they
   can act on.
 - `staff.schedule.publishQuestion` says that trips are generated for the next 7 days and then day by day.
@@ -181,9 +202,12 @@ Serves: FR-INF-04, FR-INF-05, FR-INF-07.
 ### TD-007: ADR-015
 
 The window and the job change when trips exist for ticketing, notification and web. ADR-015 "Rolling trip
-window" records TD-001, TD-002 and the projected trips of TD-005. It updates the trip-generation line of ADR-013's
-Context. Open PR #160 proposes an ADR-014 while `main` already has `014-observability-stack.md`; this change takes
-015 and checks the numbering again before merge.
+window" records TD-001, TD-002 and the projected trips of TD-004 and TD-005. It updates the trip-generation line
+of ADR-013's Context. Open PR #160 now also proposes `015-web-end-to-end-and-accessibility-testing.md`: whichever
+of the two merges second renumbers, and this change checks the numbering again just before merge.
+
+The team accepts ADR-015 through an approving review of PR #168 by a non-author. Its Status then becomes
+Accepted in this PR, and review.md records the reviewer and date.
 
 ### TD-008: Test strategy
 
@@ -197,14 +221,18 @@ Serves: NFR-MNT-01, NFR-PRF-05.
   - the backoff on `ConcurrentChange`;
   - projection: effects, overrides, stored trips after the window left out, DST and past midnight, paging and
     cursor version 2, and `400` on bad combinations;
-  - the projection compared with what the window later generates.
+  - the projection compared with what the window later generates;
+  - a day that has entered the window but is not stored, a worker outage, today's undeparted runs, and no
+    response listing a trip both stored and projected.
 - **Integration** against PostgreSQL (`core/tests/integration/test_trip_window.py`, additions to
   `test_schedule_endpoints.py` and `test_trip_endpoints.py`): the task over simulated days, a publication racing
-  the task, the database stopped during a run, and paging stored and projected trips end to end.
+  the task, the database stopped during a run, paging stored and projected trips end to end, and a day of the
+  window projected, then stored after a run.
 - **Contract:** `listTrips` responses validate against `core-v1.yaml`, including `ProjectedTrip`.
 - **Web:** `coreNetwork` merge and `LinePage` rendering of projected trips.
-- **Performance:** projection reads no stored trips, so the nominal seed needs no change. `make test-performance`
-  requests 31 projected days of one line, from day 8 on, with `limit` 100, and holds the p95 to 200 ms. The publication time for
+- **Performance:** projection after the window reads no stored trips, so the nominal seed needs no change.
+  `make test-performance` requests 31 projected days of one line, from day 8 on, with `limit` 100, and holds the
+  p95 to 200 ms. The query-plan check also covers a projected read within the window. The publication time for
   60 runs a day on a 25-stop line is measured again with the PR #98 method and recorded in review.md.
 
 ### TD-009: A schedule's window may span up to one year
@@ -258,11 +286,20 @@ stored.
 - [The worker stays down for more than 6 days] → Today's trips would be missing, and ticketing could not
   validate them. ADR-013 turns the worker unhealthy after 5 failed runs. No alert covers the worker yet: #141's alerts
   watch the broker and its queues only, as ADR-015 says.
-  Publication still generates the window immediately.
+  Publication still generates the window immediately. The line page still shows the missing days as planned
+  (TD-004).
+- [A line that fails with an unexpected error stops the pass] → A line leaves the queue only after its commit
+  (TD-002), so a line raising an error outside `expected_errors` is first again on every retry, and no later
+  line's window is extended. After 5 failed runs the worker turns unhealthy (ADR-013). Projected trips keep the
+  line page filled, but ticketing cannot validate trips that are never stored (NFR-AVL-02). Follow-up issue:
+  after repeated failures, move the line to the end of the pass and log it.
 - [A projected trip shows times that later change] → It is labelled planned, and it is computed from the current
   schedule and disruptions on every request, so it is never staler than the request.
+- [A trip stored while a client pages] → It may be missing from the later projected pages, never listed twice
+  (TD-005). The next request lists it.
 - [Projection is slower than a stored read] → It is bounded per page and measured against the 200 ms budget
-  (TD-008).
+  (TD-008). Within the window it adds one read of stored trips' keys for at most 7 days per line, covered by the
+  query-plan check.
 - [Trips stored after the window would need handling if they existed] → None exists, because no schedule has
   been published outside tests. Withdrawing such trips would not be harmless: notification treats
   `core.trip.withdrawn` and `core.trip.reinstated` as a `schedule_change` (`notification/events/matching.py`), so

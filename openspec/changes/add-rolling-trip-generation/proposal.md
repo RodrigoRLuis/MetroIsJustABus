@@ -27,9 +27,11 @@ NFR-COM-08 (Should), NFR-DAT-03 (Must)
     trips are withdrawn, reinstated or generated. Later days are reconciled when they enter the window.
   - A line edit recomputes stored unstarted trips, and disruption writes rebuild their stored trips, in the same
     transaction as before. Both now touch at most 7 days of trips.
-- **Trips past the window are calculated from the schedule.** `GET /api/v1/trips` gets an opt-in parameter,
-  `include_projected=true`. With it, each day after the window is listed as the trips the window will generate
-  there. Each is computed from the winning schedule and the line's current stops, with the effects of the
+- **Trips not generated yet are calculated from the schedule.** `GET /api/v1/trips` gets an opt-in parameter,
+  `include_projected=true`. With it, each requested day from today lists, as projected trips, the trips the
+  window will generate there and has not stored yet: every trip of a day after the window, and those of a day
+  that has entered the window but that the hourly task has not reached yet (up to an hour after Lisbon midnight,
+  or while the worker is down). Each is computed from the winning schedule and the line's current stops, with the effects of the
   disruptions that cover it, by the same planner code. It is marked `projected: true` and has no `trip_id` and no
   `updated_at`, because it is not stored.
   Without the parameter, the list is unchanged, so ticketing, `updated_since` catch-up and the staff screens
@@ -60,8 +62,8 @@ None.
 - `network-management`: publication generates trips only within the window; a new rolling generation
   requirement with its failure cases (repeated run, missed run, concurrent publication, database unavailable);
   the schedule window limit raised from 90 to 366 days, in the service and in the database.
-- `passenger-information`: `listTrips` can calculate projected trips past the window; the web line page shows
-  them.
+- `passenger-information`: `listTrips` can calculate projected trips for the days the window has not generated
+  yet, after it or within it; the web line page shows them.
 
 ## Impact
 
