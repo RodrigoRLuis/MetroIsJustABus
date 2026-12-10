@@ -20,6 +20,13 @@ Notification now keeps a read state (#164, `add-notification-read-state`):
 
 Issue #162 sets the layout, the palette and the badge's behaviour. This design records how they are built and the choices the issue leaves open.
 
+The product owner reviewed a first version on a local stack and asked for changes, which this design includes:
+
+- The footer was hard to reach under long lists, and the theme choice was in both the footer and the account menu. The footer goes; the language, the theme and System status move to a menu in the top bar for everyone (TD-002, TD-008).
+- Lines & Stops gets one tab per list (TD-010), and long lists get a Show more button (TD-011).
+- On the tickets screen, the Buy button sat beside the details, the title sat beside the details, and the stop search button sat above the input's line. A visitor saw no Buy at all (TD-012).
+- The owner made a parody logo with an AI image tool and asked for it in the app, with a disclaimer (TD-013).
+
 ## Goals / Non-Goals
 
 **Goals**
@@ -45,7 +52,7 @@ The top bar has three parts:
 
 - the app name, a link home;
 - the primary navigation, named "Primary navigation", with Lines & Stops, Disruptions and Tickets;
-- the account area: the bell and the avatar, or Sign in.
+- the account area: for a passenger, the bell; then, for a visitor, Sign in and a gear, or, once signed in, the avatar. The gear and the avatar open the same menu (TD-002).
 
 Below 48 rem the same `<nav>` is fixed to the bottom of the screen as a bar of three equal targets, at least 44 px tall. The page gains bottom padding so the bar never covers content. Subscriptions, Notifications, Account and Staff leave the primary navigation: they are reached from the bell and the account menu.
 
@@ -56,30 +63,42 @@ Alternatives:
 - **A hamburger menu for the sections on phones.** Rejected. Three sections fit a bottom bar, which keeps them one tap away, as in Citymapper and Moovit.
 - **Two navigation elements, one per layout.** Rejected. Screen readers would find two primary navigations, and the end-to-end tests would need to pick one.
 
-### TD-002: The account menu is a disclosure, not an ARIA menu
+### TD-002: One top bar menu for everyone, a disclosure rather than an ARIA menu
 
-Implements: FR-ACC-02, FR-ACC-03, NFR-USA-03
+Implements: FR-ACC-02, FR-ACC-03, NFR-USA-03, NFR-USA-04, NFR-AVL-03
 
-The avatar is a `<button aria-expanded aria-controls>` whose accessible name is "Account menu" with the display name. It opens a panel of links and buttons:
+The menu button is a `<button aria-expanded aria-controls>` at the end of the top bar:
 
-- Settings (`/account`, the profile and password);
-- Subscriptions, for passengers only;
-- Staff operations, for staff only;
-- the theme choice (TD-005);
-- Sign out.
+- **Visitor:** a gear, named "Menu", to the right of the Sign in button. Sign in stays a button of its own, the one action a visitor looks for, as the owner asked.
+- **Signed in:** the avatar, named "Account menu" with the display name.
 
-The panel closes on Escape, on a choice, or on a pointer press outside it. Escape returns the focus to the avatar. Tab moves through the items in order.
+It opens one panel of links and buttons, in this order:
+
+| Item | Visitor | Passenger | Staff |
+|---|---|---|---|
+| The account's name and email | | yes | yes |
+| Settings (`/account`, the profile and password) | | yes | yes |
+| Subscriptions | | yes | |
+| Staff operations | | | yes |
+| Language (TD-008) | yes | yes | yes |
+| Theme (TD-005, TD-008) | yes | yes | yes |
+| System status (TD-007) | yes | yes | yes |
+| Sign out | | yes | yes |
+
+The panel closes on Escape, on a link, or on a pointer press outside it; the language and theme buttons leave it open, so the effect is seen. Escape returns the focus to the menu button when the focus was inside the menu. Tab moves through the items in order.
 
 Subscriptions is not offered to staff. The screen only tells staff it needs a passenger account, as the bell is not offered to staff either. The issue lists Subscriptions for everyone, so the reviewer confirms this.
 
 The avatar shows the first letters of the first two words of the display name, in upper case, or the first letter of the email when the name has none. It is drawn in the brand colours: `--brand` with `--on-brand` text.
 
-The initials work as a picture of the account, like an avatar image, so they are hidden from assistive technology, and the button is named by visually hidden text. A first version used `aria-label`, and axe reported `label-content-name-mismatch` (WCAG 2.5.3, Label in Name): the visible "AM" was not part of the name. Initials are not a text label, so they are treated as an image rather than added to the name, where a screen reader would spell them out before every use. The reviewer confirms this reading of 2.5.3.
+The initials and the gear work as pictures, like an avatar image, so they are hidden from assistive technology, and the button is named by visually hidden text. The gear is drawn in the surface colours with a border, quieter than the brand-coloured Sign in beside it. A first version used `aria-label`, and axe reported `label-content-name-mismatch` (WCAG 2.5.3, Label in Name): the visible "AM" was not part of the name. Initials are not a text label, so they are treated as an image rather than added to the name, where a screen reader would spell them out before every use. The reviewer confirms this reading of 2.5.3.
 
 Alternatives:
 
 - **`role="menu"` with arrow-key focus.** Rejected. The WAI-ARIA Authoring Practices keep the menu role for application menus. Navigation links belong in a disclosure, which needs no roving focus and keeps links as links.
 - **Gravatar or uploaded pictures.** Rejected. A Gravatar call is an external path the architecture does not allow, and it sends a hash of the email. Uploads need storage and GDPR work (NFR-SEC-06).
+- **Sign in inside the gear menu only.** The owner's first sketch. Rejected after trying it: the one thing a visitor comes to the account area for would be a click deeper, behind an icon.
+- **A separate settings menu next to the avatar.** Rejected. Two round buttons side by side, and the signed-in user would need to know which holds the theme.
 
 ### TD-003: The unread count lives in one provider and is read on events and every 60 s while visible
 
@@ -170,7 +189,7 @@ Implements: FR-INF-07, FR-TKT-06, FR-SUB-02, NFR-AVL-03, NFR-USA-02
 The home page shows:
 
 - a hero with a welcome and three quick actions: Find a line or stop (`/lines`), See disruptions (`/disruptions`), Buy a ticket (`/tickets`);
-- **Disruptions now** from core's disruption list: up to three current disruptions, active ones first, each highlighted as on the Disruptions screen, with a link to all;
+- **Disruptions in effect** from core's disruption list: every active disruption, by start, each highlighted as on the Disruptions screen, with a link to all. Planned ones are on the Disruptions screen. With more than three, the list is as tall as the first three plus 40 px of the fourth, which shows there is more where the system hides scroll bars, and scrolls inside the block. The height is measured from the fourth item's position and measured again when the list resizes. A list that scrolls is a Tab stop named "Disruptions in effect, N in all: scroll for more", so a keyboard user can scroll it (WCAG 2.1.1); a shorter one is not;
 - for a signed-in passenger, **My tickets** from ticketing: up to three tickets that can still be used, with their journeys left and a link to all. A ticket can be used when it is issued, has journeys left, and its `valid_until` has not passed by the injected clock; one whose window has ended is left out, even while ticketing still reports it `issued`;
 - for a signed-in passenger, **Lines you follow** from the shared subscriptions list: the active line subscriptions, with the line code and name from core and a link to each line.
 
@@ -178,10 +197,13 @@ Each block has its own loading state, and its own error notice with the correlat
 
 The reads use the clients the screens already use, with their timeouts and retries. Nothing new is sent to any backend.
 
+On wide screens the blocks sit in two columns. A block alone on the last row, as a visitor's disruptions or a passenger's followed lines, spans both columns rather than leaving half the row empty, as the owner asked.
+
 Alternatives:
 
 - **One home endpoint aggregating the three backends.** Rejected. Web is the only component allowed to call all three, and an aggregate would fail as a whole.
 - **Show departures near the passenger.** Rejected. Location and maps are out of scope.
+- **Up to three current disruptions, active then planned.** The first version. Replaced at the owner's request: the block left out disruptions in effect once there were more than three, and its title now says it shows those in effect.
 
 ### TD-007: The System status screen replaces the shell's banner and card
 
@@ -189,7 +211,7 @@ Implements: NFR-AVL-03
 
 `/status` shows each backend's health with its error code and correlation id when degraded, and a Check again action. It reads `/health` when opened and on Check again.
 
-- It is linked from the footer for everyone, and from the staff area's menu.
+- It is linked from the top bar menu for everyone (TD-002), and from the staff area's menu.
 - The shell no longer reads health on every load, so a backend's outage shows only in the screens that need it, each with its own notice and retry, as they do now.
 
 This changes the `web-app-shell` requirement "Per-backend graceful degradation". The degraded notice moves from the shell to each screen and to `/status`. The isolation it requires is unchanged.
@@ -198,21 +220,18 @@ Alternatives:
 
 - **Keep a smaller banner.** Rejected by the issue. A banner on every screen warns about backends the screen does not use.
 
-### TD-008: The footer holds the language, the theme and the status link
+### TD-008: The top bar menu holds the language, the theme and the status link, not the footer
 
 Implements: NFR-USA-04, NFR-USA-03, NFR-AVL-03
 
-Visitors have no account menu. The footer is the one place every user reaches, so it holds:
+The language choice (EN, PT) and the theme choice (Light, Dark, System) are toggle-button groups named "Language" and "Theme", with `aria-pressed`. System status is a link. All three are in the top bar menu for every user (TD-002), so they are reached from any screen without scrolling. The page footer holds only the logo's notice (TD-013), no setting.
 
-- the language choice (English, Português) as two toggle buttons, as now;
-- the theme choice as three toggle buttons, the same control as in the account menu;
-- the System status link.
-
-The account menu repeats the theme choice, as the issue asks, through the same provider.
+The first version had a footer with the three, and the account menu repeated the theme. The owner found the footer hard to reach under long lists and the repeat confusing, so each control is now in one place.
 
 Alternatives:
 
-- **Language in the account menu only.** Rejected. Visitors could not switch language.
+- **A footer fixed to the bottom on wide screens, none on phones.** Rejected. It takes height on every screen for controls used rarely, and phones would still need them somewhere: the bottom bar already holds the three sections.
+- **Language in the signed-in menu only.** Rejected. Visitors could not switch language.
 
 ### TD-009: The end-to-end tests follow the new navigation and check both themes
 
@@ -220,12 +239,142 @@ Implements: NFR-USA-03, NFR-USA-01
 
 - `goTo` keeps using "Primary navigation" for the three sections.
 - New helpers open the account menu for Settings, Subscriptions and Staff operations, and follow the bell for Notifications.
-- The axe checks run each screen list twice, with `colorScheme: "light"` and `"dark"` emulated, and add `/status`.
+- `revealInList` presses Show more (TD-011) until this run's line or ticket type shows. The development stack keeps earlier runs' lines and types, so they may be past the first step. The keyboard purchase presses Show more with Enter.
+- The axe checks run each screen list twice, with `colorScheme: "light"` and `"dark"` emulated, and add `/status`, `/stops` and the open gear menu.
 - The production smoke checks the welcome heading and the quick actions.
 
 Alternatives:
 
 - **Set the theme through `localStorage` in the tests.** Rejected. Emulating the colour scheme exercises the default `system` path that most visitors get.
+
+### TD-010: Lines and Stops, and Buy tickets and My tickets, are tabs with their own addresses
+
+Implements: FR-INF-01, FR-INF-03, FR-TKT-02, FR-TKT-06, NFR-USA-01
+
+Two screens show one list at a time under a row of tab links (`SubTabs`, `web/src/shell/SubTabs.tsx`):
+
+| Screen | Tabs | Navigation name |
+|---|---|---|
+| Lines & Stops | Lines (`/lines`), Stops (`/stops`) | "Lines or stops" |
+| Tickets | Buy tickets (`/tickets`), My tickets (`/tickets/mine`) | "Buy or see tickets" |
+
+- The tabs sit at the top of the screen and span the content column in equal halves, joined in the middle, with square-ish corners, as the owner asked. Only the open tab is filled with the brand colour and underlined, with `aria-current="page"`: tabs match their address exactly, as `/tickets/mine` begins with `/tickets`. The primary navigation's section stays highlighted on both tabs and on detail pages.
+- Only the open tab's list is read on Lines & Stops: stops load on `/stops`. On Tickets, the purchase and boarding state lives in the page above both tabs, so a purchase's outcome survives a switch; the passenger's tickets are read on both tabs, as the purchase reloads them.
+- `/tickets` is Buy tickets, so the home page's Buy a ticket and the primary navigation's Tickets open it. My tickets asks a visitor to sign in and tells staff that only passenger accounts have tickets, and reads nothing for them.
+- The Lines tab is a table with the headings Code, Line and Disruptions: the code is the row header, the line's name is the link, and the disruption note has its own column, so the links and notes line up. The code and disruption columns are only as wide as their content, and the name takes the rest. The "See all disruptions" link above the tabs goes: the primary navigation has Disruptions.
+- The Stops tab is the same table with the headings Stop and Disruptions, the stop's name as row header and link. A stop's note holds its own disruptions and those of every line serving it, as a cancelled or delayed line affects each of its stops: the tab reads the lines, whose stop sequences give the lines at each stop. The first version showed only disruptions naming the stop, so on a network whose disruptions name lines no stop showed one, which the owner found wrong. Without the lines, a stop shows its own disruptions only.
+- In both tables the note is `DisruptionBadge`'s `compact` form: the column heading says it is a disruption, so an active one names its types alone ("Diversion, Delay") and a planned one starts with "Planned:". The text, not the colour alone, still tells them apart (WCAG 1.4.1). The other screens keep "Disruption:" and "Planned disruption:", as their badges sit beside headings and links.
+- Every row is 60 px high, as the owner asked: a name keeps to two lines and ends in "…" past them, with its whole text as the link's name and as a tooltip, and a note keeps to one line.
+
+Alternatives:
+
+- **ARIA tabs (`role="tablist"`) switching panels in place.** Rejected. Each list then has no address: a link or the back button cannot reach the stop list, and ARIA tabs need arrow-key focus handling that links do not.
+- **One page with both lists.** The first version. Rejected by the owner: the stop list sat below every line, and My tickets sat below every ticket type.
+- **Pill-shaped tabs inside the card.** The second version. Replaced at the owner's request with the joined halves, which read as tabs rather than buttons.
+
+### TD-011: Lists the server sends whole show 15 items, then Show more
+
+Implements: NFR-USA-01, NFR-USA-03
+
+`useShowMore` (`web/src/shell/ShowMore.tsx`) shows the first 15 items and a "Show more (N left)" button centred under the list while items remain. Each press adds 15 and moves the focus to the first item it revealed, which takes `tabindex="-1"`, so a keyboard or screen reader user carries on from there and the focus is not lost when the last press removes the button. A new search starts again from 15. Its ref is a callback that takes any element whose children are the items, a list or the lines table's body. The first version used steps of 20; the owner asked for 15.
+
+It applies to the lists whose endpoint answers in full: lines, stops and current disruptions; ticket types and the passenger's tickets; subscriptions; and the staff lists of stops, lines, ticket types, schedules and trips. Lists the server already pages with a cursor (notifications, audit trail, staff tickets, staff disruptions, activity) keep their own Load more.
+
+Alternatives:
+
+- **Numbered pages.** Rejected. The lists are short in practice, numbered pages add controls and a page state to each screen, and they split a list the server sent whole.
+- **Server paging for these lists.** Rejected here. It changes core and ticketing contracts for lists of tens of items, and this change is web-only.
+- **Infinite scroll.** Rejected. Keyboard users cannot reach what is after the list, and the end of the page moves.
+
+### TD-012: Ticket cards stack, the search button sits on the input's line, and a visitor's Buy leads to sign-in
+
+Implements: FR-TKT-02, FR-TKT-03, FR-INF-03, NFR-USA-01
+
+- **Ticket cards.** `.item-list li` lays a row out with wrapping, so a card's title, details and Buy button shared a line only when they fitted. Ticket cards are now a two-column grid: the title and details on the left, the one button (Buy, Board) on the right, centred on the card's height. A panel that replaces the button, such as the price confirmation or the boarding form, spans the card below. The owner first saw a stacked card and preferred the button on the right.
+- **Search and filter rows.** `.btn-primary` sets `align-self: flex-start`, which put the stop search button on the label's line. In `.search-form` and `.filter-row` the button aligns to the end, and the input and button are both 44 px tall.
+- **Visitor's Buy.** A visitor sees a Buy on each ticket type: a link to `/account` with the button style. Its accessible name is "Buy {type} (sign in first)", which starts with the visible "Buy" (WCAG 2.5.3) and says where it leads. The sentence above the list still says a passenger account is needed; its own sign-in link goes, as the Buy now leads there. Staff, who cannot buy, see no Buy.
+- **Visitor's My tickets.** The sentence reads "Sign in with a passenger account to see your tickets.", and its "Sign in", in bold, is the link to `/account`, as the owner asked; the "Go to sign-in" link after it goes. The translation holds a `{signIn}` placeholder, so the link stays at the start of the sentence in Portuguese ("Inicie sessão com uma conta…").
+
+Alternatives:
+
+- **"Sign in to buy" as the label.** The owner's first wording, then changed to "Buy" to keep the cards alike for everyone.
+- **Keep the purchase flow and ask for sign-in at confirmation.** Rejected. The purchase needs the account for its idempotency key and its intent, so the flow would have to survive a sign-in round trip.
+
+### TD-013: The owner's parody logo in the top bar, with its notice in the page footer
+
+Implements: NFR-USA-03, NFR-USA-01
+
+The owner made the logo with an AI image tool and redrew it as a vector in Inkscape: a yellow pill with an "m" and "is just a bus", a parody adaptation of the Metro Mondego visual identity. It comes in two SVGs in `web/public/brand/`, about 10 KB each, with dark lettering for the light theme and light lettering for the dark theme. The lettering is converted to outlines (Inkscape's text to path, with the Arial Rounded MT Bold it was drawn in), because an SVG shown by `<img>` cannot load fonts and would fall back to another one on most computers. The files hold no script, external reference or embedded image.
+
+- The brand link shows one `<img>`, chosen from the theme in use (`useTheme().theme`), with `alt` "MetroIsJustABus", 64 px high on phones and 72 px on wide screens, with its size set so nothing moves as it loads.
+- **Phones:** the top bar is three columns, the logo centred between the bell or Sign in on the left and the menu on the right. The DOM order stays logo, then the bell or Sign in, then the menu, so Tab reaches the logo first although it is drawn second.
+- **Scrolling:** after 32 px of scrolling down the bar is compact, the logo 44 px high on phones and 48 px on wide screens; 32 px of scrolling up, or reaching the top, restores it. Counting travel in one direction keeps the bar from flipping when its own change of height moves the page at the end of a short page. The height change is animated over 0.2 s, and not at all with `prefers-reduced-motion`.
+- One SVG per theme is sharp at every size and pixel density, so the page loads one small file and needs no `srcset`.
+- The owner's notice, translated, is the only content of the page footer, on every screen, in small muted text at the bottom of the page: the logo and graphics are AI-generated, the design is a parody adaptation, the app is not affiliated with, endorsed by or connected to Metro Mondego or any transit authority, and it is an academic project for the Automated Software Development (ADS) course at the University of Coimbra, not a real transport service. The logo is on every screen, so the notice is too. The first version put it after the last block of the home page, where the owner found it read as part of the content.
+- The palette stays as in TD-005. Metro Mondego's own name, logo and imagery are not used.
+
+The owner and the reviewer decide whether a parody of a real operator's identity is acceptable for the project; the disclaimer is the owner's text.
+
+Alternatives:
+
+- **The 800 px PNG, shrunk by the browser.** The first version. Rejected: the small lettering blurred on 1x screens, and every visitor downloaded about 33 KB for an image shown at 100 px.
+- **PNGs resized ahead of time, offered through `srcset`.** The second version: sharper, but still soft on 1x screens at 64 px, and 18 files to keep in step with the design. Replaced when the owner supplied the vector.
+- **The SVGs with live text.** Rejected. Visitors without Arial Rounded MT Bold would see the lettering in another font.
+- **The disclaimer in the gear menu or on System status.** Rejected. Both are opened on purpose, so most visitors would never see it.
+- **A logo that shrinks continuously with the scroll position.** Rejected. It redraws on every scroll event, and a bar that shrinks by direction is the pattern of mobile browsers' own address bars.
+
+### TD-014: Every list has a search form that stays under the top bar
+
+Implements: FR-INF-01, FR-INF-03, FR-INF-08, FR-TKT-02, FR-TKT-06, FR-SUB-02, NFR-USA-01, NFR-USA-03, NFR-USA-04
+
+The owner asked for a search on every screen with items, which stays in view as the page scrolls.
+
+- `useListSearch` (`web/src/shell/ListSearch.tsx`) gives a list its form, the matching items and a "Nothing matches your search." status. It searches in the browser, as these endpoints answer the whole list and the lines one has no name filter. The search runs on submit, as the stop search always has, so the list does not jump under a screen reader at each key. It ignores case and accents, by Unicode decomposition, and word order: each word must be in the item's text.
+- What each list is found by: lines, by code and name; disruptions, by type and description, on top of the line and stop filters; ticket types, by name and conditions; the passenger's tickets, by type name and state; subscriptions, by the followed line's code and name or the stop's name, the kind and the state; staff stops by name, lines by code and name, ticket types by name (an unpublished type by its id), schedules by name and line, and trips by departure time, once a line is chosen.
+- The stop list keeps core's search by name (FR-INF-03), in the same form.
+- A search is a new `resetKey` for `useShowMore`, so its results start from the first 15.
+- `.search-form--sticky` is `position: sticky` at `top: var(--top-bar-h)`, on the card's colour with a rule under it, so items scroll under it. The top bar changes height as the logo shrinks (TD-013), so the shell keeps `--top-bar-h` on the root element equal to the bar's height with a `ResizeObserver`. The form sticks inside its card, and leaves with it.
+- Lists the server pages with a cursor (notifications, audit trail, staff tickets, staff disruptions, activity) get no search: a search in the browser would only search the pages loaded so far.
+
+Alternatives:
+
+- **Search as you type.** Rejected. The list changes under a screen reader at each key, and the stop search, which asks core, would send a request per key.
+- **A search parameter on each endpoint.** Rejected here. It changes core, ticketing and notification contracts for lists of tens of items, and this change is web-only.
+- **A sticky top bar that grows to hold the search.** Rejected. Each screen's search belongs to its list, and the bar holds the same items on every screen.
+
+### TD-015: Buttons sit to the right of what they act on, and centred where they add to a list
+
+Implements: NFR-USA-01
+
+At the owner's request:
+
+- **Account.** Save profile is to the right of the display name field, on its baseline (`.inline-form`). Delete my account is to the right of its explanation (`.split-row`). Sign out is at the right of the card. On a narrow screen each button keeps to the right while its field or text is wide enough, then wraps under it.
+- **Subscriptions.** The "See your notifications" link goes: the bell in the top bar leads there. Save preferences and Save windows are at the right, and Add a window is centred under the windows, apart from Save windows.
+- **Notifications.** Refresh is at the right of the description (`.split-row`), not under it.
+- **Home.** The quick actions' icon and text are centred in their button.
+- **System status.** Check again is centred under the services.
+
+The rows are `.btn-row` with `--end` or `--center` modifiers; the DOM order, and so the Tab order, is unchanged.
+
+### TD-016: The Disruptions screen filters by the days they start, in the browser
+
+Implements: FR-INF-08, NFR-DAT-03, NFR-USA-01
+
+The owner asked to search the disruptions by time, with From and To fields and a calendar, a day alone being enough: "from that day forward".
+
+- One form holds the words (TD-014), then each end of the period as a day field (`type="date"`) and an optional time field (`type="time"`), with a hint that they are Lisbon time, and one Search button. Search or Enter in any field applies them together; the line and stop filters, which ask core, still apply on change. The browser draws the calendar; nothing is added to the bundle.
+- A disruption is kept when it **starts** in the period: from From onwards, and no later than To. A day alone is enough: From means its 00:00, To its last moment, so "To 10 December" includes all of the 10th. A time field is disabled until its day is chosen. `periodInstants` turns the fields into instants with `lisbonLocalToUtc`, as the staff disruption form does, so a period across a clock change is right; `startsWithin` is the rule.
+- A To before From is said as a status, and the time fields then filter nothing rather than empty the list.
+- An incomplete day, such as "11/12/yyyy", is refused by the browser's own check when searching, which says the field is incomplete.
+- The day field is wider than its time, so on a phone it takes the row: at 154 px a tap in its middle landed on the month, and the typed day went astray.
+- The form stays under the top bar on wide screens only. On a phone its five fields would cover half the window.
+- The filter runs on the current list core already sent: the disruptions endpoint takes a line and a stop but no period.
+
+Alternatives:
+
+- **Keep the disruptions in effect at some moment of the period.** The first version. Rejected by the owner: from 11 December, disruptions that began on the 10th still showed, and "from that day forward" means those starting then.
+- **`datetime-local` fields applied on change.** The first version. A `datetime-local` field reports no value until its time is filled, so a day alone filtered nothing.
+- **A period parameter on core's endpoint.** Rejected here: it changes the core contract for a list of tens of items, and this change is web-only.
 
 ## Cross-component interactions
 
@@ -243,6 +392,8 @@ No data, migration or retention change: the theme choice is a browser preference
 - **Wide change to `styles.css`.** Every colour moves to tokens. Screens can regress visually without failing a test. Mitigation: axe in both themes on the main screens (TD-009), and a review of screenshots of each screen in both themes in `review.md`.
 - **A `401` from the badge signs the passenger out** (TD-003). If notification's token check breaks, passengers are signed out within 60 s. That is visible quickly in the end-to-end run, and it is what the issue asks.
 - **Polling load.** One count read per visible passenger tab per minute reads one index range (contract, TD-006 of #164).
+- **Show more hides items from the browser's find in page** (TD-011). Every such list has its own search (TD-014), which finds items past the first step.
+- **The sticky search form covers part of the window** (TD-014): about 90 px on a phone, under the top bar and above the bottom bar. It sticks only within its card, and the list scrolls under it.
 
 ## Rollback
 

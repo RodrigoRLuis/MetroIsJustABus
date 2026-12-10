@@ -8,8 +8,8 @@ Implements: NFR-USA-01
 - **WHEN** a user opens the application on a phone-sized viewport or a desktop viewport and selects a link of the primary navigation
 - **THEN** the layout adapts without horizontal overflow and renders the selected route view
 
-#### Scenario: App name returns home
-- **WHEN** a user selects the app name in the top bar
+#### Scenario: Logo returns home
+- **WHEN** a user selects the logo in the top bar, named "MetroIsJustABus"
 - **THEN** the home page is shown, and there is no separate Home link
 
 #### Scenario: Staff area is separated from passenger navigation
@@ -31,28 +31,36 @@ Implements: NFR-AVL-03
 
 ## ADDED Requirements
 
-### Requirement: Account menu in the top bar
-The web application SHALL show a Sign in button to visitors and, to signed-in users, an avatar with their initials that opens a menu with Settings, Subscriptions for passengers, Staff operations for staff, the theme choice and Sign out, usable by keyboard.
-Implements: FR-ACC-02, FR-ACC-03, NFR-USA-03
+### Requirement: Top bar menu for everyone
+The web application SHALL show, at the end of the top bar, a Sign in button and a gear menu to visitors, and an avatar with their initials to signed-in users, opening one keyboard-usable menu with the language choice, the theme choice and System status for everyone, and Settings, Subscriptions for passengers, Staff operations for staff and Sign out for signed-in users, and SHALL keep every setting out of the page footer.
+Implements: FR-ACC-02, FR-ACC-03, NFR-USA-03, NFR-USA-04, NFR-AVL-03
 
-#### Scenario: Visitor sees Sign in
+#### Scenario: Visitor sees Sign in and the gear
 - **WHEN** a visitor opens any screen
-- **THEN** the top bar shows a Sign in button that opens the account screen, and no avatar or menu
+- **THEN** the top bar shows a Sign in button that opens the account screen, with the gear menu to its right and no avatar
+
+#### Scenario: Visitor opens the gear menu
+- **WHEN** a visitor selects the gear
+- **THEN** a menu opens with the language choice, the theme choice and System status, and without Settings, Subscriptions, Staff operations or Sign out
 
 #### Scenario: Passenger opens the menu
 - **WHEN** a signed-in passenger selects the avatar
-- **THEN** a menu opens with Settings, Subscriptions, the theme choice and Sign out, and without Staff operations
+- **THEN** a menu opens with Settings, Subscriptions, the language choice, the theme choice, System status and Sign out, and without Staff operations
 
 #### Scenario: Staff opens the menu
 - **WHEN** a signed-in staff member selects the avatar
-- **THEN** the menu offers Settings, Staff operations, the theme choice and Sign out
+- **THEN** the menu offers Settings, Staff operations, the language choice, the theme choice, System status and Sign out
+
+#### Scenario: Language and theme reached without scrolling
+- **WHEN** a user on a long screen opens the menu and chooses Português or Dark
+- **THEN** the interface switches language or theme at once, the menu stays open, and the page footer holds no setting
 
 #### Scenario: Menu closes by keyboard
-- **WHEN** the menu is open and the user presses Escape
-- **THEN** the menu closes and the focus returns to the avatar
+- **WHEN** the menu is open, the focus is inside it and the user presses Escape
+- **THEN** the menu closes and the focus returns to the gear or the avatar
 
-#### Scenario: Menu closes on choice or outside press
-- **WHEN** the user selects a menu item or presses outside the menu
+#### Scenario: Menu closes on a link or outside press
+- **WHEN** the user follows a menu link or presses outside the menu
 - **THEN** the menu closes
 
 #### Scenario: Initials from the display name
@@ -84,12 +92,16 @@ Implements: NFR-USA-03
 - **THEN** the theme follows the system setting and the app works
 
 ### Requirement: Home page with quick actions and summaries
-The web application SHALL show a home page with quick actions to the lines, disruptions and tickets, the current disruptions, and for a signed-in passenger their usable tickets and followed lines, each block loading and failing on its own.
+The web application SHALL show a home page with quick actions to the lines, disruptions and tickets, the disruptions in effect, and for a signed-in passenger their usable tickets and followed lines, each block loading and failing on its own.
 Implements: FR-INF-07, FR-TKT-06, FR-SUB-02, NFR-AVL-03, NFR-USA-02
 
 #### Scenario: Visitor opens the home page
 - **WHEN** a visitor opens the home page
-- **THEN** it shows the welcome, the three quick actions and up to three current disruptions, active first, highlighted, and no tickets or followed lines
+- **THEN** it shows the welcome, the three quick actions each with its section's icon, and under "Disruptions in effect" every active disruption by start, highlighted, and no tickets or followed lines; Buy a ticket opens the Buy tickets tab
+
+#### Scenario: More than three disruptions in effect
+- **WHEN** five disruptions are active
+- **THEN** all five are in the block's list, which is as tall as the first three and scrolls, and which is a named keyboard stop; with three or fewer it does not scroll and is no keyboard stop
 
 #### Scenario: Passenger opens the home page
 - **WHEN** a signed-in passenger opens the home page
@@ -104,7 +116,7 @@ Implements: FR-INF-07, FR-TKT-06, FR-SUB-02, NFR-AVL-03, NFR-USA-02
 - **THEN** no passenger tickets or followed lines are read or shown
 
 ### Requirement: System status screen
-The web application SHALL offer a System status screen, linked from the footer and the staff area, showing each backend's health with its error code and correlation ID when unavailable, and a Check again action.
+The web application SHALL offer a System status screen, linked from the top bar menu and the staff area, showing each backend's health with its error code and correlation ID when unavailable, and a Check again action.
 Implements: NFR-AVL-03
 
 #### Scenario: All backends ready
@@ -118,3 +130,55 @@ Implements: NFR-AVL-03
 #### Scenario: Check again
 - **WHEN** the user selects Check again
 - **THEN** every backend's health is read again and shown
+
+### Requirement: Long lists shown in steps
+The web application SHALL show the first 15 items of a list its backend answers in full, with a Show more button centred under the list stating how many remain that adds 15 more and moves the focus to the first item it revealed, and SHALL start again from 15 on a new search.
+Implements: NFR-USA-01, NFR-USA-03
+
+#### Scenario: List longer than one step
+- **WHEN** a screen lists 40 lines, stops, disruptions, ticket types, tickets, subscriptions, or staff stops, lines, ticket types, schedules or trips
+- **THEN** the first 15 are shown with "Show more (25 left)"; a press shows 30 and focuses the 16th, and the next shows all 40, focuses the 31st and removes the button
+
+#### Scenario: Short list
+- **WHEN** a list has 15 items or fewer
+- **THEN** every item is shown and there is no Show more button
+
+#### Scenario: New search
+- **WHEN** the passenger has pressed Show more on the stop list and searches again
+- **THEN** the results start again from the first 15
+
+### Requirement: Search on every list
+The web application SHALL offer a search form above each list of the Show more requirement, applied on submit, that stays under the top bar while the page scrolls; the stop list keeps core's name search, the others are searched in the browser ignoring case, accents and word order and SHALL say when nothing matches.
+Implements: NFR-USA-01, NFR-USA-03, NFR-USA-04
+
+#### Scenario: Searching a list
+- **WHEN** a user types "praca santos" in the lines search and submits
+- **THEN** only the lines whose code or name holds both words are listed, "Praça do Comércio - Santos" among them, from the first step
+
+#### Scenario: Nothing matches
+- **WHEN** a search matches no item of a list that has items
+- **THEN** the list is replaced by "Nothing matches your search.", announced as a status
+
+#### Scenario: Form stays in view
+- **WHEN** the user scrolls down a long list
+- **THEN** the search form stays visible directly under the top bar, whatever the top bar's height
+
+### Requirement: Logo in the top bar and notice in the page footer
+The web application SHALL show the project's logo in the top bar in its version for the theme in use, centred on phone screens, smaller once the user scrolls down and full size again when they scroll up, and SHALL end every screen with a page footer holding only the logo's notice.
+Implements: NFR-USA-01, NFR-USA-03, NFR-USA-04
+
+#### Scenario: Logo follows the theme
+- **WHEN** the theme in use changes between light and dark
+- **THEN** the top bar shows the logo's version for that theme, as one image named "MetroIsJustABus" linking home
+
+#### Scenario: Logo centred on phones
+- **WHEN** a user opens any screen on a phone-sized viewport
+- **THEN** the logo is centred in the top bar, the bell or Sign in on its left and the menu on its right, without overlap
+
+#### Scenario: Logo shrinks on scroll down
+- **WHEN** the user scrolls down 32 px or more
+- **THEN** the logo shrinks, and it returns to full size after scrolling up 32 px or reaching the top, without flickering at the end of a short page
+
+#### Scenario: Notice in the footer
+- **WHEN** anyone opens any screen
+- **THEN** the page footer, at the bottom of the page, states in the chosen language that this is an academic project at the University of Coimbra and not a real transport service, that the logo and graphics are AI-generated, and that the design is a parody not affiliated with or endorsed by Metro Mondego
