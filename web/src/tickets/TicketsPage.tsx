@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, generateCorrelationId, toApiError } from "../api/client";
 import type { Money, Ticket, TicketingClient, TicketType } from "../api/ticketing";
 import { useResource } from "../api/useResource";
@@ -93,6 +93,12 @@ export function TicketsPage({ ticketing }: { ticketing: TicketingClient }) {
     const saved = accountId ? loadIntent(accountId) : null;
     return saved ? { kind: "unconfirmed", intent: saved, error: null } : { kind: "idle" };
   });
+  // Buy and Cancel replace the focused button, so focus moves to the button that takes its place: Confirm payment
+  // when the confirmation opens, and the type's Buy again on Cancel. Otherwise keyboard focus falls back to the
+  // top of the page (NFR-USA-03).
+  const refocusBuy = useRef<string | null>(null);
+  // Stable, so it focuses once when the button mounts and not again on every render.
+  const focusOnMount = useCallback((button: HTMLButtonElement | null) => button?.focus(), []);
 
   useEffect(() => {
     if (tickets.error?.status === 401) {
@@ -241,11 +247,19 @@ export function TicketsPage({ ticketing }: { ticketing: TicketingClient }) {
             <button
               type="button"
               className="btn-primary"
+              ref={focusOnMount}
               onClick={() => startPurchase(type.ticket_type_id)}
             >
               {t("tickets.confirmPay")}
             </button>
-            <button type="button" className="btn-secondary" onClick={() => setPhase({ kind: "idle" })}>
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={() => {
+                refocusBuy.current = type.ticket_type_id;
+                setPhase({ kind: "idle" });
+              }}
+            >
               {t("tickets.cancel")}
             </button>
           </div>
@@ -258,6 +272,12 @@ export function TicketsPage({ ticketing }: { ticketing: TicketingClient }) {
         className="btn-primary"
         disabled={busy}
         aria-label={`${t("tickets.buy")} ${type.name}`}
+        ref={(button) => {
+          if (button && refocusBuy.current === type.ticket_type_id) {
+            refocusBuy.current = null;
+            button.focus();
+          }
+        }}
         onClick={() => setPhase({ kind: "confirm", typeId: type.ticket_type_id })}
       >
         {t("tickets.buy")}
