@@ -44,7 +44,7 @@ def test_nfr_sec_01_audit_read_requires_token(client):
 
 def test_nfr_sec_01_audit_read_forbidden_to_passenger(client, token):
     # The role is checked before the filters, so a bad filter does not tell a passenger more.
-    for query in ("", "?limit=0"):
+    for query in ("", "?limit=0", "?entity_type=account"):
         assert_error(client.get(AUDIT + query, headers=token("passenger")), 403, "FORBIDDEN")
 
 
@@ -52,7 +52,7 @@ FOREIGN_CURSOR = "bm90LWEtY3Vyc29y"  # base64 of "not-a-cursor"
 
 
 @pytest.mark.parametrize("query", [
-    "entity_type=account",
+    "entity_type=ticket",
     "entity_type=",
     "entity_id=line-3",
     "actor_account_id=1234",
@@ -72,10 +72,12 @@ def test_fr_his_02_audit_filters_validated(client, token, query):
     assert_error(client.get(f"{AUDIT}?{query}", headers=token("staff")), 400, "VALIDATION_ERROR")
 
 
-def test_nfr_com_05_valid_audit_read_without_database_503(client, token):
+@pytest.mark.parametrize("entity_type", ["line", "account"])
+def test_nfr_com_05_valid_audit_read_without_database_503(client, token, entity_type):
+    # A 503, not a 400: account is a valid filter since add-staff-account-creation.
     cursor = encode_keyset(NOW, uuid.uuid4())
     query = (
-        f"?from=2026-12-01T00:00:00Z&until=2026-12-08T00:00:00%2B01:00&entity_type=line"
+        f"?from=2026-12-01T00:00:00Z&until=2026-12-08T00:00:00%2B01:00&entity_type={entity_type}"
         f"&entity_id={uuid.uuid4()}&actor_account_id={uuid.uuid4()}&cursor={cursor}&limit=500"
     )
     response = client.get(AUDIT + query, headers=token("staff"))
