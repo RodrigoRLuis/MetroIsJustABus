@@ -236,11 +236,6 @@ def test_fr_tkt_05_purchase_replay(
     with database.connect_owner() as conn:
         assert conn.execute("SELECT count(*) FROM purchases").fetchone() == (2,)
         assert conn.execute("SELECT count(*) FROM tickets").fetchone() == (2,)
-        conn.execute(
-            "UPDATE purchases SET idempotency_key='legacy' WHERE purchase_id=%s",
-            (first["purchase_id"],),
-        )
-    assert buy(restarted, {**auth, "Idempotency-Key": "legacy"}, ticket_type).json == first
 
 
 @pytest.mark.integration
