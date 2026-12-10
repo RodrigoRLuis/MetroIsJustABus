@@ -1,7 +1,7 @@
 # service-observability Specification
 
 ## Purpose
-Makes the running system visible to the team. Logs from every component are collected in one place, broker metrics are collected and shown in a dashboard, and alerts are raised for broker failure conditions. All of it is self-hosted with the deployment.
+Makes the running system visible to the team. Logs from every component are collected in one place. Broker metrics and the request metrics of core, ticketing and notification are collected and shown in dashboards. Alerts are raised for broker failure conditions and for a sustained server-error rate in a backend. All of it is self-hosted with the deployment.
 
 ## Requirements
 
