@@ -12,6 +12,10 @@ class PurchaseIncomplete(Exception):
     pass
 
 
+class PurchaseCancelled(Exception):
+    pass
+
+
 class SimulatedPayment:
     def __init__(self, mode):
         if mode not in {"approve", "decline"}:
@@ -35,11 +39,12 @@ class PurchaseService:
             if prior:
                 if prior["ticket_type_id"] != type_id:
                     raise KeyConflict
+                if prior["cancelled"]:
+                    raise PurchaseCancelled
                 if prior["status"] == "failed":
                     return None
                 if prior["status"] != "completed" or prior["ticket_id"] is None:
-                    # The key already owns this intent. Without a definitive result, return 503
-                    # and leave the record for reconciliation to avoid charging or issuing again.
+                    # Preserve the original intent until an operator definitively resolves it.
                     raise PurchaseIncomplete
                 return {
                     "purchase_id": str(prior["purchase_id"]),

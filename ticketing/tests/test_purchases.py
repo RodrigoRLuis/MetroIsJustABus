@@ -8,13 +8,15 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 from uuid import UUID, uuid4
 
+import psycopg
 import pytest
 from werkzeug.serving import make_server
 
 from platform_common.runtime import ConfigurationError
 from ticketing.app import create_app
-from ticketing.purchase_repository import PurchaseRepository, stored_key
+from ticketing.purchase_repository import PurchaseRepository, purchase_transaction, stored_key
 from ticketing.purchases import PurchaseService, SimulatedPayment
+from ticketing.reconcile_purchase import main as reconcile_purchase
 
 PATH = "/api/v1/purchases"
 ADMIN = "/api/v1/admin/ticket-types"
@@ -72,6 +74,7 @@ def test_fr_tkt_05_replay_skips_payment():
         "purchase_id": purchase,
         "ticket_id": ticket,
         "status": "completed",
+        "cancelled": False,
     }
     service = PurchaseService(lambda: nullcontext(repo), payment, Mock())
     assert service.buy(account, "same", ident) == {
@@ -94,6 +97,7 @@ def test_fr_tkt_05_incomplete_purchase_replay_returns_503(
         "purchase_id": uuid4(),
         "ticket_id": None,
         "status": status,
+        "cancelled": False,
     }
     monkeypatch.setattr("ticketing.purchase_api.purchase_transaction", lambda _: nullcontext(repo))
     app = app_factory()
@@ -103,12 +107,115 @@ def test_fr_tkt_05_incomplete_purchase_replay_returns_503(
     response = buy(app, auth, str(type_id))
 
     assert (response.status_code, response.json["error"]["code"]) == (
-        503, "DEPENDENCY_UNAVAILABLE",
+        503, "PURCHASE_RECONCILIATION_REQUIRED",
     )
     repo.find_purchase.assert_called_once_with(account, auth["Idempotency-Key"])
     payment.approve.assert_not_called()
     repo.record_purchase.assert_not_called()
     repo.issue_ticket.assert_not_called()
+
+
+def seed_incomplete_purchase(database, account, ticket_type, key, status):
+    purchased_at = datetime(2026, 12, 10, tzinfo=timezone.utc)
+    with database.connect_owner() as conn:
+        return conn.execute(
+            "INSERT INTO purchases (revision_id, account_id, amount, currency, idempotency_key,"
+            " purchased_at, status) SELECT revision_id, %s, amount, currency, %s, %s, %s"
+            " FROM ticket_type_revisions WHERE ticket_type_id=%s RETURNING purchase_id",
+            (account, stored_key(key), purchased_at, status, ticket_type),
+        ).fetchone()[0]
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("status", ["pending", "completed"])
+def test_fr_tkt_05_reconcile_incomplete_purchase(
+    app, app_factory, database, passenger, token, ticket_type, monkeypatch, capsys, status,
+):
+    account, auth = passenger
+    key = auth["Idempotency-Key"]
+    purchase_id = seed_incomplete_purchase(database, account, ticket_type, key, status)
+    monkeypatch.setenv("TICKETING_MIGRATION_DATABASE_URL", database.migration_url)
+    payment = Mock(spec=SimulatedPayment)
+    app.config["PAYMENT_SIMULATOR"] = payment
+    first = buy(app, auth, ticket_type)
+    assert (first.status_code, first.json["error"]["code"]) == (
+        503, "PURCHASE_RECONCILIATION_REQUIRED",
+    )
+    assert reconcile_purchase(["list", str(account)]) == 0
+    assert str(purchase_id) in capsys.readouterr().out
+    command = ["cancel", str(account), str(purchase_id), "--reference", "SUP-170"]
+    with pytest.raises(SystemExit) as missing_confirmation:
+        reconcile_purchase(command)
+    assert missing_confirmation.value.code == 2
+    command.append("--confirm-no-charge")
+    assert reconcile_purchase([command[0], str(uuid4()), *command[2:]]) == 1
+    with database.connect_app() as conn, pytest.raises(psycopg.errors.InsufficientPrivilege):
+        conn.execute(
+            "INSERT INTO purchase_cancellations (purchase_id, reference) VALUES (%s, 'app')",
+            (purchase_id,),
+        )
+    with pytest.raises(RuntimeError, match="interrupted"):
+        with purchase_transaction(database.owner_url) as repo:
+            assert repo.cancel_incomplete(account, purchase_id, "rolled-back")
+            raise RuntimeError("interrupted")
+    assert buy(app, auth, ticket_type).json["error"]["code"] == "PURCHASE_RECONCILIATION_REQUIRED"
+
+    barrier = Barrier(2, timeout=5)
+
+    def cancel(_):
+        barrier.wait()
+        return reconcile_purchase(command)
+
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        assert sorted(workers.map(cancel, range(2))) == [0, 1]
+    assert reconcile_purchase([*command[:4], "replacement", *command[5:]]) == 1
+    capsys.readouterr()
+    assert reconcile_purchase(["list", str(account)]) == 0
+    assert capsys.readouterr().out == ""
+    payment.approve.assert_not_called()
+    restarted = app_factory(database)
+    restarted.config["PAYMENT_SIMULATOR"] = payment
+    replay = buy(restarted, auth, ticket_type)
+    assert (replay.status_code, replay.json["error"]["code"]) == (422, "PURCHASE_CANCELLED")
+    conflict = buy(restarted, auth, str(uuid4()))
+    assert (conflict.status_code, conflict.json["error"]["code"]) == (409, "IDEMPOTENCY_CONFLICT")
+    payment.approve.assert_not_called()
+    other_auth = {**auth, "Authorization": "Bearer " + token(role="passenger", sub=str(uuid4()))}
+    other = buy(app_factory(database), other_auth, ticket_type)
+    assert other.status_code == 201
+    assert other.json["purchase_id"] != str(purchase_id)
+    with database.connect_owner() as conn:
+        cancellation = conn.execute("SELECT reference FROM purchase_cancellations").fetchall()
+        purchase = conn.execute(
+            "SELECT status FROM purchases WHERE purchase_id=%s", (purchase_id,)
+        ).fetchone()
+        ticket = conn.execute(
+            "SELECT ticket_id FROM tickets WHERE purchase_id=%s", (purchase_id,)
+        ).fetchone()
+        assert cancellation == [("SUP-170",)]
+        assert purchase == (status,)
+        assert ticket is None
+    rollback = database.rollback(revision="007_purchase_cancellations")
+    assert rollback.returncode != 0
+    assert "Cannot remove recorded purchase cancellations" in rollback.stderr
+    assert buy(restarted, auth, ticket_type).json["error"]["code"] == "PURCHASE_CANCELLED"
+
+
+@pytest.mark.integration
+def test_fr_tkt_05_refuse_cancellation_of_definitive_purchase(
+    app, database, passenger, ticket_type,
+):
+    account, auth = passenger
+    response = buy(app, auth, ticket_type)
+    assert response.status_code == 201
+    issued_purchase = UUID(response.json["purchase_id"])
+    declined_purchase = seed_incomplete_purchase(database, account, ticket_type, "other", "failed")
+    with purchase_transaction(database.owner_url) as repo:
+        assert repo.list_incomplete(account) == []
+        assert not repo.cancel_incomplete(account, issued_purchase, "issued")
+        assert not repo.cancel_incomplete(account, declined_purchase, "declined")
+    with database.connect_owner() as conn:
+        assert conn.execute("SELECT count(*) FROM purchase_cancellations").fetchone() == (0,)
 
 
 @pytest.mark.integration

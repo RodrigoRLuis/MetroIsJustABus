@@ -27,12 +27,44 @@ class PurchaseRepository:
 
     def find_purchase(self, account, key):
         return self.conn.execute(
-            "SELECT p.purchase_id, p.status, r.ticket_type_id, t.ticket_id FROM purchases p"
+            "SELECT p.purchase_id, p.status, r.ticket_type_id, t.ticket_id,"
+            " c.purchase_id IS NOT NULL AS cancelled FROM purchases p"
             " JOIN ticket_type_revisions r USING (revision_id)"
             " LEFT JOIN tickets t USING (purchase_id)"
+            " LEFT JOIN purchase_cancellations c USING (purchase_id)"
             " WHERE p.account_id=%s AND p.idempotency_key=%s",
             (account, stored_key(key)),
         ).fetchone()
+
+    def list_incomplete(self, account):
+        return self.conn.execute(
+            "SELECT p.purchase_id, p.status, p.purchased_at, r.ticket_type_id FROM purchases p"
+            " JOIN ticket_type_revisions r USING (revision_id)"
+            " WHERE p.account_id=%s AND p.status IN ('pending', 'completed')"
+            " AND NOT EXISTS (SELECT 1 FROM tickets t WHERE t.purchase_id=p.purchase_id)"
+            " AND NOT EXISTS (SELECT 1 FROM purchase_cancellations c"
+            "                 WHERE c.purchase_id=p.purchase_id)"
+            " ORDER BY p.purchased_at, p.purchase_id",
+            (account,),
+        ).fetchall()
+
+    def cancel_incomplete(self, account, purchase_id, reference):
+        # Serialize operators and wait for any ticket insert holding a foreign-key lock.
+        # The next statement gets a fresh snapshot after the lock is acquired.
+        purchase = self.conn.execute(
+            "SELECT purchase_id FROM purchases"
+            " WHERE account_id=%s AND purchase_id=%s AND status IN ('pending', 'completed')"
+            " FOR UPDATE",
+            (account, purchase_id),
+        ).fetchone()
+        if purchase is None:
+            return False
+        return self.conn.execute(
+            "INSERT INTO purchase_cancellations (purchase_id, reference)"
+            " SELECT %s, %s WHERE NOT EXISTS (SELECT 1 FROM tickets WHERE purchase_id=%s)"
+            " ON CONFLICT (purchase_id) DO NOTHING RETURNING purchase_id",
+            (purchase_id, reference, purchase_id),
+        ).fetchone() is not None
 
     def lock_type(self, type_id):
         return self.conn.execute(

@@ -26,9 +26,26 @@ Ticketing simulates payment locally as specified in ADR-009. Set `TICKETING_PAYM
 
 Web must use a 4 s per-attempt timeout for purchases and must not retry automatically. After a timeout, lost response or 503, the passenger can retry manually with the same type, account and key. This replays a committed approval or decline even after a restart or price change. Another type under that key returns 409. Unknown types return 404 and unavailable types return 422 `TICKET_TYPE_UNAVAILABLE`. Purchase statements have a 200 ms timeout, including lock waits, and the connection timeout is two seconds. A failed transaction leaves no partial issuance. On application rollback, retain the purchases and tickets in the existing migration 003 tables.
 
-A retry with the same account, key and type returns 503 `DEPENDENCY_UNAVAILABLE` if a stored purchase is still `pending` or is marked `completed` without a ticket. Ticketing stops before running payment or issuing another ticket. Web treats 503 as an unconfirmed outcome and keeps the original key, which prevents a retry from creating a second purchase intent. The simulated purchase flow commits approval and ticket issuance together, or records a decline, so it does not create pending rows.
+A retry with the same account, key and type returns 503 `PURCHASE_RECONCILIATION_REQUIRED` if a stored purchase is still `pending` or `completed` without a ticket and has no cancellation. Web explains that manual review is needed and keeps the original key. A temporary database error still returns 503 `DEPENDENCY_UNAVAILABLE` and also keeps the key. After a recorded cancellation, a retry returns 422 `PURCHASE_CANCELLED` and Web allows an explicit new purchase with a fresh key. Neither replay runs payment or issues a ticket.
 
-A stored incomplete record has no supported resolution procedure in v1. Repeating the request leaves the record incomplete and Web keeps the original purchase unconfirmed. The ticket lifecycle starts once a ticket exists. The team still needs to decide who reconciles incomplete purchases, how to establish a definitive outcome and what response Web should receive. [Recovery follow-up #170](https://github.com/RodrigoRLuis/MetroIsJustABus/issues/170)
+### Reconcile an incomplete purchase
+
+An authorised Ticketing deployment operator verifies the passenger account through the support request, then lists incomplete purchases for that account from the deployment directory. The output shows the purchase ID, ticket type ID, state and UTC purchase time. It omits idempotency keys and credentials.
+
+```sh
+docker compose run --rm ticketing-migrate python -m ticketing.reconcile_purchase list <account-id>
+```
+
+Match the incomplete row to the reported purchase. Confirm no payment was taken before cancelling. Under ADR-009, v1 payments are simulated locally and have no external payment effect. If the purchase cannot be identified or the payment outcome is uncertain, leave it unresolved. The command separately checks the account, purchase state and absence of a ticket. Use a support reference with no personal data.
+
+```sh
+docker compose run --rm ticketing-migrate python -m ticketing.reconcile_purchase cancel \
+  <account-id> <purchase-id> --reference <support-reference> --confirm-no-charge
+```
+
+After the command confirms the cancellation, ask the passenger to retry the original purchase to receive its definitive result. The command keeps the original purchase and key and records only one cancellation. If a repeat reports that no cancellation was recorded, check the listing and the original outcome before any further action. A failed operation can be safely repeated with the same inputs.
+
+Migration 007 adds the cancellation table. Keep it when rolling back the application to preserve the recorded outcomes. The previous application can run against the same schema and falls back to its generic 503 for incomplete purchases until the newer version is restored.
 
 ## Passenger tickets
 
