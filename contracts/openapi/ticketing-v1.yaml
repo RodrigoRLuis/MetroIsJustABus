@@ -113,6 +113,7 @@ paths:
         '403': {$ref: '#/components/responses/FORBIDDEN'}
         '400': {$ref: '#/components/responses/INVALID_INPUT'}
         '409': {$ref: '#/components/responses/IDEMPOTENCY_CONFLICT'}
+        '500': {$ref: '#/components/responses/CONFIGURATION_ERROR'}
         '503': {$ref: '#/components/responses/DEPENDENCY_UNAVAILABLE'}
   /api/v1/admin/ticket-types/{ticket_type_id}:
     put:
@@ -138,6 +139,7 @@ paths:
         '403': {$ref: '#/components/responses/FORBIDDEN'}
         '400': {$ref: '#/components/responses/INVALID_INPUT'}
         '404': {$ref: '#/components/responses/NOT_FOUND'}
+        '500': {$ref: '#/components/responses/CONFIGURATION_ERROR'}
         '503': {$ref: '#/components/responses/DEPENDENCY_UNAVAILABLE'}
   /api/v1/purchases:
     post:

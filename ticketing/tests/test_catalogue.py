@@ -45,7 +45,7 @@ def test_fr_tkt_02_public_catalogue_contract():
 @pytest.mark.parametrize("path,method", [(ADMIN, "post"), (ADMIN + "/{ticket_type_id}", "put")])
 def test_fr_tkt_01_ticket_type_contract(path, method):
     operation = DOC["paths"][path][method]
-    assert "503" in operation["responses"]
+    assert {"500", "503"} <= operation["responses"].keys()
     if method == "post":
         assert {"$ref": "#/components/parameters/IdempotencyKey"} in operation["parameters"]
         assert "409" in operation["responses"]
@@ -106,8 +106,12 @@ def test_nfr_sec_01_staff_access(keys, token):
 def test_fr_tkt_02_catalogue_missing_database_configuration(keys, headers):
     app = create_app(database_url="")
     app.config["JWT_PUBLIC_KEY"] = keys[1]
-    for path in (PUBLIC, f"{PUBLIC}/{uuid4()}", ADMIN):
-        response = app.test_client().get(path, headers=headers)
+    client = app.test_client()
+    reads = [(client.get, path, {}) for path in (PUBLIC, f"{PUBLIC}/{uuid4()}", ADMIN)]
+    writes = [(client.post, ADMIN, {"json": TERMS}),
+              (client.put, f"{ADMIN}/{uuid4()}", {"json": TERMS})]
+    for send, path, kwargs in reads + writes:
+        response = send(path, headers=headers, **kwargs)
         assert (response.status_code, response.json["error"]["code"]) == (
             500, "CONFIGURATION_ERROR",
         )
@@ -141,7 +145,7 @@ def test_fr_tkt_10_staff_catalogue_rejects_invalid_filter(keys, headers, query):
     assert response.json["error"]["code"] == "INVALID_INPUT"
 
 
-def test_nfr_com_05_catalogue_times_out_waiting_for_configured_database(keys, headers):
+def test_nfr_prf_01_catalogue_times_out_waiting_for_configured_database(keys, headers):
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
         listener.listen()

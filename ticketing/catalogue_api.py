@@ -20,9 +20,10 @@ register_error_handlers(catalogue)
 
 
 def service():
-    return CatalogueService(
-        partial(catalogue_transaction, current_app.config["TICKETING_DATABASE_URL"])
-    )
+    database_url = current_app.config.get("TICKETING_DATABASE_URL")
+    if not database_url:
+        raise ConfigurationError("Required environment variable TICKETING_DATABASE_URL is missing")
+    return CatalogueService(partial(catalogue_transaction, database_url))
 
 
 def read_service():
@@ -86,4 +87,5 @@ def create_type():
 @catalogue.put("/admin/ticket-types/<type_id>")
 def replace_type(type_id):
     verified_subject("staff")
-    return service().replace(identifier(type_id), request_terms())
+    type_uuid, terms = identifier(type_id), request_terms()
+    return service().replace(type_uuid, terms)
