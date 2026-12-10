@@ -120,6 +120,8 @@ def test_fr_tkt_10_staff_ticket_consultation_contract():
     paths = DOC["paths"]
     listing = paths[BASE + "admin/tickets"]["get"]
     detail = paths[BASE + "admin/tickets/{ticket_id}"]["get"]
+    assert listing.get("x-implemented", True) is True
+    assert detail.get("x-implemented", True) is True
     assert set(listing["responses"]) == {"200", "400", "401", "403", "503"}
     assert set(detail["responses"]) == {"200", "400", "401", "403", "404", "503"}
     filters = {item["name"]: item["schema"] for item in listing["parameters"]}
@@ -182,7 +184,6 @@ def test_fr_acc_04_staff_ticket_contract_rejects_passengers():
     paths = DOC["paths"]
     for path in ("admin/ticket-types", "admin/tickets", "admin/tickets/{ticket_id}"):
         operation = paths[BASE + path]["get"]
-        assert operation.get("x-implemented", True) is (path == "admin/ticket-types")
         assert operation["x-role"] == "staff"
         assert operation["security"] == [{"bearerAuth": []}]
         for status, code in (("401", "AUTHENTICATION_REQUIRED"), ("403", "FORBIDDEN")):

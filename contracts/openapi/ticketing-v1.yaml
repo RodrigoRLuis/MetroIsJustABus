@@ -199,7 +199,6 @@ paths:
     get:
       operationId: listStaffTickets
       summary: Search issued tickets as staff
-      x-implemented: false
       x-role: staff
       security: [{bearerAuth: []}]
       description: |
@@ -263,7 +262,6 @@ paths:
     get:
       operationId: getStaffTicket
       summary: Look up a ticket by UUID as staff
-      x-implemented: false
       x-role: staff
       security: [{bearerAuth: []}]
       description: Read-only access to the purchased type and revision, owner UUID and current ticket state. Ticket cancellation and refund are outside this contract.

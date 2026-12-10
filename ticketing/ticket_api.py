@@ -1,9 +1,18 @@
 from uuid import UUID
 
-from flask import Blueprint, current_app
+from flask import Blueprint, current_app, request
 
 from platform_common.runtime import error_response, utc_instant
+from ticketing.catalogue import InvalidInput
 from ticketing.http_api import register_error_handlers, verified_subject
+from ticketing.read_query import (
+    decode_cursor,
+    encode_cursor,
+    identifier,
+    parse_limit,
+    query_digest,
+    timestamp,
+)
 from ticketing.ticket_repository import TicketRepository
 from ticketing.ticket_service import TicketService
 
@@ -28,6 +37,37 @@ def ticket_response(row):
     }
 
 
+def staff_ticket_response(row):
+    return {
+        **ticket_response(row),
+        "account_id": str(row["account_id"]),
+        "purchased_at": utc_instant(row["purchased_at"]),
+    }
+
+
+def staff_ticket_filters(args):
+    if set(args) - {"account_id", "ticket_type_id", "state", "from", "until", "limit", "cursor"}:
+        raise InvalidInput("Unknown staff ticket filter.")
+    if any(len(values) != 1 for _, values in args.lists()):
+        raise InvalidInput("Each staff ticket filter may be supplied once.")
+    try:
+        account_id = identifier(args["account_id"]) if "account_id" in args else None
+        type_id = identifier(args["ticket_type_id"]) if "ticket_type_id" in args else None
+        start = timestamp(args["from"]) if "from" in args else None
+        end = timestamp(args["until"]) if "until" in args else None
+    except (ValueError, OverflowError) as error:
+        raise InvalidInput("Invalid staff ticket identifier or purchase timestamp.") from error
+    state = args.get("state")
+    if state not in (None, "issued", "expired", "exhausted"):
+        raise InvalidInput("Invalid ticket state.")
+    if start is not None and end is not None and start >= end:
+        raise InvalidInput("The purchase period start must precede its end.")
+    return {
+        "account_id": account_id, "ticket_type_id": type_id,
+        "state": state, "start": start, "end": end,
+    }
+
+
 @tickets.get("/tickets")
 def list_tickets():
     account_id = verified_subject("passenger")
@@ -47,6 +87,33 @@ def get_ticket(ticket_id: str):
     if row is None:
         return ticket_not_found()
     return ticket_response(row)
+
+
+@tickets.get("/admin/tickets")
+def list_staff_tickets():
+    verified_subject("staff")
+    filters = staff_ticket_filters(request.args)
+    limit = parse_limit(request.args.get("limit"))
+    digest = query_digest({**filters, "resource": "staff-tickets"}, limit)
+    after = decode_cursor(request.args.get("cursor"), digest, "Invalid cursor for this query.")
+    rows, next_position = service().list_staff(filters, limit=limit, after=after)
+    return {
+        "items": [staff_ticket_response(row) for row in rows],
+        "next_cursor": encode_cursor(next_position, digest) if next_position else None,
+    }
+
+
+@tickets.get("/admin/tickets/<ticket_id>")
+def get_staff_ticket(ticket_id: str):
+    verified_subject("staff")
+    try:
+        ticket_uuid = identifier(ticket_id)
+    except ValueError as error:
+        raise InvalidInput("Invalid ticket identifier.") from error
+    row = service().get_staff(ticket_uuid)
+    if row is None:
+        return ticket_not_found()
+    return staff_ticket_response(row)
 
 
 def ticket_not_found():

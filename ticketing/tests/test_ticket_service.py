@@ -2,6 +2,8 @@ from datetime import datetime, timedelta, timezone
 from unittest.mock import Mock
 from uuid import uuid4
 
+import pytest
+
 from ticketing.ticket_repository import TicketRepository
 from ticketing.ticket_service import TicketService
 
@@ -50,3 +52,24 @@ def test_fr_tkt_06_ticket_service_gets_owned_ticket_or_none():
     repository.find_owned.assert_called_once_with(account_id, row["ticket_id"])
     assert service.get(account_id, missing_id) is None
     repository.find_owned.assert_called_with(account_id, missing_id)
+
+
+@pytest.mark.parametrize("row_count", [0, 2, 3])
+def test_fr_tkt_10_staff_ticket_page_fetches_one_extra_row(row_count):
+    repository = Mock(spec=TicketRepository)
+    clock = Mock(return_value=NOW)
+    limit = 2
+    rows = [{"ticket_id": uuid4(), "purchased_at": NOW} for _ in range(row_count)]
+    repository.list_staff.return_value = rows
+    filters = {"state": "issued"}
+    after = (NOW, uuid4())
+
+    page, next_position = TicketService(repository, clock).list_staff(
+        filters, limit=limit, after=after,
+    )
+
+    assert page == rows[:limit]
+    expected = (NOW, rows[limit - 1]["ticket_id"]) if row_count > limit else None
+    assert next_position == expected
+    repository.list_staff.assert_called_once_with(filters, at=NOW, limit=limit + 1, after=after)
+    clock.assert_called_once_with()
