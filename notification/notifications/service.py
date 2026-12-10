@@ -1,5 +1,6 @@
 """Notification history rules (TD-002, TD-003, TD-007, TD-008 of add-notification-history): paging,
-not found and the response shape. No HTTP, no SQL."""
+not found and the response shape, and the read state (TD-003, TD-004, TD-008 of
+add-notification-read-state). No HTTP, no SQL."""
 
 import base64
 import binascii
@@ -75,6 +76,14 @@ class NotificationStore(Protocol):
         self, account_id: uuid.UUID, notification_id: uuid.UUID
     ) -> dict[str, Any] | None: ...
 
+    def mark_read(
+        self, account_id: uuid.UUID, notification_id: uuid.UUID
+    ) -> dict[str, Any] | None: ...
+
+    def mark_read_up_to(self, account_id: uuid.UUID, up_to: datetime) -> None: ...
+
+    def count_unread(self, account_id: uuid.UUID) -> int: ...
+
 
 def notification(row: dict[str, Any]) -> dict[str, Any]:
     return {
@@ -84,6 +93,8 @@ def notification(row: dict[str, Any]) -> dict[str, Any]:
         "event_version": row["event_version"],
         "occurred_at": utc(row["occurred_at"]),
         "delivered_at": utc(row["delivered_at"]),
+        # Null while unread (add-notification-read-state TD-007).
+        "read_at": None if row["read_at"] is None else utc(row["read_at"]),
         "snapshot": row["snapshot"],
     }
 
@@ -109,3 +120,17 @@ class NotificationService:
         if row is None:
             raise NotificationNotFound(str(notification_id))
         return notification(row)
+
+    def mark_read(self, account_id: uuid.UUID, notification_id: uuid.UUID) -> dict[str, Any]:
+        row = self.store.mark_read(account_id, notification_id)
+        if row is None:
+            raise NotificationNotFound(str(notification_id))
+        return notification(row)
+
+    def mark_read_up_to(self, account_id: uuid.UUID, up_to: datetime) -> dict[str, int]:
+        """Marks the delivered notifications up to up_to read; answers the unread count left."""
+        self.store.mark_read_up_to(account_id, up_to)
+        return self.unread_count(account_id)
+
+    def unread_count(self, account_id: uuid.UUID) -> dict[str, int]:
+        return {"unread": self.store.count_unread(account_id)}

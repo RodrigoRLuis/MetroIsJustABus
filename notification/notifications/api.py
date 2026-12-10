@@ -1,5 +1,6 @@
 """HTTP handlers for the passenger's notification history (TD-007, TD-008, TD-009 of
-add-notification-history).
+add-notification-history) and its read state (TD-003, TD-005, TD-008 of
+add-notification-read-state).
 
 Every route verifies the passenger's token first, then validates every input, and only then opens
 the database, so an unauthenticated or malformed request never reaches the data. The account always
@@ -7,11 +8,18 @@ comes from the token, never from the request.
 """
 
 import re
+from datetime import datetime
 from typing import Any
 
 from flask import Blueprint, g, jsonify, request
 
-from notification.api_support import RequestInvalid, database_url, parse_uuid
+from notification.api_support import (
+    RequestInvalid,
+    database_url,
+    json_object,
+    parse_utc_instant,
+    parse_uuid,
+)
 from notification.notifications.repository import NotificationRepository
 from notification.notifications.service import (
     DEFAULT_LIMIT,
@@ -49,6 +57,10 @@ def parse_cursor(value: str | None) -> Position | None:
         raise RequestInvalid(str(error)) from error
 
 
+def parse_up_to() -> datetime:
+    return parse_utc_instant("up_to", json_object({"up_to"})["up_to"])
+
+
 def service(connection: Any) -> NotificationService:
     return NotificationService(NotificationRepository(connection))
 
@@ -70,6 +82,34 @@ def get_notification(notification_id: str) -> Any:
     with connect(database_url(), "notification") as connection:
         found = service(connection).get(g.principal.account_id, notification_uuid)
     return jsonify(found)
+
+
+# The static paths read and unread-count rank above <notification_id> in Flask's router, as concrete
+# paths do in OpenAPI, so neither is ever parsed as a notification id (TD-003).
+@blueprint.post("/api/v1/notifications/read")
+@require_auth("passenger")
+def mark_notifications_read() -> Any:
+    up_to = parse_up_to()
+    with connect(database_url(), "notification") as connection:
+        count = service(connection).mark_read_up_to(g.principal.account_id, up_to)
+    return jsonify(count)
+
+
+@blueprint.get("/api/v1/notifications/unread-count")
+@require_auth("passenger")
+def get_unread_notification_count() -> Any:
+    with connect(database_url(), "notification") as connection:
+        count = service(connection).unread_count(g.principal.account_id)
+    return jsonify(count)
+
+
+@blueprint.post("/api/v1/notifications/<notification_id>/read")
+@require_auth("passenger")
+def mark_notification_read(notification_id: str) -> Any:
+    notification_uuid = parse_uuid("notification_id", notification_id)
+    with connect(database_url(), "notification") as connection:
+        marked = service(connection).mark_read(g.principal.account_id, notification_uuid)
+    return jsonify(marked)
 
 
 @blueprint.errorhandler(RequestInvalid)
