@@ -7,6 +7,8 @@ from typing import Any, Callable
 
 from flask import Flask, g, jsonify, request
 
+from platform_common.metrics import install_metrics
+
 
 class ConfigurationError(RuntimeError):
     """Raised when required environment configuration is missing."""
@@ -53,6 +55,7 @@ def configure_logging(component: str) -> None:
 def install_runtime(app: Flask, component: str, version: str, commit: str) -> None:
     configure_logging(component)
     logger = logging.getLogger(component)
+    install_metrics(app, component)
 
     @app.before_request
     def set_correlation_id() -> None:

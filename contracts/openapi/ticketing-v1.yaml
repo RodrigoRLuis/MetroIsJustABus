@@ -11,6 +11,10 @@ paths:
   /version:
     get:
       responses: {"200": {description: Version}}
+  /metrics:
+    get:
+      description: Request counts and durations in the Prometheus text format, for the metrics collector. Internal only - the web proxy answers 404 for this path (add-service-request-metrics TD-004).
+      responses: {"200": {description: Prometheus text exposition format, content: {text/plain: {schema: {type: string}}}}}
   /api/v1/ticket-types:
     get:
       summary: List available ticket types

@@ -9,5 +9,7 @@ rfc3339-validator==0.1.4
 # RS256 access-token verification (ADR-005); cryptography provides RSA
 PyJWT[crypto]==2.15.1
 cryptography==51.0.1
+# Request metrics on GET /metrics (add-service-request-metrics TD-002)
+prometheus-client==0.26.0
 pytest==8.3.4
 ruff==0.8.6
