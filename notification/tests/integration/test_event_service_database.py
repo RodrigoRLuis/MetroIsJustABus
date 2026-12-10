@@ -161,8 +161,15 @@ def add_account_data(database, account: uuid.UUID, notifications: int) -> None:
                 " VALUES (%s, %s, %s, '07:00', '09:30')",
                 (account, position, days),
             )
-        for _ in range(notifications):
-            insert_notification(connection, account, DELIVERED)
+        for index in range(notifications):
+            notification_id = insert_notification(connection, account, DELIVERED)
+            if index == 0:
+                # One read notification and the rest unread (add-notification-read-state TD-001).
+                connection.execute(
+                    "UPDATE notifications SET read_at = delivered_at + interval '1 minute'"
+                    " WHERE id = %s",
+                    (notification_id,),
+                )
 
 
 def account_rows(database, account: uuid.UUID) -> tuple[int, int, int, int]:
@@ -177,10 +184,22 @@ def account_rows(database, account: uuid.UUID) -> tuple[int, int, int, int]:
         ).fetchone()
 
 
+def read_states(database, account: uuid.UUID) -> tuple[int, int]:
+    """The account's read and unread notifications."""
+    with database.connect_owner() as connection:
+        return connection.execute(
+            "SELECT count(*) FILTER (WHERE read_at IS NOT NULL),"
+            " count(*) FILTER (WHERE read_at IS NULL)"
+            " FROM notifications WHERE account_id = %s",
+            (account,),
+        ).fetchone()
+
+
 def test_fr_acc_05_account_deleted_removes_only_that_accounts_data(notification_db):
     ana, rui = uuid.uuid4(), uuid.uuid4()
     add_account_data(notification_db, ana, notifications=3)
     add_account_data(notification_db, rui, notifications=2)
+    assert read_states(notification_db, ana) == (1, 2)
     deleted = event("core.account.deleted", data={"account_id": str(ana)})
 
     result = handle(notification_db, deleted)
@@ -194,6 +213,9 @@ def test_fr_acc_05_account_deleted_removes_only_that_accounts_data(notification_
     }
     assert account_rows(notification_db, ana) == (0, 0, 0, 0)
     assert account_rows(notification_db, rui) == (2, 1, 2, 2)
+    # Read and unread notifications go with the account; the other passenger's keep their state.
+    assert read_states(notification_db, ana) == (0, 0)
+    assert read_states(notification_db, rui) == (1, 1)
     # Only the event id is kept: nothing in notification's database names the deleted account.
     assert scalar(notification_db, "SELECT count(*) FROM latest_changes") == 0
 

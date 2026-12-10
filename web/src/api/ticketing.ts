@@ -35,6 +35,22 @@ export interface Ticket {
   valid_until: string;
 }
 
+/** `ValidationInput` in ticketing-v1.yaml: one boarding at a stop of a trip. */
+export interface ValidationInput {
+  ticket_id: string;
+  trip_id: string;
+  stop_id: string;
+  /** The client's instant, with an explicit UTC offset; part of the request's identity. */
+  validated_at: string;
+}
+
+/** `Validation` in ticketing-v1.yaml: the decision, with a reason when rejected. */
+export interface Validation extends ValidationInput {
+  validation_id: string;
+  decision: "accepted" | "rejected";
+  reason_code?: string;
+}
+
 export interface Occupancy {
   trip_id: string;
   observed_at: string;
@@ -48,6 +64,13 @@ export interface Occupancy {
  * may take about 3.2 s, and only the passenger decides to retry, with the same key (TD-001).
  */
 export const PURCHASE_TIMEOUT_MS = 4000;
+
+/**
+ * Ticketing may fetch the trip from core before deciding (up to about 0.9 s, add-ticket-validation), and
+ * NFR-PRF-02 asks for a decision within 1 s. 2 s per attempt leaves room for both; the request is sent once,
+ * and only the passenger sends it again, with the same key (TD-002 of add-web-ticket-boarding).
+ */
+export const VALIDATION_TIMEOUT_MS = 2000;
 
 const id = (value: string) => encodeURIComponent(value);
 
@@ -72,6 +95,15 @@ export class TicketingClient {
 
   listTickets(token: string): Promise<Ticket[]> {
     return this.client.get<Ticket[]>("/api/v1/tickets", { token });
+  }
+
+  /** Boards with one of the passenger's tickets: 200 with an accepted or rejected decision (FR-VAL-01). */
+  validate(token: string, input: ValidationInput, idempotencyKey: string): Promise<Validation> {
+    return this.client.post<Validation>("/api/v1/validations", input, {
+      token,
+      idempotencyKey,
+      timeoutMs: VALIDATION_TIMEOUT_MS,
+    });
   }
 
   getOccupancy(tripId: string): Promise<Occupancy> {

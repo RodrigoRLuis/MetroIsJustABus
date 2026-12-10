@@ -1,6 +1,7 @@
 # Broker operations runbook
 
 How to watch the message broker, what each alert means, and how to inspect, recover and replay dead-lettered events.
+The backends' own traffic, errors and latency are in [service-operations.md](service-operations.md).
 The stack is described in [ADR-014](adr/014-observability-stack.md). The topology and the delivery guarantees are
 in [broker-topology.md](broker-topology.md).
 

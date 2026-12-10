@@ -7,6 +7,8 @@ from typing import Any, Callable
 
 from flask import Flask, g, jsonify, request
 
+from platform_common.metrics import install_metrics
+
 
 class ConfigurationError(RuntimeError):
     """Raised when required environment configuration is missing."""
@@ -63,6 +65,9 @@ def install_runtime(app: Flask, component: str, version: str, commit: str) -> No
     def add_response_headers(response: Any) -> Any:
         response.headers["X-Correlation-Id"] = g.correlation_id
         return response
+
+    # After the correlation hook, so a metrics error is logged with the request's correlation ID.
+    install_metrics(app, component)
 
     @app.get("/health")
     def health() -> Any:

@@ -22,6 +22,10 @@ Ticketing simulates payment locally as specified in ADR-009. Set `TICKETING_PAYM
 
 Web must use a 4 s per-attempt timeout for purchases and must not retry automatically. After a timeout, lost response or 503, the passenger can retry manually with the same type, account and key. This replays a committed approval or decline even after a restart or price change. Another type under that key returns 409. Unknown types return 404 and unavailable types return 422 `TICKET_TYPE_UNAVAILABLE`. Purchase statements have a 200 ms timeout, including lock waits, and the connection timeout is two seconds. A failed transaction leaves no partial issuance. On application rollback, retain the purchases and tickets in the existing migration 003 tables.
 
+A retry with the same account, key and type returns 503 `DEPENDENCY_UNAVAILABLE` if a stored purchase is still `pending` or is marked `completed` without a ticket. Ticketing stops before running payment or issuing another ticket. Web treats 503 as an unconfirmed outcome and keeps the original key, which prevents a retry from creating a second purchase intent. The simulated purchase flow commits approval and ticket issuance together, or records a decline, so it does not create pending rows.
+
+A stored incomplete record has no supported resolution procedure in v1. Repeating the request leaves the record incomplete and Web keeps the original purchase unconfirmed. The ticket lifecycle starts once a ticket exists. The team still needs to decide who reconciles incomplete purchases, how to establish a definitive outcome and what response Web should receive. [Recovery follow-up #170](https://github.com/RodrigoRLuis/MetroIsJustABus/issues/170)
+
 ## Passenger tickets
 
 Use a passenger bearer token to call `GET /api/v1/tickets` or `GET /api/v1/tickets/{ticket_id}`. The list includes expired and exhausted tickets and returns an empty array when the account holds none. Both endpoints expose the purchased type and revision, remaining journeys, and the original UTC validity window. Detail returns the same 404 for an unknown ticket or one held by another passenger.
@@ -53,6 +57,22 @@ Migration `006_terminal_alighting` maintains the cutoff from cached snapshots an
 Core owns accounts, trips, stops, lines and scheduled capacity. Ticketing consumes the full trip snapshot on the `ticketing.core-events.v1` queue. Every `core.trip.*` event uses the versioned envelope and includes the trip ID, line, status, capacity and ordered stops. The [trip schema](../contracts/schemas/trip-v1.schema.json) is also the response to Core's `GET /api/v1/trips/{trip_id}`, which Ticketing calls when a requested trip is missing from the local read model.
 
 Keep one local snapshot per trip. Record the event ID and apply a newer snapshot atomically. Duplicate events and older snapshots leave the current copy intact. During an outage, use the local copy. For a required validation backfill, allow three 250 ms attempts separated by 50 and 100 ms. Exhaustion returns 503 before consuming a journey. A definitive unknown trip returns 404. Core access is limited to these APIs and events. Ticketing owns all commercial and boarding records.
+
+## Integration and reliability checks
+
+Run `make test-integration` with Docker to provision PostgreSQL and RabbitMQ and load the broker definitions. The GitHub Actions backend job provisions the same services, runs Ruff and runs the full pytest suite. To run a narrower selection against an isolated test stack, set `TEST_POSTGRES_URL` and `TEST_RABBITMQ_URL` and run the test modules below with `python -m pytest`.
+
+| What the checks verify | Automated evidence |
+| --- | --- |
+| Schema upgrades, historical data and Ticketing database constraints | `ticketing/tests/test_ticketing_schema.py`, `ticketing/tests/test_validations.py`, `ticketing/tests/test_terminal_alighting.py` |
+| Versioned HTTP contracts, backfill from Core's real HTTP endpoint and recovery after Core's database times out | `ticketing/tests/test_ticketing_contract.py` and `ticketing/tests/integration/test_core_trip_contract.py` |
+| Ticketing's HTTP response timeout and bounded retries when Core accepts a connection but never replies | `ticketing/tests/test_backfill.py::test_nfr_com_05_backfill_times_out_and_retries` |
+| Routing through RabbitMQ, redelivery after a lost consumer connection, transactional rollback, deduplication and older snapshots | `ticketing/tests/test_trip_events.py` and `ticketing/tests/test_trip_event_worker.py` |
+| Purchase and validation retries, and one occupancy observation per committed boarding | `ticketing/tests/test_purchases.py`, `ticketing/tests/test_validations.py`, `ticketing/tests/test_occupancy.py` |
+
+The Core recovery test locks the trip table until Ticketing returns 503, verifies that no snapshot was cached, releases the lock and retries. The next request fills the cache, and that copy stays readable during a subsequent outage. The broker recovery test closes a consumer connection after the inbox and snapshot commit, before acknowledging the delivery. RabbitMQ redelivers the same message to a fresh consumer, which acknowledges it while leaving one inbox row and retaining the cached snapshot.
+
+The redelivery test covers the consumer side of NFR-REL-02. RabbitMQ keeps the Core event eligible for redelivery after the Ticketing transaction commits and until Ticketing acknowledges it. Ticketing applies it only once (NFR-COM-06). The #39 validation commands and results are recorded in [PR #163](https://github.com/RodrigoRLuis/MetroIsJustABus/pull/163) and its [CI checks](https://github.com/RodrigoRLuis/MetroIsJustABus/pull/163/checks).
 
 ## PostgreSQL model
 
