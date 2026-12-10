@@ -1,12 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ApiError, generateCorrelationId, toApiError } from "../api/client";
-import type { Money, Ticket, TicketingClient, TicketType } from "../api/ticketing";
+import type { Money, Ticket, TicketingClient, TicketType, Validation } from "../api/ticketing";
 import { useResource } from "../api/useResource";
 import { useAuth } from "../auth/AuthContext";
 import { instant } from "../api/coreNetwork";
-import { isUnavailable, Link, Loading } from "../consultation/shared";
+import { isUnavailable, Link, Loading, useConsultation } from "../consultation/shared";
 import { formatLisbonDateTime, localeTag } from "../format/time";
-import { useI18n } from "../i18n";
+import { fill, useI18n } from "../i18n";
 import type { TranslationKey } from "../i18n/en";
 import {
   clearIntent,
@@ -15,6 +15,15 @@ import {
   saveIntent,
   type PurchaseIntent,
 } from "./purchase";
+import {
+  boardingFailure,
+  clearBoarding,
+  loadBoarding,
+  saveBoarding,
+  type BoardingFailure,
+  type BoardingIntent,
+} from "./boarding";
+import { BoardTicket, type BoardingChoice } from "./BoardTicket";
 
 type Translate = (key: TranslationKey) => string;
 
@@ -63,6 +72,33 @@ export function TicketingError({ error, onRetry }: { error: ApiError; onRetry: (
   );
 }
 
+/** One whole sentence per rejection reason of ticketing-v1.yaml (FR-VAL-03). */
+const REJECTION_KEY: Record<string, TranslationKey> = {
+  TICKET_NOT_YET_VALID: "board.rejected.notYetValid",
+  TICKET_EXPIRED: "board.rejected.expired",
+  TICKET_EXHAUSTED: "board.rejected.exhausted",
+  TRIP_CANCELLED: "board.rejected.tripCancelled",
+  TRIP_WITHDRAWN: "board.rejected.tripWithdrawn",
+  TRIP_OUTSIDE_BOARDING_WINDOW: "board.rejected.outsideWindow",
+};
+
+const FAILURE_KEY: Record<Exclude<BoardingFailure, "unconfirmed" | "expired">, TranslationKey> = {
+  stopOutsideTrip: "board.stopOutsideTrip",
+  notFound: "board.notFound",
+  failed: "board.failed",
+};
+
+type Boarding =
+  | { kind: "idle" }
+  | { kind: "choosing"; ticketId: string }
+  | { kind: "submitting"; intent: BoardingIntent }
+  | { kind: "unconfirmed"; intent: BoardingIntent; error: ApiError | null }
+  | { kind: "decided"; ticketId: string; validation: Validation }
+  | { kind: "failed"; ticketId: string; failure: keyof typeof FAILURE_KEY; error: ApiError };
+
+/** A ticket that can still board: issued with a journey left. Ticketing still checks its validity window. */
+const canBoard = (ticket: Ticket) => ticket.state === "issued" && ticket.remaining_journeys > 0;
+
 type Phase =
   | { kind: "idle" }
   | { kind: "confirm"; typeId: string }
@@ -99,6 +135,13 @@ export function TicketsPage({ ticketing }: { ticketing: TicketingClient }) {
   const refocusBuy = useRef<string | null>(null);
   // Stable, so it focuses once when the button mounts and not again on every render.
   const focusOnMount = useCallback((button: HTMLButtonElement | null) => button?.focus(), []);
+
+  // A boarding left unconfirmed before a reload is offered again, to its own account only (TD-002).
+  const [boarding, setBoarding] = useState<Boarding>(() => {
+    const saved = accountId ? loadBoarding(accountId) : null;
+    return saved ? { kind: "unconfirmed", intent: saved, error: null } : { kind: "idle" };
+  });
+  const { nowSeconds } = useConsultation();
 
   useEffect(() => {
     if (tickets.error?.status === 401) {
@@ -162,6 +205,151 @@ export function TicketsPage({ ticketing }: { ticketing: TicketingClient }) {
     const intent = { accountId, ticketTypeId: typeId, key: generateCorrelationId() };
     saveIntent(intent);
     void submit(intent);
+  };
+
+  const sendBoarding = async (intent: BoardingIntent) => {
+    if (!passengerToken) {
+      return;
+    }
+    setBoarding({ kind: "submitting", intent });
+    try {
+      const validation = await ticketing.validate(passengerToken, intent.input, intent.key);
+      clearBoarding(intent.accountId);
+      setBoarding({ kind: "decided", ticketId: intent.input.ticket_id, validation });
+      tickets.reload();
+    } catch (reason) {
+      const error = toApiError(reason);
+      const failure = boardingFailure(error);
+      if (failure === "unconfirmed") {
+        setBoarding({ kind: "unconfirmed", intent, error });
+        return;
+      }
+      if (failure === "expired") {
+        // Kept saved, so the same account retries it with the same key after signing in again.
+        setBoarding({ kind: "idle" });
+        expireSession();
+        return;
+      }
+      // A definitive answer: the key is not reused, and nothing was recorded.
+      clearBoarding(intent.accountId);
+      setBoarding({ kind: "failed", ticketId: intent.input.ticket_id, failure, error });
+    }
+  };
+
+  // Each Validate is a new attempt with a new key and the instant it was pressed; a retry reuses both. The
+  // form is shown only while choosing, so a second click or another ticket cannot start one meanwhile.
+  const startBoarding = (ticketId: string, choice: BoardingChoice) => {
+    if (!accountId) {
+      return;
+    }
+    const validatedAt = new Date(nowSeconds() * 1000).toISOString().replace(/\.\d{3}Z$/, "Z");
+    const intent: BoardingIntent = {
+      accountId,
+      key: generateCorrelationId(),
+      input: { ticket_id: ticketId, trip_id: choice.tripId, stop_id: choice.stopId, validated_at: validatedAt },
+    };
+    saveBoarding(intent);
+    void sendBoarding(intent);
+  };
+
+  const boardingBusy = boarding.kind === "submitting" || boarding.kind === "unconfirmed";
+
+  const boardingArea = (ticket: Ticket, name: string) => {
+    if (!accountId) {
+      return null;
+    }
+    const mine = (id: string) => id === ticket.ticket_id;
+    switch (boarding.kind) {
+      case "choosing":
+        if (mine(boarding.ticketId)) {
+          return (
+            <BoardTicket
+              ticketName={name}
+              busy={boardingBusy}
+              onBoard={(choice) => startBoarding(ticket.ticket_id, choice)}
+              onCancel={() => setBoarding({ kind: "idle" })}
+            />
+          );
+        }
+        break;
+      case "submitting":
+        if (mine(boarding.intent.input.ticket_id)) {
+          return <p role="status">{t("board.processing")}</p>;
+        }
+        break;
+      // The boarding may have been recorded, so it cannot be dismissed: only a retry with the same key gets
+      // Ticketing's answer. Other boardings wait until then (FR-VAL-06, TD-002).
+      case "unconfirmed":
+        if (mine(boarding.intent.input.ticket_id)) {
+          return (
+            <div className="feedback-error" role="alert">
+              <p>
+                {t("board.unconfirmed")}
+                {correlation(boarding.error)}
+              </p>
+              <p>{t("board.unconfirmedBlocks")}</p>
+              <button type="button" className="btn-primary" onClick={() => void sendBoarding(boarding.intent)}>
+                {t("board.retry")}
+              </button>
+            </div>
+          );
+        }
+        break;
+      case "decided":
+        if (mine(boarding.ticketId)) {
+          const { decision, reason_code: code } = boarding.validation;
+          // Own keys only, so a code such as `constructor` is shown as a code, not looked up on the prototype.
+          const reasonKey = code && Object.hasOwn(REJECTION_KEY, code) ? REJECTION_KEY[code] : undefined;
+          return (
+            <div className={decision === "accepted" ? "feedback-ok" : "feedback-error"} role="status">
+              <p>
+                {decision === "accepted"
+                  ? t("board.accepted")
+                  : reasonKey
+                    ? t(reasonKey)
+                    : fill(t("board.rejected.other"), { code: code ?? "" })}
+              </p>
+              <button type="button" className="btn-secondary" onClick={() => setBoarding({ kind: "idle" })}>
+                {t("board.done")}
+              </button>
+            </div>
+          );
+        }
+        break;
+      case "failed":
+        if (mine(boarding.ticketId)) {
+          return (
+            <div className="feedback-error" role="alert">
+              <p>
+                {t(FAILURE_KEY[boarding.failure])}
+                {correlation(boarding.error)}
+              </p>
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() => setBoarding({ kind: "choosing", ticketId: ticket.ticket_id })}
+              >
+                {t("board.chooseAgain")}
+              </button>
+            </div>
+          );
+        }
+        break;
+    }
+    if (!canBoard(ticket)) {
+      return null;
+    }
+    return (
+      <button
+        type="button"
+        className="btn-primary"
+        disabled={boardingBusy}
+        aria-label={`${t("board.button")} ${name}`}
+        onClick={() => setBoarding({ kind: "choosing", ticketId: ticket.ticket_id })}
+      >
+        {t("board.button")}
+      </button>
+    );
   };
 
   const busy = phase.kind === "submitting" || phase.kind === "unconfirmed";
@@ -345,7 +533,9 @@ export function TicketsPage({ ticketing }: { ticketing: TicketingClient }) {
               {[...tickets.data]
                 .sort((a, b) => instant(b.valid_from) - instant(a.valid_from))
                 .map((ticket) => (
-                  <TicketItem key={ticket.ticket_id} ticket={ticket} name={typeName(ticket.ticket_type_id)} />
+                  <TicketItem key={ticket.ticket_id} ticket={ticket} name={typeName(ticket.ticket_type_id)}>
+                    {boardingArea(ticket, typeName(ticket.ticket_type_id))}
+                  </TicketItem>
                 ))}
             </ul>
           )}
@@ -355,7 +545,7 @@ export function TicketsPage({ ticketing }: { ticketing: TicketingClient }) {
   );
 }
 
-function TicketItem({ ticket, name }: { ticket: Ticket; name: string }) {
+function TicketItem({ ticket, name, children }: { ticket: Ticket; name: string; children?: ReactNode }) {
   const { t, locale } = useI18n();
   const stateKey = STATE_KEY[ticket.state];
   return (
@@ -379,6 +569,7 @@ function TicketItem({ ticket, name }: { ticket: Ticket; name: string }) {
           <code className="ticket-id">{ticket.ticket_id}</code>
         </dd>
       </dl>
+      {children}
     </li>
   );
 }
