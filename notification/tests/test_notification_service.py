@@ -1,10 +1,11 @@
 """Notification history rules without a database (FR-NOT-06, NFR-DAT-03; TD-002, TD-003, TD-007,
-TD-008 of add-notification-history)."""
+TD-008 of add-notification-history; TD-004, TD-008 of add-notification-read-state)."""
 
 import base64
 import json
 import uuid
 from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -23,11 +24,13 @@ LISBON_SUMMER = timezone(timedelta(hours=1))
 
 
 class FakeStore:
-    """In-memory store with the database's order: delivered_at, then id, both descending."""
+    """In-memory store with the database's order: delivered_at, then id, both descending. now
+    stands for the database's clock, which decides delivery and stamps read_at."""
 
-    def __init__(self):
+    def __init__(self, now: datetime = DELIVERED + timedelta(hours=1)):
         self.rows: list[dict] = []
         self.calls: list[tuple] = []
+        self.now = now
 
     def add(self, account_id, delivered_at, **fields) -> dict:
         row = {
@@ -38,6 +41,7 @@ class FakeStore:
             "event_version": 1,
             "occurred_at": delivered_at - timedelta(seconds=40),
             "delivered_at": delivered_at,
+            "read_at": None,
             "snapshot": {"trip_id": "5703a225-fc60-4845-a289-0cd028558b74"},
             **fields,
         }
@@ -68,6 +72,30 @@ class FakeStore:
             ),
             None,
         )
+
+    def visible_unread(self, account_id):
+        return [
+            row
+            for row in self.rows
+            if row["account_id"] == account_id
+            and row["delivered_at"] <= self.now
+            and row["read_at"] is None
+        ]
+
+    def mark_read(self, account_id, notification_id):
+        for row in self.visible_unread(account_id):
+            if row["id"] == notification_id:
+                row["read_at"] = self.now
+        row = self.find_notification(account_id, notification_id)
+        return row if row is not None and row["delivered_at"] <= self.now else None
+
+    def mark_read_up_to(self, account_id, up_to):
+        for row in self.visible_unread(account_id):
+            if row["delivered_at"] <= min(up_to, self.now):
+                row["read_at"] = self.now
+
+    def count_unread(self, account_id):
+        return len(self.visible_unread(account_id))
 
 
 def follow(service, account_id, limit):
@@ -189,6 +217,7 @@ def test_fr_not_06_notification_shape_carries_no_text():
         "event_version": 1,
         "occurred_at": "2026-12-07T07:20:01.512304Z",
         "delivered_at": "2026-12-07T07:20:41.512304Z",
+        "read_at": None,
         "snapshot": {"trip_id": "5703a225-fc60-4845-a289-0cd028558b74"},
     }
 
@@ -204,3 +233,62 @@ def test_nfr_dat_03_instants_returned_in_utc_with_z():
     shown = NotificationService(store).get(account, row["id"])
     assert shown["delivered_at"] == "2026-10-25T00:30:00Z"
     assert shown["occurred_at"] == "2026-10-25T00:29:30Z"
+
+
+def test_nfr_dat_03_read_at_returned_in_utc():
+    # 01:30 happens twice in Lisbon on 2026-10-25: first in summer time (fold 0, 00:30Z), then in
+    # winter time (fold 1, 01:30Z). read_at keeps the instant, whichever 01:30 it was.
+    store, account, lisbon = FakeStore(), uuid.uuid4(), ZoneInfo("Europe/Lisbon")
+    service = NotificationService(store)
+    delivered = datetime(2026, 10, 25, 0, 10, tzinfo=timezone.utc)
+    summer = store.add(account, delivered, read_at=datetime(2026, 10, 25, 1, 30, tzinfo=lisbon))
+    winter = store.add(
+        account, delivered, read_at=datetime(2026, 10, 25, 1, 30, fold=1, tzinfo=lisbon)
+    )
+    assert service.get(account, summer["id"])["read_at"] == "2026-10-25T00:30:00Z"
+    assert service.get(account, winter["id"])["read_at"] == "2026-10-25T01:30:00Z"
+
+
+def test_fr_not_06_mark_read_returns_the_notification_with_read_at():
+    store, account = FakeStore(), uuid.uuid4()
+    row = store.add(account, DELIVERED)
+    service = NotificationService(store)
+
+    marked = service.mark_read(account, row["id"])
+
+    assert marked["read_at"] == "2026-12-07T08:20:41.512304Z"
+    assert {key: value for key, value in marked.items() if key != "read_at"} == {
+        key: value for key, value in service.get(account, row["id"]).items() if key != "read_at"
+    }
+    assert service.unread_count(account) == {"unread": 0}
+
+
+def test_nfr_com_06_mark_read_again_keeps_first_read_at():
+    store, account = FakeStore(), uuid.uuid4()
+    row = store.add(account, DELIVERED)
+    service = NotificationService(store)
+    first = service.mark_read(account, row["id"])
+    store.now += timedelta(minutes=5)
+
+    assert service.mark_read(account, row["id"]) == first
+
+
+def test_fr_not_06_mark_read_of_foreign_unknown_or_held_notification_raises_not_found():
+    store, account, other_account = FakeStore(), uuid.uuid4(), uuid.uuid4()
+    foreign = store.add(other_account, DELIVERED)
+    waiting = store.add(account, store.now + timedelta(minutes=10))
+    service = NotificationService(store)
+    for notification_id in (foreign["id"], waiting["id"], uuid.uuid4()):
+        with pytest.raises(NotificationNotFound):
+            service.mark_read(account, notification_id)
+    assert foreign["read_at"] is None and waiting["read_at"] is None
+
+
+def test_fr_not_06_mark_read_up_to_answers_the_count_left():
+    store, account = FakeStore(), uuid.uuid4()
+    for minutes in (0, 10, 20):
+        store.add(account, DELIVERED + timedelta(minutes=minutes))
+    service = NotificationService(store)
+
+    assert service.mark_read_up_to(account, DELIVERED + timedelta(minutes=10)) == {"unread": 1}
+    assert service.mark_read_up_to(account, DELIVERED + timedelta(days=1)) == {"unread": 0}

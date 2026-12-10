@@ -31,6 +31,9 @@ always the token's `sub`; a request never names an account.
 | `PUT /api/v1/notification-preferences/time-windows` `{time_windows}` | `200` with the stored `{time_windows}`, in the order sent | 400, 401, 403, 503 |
 | `GET /api/v1/notifications?limit=&cursor=` | `200` with one page `{items, next_cursor}` of the passenger's notifications, newest first | `VALIDATION_ERROR` 400, 401, 403, 503 |
 | `GET /api/v1/notifications/{notification_id}` | `200` with the notification | 400, 401, 403, `NOTIFICATION_NOT_FOUND` 404, 503 |
+| `POST /api/v1/notifications/{notification_id}/read` | `200` with the notification, read | 400, 401, 403, `NOTIFICATION_NOT_FOUND` 404, 503 |
+| `POST /api/v1/notifications/read` `{up_to}` | `200` with `{unread}`, the count left | `VALIDATION_ERROR` 400, 401, 403, 503 |
+| `GET /api/v1/notifications/unread-count` | `200` with `{unread}` | 401, 403, 503 |
 
 Rules that clients rely on:
 
@@ -46,7 +49,9 @@ Rules that clients rely on:
   cursor is opaque: do not build or parse it. A notification delivered while the passenger pages shows up on
   a new first page, never on a later one, so the pages never repeat or skip a notification.
 - A notification held for the passenger's time windows is neither listed nor readable by id (`404
-  NOTIFICATION_NOT_FOUND`) until its `delivered_at` (see Time windows).
+  NOTIFICATION_NOT_FOUND`) until its `delivered_at` (see Time windows). It cannot be marked read either, and
+  it is not in the unread count until then.
+- Marking read is safe to retry: a notification keeps its first `read_at` (see Read state).
 - Every error body is `{"error": {"code", "message", "correlation_id"}}`. Branch on `code`, never on
   `message`.
 
@@ -150,8 +155,8 @@ deployed are not replayed.
 
 Under ADR-007 delivery is in-app: a notification is delivered when notification stores it for the account, and
 web shows it by polling `GET /api/v1/notifications`. That list is also the passenger's notification history
-(FR-NOT-06). A notification never changes after delivery: a later change to the same trip, for example, is a
-new notification.
+(FR-NOT-06). A notification's content never changes after delivery: a later change to the same trip, for
+example, is a new notification. Only `read_at` is set, once, when the passenger reads it (see Read state).
 
 | Field | Meaning |
 |---|---|
@@ -161,6 +166,7 @@ new notification.
 | `event_version` | The version of that core event. With `change_type` it selects the snapshot's schema |
 | `occurred_at` | When the change happened in core: the event's `occurred_at` |
 | `delivered_at` | When notification delivered it: when it stored the notification, or the opening of the passenger's next time window for a held one. This is the delivery status: a passenger can only read delivered notifications |
+| `read_at` | When the passenger marked it read, or `null` while it is unread. Never earlier than `delivered_at` |
 | `snapshot` | The event's `data`, unchanged: the trip, disruption, schedule, line or stop as core published it with the change |
 
 A notification carries no text. Web builds the sentence from `event_type` and `change_type` with its translation
@@ -189,6 +195,38 @@ other notification has version 1. History is never rewritten: notifications from
 1 and their v1 snapshot, next to the new v2 ones (TD-003 of `accept-network-events-v2`, TD-002 of
 `accept-schedule-events-v2`).
 
+## Read state
+
+Web shows a badge with the number of unread notifications (#162), so notification keeps whether each passenger
+has read each notification (#164, `add-notification-read-state`). The read state is on the server, so it follows
+the passenger across devices and sessions.
+
+- A notification is unread (`read_at: null`) when it is delivered, and so is a held one when its window opens.
+- `POST /api/v1/notifications/{notification_id}/read` marks one notification read. Marking it again answers the
+  same notification with its first `read_at`. Another passenger's notification, or a held one, answers `404
+  NOTIFICATION_NOT_FOUND` and is not changed.
+- `POST /api/v1/notifications/read` with `{"up_to": "<UTC instant>"}` marks read every unread notification
+  delivered at or before `up_to`, and none after it. Send the `delivered_at` of the newest notification shown,
+  exactly as received: it keeps its microseconds, so that notification is included.
+  - `up_to` must end in `Z`, with up to six fractional digits. A local time such as `2026-10-25T01:30:00` or an
+    offset such as `+01:00` is rejected with `400 VALIDATION_ERROR`, because 01:30 happens twice in Lisbon on
+    the night the clocks go back.
+  - An `up_to` in the future counts as now, so a notification held for a later window stays unread.
+  - The answer is `{"unread": n}`, the count left, so web can update the badge without another call.
+- `GET /api/v1/notifications/unread-count` answers `{"unread": n}`: the passenger's delivered notifications
+  that are unread. It reads a partial index of unread rows only, so it stays cheap to poll however long the
+  history is. How often web polls it is #162's choice.
+- Both marks are single conditional updates (`... AND read_at IS NULL`), so retries and two requests at the
+  same time set each `read_at` once. Every time comparison uses the database's clock, the one that decides when
+  a held notification becomes visible.
+- Notifications delivered before migration `007_read_state` start read, so nobody gets a badge for their whole
+  history. Their `read_at` is the migration's time, not a read by the passenger. Notifications held at that
+  moment start unread.
+
+To roll back the read state: redeploy the previous image, which works with the `read_at` column in place. Only
+if the column itself must go, run `007_read_state.rollback.sql` afterwards. It drops the read state, and applying
+the migration again marks every delivered notification read.
+
 ## Event worker
 
 `notification-worker` runs `python -m notification.worker` from the notification image. It consumes the durable
@@ -197,6 +235,12 @@ queue `notification.core-events.v1`, which the broker's declarative definitions 
 worker takes its queue name and those event types from the same contracts. It declares the queue (durable, no
 arguments, as in the definitions) so that it can start before the definitions are loaded, and leaves the bindings,
 the dead-letter policy and the retry policy to the definitions. The passenger API does not use the broker.
+
+Run exactly one `notification-worker` (one replica, `prefetch_count=1`). Events are then stored one transaction
+after another, so a later notification never has an earlier `delivered_at` than one already visible. "Read up to"
+relies on that: with several workers, a notification committed late with an earlier `delivered_at` could be marked
+read without being shown. Before scaling the worker out, revisit that risk in the design of
+`add-notification-read-state` (archived, Risks).
 
 For each message, one at a time:
 
@@ -274,11 +318,11 @@ are applied by the one-off `notification-migrate` step (ADR-004).
 | `subscriptions` | One row per passenger and target, with `active` | From subscribe until the passenger removes it (the row is deleted, not kept as history) or the account is deleted. Pausing keeps the row. A subscription to a trip that has run stays until removed. |
 | `notification_preferences` | One row per account that has set preferences | Until the account is deleted; replacing overwrites the row. No row means all four event types. |
 | `notification_time_windows` | One row per window: account, position in the list, days, start and end | Until the passenger replaces the list (the old rows are deleted) or the account is deleted. No rows means no restriction. |
-| `notifications` | One row per delivered or held notification: account, core event, event and change type, instants, snapshot. At most one per account and core event (unique constraint) | Written by `notification-worker` when it delivers a change, until the account is deleted. A held row has a future `delivered_at` and is hidden until then. Never updated: the application role has no `UPDATE` right, so history cannot be rewritten. No time-based limit. |
+| `notifications` | One row per delivered or held notification: account, core event, event and change type, instants, snapshot, and `read_at`. At most one per account and core event (unique constraint) | Written by `notification-worker` when it delivers a change, until the account is deleted. A held row has a future `delivered_at` and is hidden until then. The content is never updated: the application role may update only `read_at` (a column grant of migration 007), so history cannot be rewritten. `read_at` is set once by the passenger, never cleared by the API, and goes with its row. It records when a passenger read something, so it is not logged or shown to staff. No time-based limit. |
 | `latest_changes` | One row per line, stop, trip, schedule and disruption: the newest `occurred_at` consumed and its event | Updated in place by `notification-worker`. It is a consumer watermark, not history. Kept without a time limit. No personal data. |
 
 When an account is deleted, its subscriptions, preferences, time windows and notifications, held ones included,
-are deleted too (ADR-007).
+are deleted too (ADR-007), read state included.
 `notification-worker` does this in one transaction when it consumes `core.account.deleted`. Afterwards only the
 event id remains, in `processed_events`, and the log line gives counts, never the account id. Snapshots hold
 core's public network data; the only personal data in these tables is the account id. An access token stays
