@@ -169,6 +169,13 @@ Implements: FR-NOT-02, FR-NOT-06, NFR-SEC-01, NFR-PRF-01
 - **THEN** the first answer is `{"unread": 0}`
 - **AND** the second is `{"unread": 1}`.
 
+#### Scenario: Count without a passenger token
+
+- **WHEN** `GET /api/v1/notifications/unread-count` has no valid bearer token, or a valid token with role `staff`
+- **THEN** notification answers `401` with code `AUTHENTICATION_REQUIRED`, or `403` with code `FORBIDDEN`, as
+  "Passenger authentication and role for notifications" requires
+- **AND** counts nothing.
+
 #### Scenario: Count for a long history
 
 - **GIVEN** a passenger with 10,000 notifications, 50 of them unread

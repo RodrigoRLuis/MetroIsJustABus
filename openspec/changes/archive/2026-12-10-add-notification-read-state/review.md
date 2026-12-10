@@ -231,6 +231,24 @@ The notification owner approved the proposal, specs, design and tasks on 2026-12
 - Exit code: 0
 - Verdict: PASS
 
+### Review follow-ups (PR #172, after the archive)
+
+- Claim: after the automated review of `c4556ad` on #172, requested by the web owner:
+  - "Unread notification count" has its own unauthorized scenario, "Count without a passenger token" (`401` and
+    `403`, as the shared authentication requirement says). It is in the main spec and in this change's archived
+    delta, so both read the same. `test_nfr_sec_01_every_notification_route_requires_passenger_token` already
+    covers the count's route with no token, an expired token, a wrong audience and a staff token.
+  - The "Event worker" section of `docs/notification.md` says to run exactly one `notification-worker`, and why
+    "read up to" relies on it (design, Risks, "A late commit with an earlier delivered_at").
+  - Not changed: the subject of `72636dd` has 73 characters, one over the limit. The squash-merge replaces it
+    with the PR title (68), so the history is not rewritten.
+  - The web owner is asked on #172 to confirm that #162 sends `delivered_at` back as received, without
+    re-formatting it through `Date`.
+- Command: `openspec validate --all --strict` (14 passed) and `python -m pytest -q
+  notification/tests/test_notification_api.py -k passenger_token` (5 passed).
+- Exit code: 0
+- Verdict: PASS
+
 ## Summary
 
 | Claim | Verdict |
@@ -244,6 +262,7 @@ The notification owner approved the proposal, specs, design and tasks on 2026-12
 | Documentation (4.1) | PASS |
 | Full validation and compose smoke (5.1) | PASS |
 | Review (5.2) | PASS |
+| Review follow-ups on #172: count's unauthorized scenario, one-worker note | PASS |
 | Web badge (#162) | DEFERRED |
 
 ## Deferred
