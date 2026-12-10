@@ -107,7 +107,7 @@ Assumptions recorded while planning (confirm in review):
 
 ## 4. Documentation
 
-- [ ] 4.1 Update `docs/notification.md`:
+- [x] 4.1 Update `docs/notification.md`:
   - the three operations in the Passenger API table;
   - the read state rules: unread on delivery, marking once, `up_to` capped at now, held notifications;
   - `read_at` of history delivered before the release is the migration's time;
