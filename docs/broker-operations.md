@@ -109,10 +109,12 @@ and reading the consumer's log around that time for the `event_id`.
 
 ### Inspect
 
-List the events without changing the queue (one JSON line each, with no event data):
+The tool runs as its own Compose service, `dlq-replay`, connected as the `dlq-replay` broker user, which may only
+read the two dead-letter queues and publish to the default exchange (ADR-015). It is in the `tools` profile, so
+`up` never starts it. List the events without changing the queue (one JSON line each, with no event data):
 
 ```sh
-dc run --rm --no-deps core-worker python -m platform_common.dlq_replay --consumer notification
+dc run --rm dlq-replay --consumer notification
 ```
 
 ```json
@@ -128,8 +130,8 @@ Fix the cause first: a bug fix deployed, a missing binding, a database back. Oth
 Then replay everything, or one event:
 
 ```sh
-dc run --rm --no-deps core-worker python -m platform_common.dlq_replay --consumer notification --replay
-dc run --rm --no-deps core-worker python -m platform_common.dlq_replay --consumer notification --replay --event-id <event_id>
+dc run --rm dlq-replay --consumer notification --replay
+dc run --rm dlq-replay --consumer notification --replay --event-id <event_id>
 ```
 
 What the replay guarantees:
@@ -154,6 +156,42 @@ deletes them permanently:
 ```sh
 dc exec rabbitmq rabbitmqctl purge_queue -p / notification.core-events.v1.dlq
 ```
+
+## Broker credentials
+
+Each client connects as its own broker user ([broker-topology.md](broker-topology.md#users-and-permissions)).
+The passwords are in the VM's `.env`: `RABBITMQ_PASSWORD` (the administrator) and `RABBITMQ_CORE_PASSWORD`,
+`RABBITMQ_TICKETING_PASSWORD`, `RABBITMQ_NOTIFICATION_PASSWORD` and `RABBITMQ_DLQ_REPLAY_PASSWORD`. Without one of
+the client passwords every `docker compose` command fails and names it, and a deploy rolls back to the last healthy
+commit.
+
+Check who has which rights, and who is connected as whom (no client should be connected as the administrator):
+
+```sh
+dc exec rabbitmq rabbitmqctl -q list_permissions -p /
+dc exec rabbitmq rabbitmqctl -q list_connections user
+```
+
+**Rotate a client password:** set a new value in `.env` (`openssl rand -hex 16`: at least 16 characters, letters,
+digits, `.`, `_`, `~` or `-` only), then `dc up -d`. The definitions step sets the new password, and Compose
+recreates the client because its URL changed. Until the client restarts it keeps its open connection; a client
+that reconnects with the old password is refused and retries until it has the new one.
+
+**Change the administrator password:** RabbitMQ sets it only when its volume is first created. Change it in the
+broker, then in `.env`:
+
+```sh
+dc exec rabbitmq rabbitmqctl change_password metro '<new password>'
+```
+
+**Remove a user that is no longer configured:** the definitions step adds and updates users but never deletes one.
+
+```sh
+dc exec rabbitmq rabbitmqctl delete_user <user>
+```
+
+**The broker is unreachable from my laptop:** expected. It is on an internal network and publishes no port. Use
+`dc exec rabbitmq ...` on the VM, or the dashboard.
 
 ## Silencing an alert
 

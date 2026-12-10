@@ -1,6 +1,7 @@
 from pathlib import Path
 from urllib.parse import urlsplit
 
+import pytest
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -25,9 +26,9 @@ def test_nfr_dep_03_declarative_topology_configuration():
     worker_environment = compose["services"]["core-worker"]["environment"]
 
     assert env["RABBITMQ_PASSWORD"]
-    assert env["RABBITMQ_URL"].endswith("@rabbitmq:5672/")
-    assert urlsplit(env["RABBITMQ_URL"]).password == env["RABBITMQ_PASSWORD"]
-    assert worker_environment["RABBITMQ_URL"] == "${RABBITMQ_URL}"
+    # Every client connects as its own user (test_nfr_sec_02_each_client_url_uses_its_own_password).
+    assert "RABBITMQ_URL" not in env
+    assert worker_environment["RABBITMQ_URL"].endswith("@rabbitmq:5672/")
     assert "RABBITMQ_MANAGEMENT_URL" not in worker_environment
     assert rabbitmq["environment"]["RABBITMQ_DEFAULT_PASS"] == (
         "${RABBITMQ_PASSWORD:?set RABBITMQ_PASSWORD in the env file}"
@@ -78,7 +79,62 @@ def test_nfr_dep_03_ci_broker_loads_declarative_definitions():
     assert job["env"]["RABBITMQ_URL"] == job["env"]["TEST_RABBITMQ_URL"]
     steps = {step.get("name"): step for step in job["steps"]}
     load_step = steps["Load declarative RabbitMQ definitions"]
-    assert load_step["run"] == "sh infra/rabbitmq/load-definitions.sh"
+    assert load_step["run"].rstrip().endswith("sh infra/rabbitmq/load-definitions.sh")
+    # The loader refuses to run without the client passwords: each gets a throwaway value.
+    from testsupport.broker import CLIENT_PASSWORD_VARIABLES
+
+    for variable in CLIENT_PASSWORD_VARIABLES.values():
+        assert variable in load_step["run"], variable
+    assert 'export "$variable=$(openssl rand -hex 16)"' in load_step["run"]
+
+
+DEFINITIONS = ROOT / "infra" / "rabbitmq" / "definitions.json"
+
+
+def _definitions() -> dict:
+    import json
+
+    return json.loads(DEFINITIONS.read_text(encoding="utf-8"))
+
+
+# secure-broker-access TD-001 (ADR-015): what each client may write (publish to, bind into) and
+# read (consume, purge, bind from). RabbitMQ checks the default exchange as `amq.default`.
+EXPECTED_RIGHTS = {
+    "core": {"write": {"core.events.v1"}, "read": set()},
+    "ticketing": {"write": set(), "read": {"ticketing.core-events.v1"}},
+    "notification": {"write": {"notification.retry"}, "read": {"notification.core-events.v1"}},
+    "dlq-replay": {
+        "write": {"amq.default"},
+        "read": {"ticketing.core-events.v1.dlq", "notification.core-events.v1.dlq"},
+    },
+}
+
+
+def test_nfr_sec_05_definitions_grant_least_privilege():
+    import re
+
+    definitions = _definitions()
+    # Every exchange and queue of the topology, plus the default exchange: what a pattern can reach.
+    resources = (
+        {exchange["name"] for exchange in definitions["exchanges"]}
+        | {queue["name"] for queue in definitions["queues"]}
+        | {"amq.default"}
+    )
+    permissions = {entry["user"]: entry for entry in definitions["permissions"]}
+
+    assert set(permissions) == set(EXPECTED_RIGHTS)
+    for user, entry in permissions.items():
+        assert entry["vhost"] == "/", user
+        # No client may declare, delete or change any part of the topology.
+        assert entry["configure"] == "^$", user
+        for right in ("write", "read"):
+            # RabbitMQ matches the whole pattern against the resource name.
+            granted = {name for name in resources if re.search(entry[right], name)}
+            assert granted == EXPECTED_RIGHTS[user][right], (user, right)
+
+    # Passwords come only from the environment (TD-002): no user, password or hash is committed.
+    assert "users" not in definitions
+    assert "password" not in DEFINITIONS.read_text(encoding="utf-8")
 
 
 def test_nfr_com_05_retry_policy_returns_to_own_primary_queue():
@@ -115,3 +171,142 @@ def test_nfr_com_05_retry_policy_returns_to_own_primary_queue():
             if name != policy["name"] and re.search(other["pattern"], f"{primary}.retry")
         ]
         assert others == []
+
+
+def _run_loader(**overrides: str):
+    """Run the loader against a management URL nobody listens on: validation must stop it first."""
+    import subprocess
+
+    from testsupport.broker import CLIENT_PASSWORD_VARIABLES, LOADER, loader_environment
+
+    env = loader_environment(
+        "amqp://admin:admin-password@127.0.0.1:1/",
+        "http://127.0.0.1:1/api",
+        {user: f"valid-{user}-password-0123" for user in CLIENT_PASSWORD_VARIABLES},
+    )
+    env.update(overrides)
+    return subprocess.run(
+        ["sh", str(LOADER)], env=env, capture_output=True, text=True, timeout=30
+    )
+
+
+@pytest.mark.parametrize(
+    ("variable", "value", "reason"),
+    [
+        ("RABBITMQ_CORE_PASSWORD", "", "is not set"),
+        ("RABBITMQ_TICKETING_PASSWORD", "replace-with-ticketing-password", "placeholder"),
+        ("RABBITMQ_NOTIFICATION_PASSWORD", "short-but-ok", "at least 16"),
+        ("RABBITMQ_DLQ_REPLAY_PASSWORD", "has@sign/and:colon-0123456789", "may hold only"),
+        ("RABBITMQ_CORE_PASSWORD", 'quote"breaks-json-0123456', "may hold only"),
+        ("RABBITMQ_DEFAULT_PASS", "replace-with-broker-admin-password", "placeholder"),
+    ],
+)
+def test_nfr_sec_02_provisioning_rejects_placeholder_or_unsafe_password(variable, value, reason):
+    """TD-002: refused before any request, naming the variable but never its value."""
+    result = _run_loader(**{variable: value})
+
+    assert result.returncode == 1
+    assert variable in result.stderr
+    assert reason in result.stderr
+    if value:
+        assert value not in result.stdout + result.stderr
+    # It never reached the request stage.
+    assert "not loaded" not in result.stderr
+
+
+def test_nfr_sec_02_provisioning_accepts_valid_passwords_without_printing_them():
+    """Valid values pass validation (the unreachable API then fails the run), unprinted."""
+    result = _run_loader(RABBITMQ_DEFINITIONS_ATTEMPTS="1")
+
+    assert result.returncode == 1
+    assert "not loaded after 1 attempts" in result.stderr
+    assert "password-0123" not in result.stdout + result.stderr
+
+
+def test_nfr_sec_05_loader_users_match_definitions_permissions():
+    """A user with permissions but no password, or the reverse, fails every import."""
+    import re
+
+    from testsupport.broker import CLIENT_PASSWORD_VARIABLES, LOADER
+
+    clients = re.search(r'^clients="([^"]+)"$', LOADER.read_text(encoding="utf-8"), re.M).group(1)
+    pairs = dict(client.split(":") for client in clients.split())
+    assert pairs == CLIENT_PASSWORD_VARIABLES
+    assert set(pairs) == {entry["user"] for entry in _definitions()["permissions"]}
+
+
+# The broker clients in docker-compose.yml and the user each connects as (TD-003).
+CLIENT_SERVICES = {
+    "core-worker": "core",
+    "ticketing": "ticketing",
+    "notification-worker": "notification",
+}
+
+
+def test_nfr_sec_02_each_client_url_uses_its_own_password():
+    """secure-broker-access TD-003: one variable per secret, so the URL and the provisioned password
+    always agree, and Compose refuses to start without it."""
+    from testsupport.broker import CLIENT_PASSWORD_VARIABLES
+
+    services = yaml.safe_load((ROOT / "docker-compose.yml").read_text(encoding="utf-8"))["services"]
+    for service, user in CLIENT_SERVICES.items():
+        variable = CLIENT_PASSWORD_VARIABLES[user]
+        assert services[service]["environment"]["RABBITMQ_URL"] == (
+            f"amqp://{user}:${{{variable}:?set {variable} in the env file}}@rabbitmq:5672/"
+        ), service
+    # The loader provisions every client user with the same variables.
+    loader = services["rabbitmq-definitions"]["environment"]
+    for variable in CLIENT_PASSWORD_VARIABLES.values():
+        assert loader[variable] == f"${{{variable}:?set {variable} in the env file}}", variable
+    # Only the broker and its loader know the administrator's password.
+    for name, service in services.items():
+        if name not in {"rabbitmq", "rabbitmq-definitions"}:
+            assert "RABBITMQ_PASSWORD" not in str(service.get("environment", {})), name
+
+
+def test_nfr_sec_02_no_broker_password_committed():
+    """No broker password in the example configuration, the Compose file or the definitions."""
+    import re
+
+    from testsupport.broker import CLIENT_PASSWORD_VARIABLES
+
+    env = _env_example()
+    for variable in ("RABBITMQ_PASSWORD", *CLIENT_PASSWORD_VARIABLES.values()):
+        assert env[variable].startswith("replace-with-"), variable
+    assert not any("RABBITMQ_URL" in name for name in env)
+    # Every amqp:// URL in Compose takes its password from a variable, never a literal.
+    compose_text = (ROOT / "docker-compose.yml").read_text(encoding="utf-8")
+    for credentials in re.findall(r"amqp://([^@\s]+)@", compose_text):
+        assert re.fullmatch(r"[a-z-]+:\$\{RABBITMQ_[A-Z_]+_PASSWORD:\?[^}]+\}", credentials)
+    assert "metro_dev_password" not in compose_text + DEFINITIONS.read_text(encoding="utf-8")
+
+
+def test_nfr_sec_05_broker_only_on_internal_network():
+    """TD-006: the broker answers only its loader, its clients and Prometheus."""
+    compose = yaml.safe_load((ROOT / "docker-compose.yml").read_text(encoding="utf-8"))
+    services = compose["services"]
+
+    assert compose["networks"]["broker"]["internal"] is True
+    assert "ports" not in services["rabbitmq"]
+    assert services["rabbitmq"]["networks"] == ["broker"]
+    assert services["rabbitmq-definitions"]["networks"] == ["broker"]
+    on_broker = {name for name, service in services.items() if "broker" in service["networks"]}
+    assert on_broker == {
+        "rabbitmq",
+        "rabbitmq-definitions",
+        "core-worker",
+        "ticketing",
+        "notification-worker",
+        "dlq-replay",
+        "prometheus",
+    }
+    # Web, the APIs without a broker client, the databases and the other observability services
+    # cannot even resolve the broker's name.
+    for name in ("web", "core", "notification", "grafana", "core-db"):
+        assert services[name]["networks"] == ["app"], name
+
+    # Host-run tests lift the restriction in their own override only.
+    integration = yaml.safe_load(
+        (ROOT / "docker-compose.integration.yml").read_text(encoding="utf-8")
+    )
+    assert integration["networks"] == {"broker": {"internal": False}}

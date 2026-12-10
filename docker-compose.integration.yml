@@ -1,5 +1,12 @@
+# Host-run tests only (docs/broker-topology.md): never part of a deployment. The broker's network is
+# internal in docker-compose.yml, and Docker publishes no port on an internal network, so this override
+# lifts it to expose the broker on 127.0.0.1 (secure-broker-access TD-006).
 services:
   rabbitmq:
     ports:
       - "127.0.0.1:5673:5672"
       - "127.0.0.1:15673:15672"
+
+networks:
+  broker:
+    internal: false

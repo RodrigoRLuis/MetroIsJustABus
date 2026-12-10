@@ -51,8 +51,9 @@ services:
       APP_VERSION: ${APP_VERSION}
       GIT_COMMIT: ${GIT_COMMIT}
       CORE_DATABASE_URL: ${CORE_DATABASE_URL}
-      RABBITMQ_URL: ${RABBITMQ_URL}
-    networks: [app]
+      # Each broker client connects as its own user (secure-broker-access TD-001, TD-003, ADR-015).
+      RABBITMQ_URL: amqp://core:${RABBITMQ_CORE_PASSWORD:?set RABBITMQ_CORE_PASSWORD in the env file}@rabbitmq:5672/
+    networks: [app, broker]
     restart: unless-stopped
     depends_on:
       core-migrate: {condition: service_completed_successfully}
@@ -75,11 +76,11 @@ services:
       PORT: 8001
       TICKETING_DATABASE_URL: ${TICKETING_DATABASE_URL}
       TICKETING_PAYMENT_MODE: ${TICKETING_PAYMENT_MODE:-approve}
-      RABBITMQ_URL: ${RABBITMQ_URL}
+      RABBITMQ_URL: amqp://ticketing:${RABBITMQ_TICKETING_PASSWORD:?set RABBITMQ_TICKETING_PASSWORD in the env file}@rabbitmq:5672/
       CORE_INTERNAL_URL: ${CORE_INTERNAL_URL}
       JWT_PUBLIC_KEY: ${JWT_PUBLIC_KEY}
     ports: ["8001:8001"]
-    networks: [app]
+    networks: [app, broker]
     restart: unless-stopped
     depends_on:
       ticketing-migrate: {condition: service_completed_successfully}
@@ -125,8 +126,8 @@ services:
       APP_VERSION: ${APP_VERSION}
       GIT_COMMIT: ${GIT_COMMIT}
       NOTIFICATION_DATABASE_URL: ${NOTIFICATION_DATABASE_URL}
-      RABBITMQ_URL: ${RABBITMQ_URL}
-    networks: [app]
+      RABBITMQ_URL: amqp://notification:${RABBITMQ_NOTIFICATION_PASSWORD:?set RABBITMQ_NOTIFICATION_PASSWORD in the env file}@rabbitmq:5672/
+    networks: [app, broker]
     restart: unless-stopped
     depends_on:
       notification-migrate: {condition: service_completed_successfully}
@@ -225,14 +226,15 @@ services:
       - rabbitmq-data:/var/lib/rabbitmq
       # JSON console logs, collected by alloy (add-broker-observability TD-005).
       - ./infra/rabbitmq/conf.d/20-logging.conf:/etc/rabbitmq/conf.d/20-logging.conf:ro
-    networks: [app]
+    networks: [broker]
     restart: unless-stopped
     healthcheck:
       test: ["CMD-SHELL", "rabbitmq-diagnostics -q check_running && rabbitmqctl list_permissions -p / --no-table-headers | awk -v user=\"$$RABBITMQ_DEFAULT_USER\" '$$1 == user { found=1 } END { exit !found }'"]
       interval: 5s
       timeout: 10s
       retries: 10
-  # One-off step (TD-001): loads the declarative topology once the broker is healthy and exits. The broker is not
+  # One-off step (TD-001): loads the declarative topology, and the client users with their permissions
+  # (secure-broker-access TD-002), once the broker is healthy and exits. The broker is not
   # given the definitions at boot, because RabbitMQ then skips creating the user from the environment.
   rabbitmq-definitions:
     image: rabbitmq:4-management-alpine
@@ -241,12 +243,31 @@ services:
       RABBITMQ_DEFAULT_USER: ${RABBITMQ_DEFAULT_USER:?set RABBITMQ_DEFAULT_USER in the env file}
       RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?set RABBITMQ_PASSWORD in the env file}
       RABBITMQ_MANAGEMENT_URL: ${RABBITMQ_MANAGEMENT_URL:-http://rabbitmq:15672/api}
+      # Provisioned as the broker's client users on every deployment (TD-002); never written to a file.
+      RABBITMQ_CORE_PASSWORD: ${RABBITMQ_CORE_PASSWORD:?set RABBITMQ_CORE_PASSWORD in the env file}
+      RABBITMQ_TICKETING_PASSWORD: ${RABBITMQ_TICKETING_PASSWORD:?set RABBITMQ_TICKETING_PASSWORD in the env file}
+      RABBITMQ_NOTIFICATION_PASSWORD: ${RABBITMQ_NOTIFICATION_PASSWORD:?set RABBITMQ_NOTIFICATION_PASSWORD in the env file}
+      RABBITMQ_DLQ_REPLAY_PASSWORD: ${RABBITMQ_DLQ_REPLAY_PASSWORD:?set RABBITMQ_DLQ_REPLAY_PASSWORD in the env file}
     volumes:
       - ./infra/rabbitmq/load-definitions.sh:/usr/local/bin/load-definitions.sh:ro
       - ./infra/rabbitmq/definitions.json:/etc/rabbitmq/definitions.json:ro
-    networks: [app]
+    networks: [broker]
     depends_on:
       rabbitmq: {condition: service_healthy}
+  # Operator tool (docs/broker-operations.md): lists or replays one consumer's dead-lettered events, as the
+  # dlq-replay broker user (secure-broker-access TD-005). In the `tools` profile, so `up` never starts it:
+  # `docker compose --env-file .env run --rm dlq-replay --consumer notification [--replay]`.
+  dlq-replay:
+    image: metroisjustabus/core:${GIT_COMMIT:-local}
+    build:
+      context: .
+      dockerfile: core/Dockerfile
+    entrypoint: ["python", "-m", "platform_common.dlq_replay"]
+    environment:
+      RABBITMQ_URL: amqp://dlq-replay:${RABBITMQ_DLQ_REPLAY_PASSWORD:?set RABBITMQ_DLQ_REPLAY_PASSWORD in the env file}@rabbitmq:5672/
+    networks: [app, broker]
+    profiles: [tools]
+    restart: "no"
 
   # Observability stack (ADR-014, add-broker-observability). No application service depends on it, and only grafana
   # publishes a port. Memory limits keep it from starving the application (TD-009).
@@ -259,7 +280,7 @@ services:
     volumes:
       - ./infra/observability/prometheus:/etc/prometheus:ro
       - prometheus-data:/prometheus
-    networks: [app]
+    networks: [app, broker]
     restart: unless-stopped
     mem_limit: 512m
     healthcheck:
@@ -377,6 +398,12 @@ secrets:
 networks:
   app:
     driver: bridge
+  # Only the broker, its loader, its clients and Prometheus join it (secure-broker-access TD-006, ADR-015).
+  # `internal`: no route off the host, and Docker publishes no port of a container on it alone, so the
+  # broker is unreachable from the host's network and from every container outside this network.
+  broker:
+    driver: bridge
+    internal: true
 
 volumes:
   core-data:

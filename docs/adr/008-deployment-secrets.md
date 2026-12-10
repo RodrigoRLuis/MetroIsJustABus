@@ -3,6 +3,7 @@
 - Status: Proposed
 - Date: 2026-12-06
 - Builds on: ADR-006 (production deployment, whose decision 7 keeps production secrets in the VM's `.env`)
+- Extended by: ADR-015 (one broker user per client, with passwords supplied per environment)
 
 ## Context
 
@@ -42,6 +43,10 @@ project-wide decision.
   runner (mode `600`). The deploy job's `git reset --hard` leaves the file alone because `.env` is git-ignored;
   the job changes only its `GIT_COMMIT` line. The VM administrators write the secrets by hand on the VM. Secret
   values are never copied into the repository, GitHub or job logs.
+  The file holds the database passwords, the access-token key pair, the broker administrator password
+  `RABBITMQ_PASSWORD` and the broker client passwords `RABBITMQ_CORE_PASSWORD`,
+  `RABBITMQ_TICKETING_PASSWORD`, `RABBITMQ_NOTIFICATION_PASSWORD` and `RABBITMQ_DLQ_REPLAY_PASSWORD`
+  (ADR-015). The development job generates the same five broker passwords for each run, like the key pair.
 - **Separate values per environment.** A key pair, password or other credential is never shared between
   development, production and local machines.
 - **Local development** keeps using the git-ignored `.env` that `make dev-keys` writes. `.env.example` keeps

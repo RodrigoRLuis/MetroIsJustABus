@@ -3,6 +3,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, Mock, call
 
 import pytest
+from pika.exceptions import ProbableAuthenticationError
 
 from platform_common.db import DependencyUnavailable
 from platform_common.events import EventSchemaUnavailableError
@@ -90,3 +91,28 @@ def test_nfr_com_05_trip_worker_reconnects_after_unexpected_failure(monkeypatch,
     wait.assert_called_once_with(BACKOFF[-1])
     assert "Unexpected trip event consumer failure (RuntimeError)" in caplog.text
     assert "private error details" not in caplog.text
+
+
+def test_nfr_sec_05_trip_consumer_retries_on_broker_auth_refusal(monkeypatch, caplog):
+    """secure-broker-access: ticketing does not wait for the broker's users to be provisioned, so a
+    refused login is retried with backoff, logged without the URL, until the login is accepted."""
+    stop = Event()
+    waits: list[float] = []
+    monkeypatch.setattr(stop, "wait", lambda seconds: waits.append(seconds) or False)
+    refusal = ProbableAuthenticationError("amqp://ticketing:secret-password@rabbitmq:5672/")
+    connect = MagicMock(side_effect=[refusal, refusal, MagicMock()])
+    monkeypatch.setattr(trip_event_worker.pika, "BlockingConnection", connect)
+    sessions = []
+
+    def consume_until_stopped(*args):
+        sessions.append(args)
+        stop.set()
+
+    monkeypatch.setattr(trip_event_worker, "consume_session", consume_until_stopped)
+    url = "amqp://ticketing:secret-password@rabbitmq:5672/"
+    trip_event_worker.consume_trip_events("unused", url, stop)
+
+    assert connect.call_count == 3
+    assert len(sessions) == 1
+    assert waits == list(BACKOFF[:2])
+    assert "secret-password" not in caplog.text and "amqp://" not in caplog.text

@@ -99,12 +99,18 @@ jobs:
           pip install -r core/requirements.txt -r ticketing/requirements.txt -r notification/requirements.txt pytest-cov typeguard
 
       # Same script as the rabbitmq-definitions step in docker-compose.yml; it retries until the API is up.
+      # The client users get throwaway passwords for this job only (secure-broker-access TD-007); the
+      # permission tests provision their own.
       - name: Load declarative RabbitMQ definitions
         env:
           RABBITMQ_DEFAULT_USER: test
           RABBITMQ_DEFAULT_PASS: test
           RABBITMQ_DEFINITIONS_FILE: infra/rabbitmq/definitions.json
-        run: sh infra/rabbitmq/load-definitions.sh
+        run: |
+          for variable in RABBITMQ_CORE_PASSWORD RABBITMQ_TICKETING_PASSWORD RABBITMQ_NOTIFICATION_PASSWORD RABBITMQ_DLQ_REPLAY_PASSWORD; do
+            export "$variable=$(openssl rand -hex 16)"
+          done
+          sh infra/rabbitmq/load-definitions.sh
 
       - name: Run linter (ruff)
         run: python -m ruff check shared core ticketing notification tests testsupport conftest.py infra
@@ -200,6 +206,20 @@ jobs:
             printf 'JWT_PUBLIC_KEY<<%s\n%s\n%s\n' "$delimiter" "$public" "$delimiter"
           } >> "$GITHUB_ENV"
           echo "Generated an RSA 2048 key pair for this run."
+
+      # The broker's administrator and client passwords live only as long as this stack, like the key pair
+      # (secure-broker-access TD-007, ADR-015). They replace the placeholders of .env.example, which the
+      # rabbitmq-definitions step refuses. Each value is masked before it reaches $GITHUB_ENV.
+      - name: Generate throwaway broker passwords
+        run: |
+          set -euo pipefail
+          for variable in RABBITMQ_PASSWORD RABBITMQ_CORE_PASSWORD RABBITMQ_TICKETING_PASSWORD \
+              RABBITMQ_NOTIFICATION_PASSWORD RABBITMQ_DLQ_REPLAY_PASSWORD; do
+            value=$(openssl rand -hex 16)
+            echo "::add-mask::$value"
+            echo "$variable=$value" >> "$GITHUB_ENV"
+          done
+          echo "Generated the broker passwords for this run."
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
@@ -318,6 +338,11 @@ jobs:
             | grep -q '"role":"passenger"'
           echo "Account smoke check passed."
 
+      # The broker answers only its own network, and its client users only within their permissions
+      # (secure-broker-access TD-008, ADR-015). Production uses the same Compose file.
+      - name: Check broker isolation and permissions
+        run: bash infra/deploy/check-broker-access.sh docker compose --env-file .env.example
+
       - name: Show service logs on failure
         if: failure()
         run: docker compose --env-file .env.example logs core core-migrate
@@ -413,9 +438,10 @@ jobs:
           set_commit "$commit"
           # --remove-orphans: a service renamed by the commit (core-dispatcher became core-worker)
           # must not keep running next to its successor (add-event-publishing TD-007).
-          docker compose --env-file .env up --build -d --remove-orphans
-
-          if probe "$commit"; then
+          # A failing `up` (a variable missing from .env, such as a new broker password) is a failed
+          # release like failed probes: inside the `if`, `set -e` does not end the job before the
+          # rollback below (secure-broker-access TD-008).
+          if docker compose --env-file .env up --build -d --remove-orphans && probe "$commit"; then
             git rev-parse HEAD > .last-healthy-commit
             echo "Production stack healthy at commit $commit"
             show_versions
@@ -424,9 +450,10 @@ jobs:
             exit 0
           fi
 
-          echo "::error::Deployment of $commit failed its probes."
-          docker compose --env-file .env ps
-          docker compose --env-file .env logs --tail 100
+          echo "::error::Deployment of $commit did not start or failed its probes."
+          # Diagnostics only: with a variable missing they fail like `up` did, and must not end the job.
+          docker compose --env-file .env ps || true
+          docker compose --env-file .env logs --tail 100 || true
           if [ -z "$previous" ]; then
             echo "::error::No previous healthy commit recorded; recover by hand (docs/adr/006-production-deployment.md)."
             exit 1

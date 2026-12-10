@@ -18,16 +18,20 @@ backend-to-backend path is ticketing's bounded trip backfill request to core.
 ## Local development
 
 The checked-in `.env.example` contains development-only values and placeholders, and must not be
-used for production secrets. Core refuses to start with its placeholder signing key, so create a
-git-ignored `.env` with a local RS256 key pair first (ADR-005):
+used for production secrets. Core refuses to start with its placeholder signing key, and the broker
+refuses its placeholder passwords, so create a git-ignored `.env` with a local RS256 key pair and
+broker passwords first (ADR-005, ADR-015):
 
 ```text
 make dev-keys
 ```
 
-`make dev-keys` creates `.env` from `.env.example` only when it is missing. When `.env.example` gains a
-variable later, for example the database and broker passwords of ADR-006, copy the new lines into your
-`.env`; docker compose names any variable that is still missing.
+`make dev-keys` creates `.env` from `.env.example` only when it is missing. It replaces the key pair
+on every run, and writes each broker password (`RABBITMQ_PASSWORD` and the four
+`RABBITMQ_*_PASSWORD` client passwords) only when it is missing, empty or still a placeholder, so run
+it again after pulling this change and an existing `.env` gains the new broker lines without changing
+the others. When `.env.example` gains another variable, copy the new line into your `.env`; docker
+compose names any variable that is still missing.
 
 Start the complete local topology:
 
@@ -136,12 +140,22 @@ because it never promotes an account, and when a variable is missing.
 - Production (the university VM, deployed by `deploy-production` on pushes to `main`, ADR-006): the
   keys live only in the git-ignored `/opt/metroisjustabus/.env` on the VM. Before this change reaches
   `main`, a VM administrator adds a fresh pair there with
-  `python infra/dev_keys.py /opt/metroisjustabus/.env`, which changes only the two key lines, and then
-  runs the staff bootstrap command once. To rotate, run the same command and redeploy; tokens signed
+  `python infra/dev_keys.py /opt/metroisjustabus/.env`, which changes the two key lines and adds only
+  broker passwords that are missing, and then runs the staff bootstrap command once. To rotate, run the same command and redeploy; tokens signed
   with the old key stop verifying and users log in again.
 
 A missing or invalid key makes core exit at startup with an error naming `JWT_PRIVATE_KEY`, without
 printing the value, so the deployment fails its health checks.
+
+### Broker credentials per environment (ADR-015)
+
+Each broker client connects as its own user with only the rights it needs: `core` (core-worker),
+`ticketing`, `notification` (notification-worker) and `dlq-replay` (the operator tool). Their passwords
+are `RABBITMQ_CORE_PASSWORD`, `RABBITMQ_TICKETING_PASSWORD`, `RABBITMQ_NOTIFICATION_PASSWORD` and
+`RABBITMQ_DLQ_REPLAY_PASSWORD`; `RABBITMQ_PASSWORD` is the administrator's, used only to load the
+definitions. The values come from the environment as for the key pair: `make dev-keys` locally,
+generated per run in the CI development deployment, and the VM's `.env` in production. The broker sits
+on an internal Compose network and publishes no port. See [broker-topology.md](docs/broker-topology.md#users-and-permissions).
 
 ## Managing the network as staff
 
