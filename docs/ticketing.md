@@ -14,7 +14,9 @@ Staff use a Core bearer token to create types with `POST /api/v1/admin/ticket-ty
 
 Use `PUT /api/v1/admin/ticket-types/{ticket_type_id}` to replace the full configuration. Set `active` to false to deactivate. Changes to commercial terms append a revision and preserve earlier purchases. For an existing type with no revision, the first replacement publishes revision 1.
 
-Names and conditions must contain non-whitespace text and exclude NUL characters. Price is whole cents from 0 to 2147483647 with a three-letter uppercase currency. Validity in minutes and permitted journeys range from 1 to 2147483647. Invalid input returns 400. A database outage or a database statement exceeding 200 ms, including time waiting for a lock, returns 503. An interrupted write rolls back.
+Names and conditions must contain non-whitespace text and exclude NUL characters. Price is whole cents from 0 to 2147483647 with a three-letter uppercase currency. Validity in minutes and permitted journeys range from 1 to 2147483647. Invalid input returns 400. Catalogue writes retain the two-second connection timeout and 200 ms statement timeout. A database failure returns 503 and an interrupted write rolls back.
+
+Catalogue reads allow up to 50 ms to obtain a pooled connection and 150 ms for the SQL statement, including lock waits. The pool opens PostgreSQL connections in the background with libpq's two-second connection timeout. Reads return 503 `DEPENDENCY_UNAVAILABLE` when the configured database cannot supply a connection or answer within those budgets. A missing `TICKETING_DATABASE_URL` returns 500 `CONFIGURATION_ERROR` on catalogue reads and writes.
 
 ## Ticket purchases
 
