@@ -38,6 +38,8 @@ class PurchaseService:
                 if prior["status"] == "failed":
                     return None
                 if prior["status"] != "completed" or prior["ticket_id"] is None:
+                    # The key already owns this intent. Without a definitive result, return 503
+                    # and leave the record for reconciliation to avoid charging or issuing again.
                     raise PurchaseIncomplete
                 return {
                     "purchase_id": str(prior["purchase_id"]),
