@@ -749,3 +749,38 @@ a:focus-visible {
     grid-template-columns: 1fr;
   }
 }
+
+/* Notification time windows: one window per card, days wrap as large touch targets on phones. */
+.time-window-list {
+  list-style: none;
+  padding: 0;
+  margin: 0 0 0.75rem;
+  display: grid;
+  gap: 0.75rem;
+}
+
+.time-window {
+  border: 1px solid var(--border);
+  border-radius: 0.375rem;
+  padding: 0.5rem 0.75rem 0.75rem;
+  margin: 0;
+}
+
+.time-window__days {
+  border: 0;
+  padding: 0;
+  margin: 0 0 0.5rem;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.75rem;
+}
+
+.time-window__day {
+  padding: 0.375rem 0;
+  min-width: 3.5rem;
+}
+
+.time-window__span {
+  margin: 0 0 0.5rem;
+  font-weight: 600;
+}
