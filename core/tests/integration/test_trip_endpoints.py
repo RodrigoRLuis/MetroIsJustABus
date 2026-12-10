@@ -4,6 +4,7 @@ TD-004 and TD-007 of add-schedules-and-trips)."""
 
 import uuid
 from datetime import date, datetime, timezone
+from functools import partial
 from types import SimpleNamespace
 
 import pytest
@@ -16,6 +17,7 @@ from core.outbox import Outbox
 from core.schedules.planner import TripPlanner
 from core.schedules.repository import ScheduleRepository
 from core.schedules.service import ScheduleService
+from core.trip_window import TripWindow, database_transaction
 from core.trips.repository import TripRepository
 from core.trips.service import TripService
 from core.trips.timing import stop_times
@@ -388,8 +390,10 @@ def test_fr_net_07_line_edit_races_publication_trips_match_line(
 ):
     a, b, c = planned.stop_ids
     response = staff_client.post(SCHEDULES, headers=staff(), json={
-        "line_id": planned.line_id, "name": "Christmas", "days_of_week": [4], "priority": 1,
-        "valid_from": "2026-12-24", "valid_to": "2026-12-24",
+        # Thursday 2026-12-10 lies in the rolling window at NOW (TD-001 of
+        # add-rolling-trip-generation).
+        "line_id": planned.line_id, "name": "Thursday", "days_of_week": [4], "priority": 1,
+        "valid_from": "2026-12-10", "valid_to": "2026-12-10",
         "trips": [{"departure": "09:00", "capacity": 60}],
     })
     schedule_id = uuid.UUID(response.json["schedule_id"])
@@ -577,3 +581,273 @@ def test_nfr_rel_03_capacity_override_races_override_publication(
         assert after["capacity"] == 80
     newest = newest_trip_event(seed, str(trip_id))
     assert (newest["event_type"], newest["data"]) == ("core.trip.withdrawn", after)
+
+
+# Projected trips, those the rolling window has not stored yet (FR-INF-05, NFR-PRF-01; TD-005 of
+# add-rolling-trip-generation) ---------------------------------------------------------------------
+
+
+@pytest.fixture
+def every_day(staff_client, staff, clock) -> SimpleNamespace:
+    """At NOW (Monday 2026-12-07, 10:00Z; the window ends on 2026-12-13), line 3 (A 0, B 40,
+    C 75) with a published schedule for every day of December, runs at 07:15, 12:00 and 23:30."""
+    headers = staff()
+    stop_ids = new_stops(staff_client, headers, 3)
+    line_id = new_line(staff_client, headers, stop_ids, code="3", minutes=[0, 40, 75])
+    schedule_id = new_schedule(staff_client, headers, line_id, valid_to="2026-12-31")
+    publish(staff_client, headers, schedule_id)
+    return SimpleNamespace(line_id=line_id, stop_ids=stop_ids, schedule_id=schedule_id)
+
+
+def new_schedule(client, headers, line_id, **changes) -> str:
+    response = client.post(SCHEDULES, headers=headers, json={
+        "line_id": line_id, "name": "Every day", "days_of_week": [1, 2, 3, 4, 5, 6, 7],
+        "priority": 0, "valid_from": "2026-12-07", "valid_to": "2026-12-31",
+        "trips": [{"departure": departure, "capacity": 60}
+                  for departure in ("07:15", "12:00", "23:30")],
+        **changes,
+    })
+    assert response.status_code == 201, response.json
+    return response.json["schedule_id"]
+
+
+def publish(client, headers, schedule_id) -> None:
+    response = client.post(f"{SCHEDULES}/{schedule_id}/publication", headers=headers)
+    assert response.status_code == 200, response.json
+
+
+def projected_query(line_id, **changes) -> dict:
+    return {"line_id": line_id, "service_day_from": "2026-12-12", "service_day_to": "2026-12-20",
+            "include_projected": "true", "limit": "5", **changes}
+
+
+def page(client, query, cursor=None):
+    response = client.get(LIST_PATH, query_string=dict(query, **({"cursor": cursor} if cursor
+                                                                  else {})))
+    assert response.status_code == 200, response.json
+    assert validate_response(LIST_PATH, "get", 200, response.json) == []
+    return response.json
+
+
+def run(item) -> tuple:
+    return (item["service_day"], item["stops"][0]["local_time"])
+
+
+def test_fr_inf_05_projected_trips_paged_after_stored_trips_end_to_end(
+    staff_client, every_day, seed
+):
+    items, sizes, cursor = [], [], None
+    while True:
+        body = page(staff_client, projected_query(every_day.line_id), cursor)
+        items += body["items"]
+        sizes.append(len(body["items"]))
+        cursor = body["next_cursor"]
+        if cursor is None:
+            break
+
+    assert max(sizes) <= 5 and len(sizes) == 6
+    stored = [item for item in items if not item.get("projected")]
+    projected = [item for item in items if item.get("projected")]
+    assert items == stored + projected
+    # The stored trips of 2026-12-12 and 2026-12-13, as stored; then the later days, in order.
+    assert sorted(run(item) for item in stored) == [
+        (day, departure) for day in ("2026-12-12", "2026-12-13")
+        for departure in ("07:15", "12:00", "23:30")
+    ]
+    stored_ids = {row[0] for row in seed.execute(
+        "SELECT id::text FROM trips WHERE service_day BETWEEN '2026-12-12' AND '2026-12-13'"
+    ).fetchall()}
+    assert {item["trip_id"] for item in stored} == stored_ids
+    assert [run(item) for item in projected] == [
+        (f"2026-12-{day}", departure) for day in range(14, 21)
+        for departure in ("07:15", "12:00", "23:30")
+    ]
+    assert {item["schedule_id"] for item in projected} == {every_day.schedule_id}
+    late = projected[-1]
+    assert [stop["scheduled_at"] for stop in late["stops"]] == [
+        "2026-12-20T23:30:00Z", "2026-12-21T00:10:00Z", "2026-12-21T00:45:00Z"
+    ]
+    # Nothing after the window was stored by the read.
+    assert seed.execute("SELECT max(service_day) FROM trips").fetchone()[0] == date(2026, 12, 13)
+
+
+def test_fr_inf_05_schedule_published_while_paging_projected_trips(
+    staff_client, staff, every_day
+):
+    query = projected_query(every_day.line_id, service_day_from="2026-12-18", limit="3")
+    first = page(staff_client, query)
+    assert [run(item) for item in first["items"]] == [
+        ("2026-12-18", "07:15"), ("2026-12-18", "12:00"), ("2026-12-18", "23:30")
+    ]
+
+    # Staff publish a holiday schedule for 2026-12-19 while the client pages.
+    holiday = new_schedule(staff_client, staff(), every_day.line_id, priority=1,
+                           valid_from="2026-12-19", valid_to="2026-12-19",
+                           trips=[{"departure": "10:00", "capacity": 40}])
+    publish(staff_client, staff(), holiday)
+
+    rest, cursor = [], first["next_cursor"]
+    while cursor:
+        body = page(staff_client, query, cursor)
+        rest += body["items"]
+        cursor = body["next_cursor"]
+
+    # The later pages follow the schedules published when each is computed, in the same order.
+    assert [(run(item), item["schedule_id"]) for item in rest] == [
+        (("2026-12-19", "10:00"), holiday),
+        (("2026-12-20", "07:15"), every_day.schedule_id),
+        (("2026-12-20", "12:00"), every_day.schedule_id),
+        (("2026-12-20", "23:30"), every_day.schedule_id),
+    ]
+
+
+def test_nfr_prf_01_projection_answers_503_when_database_unavailable(
+    core_db, staff_client, every_day, clock
+):
+    query = projected_query(every_day.line_id, service_day_from="2026-12-14")
+    headers = {"X-Correlation-Id": "correlation-projection"}
+
+    # A statement over core's timeout: the schedules the projection reads stay locked.
+    with core_db.connect_owner() as blocker:
+        blocker.execute("LOCK TABLE schedules IN ACCESS EXCLUSIVE MODE")
+        response = staff_client.get(LIST_PATH, query_string=query, headers=headers)
+        blocker.rollback()
+    assert response.status_code == 503
+    assert response.json["error"] == {
+        "code": "DEPENDENCY_UNAVAILABLE", "message": response.json["error"]["message"],
+        "correlation_id": "correlation-projection",
+    }
+    assert validate_response(LIST_PATH, "get", 503, response.json) == []
+
+    # The database unreachable.
+    unreachable = create_app(
+        database_url="postgresql://core_app:unused@127.0.0.1:1/core_db", clock=clock
+    ).test_client()
+    response = unreachable.get(LIST_PATH, query_string=query, headers=headers)
+    assert response.status_code == 503
+    assert response.json["error"]["correlation_id"] == "correlation-projection"
+
+    # Once the database answers again, so does the projection.
+    assert page(staff_client, query)["items"]
+
+
+# Days the window has entered but not stored yet (review of PR #168; TD-004, TD-005 of
+# add-rolling-trip-generation) --------------------------------------------------------------------
+
+DEPARTURES = ("07:15", "12:00", "23:30")
+# 00:20Z on Tuesday 2026-12-08: 2026-12-14 has entered the window, and the task has not run.
+PAST_MIDNIGHT = datetime(2026, 12, 8, 0, 20, tzinfo=timezone.utc)
+
+
+def window_pass(core_db, clock) -> None:
+    """One pass of the trip-window task at the clock's time, as core-worker runs it."""
+    task = TripWindow(partial(database_transaction, core_db.app_url), clock)
+    while task.run_once(clock()):
+        pass
+
+
+def template_of(seed, items) -> dict[str, str]:
+    """trip_id -> schedule_trip_id of the stored items."""
+    ids = [item["trip_id"] for item in items if "trip_id" in item]
+    return dict(seed.execute(
+        "SELECT id::text, schedule_trip_id::text FROM trips WHERE id = ANY(%s::uuid[])", (ids,)
+    ).fetchall())
+
+
+def listed_both_ways(seed, items) -> set:
+    templates = template_of(seed, items)
+    stored = {(templates[item["trip_id"]], item["service_day"])
+              for item in items if "trip_id" in item}
+    return stored & {(item["schedule_trip_id"], item["service_day"])
+                     for item in items if item.get("projected")}
+
+
+def in_documented_order(items) -> bool:
+    stored = [item for item in items if not item.get("projected")]
+    projected = [item for item in items if item.get("projected")]
+    return items == stored + projected and [run(i) for i in projected] == sorted(
+        run(i) for i in projected
+    )
+
+
+def test_fr_inf_05_gap_day_projected_then_stored_end_to_end(
+    core_db, staff_client, every_day, clock, seed
+):
+    clock.now = PAST_MIDNIGHT
+    query = projected_query(every_day.line_id, service_day_from="2026-12-14",
+                            service_day_to="2026-12-14", limit="100")
+    gap_day = "SELECT count(*) FROM trips WHERE service_day = '2026-12-14'"
+
+    before = page(staff_client, query)
+
+    assert [(item.get("projected"), run(item)) for item in before["items"]] == [
+        (True, ("2026-12-14", departure)) for departure in DEPARTURES
+    ]
+    assert before["next_cursor"] is None
+    assert seed.execute(gap_day).fetchone()[0] == 0  # the read stored nothing
+
+    window_pass(core_db, clock)
+    after = page(staff_client, query)
+
+    assert after["next_cursor"] is None
+    assert all("trip_id" in item and not item.get("projected") for item in after["items"])
+    assert seed.execute(gap_day).fetchone()[0] == 3
+    # The task stored what was projected: the same template trips, status, capacity and times.
+    templates = template_of(seed, after["items"])
+    stored = sorted(
+        (templates[item["trip_id"]], item["status"], item["capacity"], item["stops"])
+        for item in after["items"]
+    )
+    projected = sorted(
+        (item["schedule_trip_id"], item["status"], item["capacity"], item["stops"])
+        for item in before["items"]
+    )
+    assert stored == projected
+
+
+def test_fr_inf_05_window_run_while_paging_projected_trips(
+    core_db, staff_client, every_day, clock, seed
+):
+    clock.now = PAST_MIDNIGHT
+    query = projected_query(every_day.line_id, service_day_from="2026-12-13",
+                            service_day_to="2026-12-15", limit="4")
+    first = page(staff_client, query)
+    # The stored trips of 2026-12-13, then the first projected trip of 2026-12-14.
+    assert sorted(run(item) for item in first["items"][:3]) == [
+        ("2026-12-13", departure) for departure in DEPARTURES
+    ]
+    assert first["items"][3].get("projected") and run(first["items"][3]) == ("2026-12-14", "07:15")
+
+    # The task stores 2026-12-14 while the client pages.
+    window_pass(core_db, clock)
+    pages, cursor = [first["items"]], first["next_cursor"]
+    while cursor:
+        body = page(staff_client, query, cursor)
+        pages.append(body["items"])
+        cursor = body["next_cursor"]
+
+    for items in pages:
+        assert len(items) <= 4 and in_documented_order(items)
+        assert listed_both_ways(seed, items) == set()
+    listed = [item for items in pages for item in items]
+    assert listed_both_ways(seed, listed) == set()
+    # The 12:00 and 23:30 runs of 2026-12-14 were stored after the client read the stored part:
+    # they are missing from these pages, and never listed twice.
+    assert [run(item) for item in listed[4:]] == [("2026-12-15", d) for d in DEPARTURES]
+
+    # The next request lists them, as stored trips.
+    again = []
+    cursor = None
+    while True:
+        body = page(staff_client, query, cursor)
+        again += body["items"]
+        cursor = body["next_cursor"]
+        if cursor is None:
+            break
+    assert in_documented_order(again) and listed_both_ways(seed, again) == set()
+    assert sorted(run(item) for item in again if not item.get("projected")) == [
+        (day, departure) for day in ("2026-12-13", "2026-12-14") for departure in DEPARTURES
+    ]
+    assert [run(item) for item in again if item.get("projected")] == [
+        ("2026-12-15", departure) for departure in DEPARTURES
+    ]

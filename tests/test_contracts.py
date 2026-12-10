@@ -145,7 +145,10 @@ def test_nfr_com_03_trip_events_share_trip_schema():
         TRIP_SCHEMA
     )
     page = openapi["components"]["schemas"]["TripPage"]["properties"]["items"]["items"]
-    assert contracts.resolve(page["$ref"], base)[0] == TRIP_SCHEMA
+    # Stored trips are the event's snapshot; ProjectedTrip is the only other item (ADR-017).
+    stored, projected = page["oneOf"]
+    assert contracts.resolve(stored["$ref"], base)[0] == TRIP_SCHEMA
+    assert projected == {"$ref": "#/components/schemas/ProjectedTrip"}
 
 
 def test_nfr_com_08_event_schema_compatibility_allows_optional_additions():
@@ -1342,6 +1345,44 @@ def test_fr_his_02_list_trips_accepts_stop_id():
     assert stop["schema"] == {"$ref": "../schemas/common-v1.schema.json#/$defs/uuid"}
     assert "not served because of a diversion" in operation["description"]
     assert error_code(document, operation, "400") == "VALIDATION_ERROR"
+
+
+def test_fr_inf_05_list_trips_contract_declares_projected_trips():
+    # add-rolling-trip-generation TD-005: opt-in, a separate item schema, the rules in the text.
+    document = contracts.load(contracts.CORE_OPENAPI)
+    operation = document["paths"]["/api/v1/trips"]["get"]
+    parameters = {p["name"]: p for p in operation["parameters"]}
+    include = parameters["include_projected"]
+    assert include["in"] == "query" and not include.get("required")
+    assert include["schema"] == {"type": "boolean", "default": False}
+    description = " ".join(operation["description"].split())
+    for rule in (
+        "include_projected requires service_day_to and cannot be combined with updated_since",
+        "400 VALIDATION_ERROR",
+        "then the projected trips ordered by service_day, departure from the first stop,"
+        " line_id and schedule_trip_id",
+        "one limit covers both",
+        # The revised rule after the review of PR #168: the window's days not stored yet too.
+        "each requested day from today in Lisbon",
+        "Within the window these are only the template trips not stored yet",
+        "No response lists a template trip and day both as a stored and as a projected trip",
+    ):
+        assert rule in description, rule
+
+    base = f"{contracts.uri(contracts.CORE_OPENAPI)}#/components/schemas"
+    projected = document["components"]["schemas"]["ProjectedTrip"]
+    example = projected["example"]
+    assert contracts.errors(f"{base}/ProjectedTrip", example) == []
+    page = {"items": [example], "next_cursor": None}
+    assert contracts.errors(f"{base}/TripPage", page) == []
+    # A projected item is never a stored trip, and a stored trip is never a projected one.
+    assert contracts.errors(TRIP_SCHEMA, example)
+    stored = contracts.load(contracts.CONTRACTS / "schemas" / "trip-v1.schema.json")["examples"][0]
+    assert contracts.errors(f"{base}/ProjectedTrip", stored)
+    assert contracts.errors(f"{base}/TripPage", {"items": [stored], "next_cursor": None}) == []
+    for leaked in ("trip_id", "updated_at"):
+        assert contracts.errors(f"{base}/ProjectedTrip", {**example, leaked: stored[leaked]})
+    assert contracts.errors(f"{base}/ProjectedTrip", {**example, "status": "withdrawn"})
 
 
 @pytest.mark.parametrize("component", ["core", "ticketing", "notification"])

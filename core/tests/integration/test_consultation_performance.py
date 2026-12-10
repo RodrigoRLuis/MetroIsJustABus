@@ -15,9 +15,15 @@ import psycopg
 import pytest
 
 from core.disruptions.repository import LIST_DISRUPTIONS, TIMETABLE_NOTICES
-from core.trips.repository import STOP_DEPARTURES
+from core.outbox import Outbox
+from core.schedules.planner import TripPlanner
+from core.schedules.repository import ScheduleRepository
+from core.trips.model import ProjectedPosition, TripFilter
+from core.trips.repository import STOP_DEPARTURES, TripRepository
+from core.trips.service import NO_ID, START_OF_DAY, TripService
 from core.trips.timing import lisbon_day_bounds
 from testsupport import consultation_volume as volume
+from testsupport.clock import FixedClock
 from testsupport.database import DatabaseFactory, TestDatabase, ensure_app_roles, require_url
 
 pytestmark = pytest.mark.integration
@@ -123,3 +129,88 @@ def test_nfr_prf_01_consultation_queries_use_indexes(owner):
         assert scans == [], f"{name} scans {scans} sequentially"
         used = {node.get("Index Name") for node in nodes} - {None}
         assert used, f"{name} uses no index"
+
+
+class RecordingCursor(psycopg.ClientCursor):
+    """Records each statement with its parameters inlined, as the planner of a custom plan sees
+    it, before running it."""
+
+    statements: list[str]
+
+    def execute(self, query, params=None, **kwargs):  # type: ignore[override]
+        self.statements.append(self.mogrify(query, params))
+        return super().execute(query, params, **kwargs)
+
+
+class RecordingConnection:
+    """The connection the repositories see: every statement they run through a cursor is kept."""
+
+    def __init__(self, connection: psycopg.Connection):
+        self.connection = connection
+        self.statements: list[str] = []
+
+    def cursor(self, **kwargs: Any) -> RecordingCursor:
+        cursor = RecordingCursor(self.connection, **kwargs)
+        cursor.statements = self.statements
+        return cursor
+
+    def execute(self, query: str, params: Any = None) -> Any:
+        return self.cursor().execute(query, params)
+
+
+def test_nfr_prf_01_projected_trip_read_uses_no_large_table_scan(owner):
+    """The projected read of `make test-performance` (TD-008 of add-rolling-trip-generation): 31
+    days of one line from the day after the window, limit 100. It reads no stored trip after the
+    window, so the nominal seed's 90 days of trips are only probed through indexes. Then a
+    projected read within the window: it also reads the keys of the line's stored trips on the
+    window's days, to leave them out (TD-004)."""
+    line_id = owner.execute("SELECT id FROM lines WHERE code = 'N1'").fetchone()[0]
+    recording = RecordingConnection(owner)
+    trips = TripService(
+        TripRepository(recording), FixedClock(NOW),
+        projection=TripPlanner(ScheduleRepository(recording), Outbox(recording)),
+    )
+    first = START + timedelta(days=7)
+    filters = TripFilter(line_id=line_id, service_day_from=first,
+                         service_day_to=first + timedelta(days=30), include_projected=True)
+
+    items, position = trips.list_trips(filters, None, 100)
+
+    assert len(items) == 100 and all(item["projected"] for item in items)
+    assert items[0]["service_day"] == first.isoformat() and position is not None
+    reads = [statement for statement in recording.statements if statement.startswith("SELECT")]
+    assert any("FROM trips" in statement for statement in reads)  # the stored part, empty here
+    assert not any(statement.startswith(TRIP_KEYS) for statement in reads)
+    assert_no_large_table_scan(owner, reads)
+
+    # The page after stored trips filled one: its projected part starts at today, in the window.
+    recording.statements.clear()
+    within = TripFilter(line_id=line_id, service_day_from=START,
+                        service_day_to=first + timedelta(days=30), include_projected=True)
+    today = ProjectedPosition(START, START_OF_DAY, NO_ID, NO_ID)
+
+    items, position = trips.list_trips(within, today, 100)
+
+    # The seed stores every trip of the window, so the projected trips begin after it.
+    assert len(items) == 100 and all(item["projected"] for item in items)
+    assert items[0]["service_day"] == first.isoformat() and position is not None
+    reads = [statement for statement in recording.statements if statement.startswith("SELECT")]
+    keys = [statement for statement in reads if statement.startswith(TRIP_KEYS)]
+    # Read once, for the window's seven days only.
+    window = (f"'{START}'", f"'{START + timedelta(days=6)}'")
+    assert len(keys) == 1 and all(day in keys[0] for day in window)
+    assert_no_large_table_scan(owner, reads)
+
+
+# The statement of ScheduleRepository.trip_keys.
+TRIP_KEYS = "SELECT schedule_trip_id, service_day FROM trips"
+
+
+def assert_no_large_table_scan(owner, statements: list[str]) -> None:
+    for statement in statements:
+        nodes = explain(owner, statement, {})
+        scans = [
+            node["Relation Name"] for node in nodes
+            if node["Node Type"] == "Seq Scan" and node.get("Relation Name") in LARGE_TABLES
+        ]
+        assert scans == [], f"{statement} scans {scans} sequentially"

@@ -95,6 +95,22 @@ class TripRepository:
             (*params, limit),
         ).fetchall()
 
+    def projection_lines(
+        self, line_id: uuid.UUID | None, stop_id: uuid.UUID | None
+    ) -> list[uuid.UUID]:
+        """The active lines whose trips a projected page lists: the line, the lines serving the
+        stop, or both filters at once (TD-005 of add-rolling-trip-generation)."""
+        cursor = self.connection.cursor(row_factory=dict_row)
+        rows = cursor.execute(
+            "SELECT id FROM lines WHERE status = 'active'"
+            " AND (%(line)s::uuid IS NULL OR id = %(line)s::uuid)"
+            " AND (%(stop)s::uuid IS NULL OR EXISTS (SELECT 1 FROM line_stops"
+            "      WHERE line_stops.line_id = lines.id AND line_stops.stop_id = %(stop)s::uuid))"
+            " ORDER BY id",
+            {"line": line_id, "stop": stop_id},
+        ).fetchall()
+        return [row["id"] for row in rows]
+
     def stops_of(self, trip_ids: list[uuid.UUID]) -> dict[uuid.UUID, list[dict[str, Any]]]:
         if not trip_ids:
             return {}

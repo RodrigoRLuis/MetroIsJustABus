@@ -24,7 +24,7 @@ function delayMinutes(scheduledAt: string, expectedAt: string): number {
 }
 
 /** Cancelled, withdrawn, delayed or diverted, in words (FR-INF-07). */
-export function TripStatus({ trip }: { trip: Trip }) {
+export function TripStatus({ trip }: { trip: Pick<Trip, "stops"> & { status: Trip["status"] } }) {
   const { t } = useI18n();
   if (trip.status === "cancelled") {
     return <span className="trip-status trip-status--alert">{t("trip.status.cancelled")}</span>;

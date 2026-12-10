@@ -45,7 +45,7 @@ test-integration:
 
 # NFR-PRF-01 load measurement, on demand (TD-009 of add-passenger-consultation). Needs `make compose-up`
 # on an empty core database: seeds the nominal volume into the local compose project (never a deployed
-# environment), then measures the seven consultation reads. Reset with `docker compose down -v`.
+# environment), then measures the eight consultation reads. Reset with `docker compose down -v`.
 test-performance:
 	python -m testsupport.consultation_volume --start "$$(date +%F)" \
 	  | docker compose --env-file .env exec -T core-db psql -U core -d core_db -q -v ON_ERROR_STOP=1

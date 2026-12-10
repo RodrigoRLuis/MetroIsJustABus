@@ -416,6 +416,69 @@ describe("Network and disruption consultation", () => {
     expect(items[1]).toHaveTextContent("Expected 07:25");
   });
 
+  it("test_fr_inf_05_shows_projected_trips_of_a_later_date_without_a_link", async () => {
+    const [delayed] = TRIPS;
+    const projected = {
+      projected: true,
+      line_id: LINE_3,
+      schedule_id: delayed.schedule_id,
+      schedule_trip_id: "5d0b7a51-3a43-4d59-9a0e-1f0f2a8c1b77",
+      service_day: "2026-12-24",
+      status: "scheduled",
+      capacity: 80,
+      stops: [
+        { sequence: 1, stop_id: COMERCIO, local_time: "23:30", scheduled_at: "2026-12-24T23:30:00Z",
+          expected_at: "2026-12-24T23:30:00Z", not_served: false, alternative_stop_id: null },
+        { sequence: 3, stop_id: SANTOS, local_time: "24:10", scheduled_at: "2026-12-25T00:10:00Z",
+          expected_at: "2026-12-25T00:10:00Z", not_served: false, alternative_stop_id: null },
+      ],
+    };
+    renderAt(
+      `/lines/${LINE_3}`,
+      networkFetch((url) =>
+        url.pathname === "/api/v1/trips" && url.searchParams.get("service_day_from") === "2026-12-24"
+          ? json({ items: [projected], next_cursor: null })
+          : undefined
+      )
+    );
+    await screen.findByRole("heading", { name: "Trips on this date" });
+
+    fireEvent.change(screen.getByLabelText("Date"), { target: { value: "2026-12-24" } });
+
+    const item = await waitFor(() => {
+      const found = within(listAfter("Trips on this date")).getAllByRole("listitem");
+      expect(found).toHaveLength(1);
+      expect(found[0]).toHaveTextContent("Planned");
+      return found[0];
+    });
+    expect(item).toHaveTextContent("23:30");
+    expect(within(item).queryByRole("link")).not.toBeInTheDocument();
+    // No disruption names a projected trip: those of its line and stops (Santos' diversion) show.
+    expect(within(item).getByTestId("disruption-badge")).toHaveTextContent("Diversion");
+  });
+
+  it("test_fr_inf_04_asks_for_projected_trips_with_the_picked_date", async () => {
+    const fetchMock = renderAt(`/lines/${LINE_3}`);
+    await waitFor(() => expect(apiCalls(fetchMock, "/api/v1/trips")).not.toHaveLength(0));
+    // The trips are requested at once, but the date field renders only once the line has loaded.
+    const dateField = await screen.findByLabelText("Date");
+
+    fireEvent.change(dateField, { target: { value: "2027-01-15" } });
+
+    await waitFor(() =>
+      expect(apiCalls(fetchMock, "/api/v1/trips").at(-1)?.url.searchParams.get("service_day_to")).toBe(
+        "2027-01-15"
+      )
+    );
+    for (const { url } of apiCalls(fetchMock, "/api/v1/trips")) {
+      expect(url.searchParams.get("include_projected")).toBe("true");
+      expect(url.searchParams.get("service_day_from")).toBe(url.searchParams.get("service_day_to"));
+    }
+    expect(apiCalls(fetchMock, "/api/v1/trips").at(-1)?.url.searchParams.get("service_day_from")).toBe(
+      "2027-01-15"
+    );
+  });
+
   it("test_fr_inf_04_schedule_orders_trips_and_shows_only_current_notices", async () => {
     const resolved = {
       ...DISRUPTIONS[0],
