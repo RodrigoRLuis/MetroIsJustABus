@@ -4,8 +4,12 @@ from contextlib import contextmanager
 from hashlib import sha256
 
 import psycopg
+from psycopg.conninfo import conninfo_to_dict
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
+from psycopg_pool import ConnectionPool
+
+from platform_common.runtime import ConfigurationError
 
 CATALOGUE_COLUMNS = """
     SELECT t.ticket_type_id, t.active, r.revision, r.name, r.conditions,
@@ -21,6 +25,8 @@ LATEST_REVISION = """
 """
 LATEST = CATALOGUE_COLUMNS + " JOIN LATERAL " + LATEST_REVISION
 STAFF_LATEST = CATALOGUE_COLUMNS + " LEFT JOIN LATERAL " + LATEST_REVISION
+CATALOGUE_CHECKOUT_TIMEOUT = 0.05
+CATALOGUE_STATEMENT_TIMEOUT_MS = 150
 
 
 def representation(row):
@@ -38,6 +44,35 @@ def ticketing_connection(url):
 @contextmanager
 def catalogue_transaction(url):
     with ticketing_connection(url) as conn:
+        yield CatalogueRepository(conn)
+
+
+def open_catalogue_pool(url):
+    try:
+        conninfo_to_dict(url)
+    except psycopg.ProgrammingError:
+        raise ConfigurationError("TICKETING_DATABASE_URL is not a valid PostgreSQL DSN") from None
+    # libpq has a two-second connect floor. The request waits for the pool independently.
+    return ConnectionPool(
+        url,
+        kwargs={
+            "autocommit": True,
+            "connect_timeout": 2,
+            "options": f"-c statement_timeout={CATALOGUE_STATEMENT_TIMEOUT_MS}ms",
+            "row_factory": dict_row,
+        },
+        min_size=1,
+        max_size=4,
+        max_waiting=8,
+        timeout=CATALOGUE_CHECKOUT_TIMEOUT,
+        num_workers=1,
+        open=True,
+    )
+
+
+@contextmanager
+def catalogue_read_transaction(pool):
+    with pool.connection() as conn:
         yield CatalogueRepository(conn)
 
 

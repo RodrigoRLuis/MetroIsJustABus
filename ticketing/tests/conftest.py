@@ -52,16 +52,26 @@ def database(database_factory):
 
 @pytest.fixture
 def app_factory(keys, auth_clock):
+    pools = []
+
     def configure(database=None):
-        app = create_app(public_key=keys[1].decode("ascii"), clock=auth_clock)
+        app = create_app(
+            public_key=keys[1].decode("ascii"), clock=auth_clock,
+            database_url=database.app_url if database is not None else "",
+        )
+        pool = app.extensions.get("ticketing.catalogue_pool")
+        if pool is not None:
+            pools.append(pool)
+            pool.wait()
         app.config.update(
             TESTING=True,
-            TICKETING_DATABASE_URL=database.app_url if database is not None else None,
             OCCUPANCY_CLOCK=lambda: datetime(2026, 12, 8, 12, tzinfo=timezone.utc),
         )
         return app
 
-    return configure
+    yield configure
+    for pool in pools:
+        pool.close()
 
 
 @pytest.fixture
