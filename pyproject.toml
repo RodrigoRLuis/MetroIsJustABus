@@ -14,4 +14,4 @@ line-length = 100
 select = ["E", "F", "I"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["core", "notification", "platform_common", "testsupport", "ticketing"]
+known-first-party = ["core", "infra", "notification", "platform_common", "testsupport", "ticketing"]
