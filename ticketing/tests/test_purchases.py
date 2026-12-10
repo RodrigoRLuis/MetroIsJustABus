@@ -76,6 +76,35 @@ def test_fr_tkt_05_replay_skips_payment():
     repo.record_purchase.assert_not_called()
 
 
+@pytest.mark.parametrize("status", ["pending", "completed"])
+def test_fr_tkt_05_incomplete_purchase_replay_returns_503(
+    app_factory, passenger, monkeypatch, status,
+):
+    account, auth = passenger
+    type_id = uuid4()
+    repo = Mock(spec=PurchaseRepository)
+    repo.find_purchase.return_value = {
+        "ticket_type_id": type_id,
+        "purchase_id": uuid4(),
+        "ticket_id": None,
+        "status": status,
+    }
+    monkeypatch.setattr("ticketing.purchase_api.purchase_transaction", lambda _: nullcontext(repo))
+    app = app_factory()
+    payment = Mock(spec=SimulatedPayment)
+    app.config["PAYMENT_SIMULATOR"] = payment
+
+    response = buy(app, auth, str(type_id))
+
+    assert (response.status_code, response.json["error"]["code"]) == (
+        503, "DEPENDENCY_UNAVAILABLE",
+    )
+    repo.find_purchase.assert_called_once_with(account, auth["Idempotency-Key"])
+    payment.approve.assert_not_called()
+    repo.record_purchase.assert_not_called()
+    repo.issue_ticket.assert_not_called()
+
+
 @pytest.mark.integration
 def test_fr_tkt_03_purchase_rejections(app, headers, passenger, ticket_type, database):
     _, auth = passenger

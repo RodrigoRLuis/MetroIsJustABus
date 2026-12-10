@@ -1,10 +1,11 @@
 from flask import Blueprint, current_app, g, request
 from psycopg.errors import LockNotAvailable, QueryCanceled
 
+from platform_common.auth import require_auth
 from platform_common.runtime import error_response, utc_instant
 from ticketing.backfill import DependencyUnavailable, TripNotFound
 from ticketing.catalogue import InvalidInput
-from ticketing.http_api import register_error_handlers, unavailable, verified_subject
+from ticketing.http_api import register_error_handlers, unavailable
 from ticketing.occupancy_repository import OccupancyRepository
 from ticketing.read_query import decode_cursor, identifier, parse_limit, query_digest, timestamp
 from ticketing.read_query import encode_cursor as encode_history_cursor
@@ -43,8 +44,8 @@ def parse_intent(body):
 
 
 @validations.post("/validations")
+@require_auth("passenger")
 def validate_ticket():
-    account = verified_subject("passenger")
     key = request.headers.get("Idempotency-Key", "")
     if not key.strip() or any(character in key for character in "\x00\r\n"):
         raise InvalidInput("A validation request key is required.")
@@ -55,7 +56,8 @@ def validate_ticket():
         ValidationRepository(url), OccupancyRepository(url),
         config["VALIDATION_BACKFILL"], config["VALIDATION_CLOCK"],
     )
-    return represent_decision(service.validate(account, key, intent, g.correlation_id))
+    decision = service.validate(g.principal.account_id, key, intent, g.correlation_id)
+    return represent_decision(decision)
 
 
 def represent_decision(row):
@@ -90,8 +92,8 @@ def decode_history_cursor(value, digest):
 
 
 @staff_validation_history.get("/admin/validations")
+@require_auth("staff")
 def read_validation_history():
-    verified_subject("staff")
     filters = parse_history_filters(request.args)
     limit = parse_limit(request.args.get("limit"))
     digest = query_digest(filters, limit)

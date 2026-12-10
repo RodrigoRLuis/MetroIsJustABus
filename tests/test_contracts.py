@@ -421,7 +421,7 @@ def test_nfr_sec_01_notification_endpoints_require_passenger_token():
         assert security == [{"bearerAuth": ["passenger"]}], where
         assert error_code(document, operation, "401") == "AUTHENTICATION_REQUIRED", where
         assert error_code(document, operation, "403") == "FORBIDDEN", where
-    assert checked == 10
+    assert checked == 13
 
 
 def error_codes(media: dict) -> list[str]:
@@ -524,6 +524,111 @@ def test_nfr_mnt_02_notification_change_types_match_database():
     assert in_database == set(document["components"]["schemas"]["ChangeType"]["enum"])
 
 
+NOTIFICATION_SCHEMAS = f"{contracts.uri(contracts.NOTIFICATION_OPENAPI)}#/components/schemas"
+# add-notification-read-state TD-003: operation -> (path, method, error codes besides 401, 403
+# and 503, schema of the 200 answer).
+READ_STATE_OPERATIONS = {
+    "markNotificationRead": (
+        "/api/v1/notifications/{notification_id}/read",
+        "post",
+        {"400": "VALIDATION_ERROR", "404": "NOTIFICATION_NOT_FOUND"},
+        "Notification",
+    ),
+    "markNotificationsRead": (
+        "/api/v1/notifications/read",
+        "post",
+        {"400": "VALIDATION_ERROR"},
+        "UnreadNotificationCount",
+    ),
+    "getUnreadNotificationCount": (
+        "/api/v1/notifications/unread-count",
+        "get",
+        {},
+        "UnreadNotificationCount",
+    ),
+}
+
+
+def test_fr_not_06_read_state_operations_declared():
+    document = contracts.load(contracts.NOTIFICATION_OPENAPI)
+    for operation_id, (path, method, errors, schema) in READ_STATE_OPERATIONS.items():
+        operation = document["paths"][path][method]
+        assert operation["operationId"] == operation_id
+        assert operation["x-feature"] == "FEAT-NOT-06", operation_id
+        assert operation["x-consumers"] == ["web"], operation_id
+        assert operation["security"] == [{"bearerAuth": ["passenger"]}], operation_id
+        declared = {
+            status: error_code(document, operation, status)
+            for status in operation["responses"]
+            if int(status) >= 400
+        }
+        expected = {
+            "401": "AUTHENTICATION_REQUIRED",
+            "403": "FORBIDDEN",
+            "503": "DEPENDENCY_UNAVAILABLE",
+            **errors,
+        }
+        assert declared == expected, operation_id
+        answer = operation["responses"]["200"]["content"]["application/json"]["schema"]
+        assert answer == {"$ref": f"#/components/schemas/{schema}"}, operation_id
+    mark_up_to = document["paths"]["/api/v1/notifications/read"]["post"]
+    assert mark_up_to["requestBody"]["required"] is True
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"up_to": "2026-10-25T01:30:00"},
+        {"up_to": "2026-10-25T01:30:00+01:00"},
+        {"up_to": "2026-10-25T01:30:00+00:00"},
+        {"up_to": "2026-10-25T01:30:00.1234567Z"},
+        {},
+        {"up_to": "2026-10-25T00:30:00Z", "ids": []},
+    ],
+)
+def test_nfr_dat_03_mark_read_up_to_takes_only_a_utc_instant(body):
+    assert contracts.errors(f"{NOTIFICATION_SCHEMAS}/MarkNotificationsRead", body)
+
+
+def test_nfr_dat_03_read_at_is_a_utc_instant_or_null():
+    schema = f"{NOTIFICATION_SCHEMAS}/Notification/properties/read_at"
+    assert not contracts.errors(schema, None)
+    assert not contracts.errors(schema, "2026-10-25T01:30:00.448910Z")
+    assert contracts.errors(schema, "2026-10-25T01:30:00+00:00")
+
+
+def test_nfr_com_08_notification_keeps_previous_fields():
+    # A client built before the read state keeps every field, parameter and request it used:
+    # read_at and the three operations are additions only (add-notification-read-state TD-007).
+    document = contracts.load(contracts.NOTIFICATION_OPENAPI)
+    notification = document["components"]["schemas"]["Notification"]
+    common = "../schemas/common-v1.schema.json#/$defs"
+    previous = {
+        "notification_id": {"$ref": f"{common}/uuid"},
+        "event_type": {"$ref": "#/components/schemas/EventType"},
+        "change_type": {"$ref": "#/components/schemas/ChangeType"},
+        "event_version": {"type": "integer", "minimum": 1},
+        "occurred_at": {"$ref": f"{common}/utc_instant"},
+        "delivered_at": {"$ref": f"{common}/utc_instant"},
+        "snapshot": {"type": "object"},
+    }
+    for field, shape in previous.items():
+        declared = notification["properties"][field]
+        assert {key: declared[key] for key in shape} == shape, field
+    assert set(previous) | {"read_at"} == set(notification["required"])
+
+    history = document["paths"]["/api/v1/notifications"]["get"]
+    assert [(p["name"], p["schema"]) for p in history["parameters"]] == [
+        ("cursor", {"type": "string", "minLength": 1}),
+        ("limit", {"type": "integer", "minimum": 1, "maximum": 100, "default": 20}),
+    ]
+    one = document["paths"]["/api/v1/notifications/{notification_id}"]
+    assert one["parameters"] == [{"$ref": "#/components/parameters/NotificationId"}]
+    for operation in (history, one["get"]):
+        assert "requestBody" not in operation
+        assert operation["x-implemented"] is True
+
+
 def test_nfr_com_03_login_declares_invalid_credentials():
     document = contracts.load(contracts.CORE_OPENAPI)
     login = document["paths"]["/api/v1/sessions"]["post"]
@@ -573,6 +678,7 @@ ACCOUNT_OPERATIONS = {
     "getOwnAccount": ("/api/v1/accounts/me", "get"),
     "updateOwnAccount": ("/api/v1/accounts/me", "patch"),
     "deleteOwnAccount": ("/api/v1/accounts/me", "delete"),
+    "changeOwnPassword": ("/api/v1/accounts/me/password", "post"),
 }
 
 
@@ -588,6 +694,45 @@ def test_fr_acc_05_delete_own_account_contract_declares_forbidden():
     assert error_code(document, delete, "403") == "FORBIDDEN"
     assert error_code(document, delete, "503") == "DEPENDENCY_UNAVAILABLE"
     assert "staff" in delete["responses"]["403"]["description"].lower()
+
+
+def test_fr_acc_03_change_own_password_contract():
+    document = contracts.load(contracts.CORE_OPENAPI)
+    change = document["paths"]["/api/v1/accounts/me/password"]["post"]
+    assert change["security"] == [{"bearerAuth": []}]  # passenger and staff alike (TD-001)
+    assert set(change["responses"]) == {"204", "400", "401", "422", "503"}
+    assert "content" not in change["responses"]["204"]
+    expected = {
+        "400": "VALIDATION_ERROR",
+        "401": "AUTHENTICATION_REQUIRED",
+        "503": "DEPENDENCY_UNAVAILABLE",
+    }
+    for status, code in expected.items():
+        assert error_code(document, change, status) == code, status
+    # Not 401: the token is valid (TD-002). An unchanged password is a business rule too (TD-001).
+    assert sorted(response_codes(document, change, "422")) == [
+        "CURRENT_PASSWORD_INCORRECT",
+        "PASSWORD_UNCHANGED",
+    ]
+    # Earlier tokens are not revoked (TD-005); clients must be able to tell the user.
+    assert "stay valid until they expire" in " ".join(change["description"].split())
+
+    schema = f"{CORE_SCHEMAS}/PasswordChange"
+    valid = {"current_password": "x", "new_password": "y" * 12}
+    assert contracts.errors(schema, valid) == []
+    assert contracts.errors(schema, dict(valid, new_password="y" * 200)) == []
+    for invalid in (
+        dict(valid, new_password="y" * 11),
+        dict(valid, new_password="y" * 201),
+        dict(valid, current_password=""),
+        dict(valid, current_password="x" * 201),
+        dict(valid, current_password=12345678),
+        {"new_password": "y" * 12},
+        {"current_password": "x"},
+        {},
+        dict(valid, email="ana@example.org"),
+    ):
+        assert contracts.errors(schema, invalid), invalid
 
 
 CORE_SCHEMAS = f"{contracts.uri(contracts.CORE_OPENAPI)}#/components/schemas"
@@ -1154,3 +1299,13 @@ def test_fr_inf_05_list_trips_contract_declares_projected_trips():
     for leaked in ("trip_id", "updated_at"):
         assert contracts.errors(f"{base}/ProjectedTrip", {**example, leaked: stored[leaked]})
     assert contracts.errors(f"{base}/ProjectedTrip", {**example, "status": "withdrawn"})
+
+
+@pytest.mark.parametrize("component", ["core", "ticketing", "notification"])
+def test_nfr_obs_02_metrics_endpoint_documented_in_every_backend_contract(component):
+    # add-service-request-metrics TD-007: an internal runtime endpoint, like /health and /version.
+    document = contracts.load(contracts.CONTRACTS / "openapi" / f"{component}-v1.yaml")
+    operation = document["paths"]["/metrics"]["get"]
+    assert operation.get("security", document.get("security", [])) == []
+    assert "text/plain" in operation["responses"]["200"]["content"]
+    assert "404" in operation["description"]

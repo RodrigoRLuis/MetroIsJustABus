@@ -55,6 +55,36 @@ describe("TicketingClient", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
+  it("test_nfr_com_05_boarding_times_out_after_2_s_without_retry", async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi.fn(
+      (_url: RequestInfo | URL, init?: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () =>
+            reject(Object.assign(new Error("aborted"), { name: "AbortError" }))
+          );
+        })
+    );
+    const ticketing = new TicketingClient(
+      new BackendClient({ baseUrl: "http://ticketing", fetchImpl: fetchMock as unknown as typeof fetch })
+    );
+    const input = { ticket_id: "t", trip_id: "trip", stop_id: "s", validated_at: "2026-12-07T10:00:00Z" };
+
+    const result = ticketing.validate("jwt-1", input, "key-1").catch((error: unknown) => error);
+    // Design TD-002: 2 s, above ticketing's ~0.9 s trip backfill and the 1 s target.
+    await vi.advanceTimersByTimeAsync(1999);
+    expect(fetchMock.mock.calls[0][1]?.signal?.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+
+    expect(await result).toMatchObject({ code: "REQUEST_TIMEOUT", status: 0 });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(String(url)).toBe("http://ticketing/api/v1/validations");
+    expect((init?.headers as Record<string, string>)["Idempotency-Key"]).toBe("key-1");
+    expect(JSON.parse(String(init?.body))).toEqual(input);
+  });
+
   it("test_fr_tkt_05_purchase_failures_mapped_by_code", () => {
     const error = (code: string, status: number) => new ApiError(code, code, "", status);
     expect(purchaseFailure(error("PAYMENT_DECLINED", 422))).toBe("declined");

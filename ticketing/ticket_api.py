@@ -1,10 +1,11 @@
 from uuid import UUID
 
-from flask import Blueprint, current_app, request
+from flask import Blueprint, current_app, g, request
 
+from platform_common.auth import require_auth
 from platform_common.runtime import error_response, utc_instant
 from ticketing.catalogue import InvalidInput
-from ticketing.http_api import register_error_handlers, verified_subject
+from ticketing.http_api import register_error_handlers
 from ticketing.read_query import (
     decode_cursor,
     encode_cursor,
@@ -69,29 +70,29 @@ def staff_ticket_filters(args):
 
 
 @tickets.get("/tickets")
+@require_auth("passenger")
 def list_tickets():
-    account_id = verified_subject("passenger")
-    return [ticket_response(row) for row in service().list(account_id)]
+    return [ticket_response(row) for row in service().list(g.principal.account_id)]
 
 
 @tickets.get("/tickets/<ticket_id>")
+@require_auth("passenger")
 def get_ticket(ticket_id: str):
-    account_id = verified_subject("passenger")
     try:
         identifier = UUID(ticket_id)
     except ValueError:
         return ticket_not_found()
     if str(identifier) != ticket_id.lower():
         return ticket_not_found()
-    row = service().get(account_id, identifier)
+    row = service().get(g.principal.account_id, identifier)
     if row is None:
         return ticket_not_found()
     return ticket_response(row)
 
 
 @tickets.get("/admin/tickets")
+@require_auth("staff")
 def list_staff_tickets():
-    verified_subject("staff")
     filters = staff_ticket_filters(request.args)
     limit = parse_limit(request.args.get("limit"))
     digest = query_digest({**filters, "resource": "staff-tickets"}, limit)
@@ -104,8 +105,8 @@ def list_staff_tickets():
 
 
 @tickets.get("/admin/tickets/<ticket_id>")
+@require_auth("staff")
 def get_staff_ticket(ticket_id: str):
-    verified_subject("staff")
     try:
         ticket_uuid = identifier(ticket_id)
     except ValueError as error:

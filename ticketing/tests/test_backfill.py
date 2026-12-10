@@ -17,13 +17,19 @@ TRIP = contracts.load(contracts.CONTRACTS / "schemas" / "trip-v1.schema.json")["
 
 
 @contextmanager
-def stub_core(status: int, body: dict) -> Iterator[tuple[str, list[dict]]]:
-    """A local HTTP server answering every request with status and body; records the requests."""
+def stub_core(
+    status: int, body: dict, *, withhold_response: bool = False,
+) -> Iterator[tuple[str, list[dict]]]:
+    """Record each request and optionally hold it open until the test finishes."""
     requests: list[dict] = []
+    finished = threading.Event()
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self) -> None:  # noqa: N802 - http.server naming
             requests.append({"path": self.path, "correlation_id": self.headers["X-Correlation-Id"]})
+            if withhold_response:
+                finished.wait()
+                return
             payload = json.dumps(body).encode("utf-8")
             self.send_response(status)
             self.send_header("Content-Type", "application/json")
@@ -40,7 +46,9 @@ def stub_core(status: int, body: dict) -> Iterator[tuple[str, list[dict]]]:
     try:
         yield f"http://127.0.0.1:{server.server_port}", requests
     finally:
+        finished.set()
         server.shutdown()
+        thread.join()
         server.server_close()
 
 
@@ -77,6 +85,20 @@ def test_nfr_com_05_backfill_retries_dependency_failures_with_backoff():
             client.get_trip(TRIP["trip_id"], "correlation")
 
     assert len(requests) == 3
+    assert pauses == [0.05, 0.1]
+
+
+def test_nfr_com_05_backfill_times_out_and_retries():
+    pauses: list[float] = []
+    trip_id = TRIP["trip_id"]
+    with stub_core(200, TRIP, withhold_response=True) as (base_url, requests):
+        client = CoreBackfillClient(base_url, sleep=pauses.append)
+        with pytest.raises(DependencyUnavailable, match="retries exhausted"):
+            client.get_trip(trip_id, "correlation")
+
+    assert requests == [
+        {"path": f"/api/v1/trips/{trip_id}", "correlation_id": "correlation"},
+    ] * 3
     assert pauses == [0.05, 0.1]
 
 

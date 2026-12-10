@@ -5,6 +5,7 @@ from threading import Event, Thread
 
 from flask import Flask
 
+from platform_common.auth import Clock, TokenVerifier, install_auth, load_public_key, utc_clock
 from platform_common.runtime import install_runtime
 from ticketing.backfill import CoreBackfillClient
 from ticketing.catalogue_api import catalogue
@@ -17,8 +18,11 @@ from ticketing.trip_event_worker import consume_trip_events
 from ticketing.validation_api import staff_validation_history, validations
 
 
-def create_app() -> Flask:
+def create_app(public_key: str | None = None, clock: Clock = utc_clock) -> Flask:
+    configured_key = os.getenv("JWT_PUBLIC_KEY") if public_key is None else public_key
+    key = load_public_key("JWT_PUBLIC_KEY", configured_key)
     app = Flask(__name__)
+    install_auth(app, TokenVerifier(key, clock))
     core_url = os.getenv("CORE_INTERNAL_URL")
     backfill = CoreBackfillClient(core_url) if core_url else None
     install_runtime(
@@ -29,7 +33,6 @@ def create_app() -> Flask:
     )
     app.config.update(
         TICKETING_DATABASE_URL=os.getenv("TICKETING_DATABASE_URL"),
-        JWT_PUBLIC_KEY=os.getenv("JWT_PUBLIC_KEY"),
         PAYMENT_SIMULATOR=SimulatedPayment(os.getenv("TICKETING_PAYMENT_MODE", "approve")),
         PURCHASE_CLOCK=lambda: datetime.now(timezone.utc),
         TICKET_CLOCK=lambda: datetime.now(timezone.utc),
