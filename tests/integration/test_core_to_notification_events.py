@@ -483,3 +483,53 @@ def test_fr_net_06_core_schedule_events_reach_notification_through_relay(
     withdrawn = [e["event_id"] for e in written if e["event_type"] == "core.schedule.withdrawn"]
     assert [str(row[0]) for row in newest] == withdrawn
     assert notification_depths(broker_url) == (0, 0, 0)
+
+
+def test_nfr_com_06_replayed_event_applied_once(broker_url, database_factory, tmp_path, caplog):
+    """add-broker-observability TD-008: the replay tool stopped after the broker confirmed a replay
+    and before it removed the DLQ copy, so an event notification already applied is still in its
+    DLQ and is replayed again. The worker's event_id deduplication absorbs it."""
+    from platform_common import dlq_replay
+
+    core_db, notification_db = database_factory("core"), database_factory("notification")
+    cancelled = core_event("core.trip.cancelled", correlation_id="corr-replay")
+    commit_to_outbox(core_db, cancelled)
+    publish(core_db, broker_url)
+    assert worker_for(broker_url, notification_db, tmp_path / "alive").run() == 0
+    assert processed_ids(notification_db) == [cancelled["event_id"]]
+
+    # The same event left in the DLQ, as the broker dead-letters the worker's last retry copy.
+    connection = pika.BlockingConnection(pika.URLParameters(broker_url))
+    channel = connection.channel()
+    channel.confirm_delivery()
+    channel.basic_publish(
+        exchange="",
+        routing_key=NOTIFICATION_QUEUE,
+        body=body(cancelled),
+        properties=pika.BasicProperties(
+            content_type="application/json",
+            delivery_mode=2,
+            message_id=cancelled["event_id"],
+            correlation_id="corr-replay",
+            expiration="8000",
+            headers={"retry_count": 4},
+        ),
+        mandatory=True,
+    )
+    method, _, _ = channel.basic_get(queue=NOTIFICATION_QUEUE, auto_ack=False)
+    channel.basic_reject(delivery_tag=method.delivery_tag, requeue=False)
+    connection.close()
+    deadline = datetime.now(timezone.utc).timestamp() + 5
+    while notification_depths(broker_url) != (0, 0, 1):
+        assert datetime.now(timezone.utc).timestamp() < deadline, notification_depths(broker_url)
+
+    replay_connection = pika.BlockingConnection(pika.URLParameters(broker_url))
+    assert dlq_replay.run(replay_connection.channel(), "notification", replay=True) == 1
+    replay_connection.close()
+    caplog.clear()
+    with caplog.at_level(logging.INFO, logger="notification.worker"):
+        assert worker_for(broker_url, notification_db, tmp_path / "alive").run() == 0
+
+    assert outcomes_of(caplog) == [f"core.trip.cancelled {cancelled['event_id']}: duplicate"]
+    assert processed_ids(notification_db) == [cancelled["event_id"]]
+    assert notification_depths(broker_url) == (0, 0, 0)

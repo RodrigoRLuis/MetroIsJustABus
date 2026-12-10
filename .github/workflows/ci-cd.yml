@@ -109,6 +109,18 @@ jobs:
       - name: Run linter (ruff)
         run: python -m ruff check shared core ticketing notification tests testsupport conftest.py infra
 
+      # The alert conditions of NFR-OBS-05 are proved here, offline: each rule fires and stays quiet as
+      # alerts.test.yml describes (add-broker-observability TD-003). Same image as docker-compose.yml.
+      - name: Check Prometheus config and test alert rules (promtool)
+        run: |
+          image=$(python -c "import yaml; print(yaml.safe_load(open('docker-compose.yml'))['services']['prometheus']['image'])")
+          run_promtool() {
+            docker run --rm -v "$PWD/infra/observability/prometheus:/etc/prometheus:ro" -w /etc/prometheus \
+              --entrypoint promtool "$image" "$@"
+          }
+          run_promtool check config prometheus.yml
+          run_promtool test rules alerts.test.yml
+
       - name: Run tests (pytest)
         run: python -m pytest --cov=shared --cov=core --cov=ticketing --cov=notification
 
@@ -208,7 +220,8 @@ jobs:
 
       - name: Verify service readiness and health probes
         run: |
-          TIMEOUT=60
+          # Grafana's first start on a fresh volume takes about 90 s (add-broker-observability TD-007).
+          TIMEOUT=180
           START_TIME=$(date +%s)
           
           echo "Waiting for services to become healthy..."
@@ -327,7 +340,16 @@ jobs:
             fi
           }
 
-          # Healthy means: web answers, every backend is ready and every backend reports the expected commit.
+          # Container states for check-containers.sh; services the checked-out compose file does not define are
+          # skipped, so a rollback to an older commit is probed with what that commit runs.
+          containers() {
+            docker compose --env-file .env ps -a --format '{{.Service}}|{{.State}}|{{.Health}}|{{.ExitCode}}' \
+              | sh "$checker" --defined "$(docker compose --env-file .env config --services | tr '\n' ' ')" "$@"
+          }
+
+          # Healthy means: web answers, every backend is ready and reports the expected commit, and the broker,
+          # its topology load and both event workers are healthy (add-broker-observability TD-007). The APIs do
+          # not depend on the broker, so the HTTP probes alone would pass with a dead broker.
           probe() {
             for _ in $(seq 1 30); do
               ok=true
@@ -336,10 +358,22 @@ jobs:
                 curl -fsS --max-time 3 "http://localhost:$port/health" | grep -q '"status":"ready"' || ok=false
                 curl -fsS --max-time 3 "http://localhost:$port/version" | grep -q "\"commit\":\"$1\"" || ok=false
               done
+              containers rabbitmq rabbitmq-definitions core-worker notification-worker > /dev/null 2>&1 || ok=false
               if [ "$ok" = true ]; then return 0; fi
               sleep 2
             done
+            # Name what is still unhealthy, with its last log lines, without failing on the report itself.
+            containers rabbitmq rabbitmq-definitions core-worker notification-worker 2>&1 \
+              | sed -n 's/^unhealthy: \([^ ]*\).*/\1/p' | while read -r service; do
+                  echo "::error::$service is not healthy."
+                  docker compose --env-file .env logs --tail 50 "$service" || true
+                done
             return 1
+          }
+
+          # The observability services never gate a deploy (Invariant 7): they are only reported.
+          report_observability() {
+            containers --report prometheus alertmanager grafana loki alloy || true
           }
 
           show_versions() {
@@ -362,6 +396,9 @@ jobs:
           # Deploy the commit that triggered this run, so the run, the image tags and GET /version agree.
           git fetch origin
           git reset --hard "$GITHUB_SHA"
+          # Kept outside the checkout: a rollback target may predate the script.
+          checker="$RUNNER_TEMP/check-containers.sh"
+          cp infra/deploy/check-containers.sh "$checker"
           commit=$(git rev-parse --short HEAD)
           set_commit "$commit"
           # --remove-orphans: a service renamed by the commit (core-dispatcher became core-worker)
@@ -372,6 +409,7 @@ jobs:
             git rev-parse HEAD > .last-healthy-commit
             echo "Production stack healthy at commit $commit"
             show_versions
+            report_observability
             prune_old_images "$commit"
             exit 0
           fi

@@ -1,0 +1,57 @@
+# Broker failure alerts (add-broker-observability TD-003, NFR-OBS-05). Unit-tested by alerts.test.yml with
+# `promtool test rules`. The runbook section for each alert is docs/broker-operations.md#<alertname>.
+groups:
+  - name: broker
+    rules:
+      # Longer than a normal broker restart, so a deploy does not page.
+      - alert: BrokerDown
+        expr: up{job="rabbitmq"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "RabbitMQ metrics have not been collected for 2 minutes"
+          runbook: "docs/broker-operations.md#brokerdown"
+
+      # An alarm blocks every publisher, so core's outbox stops reaching the broker.
+      - alert: BrokerResourceAlarm
+        expr: |
+          label_replace(rabbitmq_alarms_memory_used_watermark == 1, "alarm", "memory", "", "")
+          or
+          label_replace(rabbitmq_alarms_free_disk_space_watermark == 1, "alarm", "disk", "", "")
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "RabbitMQ {{ $labels.alarm }} alarm raised: publishers are blocked"
+          runbook: "docs/broker-operations.md#brokerresourcealarm"
+
+      # Primary queues only: a retry queue drains on its own within 8 s, and a DLQ has its own alert.
+      - alert: QueueGrowing
+        expr: rabbitmq_detailed_queue_messages_ready{queue=~".+\\.core-events\\.v1"} > 1000
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.queue }} has held more than 1000 ready messages for 10 minutes ({{ $value }} now)"
+          runbook: "docs/broker-operations.md#queuegrowing"
+
+      # Only the queues of consumers that are deployed. Add ticketing.core-events.v1 when ticketing consumes it (#38).
+      - alert: ConsumerMissing
+        expr: rabbitmq_detailed_queue_consumers{queue=~"notification\\.core-events\\.v1"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.queue }} has had no consumer for 2 minutes"
+          runbook: "docs/broker-operations.md#consumermissing"
+
+      # Every dead-lettered event needs a human decision: replay or purge.
+      - alert: DeadLetteredMessages
+        expr: rabbitmq_detailed_queue_messages_ready{queue=~".+\\.dlq"} > 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.queue }} holds {{ $value }} dead-lettered message(s)"
+          runbook: "docs/broker-operations.md#deadletteredmessages"
