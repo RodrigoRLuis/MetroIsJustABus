@@ -32,3 +32,8 @@ class StaffAccountNotDeletable(Exception):
 
 class EmailBelongsToNonStaff(Exception):
     """The staff bootstrap email is a passenger's; accounts are never promoted (TD-007)."""
+
+
+class CurrentPasswordIncorrect(Exception):
+    """The sent current password is not the stored one, or a concurrent change replaced it first
+    (422, add-password-change TD-002, TD-003). Carries no data, so no password reaches a log."""
