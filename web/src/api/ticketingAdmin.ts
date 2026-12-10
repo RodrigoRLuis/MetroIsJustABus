@@ -86,12 +86,12 @@ const id = (value: string) => encodeURIComponent(value);
 export class TicketingAdminClient {
   constructor(private readonly client: BackendClient) {}
 
-  /** Planned in the contract (#90): includes inactive types. */
+  /** Includes inactive types. */
   listTicketTypes(token: string): Promise<StaffTicketType[]> {
     return this.client.get<StaffTicketType[]>("/api/v1/admin/ticket-types", { token });
   }
 
-  /** The public catalogue, active types only: the fallback while the staff list is not served. */
+  /** Active types only, used if a Ticketing rollback removes the staff catalogue route. */
   listPublicTicketTypes(): Promise<TicketType[]> {
     return this.client.get<TicketType[]>("/api/v1/ticket-types");
   }

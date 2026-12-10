@@ -109,6 +109,77 @@ def test_fr_tkt_02_catalogue_database_unavailable():
     assert response.json["error"]["code"] == "DEPENDENCY_UNAVAILABLE"
 
 
+def test_fr_acc_04_nfr_sec_01_staff_catalogue_access(keys, token):
+    app = create_app()
+    app.config.update(JWT_PUBLIC_KEY=keys[1], TICKETING_DATABASE_URL=None)
+    client = app.test_client()
+    for credentials, status, code in (
+        ({}, 401, "AUTHENTICATION_REQUIRED"),
+        ({"Authorization": "Bearer invalid"}, 401, "AUTHENTICATION_REQUIRED"),
+        ({"Authorization": "Bearer " + token(role="passenger")}, 403, "FORBIDDEN"),
+    ):
+        response = client.get(ADMIN + "?active=invalid", headers=credentials)
+        assert response.status_code == status
+        assert response.json["error"]["code"] == code
+
+
+@pytest.mark.parametrize("query", ["active=", "active=1", "active=true&active=false"])
+def test_fr_tkt_10_staff_catalogue_rejects_invalid_filter(keys, headers, query):
+    app = create_app()
+    app.config.update(JWT_PUBLIC_KEY=keys[1], TICKETING_DATABASE_URL=None)
+    response = app.test_client().get(f"{ADMIN}?{query}", headers=headers)
+    assert response.status_code == 400
+    assert response.json["error"]["code"] == "INVALID_INPUT"
+
+
+def test_nfr_com_05_staff_catalogue_database_unavailable(keys, headers, monkeypatch):
+    app = create_app()
+    app.config.update(JWT_PUBLIC_KEY=keys[1])
+    for failure in (psycopg.OperationalError, psycopg.errors.QueryCanceled):
+        monkeypatch.setattr("ticketing.catalogue_repository.ticketing_connection",
+                            Mock(side_effect=failure))
+        response = app.test_client().get(ADMIN, headers=headers)
+        assert response.status_code == 503
+        assert response.json["error"]["code"] == "DEPENDENCY_UNAVAILABLE"
+
+
+@pytest.mark.integration
+def test_fr_tkt_01_fr_tkt_02_fr_tkt_10_staff_catalogue(app, database, headers):
+    client = app.test_client()
+    assert client.get(ADMIN + "?active=false", headers=headers).json == []
+    first = client.post(ADMIN, headers=headers, json=TERMS)
+    assert first.status_code == 201
+    disabled = client.put(
+        f"{ADMIN}/{first.json['ticket_type_id']}",
+        headers=headers, json={**TERMS, "name": "Updated terms", "active": False},
+    )
+    assert disabled.status_code == 200
+    assert disabled.json["revision"] == 2
+    enabled = client.post(
+        ADMIN, headers={**headers, "Idempotency-Key": "another-type"}, json=TERMS,
+    )
+    assert enabled.status_code == 201
+    with database.connect_app() as connection:
+        unpublished_id = str(connection.execute(
+            "INSERT INTO ticket_types (active) VALUES (true) RETURNING ticket_type_id"
+        ).fetchone()[0])
+    unpublished = {"ticket_type_id": unpublished_id, "active": True, "revision": None}
+    response = client.get(ADMIN, headers=headers)
+    assert response.status_code == 200
+    assert response.json == sorted(
+        [disabled.json, enabled.json, unpublished], key=lambda row: row["ticket_type_id"],
+    )
+    assert not contracts.errors(
+        contracts.uri(API) + "#/components/schemas/StaffTicketTypes", response.json,
+    )
+    assert client.get(ADMIN + "?active=false", headers=headers).json == [disabled.json]
+    assert client.get(ADMIN + "?active=true", headers=headers).json == [
+        row for row in response.json if row["active"]
+    ]
+    assert client.get(PUBLIC).json == [enabled.json]
+    assert client.get(f"{PUBLIC}/{unpublished_id}").status_code == 404
+
+
 @pytest.mark.integration
 def test_fr_tkt_01_staff_maintains_ticket_type(app, headers):
     client = app.test_client()

@@ -167,6 +167,7 @@ def test_fr_tkt_10_staff_catalogue_includes_inactive_types():
     paths = DOC["paths"]
     staff = paths[BASE + "admin/ticket-types"]["get"]
     public = paths[BASE + "ticket-types"]["get"]
+    assert staff.get("x-implemented", True) is True
     assert staff["parameters"][0]["name"] == "active"
     assert staff["parameters"][0]["schema"] == {"type": "boolean"}
     assert set(staff["responses"]) == {"200", "400", "401", "403", "503"}

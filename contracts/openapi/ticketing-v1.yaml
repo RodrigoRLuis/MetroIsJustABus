@@ -40,7 +40,6 @@ paths:
     get:
       operationId: listStaffTicketTypes
       summary: List ticket types for staff, including inactive types
-      x-implemented: false
       x-role: staff
       security: [{bearerAuth: []}]
       description: |
@@ -51,7 +50,7 @@ paths:
       parameters:
         - name: active
           in: query
-          description: Filter by active or inactive status. Omit to include both.
+          description: Send one true or false value. Omit to include both statuses.
           schema: {type: boolean}
       responses:
         '200':
