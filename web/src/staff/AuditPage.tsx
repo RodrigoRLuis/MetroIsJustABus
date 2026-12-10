@@ -12,9 +12,8 @@ import { disruptionTypeLabel, Link, Loading, useConsultation } from "../consulta
 import { formatLisbonDateTime, lisbonDate, lisbonDayRange } from "../format/time";
 import { useI18n } from "../i18n";
 import type { TranslationKey } from "../i18n/en";
-import { periodRule } from "./rules";
+import { periodRule, UUID } from "./rules";
 import { LoadMore, StaffReadError, useStaff, useStaffPages } from "./shared";
-import { UUID } from "./TicketsPage";
 
 /** Entries per page; the contract allows 1 to 500. */
 export const AUDIT_PAGE_SIZE = 50;
@@ -67,6 +66,9 @@ function useEntitySummary() {
         ]
           .filter(Boolean)
           .join(": ");
+      default:
+        // A type outside this contract version: the item id is shown instead.
+        return "";
     }
   };
 }
@@ -83,8 +85,11 @@ function AuditItem({ entry }: { entry: AuditEntry }) {
   const { claims } = useAuth();
   const summary = useEntitySummary()(entry);
   const path = entityPath(entry);
-  const entity = t(ENTITY_KEY[entry.entity_type]);
-  // A pair outside the contract still shows the item and the raw action rather than nothing.
+  // A type or pair outside this contract version still shows the raw type and action rather than nothing.
+  const entityKey: TranslationKey | undefined = (ENTITY_KEY as Partial<Record<string, TranslationKey>>)[
+    entry.entity_type
+  ];
+  const entity = entityKey ? t(entityKey) : entry.entity_type;
   const change = CHANGE_KEY[`${entry.entity_type}.${entry.action}`];
   return (
     <li data-testid="audit-entry">

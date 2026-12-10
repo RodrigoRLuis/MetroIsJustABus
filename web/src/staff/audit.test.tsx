@@ -160,7 +160,7 @@ describe("Staff audit trail screen", () => {
     expect(auditReads(fetchMock)[2].get("until")).toBe("2026-03-29T23:00:00Z");
   });
 
-  it("test_fr_his_03_whole_trail_without_dates", async () => {
+  it("test_fr_his_02_whole_trail_without_dates", async () => {
     const fetchMock = renderStaff("/staff/audit");
     await waitFor(() => expect(entries()).toHaveLength(2));
     type(screen.getByLabelText("From"), "");
@@ -228,6 +228,48 @@ describe("Staff audit trail screen", () => {
     expect(await screen.findByText(/temporarily unavailable.*cid-core/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     await waitFor(() => expect(entries()).toHaveLength(2));
+  });
+
+  it("test_fr_his_03_type_outside_contract_shows_raw_type", async () => {
+    // A newer core may add item types (#156 adds `account`) before this screen knows them.
+    const page = () =>
+      json({
+        items: [
+          {
+            ...AUDIT_PAGE_1[0],
+            entity_type: "account",
+            entity_id: OTHER_STAFF_ID,
+            action: "created",
+            snapshot: { account_id: OTHER_STAFF_ID, role: "staff", created_at: "2026-12-07T09:00:00Z" },
+          },
+          { ...AUDIT_PAGE_1[1], action: "merged" },
+        ],
+        next_cursor: null,
+      });
+    renderStaff("/staff/audit", opsFetch(auditAnswers(page)));
+    await waitFor(() => expect(entries()).toHaveLength(2));
+    const [account, line] = entries();
+    expect(within(account).getByRole("heading", { level: 3 })).toHaveTextContent("account (created)");
+    expect(account).toHaveTextContent(OTHER_STAFF_ID);
+    expect(account).not.toHaveTextContent("undefined");
+    expect(within(line).getByRole("heading", { level: 3 })).toHaveTextContent("Line (merged)");
+  });
+
+  it("test_nfr_avl_03_failed_load_more_keeps_entries", async () => {
+    const first = () => json({ items: AUDIT_PAGE_1, next_cursor: "page-2" });
+    const down = () => errorResponse("DEPENDENCY_UNAVAILABLE", 503, "cid-more");
+    const fetchMock = renderStaff("/staff/audit", opsFetch(auditAnswers(first, down, down)));
+    await waitFor(() => expect(entries()).toHaveLength(2));
+
+    fireEvent.click(screen.getByRole("button", { name: "Load more" }));
+    expect(await screen.findByText(/temporarily unavailable.*cid-more/)).toBeInTheDocument();
+    expect(entries()).toHaveLength(2);
+    expect(entries()[0]).toHaveTextContent("Disruption registered");
+
+    // Retry asks for the same page again and appends it.
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(entries()).toHaveLength(4));
+    expect(auditReads(fetchMock).at(-1)!.get("cursor")).toBe("page-2");
   });
 
   it("test_nfr_usa_04_audit_trail_in_portuguese", async () => {

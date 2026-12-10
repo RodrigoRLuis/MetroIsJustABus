@@ -3,7 +3,7 @@
 ### Requirement: Staff read the audit trail in the web application
 
 The web application SHALL show staff core's audit trail newest first, in pages, filtered by a period of Lisbon dates sent as UTC bounds, an item type, an item id and a staff account id. Each entry SHALL show its Lisbon time, the change, the item, the acting account id or that the account was anonymised, and the full snapshot.
-Implements: FR-HIS-03, FR-HIS-02, FR-ACC-04, NFR-SEC-01, NFR-SEC-06, NFR-DAT-03, NFR-COM-05, NFR-AVL-03, NFR-USA-04
+Implements: FR-HIS-03, FR-HIS-02, FR-ACC-04, NFR-SEC-01, NFR-SEC-06, NFR-DAT-03, NFR-COM-05, NFR-AVL-03, NFR-USA-03, NFR-USA-04
 
 #### Scenario: Staff open the audit trail
 

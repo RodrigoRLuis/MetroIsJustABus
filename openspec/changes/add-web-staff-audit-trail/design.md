@@ -58,13 +58,17 @@ Implements: NFR-DAT-03
 
 The period is converted with `lisbonDayRange`: Lisbon midnight of the first day, inclusive, to Lisbon midnight of the day after the last, exclusive. These are the same bounds as Validations and Past activity, so a day with a clock change lasts 23 or 25 hours. Times are shown with `formatLisbonDateTime`.
 
+Alternative:
+
+- **Send Lisbon dates and let core convert.** Rejected. The contract's `from` and `until` are UTC instants, and core has no Lisbon-date parameter.
+
 ### TD-003: Each change is one translated phrase per item and action
 
 Implements: FR-HIS-03, NFR-USA-04
 
 The contract allows 14 item and action pairs, for example `schedule` with `created`, `published` or `withdrawn`. Each pair has its own key, for example `staff.audit.change.schedule.published` ("Schedule published", "Horário publicado").
 
-Joining an item word and an action word does not work in Portuguese, because the participle agrees with the noun: "Paragem criada" but "Horário criado". A pair outside the contract still shows the item and the raw action, never an empty line.
+Joining an item word and an action word does not work in Portuguese, because the participle agrees with the noun: "Paragem criada" but "Horário criado". A pair outside the contract still shows the item and the raw action, and a type outside the contract shows the raw type, for example `account (created)` once #156 adds staff accounts. The line is never empty or "undefined". Proper labels for a new type come with the contract change that adds it (#157).
 
 Alternative:
 
@@ -118,6 +122,10 @@ The read goes through `useStaffPages`:
 - a `503` or a timeout, after the client's single retry of a read, shows `StaffReadError` with the correlation id and a retry.
 
 A failed **Load more** keeps the entries already shown.
+
+Alternative:
+
+- **Own paging and error handling for this screen.** Rejected. The other staff lists already share these, and a second copy could drift on `401` and `403`.
 
 ## Risks / Trade-offs
 

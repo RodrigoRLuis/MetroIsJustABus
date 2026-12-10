@@ -6,7 +6,7 @@ Since #137 (`add-history-and-audit`), core records one audit entry for each staf
 
 Issue #145 asks for a read-only audit trail screen in the staff area. #61 left it out because core had no trail when that work was planned.
 
-Requirements: FR-HIS-03 (Should), FR-HIS-02 (Should), FR-ACC-04 (Must), NFR-SEC-01 (Must), NFR-SEC-06 (Must), NFR-DAT-03 (Must), NFR-COM-05 (Must), NFR-AVL-03 (Should), NFR-USA-04 (Could)
+Requirements: FR-HIS-03 (Should), FR-HIS-02 (Should), FR-ACC-04 (Must), NFR-SEC-01 (Must), NFR-SEC-06 (Must), NFR-DAT-03 (Must), NFR-COM-05 (Must), NFR-AVL-03 (Should), NFR-USA-03 (Should), NFR-USA-04 (Could)
 
 ## What Changes
 
