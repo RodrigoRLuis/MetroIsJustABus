@@ -1,10 +1,10 @@
 # ADR-017: Rolling Trip Window
 
-- Status: Proposed
+- Status: Accepted (approving review by RodrigoRLuis on PR #168, 2026-12-10)
 - Date: 2026-12-10
 - Number: 017. Written as 015; #160 merged first as [015](015-web-end-to-end-and-accessibility-testing.md), and
-  open PR #177 proposes `016-broker-access-control.md`, so this ADR takes the next number no open PR claims. The
-  number is checked again against `main` and the open PRs just before this one merges.
+  #177 then merged as [016](016-broker-access-control.md), so this ADR takes the next number. Checked again
+  against `main` and the open PRs just before merge, on 2026-12-10: no other ADR claims 017.
 - Change: `add-rolling-trip-generation` (issue #100), design TD-001 to TD-005, TD-009
 - Builds on: [ADR-013](013-core-background-worker.md), whose worker runs the task
 

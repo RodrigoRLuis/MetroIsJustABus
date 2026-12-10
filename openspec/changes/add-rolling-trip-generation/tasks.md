@@ -97,7 +97,7 @@ ports (`TEST_PG_CONTAINER`, `TEST_MQ_CONTAINER` and their ports overridden), so 
   - the numbering note: #160 now also proposes 015.
 
   Verify that the ADR links resolve. (Refs: FR-INF-05, NFR-AVL-02, NFR-MNT-03, TD-004, TD-007)
-- [ ] 2.6 The team reviews ADR-017 (written as ADR-015) on PR #168. On an approving review by a non-author, set its Status to
+- [x] 2.6 The team reviews ADR-017 (written as ADR-015) on PR #168. On an approving review by a non-author, set its Status to
   Accepted and record the reviewer and date in review.md, closing the DEFERRED row of 2.4. Just before merge,
   check the number against `main` and #160 again, and renumber if #160 has taken 015. (Refs: NFR-MNT-03, TD-007)
 
@@ -158,7 +158,8 @@ ports (`TEST_PG_CONTAINER`, `TEST_MQ_CONTAINER` and their ports overridden), so 
 
   Extend `test_nfr_prf_01_projected_trip_read_uses_no_large_table_scan` to a projected read within the window.
   Verify `make test-integration` passes and `make test-performance` keeps the projected read's p95 under 200 ms.
-  (Refs: FR-INF-05, NFR-PRF-01, TD-005, TD-008)
+  The p95 part is DEFERRED by the user's decision on 2026-12-10 (review.md's Deferred table, issue #185); the
+  task is done on the integration tests alone. (Refs: FR-INF-05, NFR-PRF-01, TD-005, TD-008)
 
 ## 4. Web
 
@@ -192,7 +193,7 @@ ports (`TEST_PG_CONTAINER`, `TEST_MQ_CONTAINER` and their ports overridden), so 
   (Refs: NFR-MNT-01, NFR-MNT-02)
 - [x] 5.3 Write `review.md` in the change folder: each claim with the command, exit code and a PASS or DEFERRED
   verdict, and a reason and follow-up for each DEFERRED. (Refs: NFR-MNT-01)
-- [ ] 5.4 Run the commands of 5.2 again and append their rows, and those of 2.5 to 3.7, to `review.md`.
+- [x] 5.4 Run the commands of 5.2 again and append their rows, and those of 2.5 to 3.7, to `review.md`.
   (Refs: NFR-MNT-01, NFR-MNT-02)
 
 ## Workflow follow-up

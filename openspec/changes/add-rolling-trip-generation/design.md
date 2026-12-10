@@ -286,21 +286,22 @@ stored.
   ADR names the limit.
 - [The worker stays down for more than 6 days] → Today's trips would be missing, and ticketing could not
   validate them. ADR-013 turns the worker unhealthy after 5 failed runs. No alert covers the worker yet: #141's alerts
-  watch the broker and its queues only, as ADR-017 says.
+  watch the broker and its queues only, as ADR-017 says. Follow-up issue: #175.
   Publication still generates the window immediately. The line page still shows the missing days as planned
   (TD-004).
 - [A line that fails with an unexpected error stops the pass] → A line leaves the queue only after its commit
   (TD-002), so a line raising an error outside `expected_errors` is first again on every retry, and no later
   line's window is extended. After 5 failed runs the worker turns unhealthy (ADR-013). Projected trips keep the
-  line page filled, but ticketing cannot validate trips that are never stored (NFR-AVL-02). Follow-up issue:
-  after repeated failures, move the line to the end of the pass and log it.
+  line page filled, but ticketing cannot validate trips that are never stored (NFR-AVL-02). Follow-up issue
+  #176: after repeated failures, move the line to the end of the pass and log it.
 - [A projected trip shows times that later change] → It is labelled planned, and it is computed from the current
   schedule and disruptions on every request, so it is never staler than the request.
 - [A trip stored while a client pages] → It may be missing from the later projected pages, never listed twice
   (TD-005). The next request lists it.
 - [Projection is slower than a stored read] → It is bounded per page and measured against the 200 ms budget
   (TD-008). Within the window it adds one read of stored trips' keys for at most 7 days per line, covered by the
-  query-plan check.
+  query-plan check. On the shared development machine the p95 followed other load (193.9 to 232.1 ms) and
+  matched the code from before the window-day projection, so the p95 check is deferred to issue #185 (review.md).
 - [Trips stored after the window would need handling if they existed] → None exists, because no schedule has
   been published outside tests. Withdrawing such trips would not be harmless: notification treats
   `core.trip.withdrawn` and `core.trip.reinstated` as a `schedule_change` (`notification/events/matching.py`), so
