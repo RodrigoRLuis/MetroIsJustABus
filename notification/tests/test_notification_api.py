@@ -7,10 +7,11 @@ before the database was touched. The route list is checked against the contract 
 test_nfr_com_03_implemented_routes_match_contract in test_subscription_api.py, for the whole app."""
 
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
+from notification.api_support import RequestInvalid, parse_utc_instant
 from notification.app import create_app
 from notification.notifications.service import Position, encode_cursor
 from testsupport.notification_api import UNREACHABLE, assert_error, send
@@ -108,3 +109,47 @@ def test_nfr_com_05_notification_history_database_unavailable_returns_503(client
     response = send(client, "get", url, headers=passenger())
     assert_error(response, 503, "DEPENDENCY_UNAVAILABLE", "get", path)
     assert response.json["error"]["message"] == "The notification database is unavailable."
+
+
+@pytest.mark.parametrize(
+    "value, instant",
+    [
+        ("2026-10-25T00:30:00Z", datetime(2026, 10, 25, 0, 30, tzinfo=timezone.utc)),
+        ("2026-10-25T01:30:00Z", datetime(2026, 10, 25, 1, 30, tzinfo=timezone.utc)),
+        ("2026-12-07T07:20:41.5Z", datetime(2026, 12, 7, 7, 20, 41, 500000, tzinfo=timezone.utc)),
+        # The delivered_at that web echoes back keeps its microseconds, so "at or before" is exact.
+        (
+            "2026-12-07T07:20:41.512304Z",
+            datetime(2026, 12, 7, 7, 20, 41, 512304, tzinfo=timezone.utc),
+        ),
+        ("2026-10-24T23:59:59Z", datetime(2026, 10, 24, 23, 59, 59, tzinfo=timezone.utc)),
+    ],
+)
+def test_nfr_dat_03_utc_instant_parsed_to_the_microsecond(value, instant):
+    parsed = parse_utc_instant("up_to", value)
+    assert parsed == instant
+    assert parsed.utcoffset() == timedelta(0)
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "2026-10-25T01:30:00",  # a local time: twice on the night the clocks go back
+        "2026-10-25T01:30:00+01:00",
+        "2026-10-25T01:30:00+00:00",
+        "2026-10-25T01:30:00.1234567Z",
+        "2026-10-25T01:30:00z",
+        "2026-10-25 01:30:00Z",
+        "2026-10-25T24:00:00Z",
+        "2026-10-25T23:59:60Z",
+        "2026-02-30T00:00:00Z",
+        "2026-10-25",
+        "",
+        1793925000,
+        None,
+        ["2026-10-25T00:30:00Z"],
+    ],
+)
+def test_nfr_sec_08_up_to_that_is_not_a_utc_instant_is_invalid(value):
+    with pytest.raises(RequestInvalid, match="up_to must be a UTC instant"):
+        parse_utc_instant("up_to", value)

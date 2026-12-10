@@ -63,7 +63,7 @@ Assumptions recorded while planning (confirm in review):
     `notification/tests/integration/test_notification_endpoints.py`.
 
   Verify: those tests and the existing history tests pass. (Refs: FR-NOT-02, FR-NOT-06, NFR-DAT-03, TD-007)
-- [ ] 3.2 Move `json_object` from `notification/subscriptions/api.py` to `notification/api_support.py`, and add
+- [x] 3.2 Move `json_object` from `notification/subscriptions/api.py` to `notification/api_support.py`, and add
   `parse_up_to`: the `utc_instant` pattern, a real date and time, microseconds kept. Verify: the subscription API
   tests still pass, and unit tests in `notification/tests/test_notification_api.py` cover a local time, an offset,
   `+00:00`, a missing field, an extra field, a non-object body and seven fractional digits, each answering `400
