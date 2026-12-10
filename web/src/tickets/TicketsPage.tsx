@@ -106,6 +106,7 @@ type Phase =
   | { kind: "unconfirmed"; intent: PurchaseIntent; error: ApiError | null }
   | { kind: "purchased" }
   | { kind: "declined"; typeId: string; error: ApiError }
+  | { kind: "cancelled"; error: ApiError }
   | { kind: "unavailable"; error: ApiError }
   | { kind: "failed"; error: ApiError };
 
@@ -188,6 +189,8 @@ export function TicketsPage({ ticketing }: { ticketing: TicketingClient }) {
       clearIntent(intent.accountId);
       if (failure === "declined") {
         setPhase({ kind: "declined", typeId: intent.ticketTypeId, error });
+      } else if (failure === "cancelled") {
+        setPhase({ kind: "cancelled", error });
       } else if (failure === "unavailable") {
         setPhase({ kind: "unavailable", error });
         types.reload();
@@ -369,7 +372,9 @@ export function TicketsPage({ ticketing }: { ticketing: TicketingClient }) {
               {typeName(phase.intent.ticketTypeId)}: {t("tickets.unconfirmed")}
               {correlation(phase.error)}
             </p>
-            <p>{t("tickets.unconfirmedBlocks")}</p>
+            <p>{t(phase.error?.code === "PURCHASE_RECONCILIATION_REQUIRED"
+              ? "tickets.reconciliationRequired"
+              : "tickets.unconfirmedBlocks")}</p>
             <button
               type="button"
               className="btn-primary"
@@ -405,6 +410,13 @@ export function TicketsPage({ ticketing }: { ticketing: TicketingClient }) {
         return (
           <div className="feedback-error" role="alert">
             {t("tickets.unavailable")}
+            {correlation(phase.error)}
+          </div>
+        );
+      case "cancelled":
+        return (
+          <div className="feedback-error" role="alert">
+            {t("tickets.cancelled")}
             {correlation(phase.error)}
           </div>
         );

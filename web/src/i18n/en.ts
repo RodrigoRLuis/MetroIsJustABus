@@ -140,6 +140,8 @@ export const en = {
   "tickets.unavailable": "This ticket type is no longer available.",
   "tickets.unconfirmed": "We could not confirm your purchase. Retrying is safe: you will not be charged twice.",
   "tickets.unconfirmedBlocks": "The ticket may already have been issued, so you can buy another ticket once this purchase is confirmed or declined.",
+  "tickets.reconciliationRequired": "This purchase needs manual review. Contact support and retry this purchase after they confirm the outcome.",
+  "tickets.cancelled": "Your purchase was cancelled. No payment was taken and no ticket was issued. You can start a new purchase.",
   "tickets.retryPurchase": "Retry purchase",
   "tickets.failed": "The purchase could not be completed.",
   "tickets.signInToBuy": "Sign in with a passenger account to buy tickets and see your tickets.",

@@ -27,12 +27,44 @@ class PurchaseRepository:
 
     def find_purchase(self, account, key):
         return self.conn.execute(
-            "SELECT p.purchase_id, p.status, r.ticket_type_id, t.ticket_id FROM purchases p"
+            "SELECT p.purchase_id, p.status, r.ticket_type_id, t.ticket_id,"
+            " c.purchase_id IS NOT NULL AS cancelled FROM purchases p"
             " JOIN ticket_type_revisions r USING (revision_id)"
             " LEFT JOIN tickets t USING (purchase_id)"
+            " LEFT JOIN purchase_cancellations c USING (purchase_id)"
             " WHERE p.account_id=%s AND p.idempotency_key=%s",
             (account, stored_key(key)),
         ).fetchone()
+
+    def list_incomplete(self, account, statuses):
+        return self.conn.execute(
+            "SELECT p.purchase_id, p.status, p.purchased_at, r.ticket_type_id FROM purchases p"
+            " JOIN ticket_type_revisions r USING (revision_id)"
+            " WHERE p.account_id=%s AND p.status=ANY(%s)"
+            " AND NOT EXISTS (SELECT 1 FROM tickets t WHERE t.purchase_id=p.purchase_id)"
+            " AND NOT EXISTS (SELECT 1 FROM purchase_cancellations c"
+            "                 WHERE c.purchase_id=p.purchase_id)"
+            " ORDER BY p.purchased_at, p.purchase_id",
+            (account, list(statuses)),
+        ).fetchall()
+
+    def lock_purchase(self, account, purchase_id):
+        return self.conn.execute(
+            "SELECT status FROM purchases WHERE account_id=%s AND purchase_id=%s FOR UPDATE",
+            (account, purchase_id),
+        ).fetchone()
+
+    def has_ticket(self, purchase_id):
+        return self.conn.execute(
+            "SELECT 1 FROM tickets WHERE purchase_id=%s", (purchase_id,),
+        ).fetchone() is not None
+
+    def record_cancellation(self, purchase_id, reference):
+        return self.conn.execute(
+            "INSERT INTO purchase_cancellations (purchase_id, reference) VALUES (%s, %s)"
+            " ON CONFLICT (purchase_id) DO NOTHING RETURNING purchase_id",
+            (purchase_id, reference),
+        ).fetchone() is not None
 
     def lock_type(self, type_id):
         return self.conn.execute(
