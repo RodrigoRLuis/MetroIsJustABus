@@ -46,6 +46,14 @@ class AccountRepository:
         )
         return (account(row), row["password_hash"]) if row else None
 
+    def list_active(self, role: str) -> list[Account]:
+        rows = self.connection.cursor(row_factory=dict_row).execute(
+            f"SELECT {ACCOUNT_COLUMNS} FROM accounts WHERE role = %s AND deleted_at IS NULL"
+            " ORDER BY created_at, id",
+            (role,),
+        )
+        return [account(row) for row in rows]
+
     def find_active(self, account_id: uuid.UUID) -> Account | None:
         row = self._one(
             f"SELECT {ACCOUNT_COLUMNS} FROM accounts WHERE id = %s AND deleted_at IS NULL",

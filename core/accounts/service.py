@@ -13,8 +13,10 @@ from core.accounts.model import (
     StaffAccountNotDeletable,
 )
 from core.accounts.tokens import TokenIssuer
+from core.audit.log import AuditRecorder
 from platform_common.auth import Clock
 from platform_common.events import event_envelope
+from platform_common.runtime import utc_instant
 
 PASSENGER = "passenger"
 STAFF = "staff"
@@ -36,16 +38,26 @@ class AccountStore(Protocol):
 
     def status(self, account_id: uuid.UUID) -> tuple[str, bool] | None: ...
 
+    def list_active(self, role: str) -> list[Account]: ...
+
 
 class EventOutbox(Protocol):
     def append(self, event: dict[str, Any]) -> None: ...
 
 
 class AccountService:
-    def __init__(self, store: AccountStore, clock: Clock, outbox: EventOutbox | None = None):
+    def __init__(
+        self,
+        store: AccountStore,
+        clock: Clock,
+        outbox: EventOutbox | None = None,
+        audit: AuditRecorder | None = None,
+    ):
+        # Only staff creation is audited: a passenger's own actions are not staff changes.
         self.store = store
         self.clock = clock
         self.outbox = outbox
+        self.audit = audit
 
     def register(self, email: str, password: str, display_name: str) -> Account:
         """Create a passenger; registration never creates staff (FR-ACC-01)."""
@@ -55,6 +67,30 @@ class AccountService:
         return self.store.insert(
             email, passwords.hash_password(password), display_name, role, self.clock()
         )
+
+    def create_staff(
+        self, email: str, password: str, display_name: str, correlation_id: str
+    ) -> Account:
+        """Staff create a staff account (TD-002, TD-007 of add-staff-account-creation).
+
+        No lookup first: the unique email index answers every taken email, a passenger's included,
+        with EmailAlreadyRegistered, so nobody is promoted and a concurrent duplicate loses alike.
+        """
+        assert self.audit is not None
+        account = self.create(email, password, display_name, STAFF)
+        # TD-005: entries are never deleted, so the snapshot holds no email or name to erase later.
+        snapshot = {
+            "account_id": str(account.account_id),
+            "role": account.role,
+            "created_at": utc_instant(account.created_at),
+        }
+        self.audit.record(
+            "account", account.account_id, "created", snapshot, account.created_at, correlation_id
+        )
+        return account
+
+    def list_staff(self) -> list[Account]:
+        return self.store.list_active(STAFF)
 
     def ensure_staff(self, email: str, password: str) -> bool:
         """Create the first staff account; True if created, False if it already existed (TD-007)."""

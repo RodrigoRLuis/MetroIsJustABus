@@ -432,3 +432,152 @@ def test_nfr_sec_06_no_password_hash_or_token_in_logs(client, owner):
     assert any("Login failed" in line for line in handler.lines)
     for secret in (PASSWORD, "wrong-password-1", password_hash, token, "ana@example.org"):
         assert secret not in log
+
+
+# add-staff-account-creation (FR-ACC-04; TD-002, TD-003, TD-004) -------------------------------
+
+ADMIN_ACCOUNTS = "/api/v1/admin/accounts"
+STAFF_LIST = f"{ADMIN_ACCOUNTS}?role=staff"
+NEW_STAFF_PASSWORD = "correct-horse-2"
+
+
+def create_staff_account(client, headers, email="rui@example.org", display_name="Rui"):
+    return client.post(
+        ADMIN_ACCOUNTS,
+        headers=headers,
+        json={"email": email, "password": NEW_STAFF_PASSWORD, "display_name": display_name},
+    )
+
+
+@pytest.fixture
+def staff_headers(client, core_db, clock):
+    """Signed in as the bootstrap staff account, staff@example.org."""
+    create_staff(core_db, clock)
+    return bearer(client, email="staff@example.org")
+
+
+def test_fr_acc_04_staff_creates_staff_account_that_can_sign_in(client, staff_headers):
+    response = create_staff_account(client, staff_headers)
+
+    assert response.status_code == 201
+    assert contracts.validate_response(ADMIN_ACCOUNTS, "post", 201, response.json) == []
+    body = response.json
+    assert set(body) == {"account_id", "email", "display_name", "role", "created_at"}
+    assert (body["email"], body["display_name"]) == ("rui@example.org", "Rui")
+    assert (body["role"], body["created_at"]) == ("staff", "2026-12-06T12:00:00Z")
+    text = response.get_data(as_text=True)
+    assert NEW_STAFF_PASSWORD not in text and "argon2" not in text
+
+    session = login(client, email="RUI@example.org", password=NEW_STAFF_PASSWORD)
+    assert session.status_code == 200
+    claims = jwt.decode(session.json["access_token"], options={"verify_signature": False})
+    assert (claims["sub"], claims["role"]) == (body["account_id"], "staff")
+    listed = client.get(
+        STAFF_LIST, headers={"Authorization": f"Bearer {session.json['access_token']}"}
+    )
+    assert listed.status_code == 200
+    assert body in listed.json["items"]
+
+
+def test_fr_acc_04_taken_email_conflict_never_promotes_passenger(client, owner, staff_headers):
+    passenger_id = register(client).json["account_id"]
+    staff_id = create_staff_account(client, staff_headers).json["account_id"]
+    before = {
+        account_id: account_row(owner, account_id) for account_id in (passenger_id, staff_id)
+    }
+    count = account_count(owner)
+
+    for email in ("Ana@Example.org", "RUI@example.org"):
+        response = create_staff_account(client, staff_headers, email=email, display_name="Other")
+
+        assert_error(response, 409, "EMAIL_ALREADY_REGISTERED")
+        assert contracts.validate_response(ADMIN_ACCOUNTS, "post", 409, response.json) == []
+
+    assert {account_id: account_row(owner, account_id) for account_id in before} == before
+    assert before[passenger_id]["role"] == "passenger"
+    assert account_count(owner) == count
+    # The passenger still signs in with their own password.
+    assert login(client).status_code == 200
+
+
+def test_nfr_com_06_retried_staff_creation_answers_conflict(client, owner, staff_headers):
+    assert create_staff_account(client, staff_headers).status_code == 201
+
+    # The same request again, as after a response lost on the way to the client (TD-003).
+    retry = create_staff_account(client, staff_headers)
+
+    assert_error(retry, 409, "EMAIL_ALREADY_REGISTERED")
+    assert owner.execute(
+        "SELECT count(*) FROM accounts WHERE lower(email) = 'rui@example.org'"
+    ).fetchone()[0] == 1
+
+
+@pytest.mark.parametrize("other", ["staff-creation", "registration"])
+def test_fr_acc_04_concurrent_staff_creation_and_registration_one_wins(
+    app, owner, staff_headers, other
+):
+    first, second = app.test_client(), app.test_client()
+    if other == "registration":
+        competing = lambda: register(second, email="RACE@example.org")  # noqa: E731
+    else:
+        competing = lambda: create_staff_account(  # noqa: E731
+            second, staff_headers, email="RACE@example.org"
+        )
+
+    responses = in_parallel(
+        lambda: create_staff_account(first, staff_headers, email="race@example.org"), competing
+    )
+
+    assert sorted(response.status_code for response in responses) == [201, 409]
+    loser = next(response for response in responses if response.status_code == 409)
+    assert loser.json["error"]["code"] == "EMAIL_ALREADY_REGISTERED"
+    assert owner.execute(
+        "SELECT count(*) FROM accounts WHERE lower(email) = 'race@example.org'"
+    ).fetchone()[0] == 1
+
+
+def test_fr_acc_04_list_staff_accounts_oldest_first_without_passengers(
+    client, owner, clock, staff_headers
+):
+    register(client)
+    clock.advance(60)
+    created = create_staff_account(client, staff_headers).json
+    clock.advance(60)
+    gone = register(client, email="gone@example.org").json["account_id"]
+    assert client.delete(ME, headers=bearer(client, email="gone@example.org")).status_code == 204
+
+    response = client.get(STAFF_LIST, headers=staff_headers)
+
+    assert response.status_code == 200
+    assert contracts.validate_response(ADMIN_ACCOUNTS, "get", 200, response.json) == []
+    items = response.json["items"]
+    assert [item["email"] for item in items] == ["staff@example.org", "rui@example.org"]
+    assert items[1] == created
+    assert all(item["role"] == "staff" for item in items)
+    assert gone not in {item["account_id"] for item in items}
+    text = response.get_data(as_text=True)
+    assert "ana@example.org" not in text and "argon2" not in text
+
+
+def test_nfr_sec_06_staff_creation_logs_no_secret_or_personal_data(client, owner, staff_headers):
+    root = logging.getLogger()
+    handler = ListHandler()
+    handler.setFormatter(root.handlers[0].formatter)
+    previous_level = root.level
+    root.addHandler(handler)
+    root.setLevel(logging.DEBUG)
+    try:
+        created = create_staff_account(client, staff_headers).json
+    finally:
+        root.removeHandler(handler)
+        root.setLevel(previous_level)
+
+    password_hash = account_row(owner, created["account_id"])["password_hash"]
+    token = staff_headers["Authorization"].removeprefix("Bearer ")
+    actor = jwt.decode(token, options={"verify_signature": False})["sub"]
+    log = "\n".join(handler.lines)
+    for secret in (NEW_STAFF_PASSWORD, password_hash, token, "rui@example.org", "Rui"):
+        assert secret not in log
+    (line,) = [line for line in handler.lines if "Staff account created" in line]
+    assert f"account_id={created['account_id']}" in line
+    assert f"actor_account_id={actor}" in line
