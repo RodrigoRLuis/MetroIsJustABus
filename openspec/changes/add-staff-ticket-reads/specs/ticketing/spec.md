@@ -14,7 +14,7 @@ Implements: FR-TKT-10, FR-ACC-04, NFR-SEC-01, NFR-COM-03, NFR-COM-05, NFR-DAT-03
 - **THEN** Ticketing returns 401 `AUTHENTICATION_REQUIRED` or 403 `FORBIDDEN`, respectively.
 
 #### Scenario: Purchase bounds across time changes
-- **WHEN** a purchase period spans the Lisbon clock change or crosses local midnight
+- **WHEN** a purchase period spans the Lisbon clock change, such as from `2026-10-25T01:30:00+01:00` until `2026-10-25T01:30:00+00:00`, or crosses local midnight
 - **THEN** Ticketing compares purchase timestamps by UTC instant, includes the start and excludes the end.
 
 #### Scenario: Cursor reused with a different query
