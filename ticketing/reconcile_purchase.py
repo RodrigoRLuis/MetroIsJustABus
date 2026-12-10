@@ -4,11 +4,13 @@ import argparse
 import os
 import sys
 from datetime import timezone
+from functools import partial
 from uuid import UUID
 
 import psycopg
 
 from ticketing.purchase_repository import purchase_transaction
+from ticketing.purchases import PurchaseReconciliationService
 
 
 def main(argv=None):
@@ -30,14 +32,15 @@ def main(argv=None):
     # The migration container uses yoyo's driver-qualified URI for the same database.
     if url.startswith("postgresql+psycopg://"):
         url = url.replace("postgresql+psycopg://", "postgresql://", 1)
+    service = PurchaseReconciliationService(partial(purchase_transaction, url))
     try:
-        with purchase_transaction(url) as repository:
-            if args.command == "list":
-                rows = repository.list_incomplete(args.account_id)
-            else:
-                cancelled = repository.cancel_incomplete(
-                    args.account_id, args.purchase_id, args.reference.strip()
-                )
+        if args.command == "list":
+            rows = service.list_incomplete(args.account_id)
+        else:
+            cancelled = service.cancel_incomplete(
+                args.account_id, args.purchase_id, args.reference.strip(),
+                confirm_no_charge=args.confirm_no_charge,
+            )
     except psycopg.Error:
         print("Could not reconcile purchases. Verify the database and retry.", file=sys.stderr)
         return 1
