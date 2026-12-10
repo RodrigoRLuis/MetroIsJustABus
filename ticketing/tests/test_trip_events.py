@@ -144,6 +144,7 @@ def test_nfr_rel_02_nfr_com_06_trip_event_redelivered_after_consumer_disconnect(
     event = update(snapshot(), 7, START + timedelta(seconds=1))
     trip_id = event["data"]["trip_id"]
     parameters = broker_parameters(broker_url)
+    # Fetch manually to stop at the commit-to-ACK boundary without starting the consume loop.
     with pika.BlockingConnection(parameters) as broker:
         EventPublisher(broker).publish(event)
         delivery, _, body = broker.channel().basic_get(QUEUE, auto_ack=False)
