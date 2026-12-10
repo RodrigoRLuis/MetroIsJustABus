@@ -87,16 +87,30 @@ class TokenVerifier:
                 algorithms=[ALGORITHM],
                 audience=AUDIENCE,
                 issuer=ISSUER,
-                options={"require": REQUIRED_CLAIMS, "verify_exp": False, "verify_iat": False},
+                options={
+                    "require": REQUIRED_CLAIMS,
+                    "strict_aud": True,
+                    "verify_exp": False,
+                    "verify_iat": False,
+                },
             )
         except jwt.InvalidTokenError as error:
             raise AuthenticationFailed(type(error).__name__) from None
         iat, exp = claims["iat"], claims["exp"]
-        if not (isinstance(iat, int) and isinstance(exp, int)):
-            raise AuthenticationFailed("iat and exp must be integers")
+        if (
+            claims.keys() != set(REQUIRED_CLAIMS)
+            or type(iat) is not int
+            or type(exp) is not int
+            or iat < 0
+            or exp - iat != TOKEN_LIFETIME_SECONDS
+        ):
+            raise AuthenticationFailed("claims do not match the access token contract")
         # RFC 7519: valid only while the current instant is before exp. Instants are epoch seconds,
         # so local time, daylight-saving changes and midnight play no part.
-        if self.clock().timestamp() >= exp:
+        now = self.clock().timestamp()
+        if iat > now:
+            raise AuthenticationFailed("token issued in the future")
+        if now >= exp:
             raise AuthenticationFailed("expired")
         if claims["role"] not in ROLES:
             raise AuthenticationFailed("unknown role")

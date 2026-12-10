@@ -77,7 +77,9 @@ def test_fr_tkt_05_replay_skips_payment():
 
 
 @pytest.mark.parametrize("status", ["pending", "completed"])
-def test_fr_tkt_05_incomplete_purchase_replay_returns_503(keys, passenger, monkeypatch, status):
+def test_fr_tkt_05_incomplete_purchase_replay_returns_503(
+    app_factory, passenger, monkeypatch, status,
+):
     account, auth = passenger
     type_id = uuid4()
     repo = Mock(spec=PurchaseRepository)
@@ -88,9 +90,9 @@ def test_fr_tkt_05_incomplete_purchase_replay_returns_503(keys, passenger, monke
         "status": status,
     }
     monkeypatch.setattr("ticketing.purchase_api.purchase_transaction", lambda _: nullcontext(repo))
-    app = create_app()
+    app = app_factory()
     payment = Mock(spec=SimulatedPayment)
-    app.config.update(JWT_PUBLIC_KEY=keys[1], PAYMENT_SIMULATOR=payment)
+    app.config["PAYMENT_SIMULATOR"] = payment
 
     response = buy(app, auth, str(type_id))
 
