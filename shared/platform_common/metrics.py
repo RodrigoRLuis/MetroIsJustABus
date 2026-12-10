@@ -18,6 +18,9 @@ NOT_COUNTED = frozenset({"/health", "/version", "/metrics"})
 # A path that matches no route shares this label, so a scan of random URLs adds one series,
 # not one per URL.
 UNMATCHED = "unmatched"
+# The method is client-controlled too: any other token shares one label instead of making a series.
+METHODS = frozenset({"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"})
+OTHER_METHOD = "other"
 LABELS = ("route", "method", "status")
 # Bounds at the per-attempt timeouts (200 ms, 250 ms) and the NFR-PRF-01/02 targets (500 ms, 1 s),
 # where an accurate p95 matters most.
@@ -65,7 +68,8 @@ def install_metrics(
             return response
         try:
             route = request.url_rule.rule if request.url_rule else UNMATCHED
-            labels = (route, request.method, str(response.status_code))
+            method = request.method if request.method in METHODS else OTHER_METHOD
+            labels = (route, method, str(response.status_code))
             requests_total.labels(*labels).inc()
             started = getattr(g, "request_started", None)
             if started is not None:

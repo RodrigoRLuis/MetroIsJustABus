@@ -55,7 +55,6 @@ def configure_logging(component: str) -> None:
 def install_runtime(app: Flask, component: str, version: str, commit: str) -> None:
     configure_logging(component)
     logger = logging.getLogger(component)
-    install_metrics(app, component)
 
     @app.before_request
     def set_correlation_id() -> None:
@@ -66,6 +65,9 @@ def install_runtime(app: Flask, component: str, version: str, commit: str) -> No
     def add_response_headers(response: Any) -> Any:
         response.headers["X-Correlation-Id"] = g.correlation_id
         return response
+
+    # After the correlation hook, so a metrics error is logged with the request's correlation ID.
+    install_metrics(app, component)
 
     @app.get("/health")
     def health() -> Any:

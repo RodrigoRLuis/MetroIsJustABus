@@ -6,7 +6,7 @@ Requirements: NFR-OBS-02.
 from flask import Flask
 from prometheus_client.parser import text_string_to_metric_families
 
-from platform_common.metrics import UNMATCHED, install_metrics
+from platform_common.metrics import OTHER_METHOD, UNMATCHED, install_metrics
 from platform_common.runtime import error_response, install_runtime
 
 
@@ -116,6 +116,19 @@ def test_nfr_obs_02_unknown_path_labelled_unmatched():
     assert not any("no-such-thing" in str(labels) for _, labels in scraped(app))
 
 
+def test_nfr_obs_02_unknown_method_labelled_other():
+    # The method token is client-controlled; nginx forwards unknown ones.
+    app = build_app(FakeTimer(*[float(i) for i in range(20)]))
+    client = app.test_client()
+
+    for method in ("FOO", "BAR", "QUUX"):
+        client.open("/api/v1/no-such-thing", method=method)
+
+    assert count(app, UNMATCHED, OTHER_METHOD, "404") == 3
+    methods = {dict(labels).get("method") for name, labels in scraped(app) if labels}
+    assert methods == {OTHER_METHOD}
+
+
 def test_nfr_obs_02_operational_endpoints_not_counted():
     app = build_app(FakeTimer(*[float(i) for i in range(20)]))
     client = app.test_client()
@@ -168,3 +181,26 @@ def test_nfr_obs_02_runtime_installs_metrics_endpoint():
 
     assert response.status_code == 200
     assert "http_request_duration_seconds" in response.get_data(as_text=True)
+
+
+def test_nfr_obs_02_requests_served_when_metrics_never_scraped():
+    # Scenario "Metrics collector down": nothing reads /metrics; requests are answered as before.
+    app = build_app(FakeTimer(*[float(i) for i in range(400)]))
+    client = app.test_client()
+
+    for index in range(200):
+        response = client.get(f"/api/v1/tickets/{index}")
+        assert response.status_code == 200
+        assert response.get_json() == {"ticket_id": str(index)}
+
+    # One series for all 200 requests: memory stays bounded while nobody scrapes.
+    assert count(app, "/api/v1/tickets/<ticket_id>", "GET", "200") == 200
+
+
+def test_nfr_obs_03_metrics_hook_runs_after_correlation_hook():
+    # A metrics error is logged with the request's correlation ID (Invariant 13).
+    app = Flask("runtime-order")
+    install_runtime(app, "runtime-order", "1.0.0", "abc123")
+    order = [hook.__name__ for hook in app.before_request_funcs[None]]
+
+    assert order.index("set_correlation_id") < order.index("start_timer")
