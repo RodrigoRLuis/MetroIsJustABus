@@ -6,6 +6,7 @@ reinstatement all use, so a trip's times never depend on which path produced the
 import uuid
 from collections.abc import Iterable
 from datetime import date, datetime, time, timedelta, timezone
+from functools import lru_cache
 from typing import NamedTuple
 from zoneinfo import ZoneInfo
 
@@ -27,6 +28,9 @@ def lisbon_date(instant: datetime) -> date:
     return instant.astimezone(LISBON).date()
 
 
+# Pure, and the same local times recur on every run of a line: cached, so a page of projected
+# trips does not repeat the time-zone arithmetic (TD-008 of add-rolling-trip-generation).
+@lru_cache(maxsize=65536)
 def lisbon_instant(service_day: date, local_minutes: int) -> datetime:
     """The UTC instant of a local time of the service day in Europe/Lisbon (TD-006 of
     add-core-schema-and-contracts).

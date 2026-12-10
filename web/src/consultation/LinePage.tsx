@@ -1,17 +1,19 @@
 import { useCallback, useState } from "react";
 import {
   instant,
+  isProjected,
   type Disruption,
   type Line,
+  type ListedTrip,
   type TemplateTrip,
   type Timetable,
-  type Trip,
 } from "../api/coreNetwork";
 import { useResource } from "../api/useResource";
 import { lisbonClockTime, lisbonDate, scheduleClockTime } from "../format/time";
 import { useI18n } from "../i18n";
 import {
   affecting,
+  affectingAny,
   ClockTimeText,
   DisruptionBadge,
   DisruptionsUnavailable,
@@ -38,8 +40,12 @@ export function LinePage({ lineId }: { lineId: string }) {
   const timetable = useResource(
     useCallback(() => network.getLineTimetable(lineId, date), [network, lineId, date])
   );
+  // Days after core's rolling window of 7 days come as projected trips (TD-006, ADR-017).
   const trips = useResource(
-    useCallback(() => network.listTripsForDay(lineId, date), [network, lineId, date])
+    useCallback(
+      () => network.listTripsForDay(lineId, date, { includeProjected: true }),
+      [network, lineId, date]
+    )
   );
   const stopName = useStopName(stops);
 
@@ -223,7 +229,7 @@ function TripList({
   disruptions,
   scheduled,
 }: {
-  trips: Trip[];
+  trips: ListedTrip[];
   disruptions: Disruption[] | null;
   /** Whether the schedule has trips on this date; core generates the dated trips ahead (TD-002). */
   scheduled: boolean;
@@ -236,15 +242,30 @@ function TripList({
     <ul className="item-list">
       {trips.map((trip) => {
         const first = trip.stops[0];
+        const departure = <ClockTimeText value={lisbonClockTime(first.scheduled_at, trip.service_day)} />;
+        if (isProjected(trip)) {
+          // Not stored yet, so there is no trip page to link to. No disruption can name it, so the
+          // ones of its line and stops are shown.
+          return (
+            <li key={`${trip.schedule_trip_id}:${trip.service_day}`}>
+              {departure} <span className="trip-status">{t("consult.planned")}</span>{" "}
+              <TripStatus trip={trip} />{" "}
+              <DisruptionBadge
+                disruptions={affectingAny(disruptions, [
+                  ["line", trip.line_id],
+                  ...trip.stops.map((stop): ["stop", string] => ["stop", stop.stop_id]),
+                ])}
+              />
+            </li>
+          );
+        }
         // Labelled and ordered by the planned departure; a later expected time is added beside it,
         // and only for a trip that runs (cancelled and withdrawn trips have no expected times).
         const late =
           trip.status === "scheduled" && instant(first.expected_at) > instant(first.scheduled_at);
         return (
           <li key={trip.trip_id}>
-            <Link to={`/trips/${trip.trip_id}`}>
-              <ClockTimeText value={lisbonClockTime(first.scheduled_at, trip.service_day)} />
-            </Link>{" "}
+            <Link to={`/trips/${trip.trip_id}`}>{departure}</Link>{" "}
             {late && (
               <span className="trip-status trip-status--warn">
                 {t("consult.expected")}{" "}

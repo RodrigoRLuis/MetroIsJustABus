@@ -467,9 +467,9 @@ describe("Staff network and schedule screens", () => {
     fireEvent.click(within(form).getByRole("checkbox", { name: "Sun" }));
     set("Last day", "2026-12-06");
     submit("The last day cannot be before the first day.");
-    // 2026-12-07 to 2027-03-07 is 91 service days.
-    set("Last day", "2027-03-07");
-    submit("A schedule spans at most 90 days.");
+    // 2026-12-07 to 2027-12-08 is 367 service days.
+    set("Last day", "2027-12-08");
+    submit("A schedule spans at most 366 days.");
     set("Last day", "2026-12-31");
     set("Trip 1: Departure", "");
     submit("Every trip needs a departure from 00:00 to 23:59.");
@@ -480,13 +480,39 @@ describe("Staff network and schedule screens", () => {
     submit("Add at least one trip.");
     expect(adminCalls(fetchMock, "/api/v1/admin/schedules", "POST")).toHaveLength(0);
 
-    // 2026-12-07 to 2027-03-06 is 90 service days, the most allowed.
+    // 2026-12-07 to 2027-12-07 is 366 service days, the most allowed.
     fireEvent.click(within(form).getByRole("button", { name: "Add a trip" }));
     set("Trip 1: Departure", "07:15");
     set("Trip 1: Capacity", "80");
-    set("Last day", "2027-03-06");
+    set("Last day", "2027-12-07");
     fireEvent.submit(formElement);
     await waitFor(() => expect(adminCalls(fetchMock, "/api/v1/admin/schedules", "POST")).toHaveLength(1));
+  });
+
+  it("test_fr_net_04_accepts_a_one_year_window_and_rejects_367_days", async () => {
+    const fetchMock = renderStaff("/staff/schedules");
+    const form = await scheduleForm();
+    const formElement = within(form).getByRole("button", { name: "Create draft" }).closest("form")!;
+    fillSchedule(form, [["07:15", "80"]]);
+    expect(within(form).getByText("At most 366 days.")).toBeInTheDocument();
+    const lastDay = (value: string) =>
+      fireEvent.change(within(form).getByLabelText("Last day"), { target: { value } });
+
+    // 2026-12-07 to 2027-12-08 is 367 service days: refused before sending.
+    lastDay("2027-12-08");
+    fireEvent.submit(formElement);
+    expect(within(form).getByRole("alert")).toHaveTextContent("A schedule spans at most 366 days.");
+    expect(adminCalls(fetchMock, "/api/v1/admin/schedules", "POST")).toHaveLength(0);
+
+    // A year from 2026-12-07 is 366 service days, which 2028's leap day also needs: sent.
+    lastDay("2027-12-07");
+    fireEvent.submit(formElement);
+    await waitFor(() => expect(adminCalls(fetchMock, "/api/v1/admin/schedules", "POST")).toHaveLength(1));
+    const [{ body }] = adminCalls(fetchMock, "/api/v1/admin/schedules", "POST");
+    expect(body).toMatchObject({
+      valid_from: "2026-12-07",
+      valid_to: "2027-12-07",
+    });
   });
 
   it("test_nfr_dat_03_schedule_stop_time_past_midnight", async () => {
@@ -511,13 +537,25 @@ describe("Staff network and schedule screens", () => {
     );
     fireEvent.click(await screen.findByRole("button", { name: "Publish" }));
     const confirm = screen.getByRole("group", { name: "Publish" });
-    expect(confirm).toHaveTextContent("Its trips are generated from today");
+    expect(confirm).toHaveTextContent("Trips are generated for the next 7 days");
     fireEvent.click(within(confirm).getByRole("button", { name: "Publish" }));
 
     expect(await screen.findByText(/shares a day/)).toBeInTheDocument();
     expect(screen.getByRole("heading", { level: 2, name: /Line 3/ })).toHaveTextContent("Draft");
     // A conflict is core's answer, not a failure to retry.
     expect(screen.queryByRole("button", { name: "Send again" })).not.toBeInTheDocument();
+  });
+
+  it("test_fr_net_03_publication_confirmation_states_the_rolling_window", async () => {
+    renderStaff(`/staff/schedules/${DRAFT_ID}`, staffFetch());
+    fireEvent.click(await screen.findByRole("button", { name: "Publish" }));
+
+    // ADR-017: publication stores the next 7 days; later days follow day by day.
+    expect(screen.getByRole("group", { name: "Publish" })).toHaveTextContent(
+      "Publish this schedule? Trips are generated for the next 7 days, then day by day as each day " +
+        "comes within 7 days, and passengers see them. Later days show as planned trips."
+    );
+    expect(screen.getByRole("group", { name: "Publish" })).not.toHaveTextContent("last day");
   });
 
   it("test_fr_net_04_withdraw_schedule", async () => {
