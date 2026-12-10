@@ -3,10 +3,11 @@ from uuid import UUID
 
 from flask import Blueprint, current_app, g, request
 
+from platform_common.auth import require_auth
 from platform_common.runtime import error_response, utc_instant
 from ticketing.backfill import DependencyUnavailable, TripNotFound
 from ticketing.catalogue import InvalidInput
-from ticketing.http_api import register_error_handlers, verified_subject
+from ticketing.http_api import register_error_handlers
 from ticketing.occupancy_repository import OccupancyRepository
 from ticketing.occupancy_service import OccupancyService
 
@@ -65,8 +66,8 @@ def current_occupancy(trip_id):
 
 
 @occupancy.get("/admin/trips/<trip_id>/occupancy")
+@require_auth("staff")
 def occupancy_history(trip_id):
-    verified_subject("staff")
     identifier = trip_uuid(trip_id)
     start, end = history_bound("from"), history_bound("until")
     if start is not None and end is not None and start >= end:

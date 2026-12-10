@@ -6,7 +6,7 @@ import hashlib
 import hmac
 import json
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import jwt
 import pytest
@@ -142,6 +142,7 @@ def test_nfr_sec_01_alg_none_and_hs256_with_public_key_rejected(harness, signing
     [
         {"iss": "ticketing"},
         {"aud": "someone-else"},
+        {"aud": ["metroisjustabus"]},
         {"iss": None},
         {"aud": None},
         {"sub": None},
@@ -150,12 +151,23 @@ def test_nfr_sec_01_alg_none_and_hs256_with_public_key_rejected(harness, signing
         {"iat": None},
         {"sub": "not-a-uuid"},
         {"role": "admin"},
+        {"extra_claim": "unexpected"},
     ],
     ids=lambda changes: ",".join(f"{key}={value}" for key, value in changes.items()),
 )
 def test_nfr_sec_01_wrong_issuer_or_audience_rejected(harness, changes):
     # Also covers missing required claims and claim values outside the token contract.
     assert_unauthenticated(harness.get("/any", f"Bearer {harness.token(**changes)}"), harness)
+
+
+def test_nfr_sec_01_future_issue_time_rejected(harness):
+    token = harness.token(issued_at=ISSUED_AT + timedelta(seconds=1))
+    assert_unauthenticated(harness.get("/any", f"Bearer {token}"), harness)
+
+
+def test_nfr_sec_01_wrong_lifetime_rejected(harness):
+    token = harness.token(exp=int(ISSUED_AT.timestamp()) + 3600)
+    assert_unauthenticated(harness.get("/any", f"Bearer {token}"), harness)
 
 
 @pytest.mark.parametrize(

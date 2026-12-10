@@ -3,8 +3,9 @@ from decimal import Decimal, InvalidOperation
 from functools import partial
 from uuid import UUID
 
-from flask import Blueprint, current_app, request
+from flask import Blueprint, current_app, g, request
 
+from platform_common.auth import require_auth
 from ticketing.catalogue import (
     CatalogueService,
     InvalidInput,
@@ -12,7 +13,7 @@ from ticketing.catalogue import (
     validate_terms,
 )
 from ticketing.catalogue_repository import catalogue_transaction
-from ticketing.http_api import register_error_handlers, verified_subject
+from ticketing.http_api import register_error_handlers
 
 catalogue = Blueprint("catalogue", __name__, url_prefix="/api/v1")
 register_error_handlers(catalogue)
@@ -55,8 +56,8 @@ def get_type(type_id):
 
 
 @catalogue.get("/admin/ticket-types")
+@require_auth("staff")
 def list_staff_types():
-    verified_subject("staff")
     values = request.args.getlist("active")
     if not values:
         return service().staff_types(None)
@@ -66,16 +67,16 @@ def list_staff_types():
 
 
 @catalogue.post("/admin/ticket-types")
+@require_auth("staff")
 def create_type():
-    staff_id = verified_subject("staff")
     key = request.headers.get("Idempotency-Key")
     if not key:
         raise InvalidInput("A creation request key is required.")
     terms = request_terms()
-    return service().create(staff_id, key, terms), 201
+    return service().create(g.principal.account_id, key, terms), 201
 
 
 @catalogue.put("/admin/ticket-types/<type_id>")
+@require_auth("staff")
 def replace_type(type_id):
-    verified_subject("staff")
     return service().replace(identifier(type_id), request_terms())
