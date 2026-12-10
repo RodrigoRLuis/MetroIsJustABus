@@ -90,15 +90,56 @@ Evidence from commands run during implementation on 2026-12-10. Each claim: Comm
 | `ServiceErrorRate` fires for the specified conditions only (4.3) | NFR-OBS-05 | PASS |
 | Runbook and ADR-014 updated (5.1) | NFR-MNT-03 | PASS |
 | Collection and dashboard on the production VM | NFR-OBS-02 | DEFERRED |
-| CI development deploy check of the proxy 404s | NFR-SEC-05 | DEFERRED |
+| CI development deploy check of the proxy 404s | NFR-SEC-05 | PASS |
+| Failure scenarios: restart, backend down, collector down (review fixes) | NFR-OBS-02 | PASS |
+| Backend down: collection resumes without manual action | NFR-OBS-02 | DEFERRED |
 
 ### Deferred
 
 - **Production VM.** The VM uses the same compose file and Prometheus configuration that were checked locally, but only a deploy can run there. Follow-up: after the first production deploy of this change, open Grafana → Services and check that the three services are UP with traffic. On the VM, check that `curl -s -o /dev/null -w '%{http_code}' http://localhost:8080/api/core/metrics` prints `404`, and record both here or in the PR.
-- **CI step.** The new 404 and `/metrics` checks in the development deploy job were run by hand with the same commands (3.2). They run in CI on the first push of this branch. Follow-up: the PR's green `container-build-and-deploy-check` job is the evidence.
+- **Backend down, recovery.** `alerts.test.yml` shows the dashboard reading a stopped backend as down, and the local stack showed `up=0` for a stopped ticketing (4.2). That the target comes back without manual action is Prometheus's own retry on every scrape interval, and it was not observed here, because the local stack was removed before ticketing was restarted. Follow-up: during the first production check, run `dc restart ticketing` and confirm that the Services dashboard shows it UP again within 30 s.
 
 ### Deviations from the plan
 
 - TD-006: the rate window is `[2m]`, not `[5m]`, approved by the change author during implementation. The spec's requirement sentence names that window. See 4.3.
 - `install_metrics` takes the component name, for its log lines, and its `before_request` hook also catches its own errors (2.2–2.3).
 - Pre-existing and not caused by this change: `test_nfr_sec_02_key_step_exports_a_valid_pair_without_printing_it` fails on this Windows machine (`bash` and `openssl`), and fails the same way without the change (2.4).
+
+## Review fixes (PR review, 2026-12-10)
+
+### CI development deploy check
+
+- **Claim:** the development deploy job ran the new checks: the backend serves `/metrics` and the proxy answers 404 for the three paths.
+- **Command:** CI/CD Pipeline run 48551773336 on `c2dbfd0`, job "Container Build & Development Deployment": https://github.com/RodrigoRLuis/MetroIsJustABus/actions/runs/48551773336/job/149181645944
+- **Exit code:** success
+- **Verdict:** PASS (previously DEFERRED)
+
+### Failure scenarios with named tests
+
+- **Claim:** every failure scenario of the delta spec now has a named test:
+  - "Service restarts": the `alerts.test.yml` case "Service restarts". Core's counters reset at 5m30s: no negative rate and no `ServiceErrorRate`.
+  - "Backend down": the `alerts.test.yml` case "Backend down". The dashboard's `up` query reads ticketing as 0 and the others as 1. Recovery stays DEFERRED (see Deferred).
+  - "Metrics collector down": `test_nfr_obs_02_requests_served_when_metrics_never_scraped`.
+- **Command:** `promtool test rules alerts.test.yml` (`prom/prometheus:v3.16.0`); `python -m pytest tests/test_request_metrics.py`
+- **Exit code:** 0 (`SUCCESS`); 0 (12 passed)
+- **Verdict:** PASS
+- **Notes:** to check that the restart case can fail, the same case ran with `delta()` (which ignores counter resets) in place of `rate()`. promtool exits 1 at 6m with a negative value.
+
+### Client-controlled method label
+
+- **Claim:** a method outside GET, POST, PUT, PATCH, DELETE, HEAD and OPTIONS is labelled `other`, so unknown method tokens add no series (`test_nfr_obs_02_unknown_method_labelled_other`).
+- **Command:** `python -m pytest tests/test_request_metrics.py`
+- **Exit code:** 0
+- **Verdict:** PASS
+
+### Correlation ID in metrics errors
+
+- **Claim:** `install_runtime` installs the metrics hook after the correlation hook, so a metrics error is logged with the request's correlation ID (Invariant 13, `test_nfr_obs_03_metrics_hook_runs_after_correlation_hook`).
+- **Command:** `python -m pytest tests/test_request_metrics.py`
+- **Exit code:** 0
+- **Verdict:** PASS
+
+### Artifact corrections
+
+- Task 1.1 now says that ticketing's contract has no `tags` or `x-implemented` on runtime endpoints, which is how it was implemented.
+- The proposal's `Requirements:` line adds NFR-DAT-01 (Must), which "Service metrics collection" implements.

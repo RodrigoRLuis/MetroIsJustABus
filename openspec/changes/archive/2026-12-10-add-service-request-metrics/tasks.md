@@ -2,7 +2,7 @@
 
 ## 1. Contracts
 
-- [x] 1.1 Add `GET /metrics` to `contracts/openapi/core-v1.yaml`, `ticketing-v1.yaml` and `notification-v1.yaml`, with `tags: [runtime]`, `x-implemented: true`, a `200` `text/plain` response and a description saying the endpoint is internal and not routed by the web proxy. Add `test_nfr_obs_02_metrics_endpoint_documented_in_every_backend_contract` to `tests/test_contracts.py`. Verify: `python -m pytest tests/test_contracts.py` passes, and the OpenAPI validator in that file accepts all three files. (Refs: NFR-OBS-02, NFR-COM-03, TD-007)
+- [x] 1.1 Add `GET /metrics` to `contracts/openapi/core-v1.yaml`, `ticketing-v1.yaml` and `notification-v1.yaml`, in each file's own style for runtime endpoints (core and notification: `tags: [runtime]`, `x-implemented: true`; ticketing's `/health` and `/version` use neither, so its `/metrics` doesn't either), with a `200` `text/plain` response and a description saying the endpoint is internal and not routed by the web proxy. Add `test_nfr_obs_02_metrics_endpoint_documented_in_every_backend_contract` to `tests/test_contracts.py`. Verify: `python -m pytest tests/test_contracts.py` passes, and the OpenAPI validator in that file accepts all three files. (Refs: NFR-OBS-02, NFR-COM-03, TD-007)
 
 ## 2. Shared request-metrics hook
 

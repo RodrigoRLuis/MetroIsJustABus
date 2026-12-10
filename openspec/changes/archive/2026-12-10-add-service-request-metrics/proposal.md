@@ -4,7 +4,7 @@
 
 `add-broker-observability` (#141) added Prometheus, Grafana and a Broker dashboard. No backend exposes HTTP metrics yet, though, so nobody can see the traffic, errors or latency of core, ticketing and notification. Those are what a demo or an incident needs first, and NFR-OBS-02 currently covers only the broker. Issue #153 closes that gap with one shared middleware, a scrape job per service, a provisioned Services dashboard and an alert on a sustained server-error rate.
 
-Requirements: NFR-OBS-02 (Must), NFR-OBS-05 (Should), NFR-SEC-05 (Should)
+Requirements: NFR-OBS-02 (Must), NFR-OBS-05 (Should), NFR-SEC-05 (Should), NFR-DAT-01 (Must)
 
 ## What Changes
 

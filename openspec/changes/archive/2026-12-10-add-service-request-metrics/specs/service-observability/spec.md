@@ -22,6 +22,11 @@ Implements: NFR-OBS-02
 - **WHEN** a client requests `/api/v1/no-such-thing/123` and the service answers 404
 - **THEN** the request is counted under the fixed unmatched route value, so the raw path never becomes a label
 
+#### Scenario: Unknown method
+
+- **WHEN** a client sends a request with a method token such as `FOO`, outside GET, POST, PUT, PATCH, DELETE, HEAD and OPTIONS
+- **THEN** the request is counted under one fixed method value, so the client's token never becomes a label
+
 #### Scenario: Operational endpoints not counted
 
 - **WHEN** the healthcheck calls `/health` every 5 s and Prometheus calls `/metrics` every 15 s
