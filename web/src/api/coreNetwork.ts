@@ -110,13 +110,44 @@ export interface Trip {
   stops: TripStop[];
 }
 
+/**
+ * A trip of a day after core's rolling window of 7 days, computed on each request and never stored
+ * (`ProjectedTrip` in core-v1.yaml, ADR-015). It has no trip_id, so nothing links to it.
+ */
+export interface ProjectedTrip {
+  projected: true;
+  line_id: string;
+  schedule_id: string;
+  schedule_trip_id: string;
+  service_day: string;
+  status: "scheduled" | "cancelled";
+  capacity: number;
+  stops: TripStop[];
+}
+
+/** An item of the trip list when projected trips are asked for. */
+export type ListedTrip = Trip | ProjectedTrip;
+
+export const isProjected = (trip: ListedTrip): trip is ProjectedTrip =>
+  "projected" in trip && trip.projected;
+
 interface ItemList<T> {
   items: T[];
 }
 
-interface TripPage extends ItemList<Trip> {
+interface TripPage extends ItemList<ListedTrip> {
   next_cursor: string | null;
 }
+
+interface TripRange {
+  lineId?: string;
+  from: string;
+  to: string;
+}
+
+/** Stored trips merge by trip_id; projected ones by template trip and day (TD-006). */
+const tripKey = (trip: ListedTrip) =>
+  isProjected(trip) ? `projected:${trip.schedule_trip_id}:${trip.service_day}` : `trip:${trip.trip_id}`;
 
 // A line's trips for one day fit in a few pages; the cap stops a misbehaving cursor from looping.
 const TRIP_PAGE_LIMIT = 500;
@@ -183,8 +214,21 @@ export class CoreNetworkClient {
     return this.client.get<Trip>(`/api/v1/trips/${id(tripId)}`);
   }
 
-  async listTripsForDay(lineId: string, serviceDay: string): Promise<Trip[]> {
-    const { trips } = await this.listTripsInRange({ lineId, from: serviceDay, to: serviceDay });
+  listTripsForDay(lineId: string, serviceDay: string): Promise<Trip[]>;
+  listTripsForDay(
+    lineId: string,
+    serviceDay: string,
+    options: { includeProjected: true }
+  ): Promise<ListedTrip[]>;
+  async listTripsForDay(
+    lineId: string,
+    serviceDay: string,
+    options: { includeProjected?: boolean } = {}
+  ): Promise<ListedTrip[]> {
+    const { trips } = await this.listTrips(
+      { lineId, from: serviceDay, to: serviceDay },
+      options.includeProjected ?? false
+    );
     // Ordered by departure from the first stop, not by updated_at as the endpoint returns them.
     return trips.sort((a, b) => instant(a.stops[0].scheduled_at) - instant(b.stops[0].scheduled_at));
   }
@@ -193,12 +237,25 @@ export class CoreNetworkClient {
    * Trips of the service days from `from` to `to`, inclusive, optionally of one line. Reads at most
    * MAX_TRIP_PAGES pages; `truncated` says more remained (TD-006 of add-web-staff-operations).
    */
-  async listTripsInRange(range: {
-    lineId?: string;
-    from: string;
-    to: string;
-  }): Promise<{ trips: Trip[]; truncated: boolean }> {
-    const trips: Trip[] = [];
+  listTripsInRange(range: TripRange): Promise<{ trips: Trip[]; truncated: boolean }>;
+  listTripsInRange(
+    range: TripRange & { includeProjected: true }
+  ): Promise<{ trips: ListedTrip[]; truncated: boolean }>;
+  listTripsInRange(
+    range: TripRange & { includeProjected?: boolean }
+  ): Promise<{ trips: ListedTrip[]; truncated: boolean }> {
+    return this.listTrips(range, range.includeProjected ?? false);
+  }
+
+  /**
+   * With `includeProjected`, days after core's rolling window come as projected trips after the
+   * stored ones (ADR-015). Staff pages never ask for them: they list only trips they can act on.
+   */
+  private async listTrips(
+    range: TripRange,
+    includeProjected: boolean
+  ): Promise<{ trips: ListedTrip[]; truncated: boolean }> {
+    const trips: ListedTrip[] = [];
     let cursor: string | undefined;
     for (let page = 0; page < MAX_TRIP_PAGES; page += 1) {
       const result = await this.client.get<TripPage>(
@@ -206,17 +263,24 @@ export class CoreNetworkClient {
           line_id: range.lineId,
           service_day_from: range.from,
           service_day_to: range.to,
+          include_projected: includeProjected ? "true" : undefined,
           limit: TRIP_PAGE_LIMIT,
           cursor,
         })
       );
       // A trip updated while paging comes back on a later page with a newer snapshot (TD-014).
       // Instants are compared parsed: `utc_instant` allows fractional seconds, so text order is wrong.
+      // A projected trip has no updated_at: the later computation wins.
       for (const trip of result.items) {
-        const known = trips.findIndex((t) => t.trip_id === trip.trip_id);
+        const known = trips.findIndex((t) => tripKey(t) === tripKey(trip));
+        const previous = trips[known];
         if (known === -1) {
           trips.push(trip);
-        } else if (instant(trip.updated_at) >= instant(trips[known].updated_at)) {
+        } else if (
+          isProjected(trip) ||
+          isProjected(previous) ||
+          instant(trip.updated_at) >= instant(previous.updated_at)
+        ) {
           trips[known] = trip;
         }
       }

@@ -114,8 +114,8 @@ export interface Page<T> {
 }
 
 /**
- * A publication writes up to 90 days of trips in one transaction, so staff writes wait 10 s per
- * attempt. They are never retried by the client: only staff decide to send them again (TD-002).
+ * A publication writes up to 7 days of trips in one transaction (ADR-015); staff writes still wait
+ * 10 s per attempt. They are never retried by the client: only staff decide to send them again (TD-002).
  */
 export const STAFF_WRITE_TIMEOUT_MS = 10_000;
 

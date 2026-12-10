@@ -50,8 +50,11 @@ export function revisitedStops(stops: LineStopInput[]): string[] {
   return [...again];
 }
 
-/** The window holds at most 90 service days (TD-003 of add-core-schema-and-contracts). */
-export const MAX_WINDOW_DAYS = 90;
+/**
+ * The window holds at most 366 service days, a year with a leap day (TD-009 of
+ * add-rolling-trip-generation; core's migration 013).
+ */
+export const MAX_WINDOW_DAYS = 366;
 
 const DEPARTURE = /^([01][0-9]|2[0-3]):[0-5][0-9]$/;
 
