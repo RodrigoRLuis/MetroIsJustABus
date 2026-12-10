@@ -10,7 +10,9 @@ from core.accounts import passwords
 from core.accounts.model import (
     Account,
     AccountGone,
+    CurrentPasswordIncorrect,
     InvalidCredentials,
+    PasswordUnchanged,
     StaffAccountNotDeletable,
 )
 from core.accounts.service import AccountService
@@ -91,6 +93,63 @@ def test_fr_acc_03_no_token_unauthenticated(method, header):
     assert validate_response("/api/v1/accounts/me", method, 401, response.json) == []
 
 
+PASSWORD_PATH = "/api/v1/accounts/me/password"
+PASSWORD_CHANGE = {"current_password": "correct-horse-1", "new_password": "new-password-22"}
+
+
+def passenger_token(test_client) -> dict:
+    # Signed by the app's own issuer at its fixed clock's instant, so the app accepts it.
+    issuer = test_client.application.extensions["core.token_issuer"]
+    return {"Authorization": f"Bearer {issuer.issue(uuid.uuid4(), 'passenger', NOW)}"}
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        dict(PASSWORD_CHANGE, new_password="x" * 11),
+        dict(PASSWORD_CHANGE, new_password="x" * 201),
+        {"new_password": PASSWORD_CHANGE["new_password"]},
+        dict(PASSWORD_CHANGE, current_password=12345678901234),
+        {},
+        dict(PASSWORD_CHANGE, email="ana@example.org"),
+    ],
+    ids=["11-chars", "201-chars", "missing-current", "non-string", "empty-body", "extra-field"],
+)
+def test_fr_acc_03_change_password_invalid_body_rejected_before_database(payload):
+    # The database is unreachable: a 400 proves the body is checked before any database access.
+    test_client = client()
+    response = test_client.post(PASSWORD_PATH, headers=passenger_token(test_client), json=payload)
+
+    assert response.status_code == 400
+    assert response.json["error"]["code"] == "VALIDATION_ERROR"
+    assert validate_response(PASSWORD_PATH, "post", 400, response.json) == []
+    assert PASSWORD_CHANGE["current_password"] not in response.get_data(as_text=True)
+
+
+@pytest.mark.parametrize(
+    "header", [None, "Bearer not-a-jwt", "Basic YW5hOnB3"], ids=["no-header", "malformed", "basic"]
+)
+def test_fr_acc_03_change_password_no_token_unauthenticated(header):
+    headers = {"Authorization": header} if header else {}
+    response = client().post(PASSWORD_PATH, headers=headers, json=PASSWORD_CHANGE)
+
+    # 401 and not 503: the token is checked before the unreachable database is touched.
+    assert response.status_code == 401
+    assert response.json["error"]["code"] == "AUTHENTICATION_REQUIRED"
+    assert validate_response(PASSWORD_PATH, "post", 401, response.json) == []
+
+
+def test_fr_acc_03_change_password_database_down_dependency_unavailable():
+    test_client = client()
+    response = test_client.post(
+        PASSWORD_PATH, headers=passenger_token(test_client), json=PASSWORD_CHANGE
+    )
+
+    assert response.status_code == 503
+    assert response.json["error"]["code"] == "DEPENDENCY_UNAVAILABLE"
+    assert validate_response(PASSWORD_PATH, "post", 503, response.json) == []
+
+
 def test_nfr_sec_06_hash_is_salted_argon2id():
     first, second = (passwords.hash_password("same password!") for _ in range(2))
 
@@ -136,6 +195,31 @@ class FakeStore:
         row = self.accounts.get(account_id)
         return (row["account"].role, row["deleted"]) if row else None
 
+    def find_password_hash(self, account_id):
+        row = self.accounts.get(account_id)
+        return row["hash"] if row and not row["deleted"] else None
+
+    def replace_password_hash(self, account_id, expected_hash, new_hash):
+        row = self.accounts.get(account_id)
+        if row and not row["deleted"] and row["hash"] == expected_hash:
+            row["hash"] = new_hash
+            return True
+        return False
+
+
+class LosingStore(FakeStore):
+    """A concurrent change committed between the read and the compare-and-set."""
+
+    def replace_password_hash(self, account_id, expected_hash, new_hash):
+        return False
+
+
+class ReadOnlyStore(FakeStore):
+    """Fails the test on any password write."""
+
+    def replace_password_hash(self, account_id, expected_hash, new_hash):
+        raise AssertionError("the store must not be written")
+
 
 class FakeOutbox:
     def __init__(self):
@@ -176,6 +260,91 @@ def test_fr_acc_02_login_issues_token_with_injected_clock():
     assert token == f"token-for-{account_id}-passenger-{int(NOW.timestamp())}"
     with pytest.raises(InvalidCredentials):
         service.login(f"{account_id}@example.org", "wrong password!", FakeIssuer())
+
+
+def test_fr_acc_03_change_password_service_swaps_hash():
+    store = FakeStore()
+    account_id, other_id = store.add(), store.add()
+    old_hash, other_hash = store.accounts[account_id]["hash"], store.accounts[other_id]["hash"]
+    service = AccountService(store, FixedClock(NOW))
+
+    service.change_password(account_id, "correct-horse-1", "new-password-22")
+
+    new_hash = store.accounts[account_id]["hash"]
+    assert new_hash != old_hash and new_hash.startswith("$argon2id$")
+    assert passwords.verify_password(new_hash, "new-password-22")
+    assert not passwords.verify_password(new_hash, "correct-horse-1")
+    assert store.accounts[other_id]["hash"] == other_hash
+
+
+@pytest.mark.parametrize(
+    "current", ["", " ", "correct-horse-2", "Correct-horse-1", "other-password-9"],
+    ids=["empty", "blank", "near-miss", "case", "other-accounts"],
+)
+def test_fr_acc_03_change_password_wrong_current_unchanged(current):
+    store = FakeStore()
+    account_id = store.add()
+    store.add(password="other-password-9")
+    before = store.accounts[account_id]["hash"]
+    service = AccountService(store, FixedClock(NOW))
+
+    with pytest.raises(CurrentPasswordIncorrect):
+        service.change_password(account_id, current, "new-password-22")
+
+    assert store.accounts[account_id]["hash"] == before
+
+
+def test_fr_acc_03_change_password_lost_race_is_incorrect():
+    store = LosingStore()
+    account_id = store.add()
+    before = store.accounts[account_id]["hash"]
+
+    with pytest.raises(CurrentPasswordIncorrect):
+        AccountService(store, FixedClock(NOW)).change_password(
+            account_id, "correct-horse-1", "new-password-22"
+        )
+    assert store.accounts[account_id]["hash"] == before
+
+
+def test_fr_acc_03_change_password_unchanged_rejected(monkeypatch):
+    store = ReadOnlyStore()
+    account_id = store.add()
+    before = store.accounts[account_id]["hash"]
+    hashed = []
+    monkeypatch.setattr(passwords, "hash_password", lambda password: hashed.append(password))
+
+    with pytest.raises(PasswordUnchanged):
+        AccountService(store, FixedClock(NOW)).change_password(
+            account_id, "correct-horse-1", "correct-horse-1"
+        )
+
+    assert store.accounts[account_id]["hash"] == before
+    assert hashed == []  # rejected before the new password is hashed (TD-001)
+
+
+def test_fr_acc_03_change_password_unchanged_wrong_current_is_incorrect():
+    # A wrong current password is reported first, even when the new password equals it (TD-001).
+    store = ReadOnlyStore()
+    account_id = store.add()
+    before = store.accounts[account_id]["hash"]
+
+    with pytest.raises(CurrentPasswordIncorrect):
+        AccountService(store, FixedClock(NOW)).change_password(
+            account_id, "wrong-password-1", "wrong-password-1"
+        )
+
+    assert store.accounts[account_id]["hash"] == before
+
+
+def test_fr_acc_03_change_password_missing_or_deleted_account_gone():
+    store = FakeStore()
+    deleted_id = store.add()
+    store.accounts[deleted_id]["deleted"] = True
+    service = AccountService(store, FixedClock(NOW))
+
+    for account_id in (deleted_id, uuid.uuid4()):
+        with pytest.raises(AccountGone):
+            service.change_password(account_id, "correct-horse-1", "new-password-22")
 
 
 def test_fr_acc_05_service_appends_one_event_and_is_idempotent():
