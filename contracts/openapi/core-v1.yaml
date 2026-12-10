@@ -173,6 +173,47 @@ paths:
           description: Staff accounts cannot be deleted this way; only a passenger deletes their own account.
         "503": {$ref: "#/components/responses/DependencyUnavailable"}
 
+  /api/v1/accounts/me/password:
+    post:
+      tags: [accounts]
+      operationId: changeOwnPassword
+      summary: Change the authenticated account's password
+      description: >-
+        Replaces the password of the account named by the token, passenger or staff, when current_password
+        matches and new_password differs from it. Every wrong current password gets the same 422 answer, and
+        nothing changes. The request is
+        not idempotent: repeating it after a 204 answers 422, because the current password has changed.
+        Access tokens issued before the change stay valid until they expire, at most 30 minutes later
+        (ADR-005); this operation does not revoke them.
+      x-implemented: true
+      x-feature: FEAT-CORE-02
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/PasswordChange"}
+            example: {current_password: correct-horse-battery, new_password: purple-elephant-sky}
+      responses:
+        "204": {description: Password changed}
+        "400": {$ref: "#/components/responses/ValidationError"}
+        "401": {$ref: "#/components/responses/AuthenticationRequired"}
+        "422":
+          description: >-
+            CURRENT_PASSWORD_INCORRECT when current_password does not match the stored password, with the same
+            answer for every wrong value; PASSWORD_UNCHANGED when current_password matches and new_password is
+            the same value. A wrong current_password is reported first. Nothing is changed. Not a 401, because
+            the token is valid and the client must not sign the user out.
+          content:
+            application/json:
+              schema: {$ref: "../schemas/error-v1.schema.json"}
+              examples:
+                currentPasswordIncorrect:
+                  value: {error: {code: CURRENT_PASSWORD_INCORRECT, message: The current password is wrong., correlation_id: 6f1d0c2a-6a4e-4a43-9d1e-3c8f6b0a9e21}}
+                passwordUnchanged:
+                  value: {error: {code: PASSWORD_UNCHANGED, message: The new password is the same as the current one., correlation_id: 6f1d0c2a-6a4e-4a43-9d1e-3c8f6b0a9e21}}
+        "503": {$ref: "#/components/responses/DependencyUnavailable"}
+
   /api/v1/stops:
     get:
       tags: [network]
@@ -1478,6 +1519,14 @@ components:
       additionalProperties: false
       properties:
         display_name: {type: string, minLength: 1, maxLength: 100}
+    PasswordChange:
+      description: current_password follows the login bounds, new_password the registration bounds.
+      type: object
+      required: [current_password, new_password]
+      additionalProperties: false
+      properties:
+        current_password: {type: string, minLength: 1, maxLength: 200}
+        new_password: {type: string, minLength: 12, maxLength: 200}
     Account:
       type: object
       required: [account_id, email, display_name, role, created_at]
