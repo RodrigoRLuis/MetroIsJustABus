@@ -162,10 +162,11 @@ export function StaffReadError({ error, onRetry }: { error: ApiError; onRetry: (
 // ---- Writes (TD-002) ----
 
 /**
- * A create is never resent by itself; a change, and a create sent with the draft's idempotency key,
- * are safe to send again (TD-002 of both staff changes).
+ * A create is never resent by itself; a change, a create sent with the draft's idempotency key, and a
+ * create that core keeps unique (a repeat answers 409) are safe to send again (TD-002 of both staff
+ * changes, TD-003 of add-web-staff-accounts).
  */
-export type WriteKind = "create" | "keyed-create" | "change";
+export type WriteKind = "create" | "keyed-create" | "unique-create" | "change";
 
 /** No definitive answer: the write may or may not have been committed. */
 export function isUnconfirmed(error: ApiError): boolean {
@@ -195,6 +196,7 @@ const CODE_KEY: Record<string, TranslationKey> = {
   DISRUPTION_CLOSED: "staff.error.disruptionClosed",
   IDEMPOTENCY_CONFLICT: "staff.error.idempotencyConflict",
   INVALID_INPUT: "staff.error.validation",
+  EMAIL_ALREADY_REGISTERED: "staff.error.emailTaken",
 };
 
 export type Feedback =
@@ -289,6 +291,7 @@ export function useDraftKey() {
 const UNCONFIRMED_KEY: Record<WriteKind, TranslationKey> = {
   create: "staff.error.unconfirmedCreate",
   "keyed-create": "staff.error.unconfirmedKeyedCreate",
+  "unique-create": "staff.error.unconfirmedUniqueCreate",
   change: "staff.error.unconfirmedChange",
 };
 

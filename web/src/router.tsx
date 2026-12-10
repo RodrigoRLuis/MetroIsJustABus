@@ -26,6 +26,7 @@ export const STAFF_ROUTES = [
   "/staff/validations",
   "/staff/occupancy",
   "/staff/activity",
+  "/staff/accounts",
 ] as const;
 
 export type KnownRoute =

@@ -1,4 +1,5 @@
 import type { BackendClient } from "./client";
+import type { Account, RegisterAccountInput } from "./coreAccounts";
 import { type Disruption, type DisruptionStatus, type TemplateTrip, type Trip, withQuery } from "./coreNetwork";
 
 // Shapes of the staff operations in contracts/openapi/core-v1.yaml and of stop-v2, line-v2 and
@@ -236,5 +237,18 @@ export class CoreAdminClient {
 
   overrideCapacity(token: string, tripId: string, capacity: number): Promise<Trip> {
     return this.write("put", `/api/v1/admin/trips/${id(tripId)}/capacity`, token, { capacity });
+  }
+
+  /** Every active staff account, oldest first, in one page (TD-004 of add-staff-account-creation). */
+  async listStaffAccounts(token: string): Promise<Account[]> {
+    return (await this.client.get<ItemList<Account>>("/api/v1/admin/accounts?role=staff", { token })).items;
+  }
+
+  /**
+   * No Idempotency-Key: core keeps emails unique, so sending it again answers 409 instead of creating
+   * a second account (TD-003).
+   */
+  createStaffAccount(token: string, input: RegisterAccountInput): Promise<Account> {
+    return this.write("post", "/api/v1/admin/accounts", token, input);
   }
 }
