@@ -18,6 +18,19 @@ Implements: FR-VAL-01, FR-VAL-03, FR-VAL-05, FR-VAL-06, FR-TKT-06, FR-TKT-08, FR
 - **THEN** only its scheduled trips between their first and last served stop's expected times are offered, ordered by departure, read from yesterday's and today's service days
 - **AND** the stops offered are the served stops and diversion alternatives with another served stop after them, never the terminal
 
+#### Scenario: Trip running past midnight
+
+- **GIVEN** a trip of the 2026-12-06 service day from 23:50 to 00:20 Lisbon
+- **WHEN** the passenger chooses its line at 00:05 on 2026-12-07
+- **THEN** the trips of the 2026-12-06 and 2026-12-07 service days are read, the trip is offered, and the next stop is the one expected at 00:10
+
+#### Scenario: Clock change
+
+- **GIVEN** Lisbon moves to UTC+1 at 01:00 UTC on 2027-03-28 and back to UTC+0 at 01:00 UTC on 2026-10-25
+- **WHEN** the passenger chooses a line at 00:30 Lisbon on either day, at 00:30 Lisbon the day after the spring change, or at 23:30 Lisbon at the end of the 25-hour autumn day
+- **THEN** the read service days are always the Lisbon day before and the Lisbon day itself
+- **AND** a trip expected at 00:50 UTC, 01:10 UTC and 01:20 UTC on 2027-03-28 (00:50 WET, 02:10 and 02:20 WEST) is offered at 01:05 UTC, with the second stop next, and not at 01:20 UTC, because its window is read from instants
+
 #### Scenario: Boarding refused
 
 - **WHEN** Ticketing answers `rejected` with `TICKET_NOT_YET_VALID`, `TICKET_EXPIRED`, `TICKET_EXHAUSTED`, `TRIP_CANCELLED`, `TRIP_WITHDRAWN` or `TRIP_OUTSIDE_BOARDING_WINDOW`

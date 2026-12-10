@@ -27,7 +27,7 @@ import {
   ticketingFetch,
   tokenFor,
 } from "../test/ticketFixtures";
-import { boardingStops, nextStop, pendingBoardingKey, runningTrips } from "./boarding";
+import { boardingServiceDays, boardingStops, nextStop, pendingBoardingKey, runningTrips } from "./boarding";
 
 // Boarding with a ticket at the simulated validator (#152). NOW is 2026-12-07T10:00:00Z, 10:00 in Lisbon.
 
@@ -218,11 +218,13 @@ describe("Boarding with a ticket", () => {
     const reasons: Array<[string, string]> = [
       ["TICKET_NOT_YET_VALID", "Boarding refused: this ticket is not valid yet. No journey was used."],
       ["TICKET_EXPIRED", "Boarding refused: this ticket has expired. No journey was used."],
-      ["TICKET_EXHAUSTED", "Boarding refused: this ticket has no journeys left."],
+      ["TICKET_EXHAUSTED", "Boarding refused: this ticket has no journeys left. No journey was used."],
       ["TRIP_CANCELLED", "Boarding refused: this trip is cancelled. No journey was used."],
       ["TRIP_WITHDRAWN", "Boarding refused: this trip no longer runs. No journey was used."],
       ["TRIP_OUTSIDE_BOARDING_WINDOW", "Boarding refused: this trip is not running at the moment. No journey was used."],
       ["TICKET_SUSPENDED", "Boarding refused (TICKET_SUSPENDED). No journey was used."],
+      // A code that is also an Object.prototype member is still an unknown code.
+      ["constructor", "Boarding refused (constructor). No journey was used."],
     ];
     for (const [code, text] of reasons) {
       cleanup();
@@ -357,6 +359,26 @@ describe("Boarding with a ticket", () => {
     expect(runningTrips([late], Date.parse(at("00:05")))).toEqual([late]);
     expect(runningTrips([late], Date.parse(at("00:20")))).toEqual([]);
     expect(nextStop(boardingStops(late), Date.parse(at("00:05")))).toBe(SODRE);
+
+    // Clock changes: Lisbon moves to UTC+1 at 01:00 UTC on 2027-03-28 and back to UTC+0 at 01:00 UTC on 2026-10-25.
+    // Cases: 00:30 Lisbon on each change day, 00:30 the day after the spring one, 23:30 at the end of the 25-hour day.
+    expect(boardingServiceDays(Date.parse("2027-03-28T00:30:00Z"))).toEqual({ from: "2027-03-27", to: "2027-03-28" });
+    expect(boardingServiceDays(Date.parse("2027-03-28T23:30:00Z"))).toEqual({ from: "2027-03-28", to: "2027-03-29" });
+    expect(boardingServiceDays(Date.parse("2026-10-25T23:30:00Z"))).toEqual({ from: "2026-10-24", to: "2026-10-25" });
+    expect(boardingServiceDays(Date.parse("2026-10-24T23:30:00Z"))).toEqual({ from: "2026-10-24", to: "2026-10-25" });
+    // A trip across the spring change: 00:50 WET, then 02:10 and 02:20 WEST. Its window is read from instants,
+    // so at 02:05 WEST (01:05 UTC) it is running and the next stop is the second.
+    const spring = {
+      ...trip(LATER, [
+        { ...stop(1, COMERCIO, "00:50"), expected_at: "2027-03-28T00:50:00Z" },
+        { ...stop(2, SODRE, "02:10"), expected_at: "2027-03-28T01:10:00Z" },
+        { ...stop(3, SANTOS, "02:20"), expected_at: "2027-03-28T01:20:00Z" },
+      ]),
+      service_day: "2027-03-28",
+    };
+    expect(runningTrips([spring], Date.parse("2027-03-28T01:05:00Z"))).toEqual([spring]);
+    expect(runningTrips([spring], Date.parse("2027-03-28T01:20:00Z"))).toEqual([]);
+    expect(nextStop(boardingStops(spring), Date.parse("2027-03-28T01:05:00Z"))).toBe(SODRE);
   });
 
   it("test_nfr_sec_01_board_only_on_usable_passenger_tickets", async () => {

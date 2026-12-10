@@ -35,7 +35,7 @@ Implements: FR-VAL-01, NFR-DAT-03
 **Board** opens a panel inside the ticket, with three steps:
 
 1. **The line.**
-2. **The trip.** Web reads the line's trips of yesterday's and today's Lisbon service days, so a trip past midnight is offered. It keeps the scheduled ones whose boarding window contains now, measured with the injected clock and the same window as ticketing. They are labelled by departure time, first stop and last stop.
+2. **The trip.** Web reads the line's trips of yesterday's and today's Lisbon service days, so a trip past midnight is offered. Yesterday is counted back from noon UTC of today, so a 23- or 25-hour clock-change day never skips or repeats a date, and the window is compared on `expected_at` instants, never on local times. It keeps the scheduled ones whose boarding window contains now, measured with the injected clock and the same window as ticketing. They are labelled by departure time, first stop and last stop.
 3. **The stop.** The offered stops are ticketing's boarding stops: served or alternative stops with another served stop after them, each offered once. The next stop expected at or after now is preselected, the stop where a passenger at the door most likely is.
 
 A ticket gets **Board** when it is `issued` with journeys left. Its validity window is not checked in the browser. Ticketing decides that, and answers `TICKET_NOT_YET_VALID` or `TICKET_EXPIRED` in words.
@@ -58,7 +58,7 @@ Pressing **Validate** creates an attempt:
 
 The attempt is saved per account in session storage before sending, as purchase intents are. Ticketing treats `validated_at` as part of the request's identity, so a retry must resend the very same body. Rebuilding it would get `409 IDEMPOTENCY_CONFLICT`.
 
-The request is sent once, with a **2 s** timeout. Ticketing may spend up to about 0.9 s fetching the trip before deciding, and NFR-PRF-02 targets 1 s. The shared client never retries a POST.
+The request is sent once, with a **2 s** timeout. The `openspec/config.yaml` row "validation decision 250 ms, 2 (50, 100 ms), 900 ms" is ticketing's own budget for deciding, including its core fetch, and NFR-PRF-02 targets 1 s. The web call waits above that budget, so a slow but successful decision is not cut off and turned into an unconfirmed boarding. The shared client never retries a POST.
 
 | Answer | Outcome | Attempt |
 |---|---|---|
@@ -73,6 +73,7 @@ Alternatives:
 
 - **Retry automatically.** Rejected. As with purchases, only the passenger decides to send again, and they see why.
 - **Keep the attempt in memory only.** Rejected. A reload after a lost answer would send a new key and could use a second journey.
+- **Time out at ticketing's 900 ms or NFR-PRF-02's 1 s.** Rejected. Network time comes on top of ticketing's budget, so decisions made in time would often show as unconfirmed.
 
 ### TD-003: One sentence per reason, and each says whether a journey was used
 

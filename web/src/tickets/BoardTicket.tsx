@@ -2,11 +2,8 @@ import { useCallback, useMemo, useState } from "react";
 import type { Trip } from "../api/coreNetwork";
 import { useResource } from "../api/useResource";
 import { ErrorNotice, Loading, useConsultation } from "../consultation/shared";
-import { lisbonDate } from "../format/time";
 import { useI18n } from "../i18n";
-import { boardingStops, nextStop, runningTrips } from "./boarding";
-
-const DAY_MS = 86_400_000;
+import { boardingServiceDays, boardingStops, nextStop, runningTrips } from "./boarding";
 
 export interface BoardingChoice {
   tripId: string;
@@ -44,9 +41,7 @@ export function BoardTicket({
       }
       return async () => {
         const nowMs = nowSeconds() * 1000;
-        const today = lisbonDate(new Date(nowMs));
-        const yesterday = lisbonDate(new Date(Date.parse(`${today}T12:00:00Z`) - DAY_MS));
-        const { trips: found } = await network.listTripsInRange({ lineId, from: yesterday, to: today });
+        const { trips: found } = await network.listTripsInRange({ lineId, ...boardingServiceDays(nowMs) });
         return runningTrips(found, nowMs);
       };
     }, [network, lineId, nowSeconds])

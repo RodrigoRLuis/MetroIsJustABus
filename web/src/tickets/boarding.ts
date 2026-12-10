@@ -2,6 +2,7 @@ import type { ApiError } from "../api/client";
 import { instant, type Trip } from "../api/coreNetwork";
 import type { ValidationInput } from "../api/ticketing";
 import { isUnavailable } from "../consultation/shared";
+import { lisbonDate } from "../format/time";
 
 // Boarding with a ticket at the simulated validator (FR-VAL-01, issue #152). Ticketing decides; these helpers
 // only offer the choices it can accept and keep a retry identical to the first attempt.
@@ -125,12 +126,14 @@ export function nextStop(stops: Array<{ stopId: string; expectedAt: string }>, n
   return (stops.find((stop) => instant(stop.expectedAt) >= nowMs) ?? stops[stops.length - 1])?.stopId ?? "";
 }
 
-/** Rejection reasons of ticketing-v1.yaml with a translated text; another code is shown as it is. */
-export const REJECTION_REASONS = [
-  "TICKET_NOT_YET_VALID",
-  "TICKET_EXPIRED",
-  "TICKET_EXHAUSTED",
-  "TRIP_CANCELLED",
-  "TRIP_WITHDRAWN",
-  "TRIP_OUTSIDE_BOARDING_WINDOW",
-] as const;
+const DAY_MS = 86_400_000;
+
+/**
+ * The Lisbon service days whose trips may be running at `nowMs`: yesterday's, for a trip past midnight, and
+ * today's (NFR-DAT-03). Yesterday is counted back from noon UTC of today, so a 23- or 25-hour day of a clock
+ * change never skips or repeats a date.
+ */
+export function boardingServiceDays(nowMs: number): { from: string; to: string } {
+  const today = lisbonDate(new Date(nowMs));
+  return { from: lisbonDate(new Date(Date.parse(`${today}T12:00:00Z`) - DAY_MS)), to: today };
+}

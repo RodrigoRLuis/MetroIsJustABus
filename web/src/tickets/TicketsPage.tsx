@@ -73,7 +73,7 @@ export function TicketingError({ error, onRetry }: { error: ApiError; onRetry: (
 }
 
 /** One whole sentence per rejection reason of ticketing-v1.yaml (FR-VAL-03). */
-const REJECTION_KEY: Record<string, TranslationKey | undefined> = {
+const REJECTION_KEY: Record<string, TranslationKey> = {
   TICKET_NOT_YET_VALID: "board.rejected.notYetValid",
   TICKET_EXPIRED: "board.rejected.expired",
   TICKET_EXHAUSTED: "board.rejected.exhausted",
@@ -292,7 +292,8 @@ export function TicketsPage({ ticketing }: { ticketing: TicketingClient }) {
       case "decided":
         if (mine(boarding.ticketId)) {
           const { decision, reason_code: code } = boarding.validation;
-          const reasonKey = code ? REJECTION_KEY[code] : undefined;
+          // Own keys only, so a code such as `constructor` is shown as a code, not looked up on the prototype.
+          const reasonKey = code && Object.hasOwn(REJECTION_KEY, code) ? REJECTION_KEY[code] : undefined;
           return (
             <div className={decision === "accepted" ? "feedback-ok" : "feedback-error"} role="status">
               <p>

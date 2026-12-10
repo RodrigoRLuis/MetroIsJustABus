@@ -123,7 +123,7 @@ export const pt: TranslationDictionary = {
   "board.accepted": "Entrada aceite. Foi usada uma viagem. Boa viagem.",
   "board.rejected.notYetValid": "Entrada recusada: este título ainda não é válido. Não foi usada nenhuma viagem.",
   "board.rejected.expired": "Entrada recusada: este título expirou. Não foi usada nenhuma viagem.",
-  "board.rejected.exhausted": "Entrada recusada: este título já não tem viagens.",
+  "board.rejected.exhausted": "Entrada recusada: este título já não tem viagens. Não foi usada nenhuma viagem.",
   "board.rejected.tripCancelled": "Entrada recusada: esta viagem foi cancelada. Não foi usada nenhuma viagem.",
   "board.rejected.tripWithdrawn": "Entrada recusada: esta viagem já não se realiza. Não foi usada nenhuma viagem.",
   "board.rejected.outsideWindow": "Entrada recusada: esta viagem não está a decorrer neste momento. Não foi usada nenhuma viagem.",

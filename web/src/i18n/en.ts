@@ -121,7 +121,7 @@ export const en = {
   "board.accepted": "Boarding accepted. One journey was used. Have a good trip.",
   "board.rejected.notYetValid": "Boarding refused: this ticket is not valid yet. No journey was used.",
   "board.rejected.expired": "Boarding refused: this ticket has expired. No journey was used.",
-  "board.rejected.exhausted": "Boarding refused: this ticket has no journeys left.",
+  "board.rejected.exhausted": "Boarding refused: this ticket has no journeys left. No journey was used.",
   "board.rejected.tripCancelled": "Boarding refused: this trip is cancelled. No journey was used.",
   "board.rejected.tripWithdrawn": "Boarding refused: this trip no longer runs. No journey was used.",
   "board.rejected.outsideWindow": "Boarding refused: this trip is not running at the moment. No journey was used.",
