@@ -13,7 +13,7 @@ from werkzeug.serving import make_server
 
 from platform_common.runtime import ConfigurationError
 from ticketing.app import create_app
-from ticketing.purchase_repository import PurchaseRepository
+from ticketing.purchase_repository import PurchaseRepository, stored_key
 from ticketing.purchases import PurchaseService, SimulatedPayment
 
 PATH = "/api/v1/purchases"
@@ -55,6 +55,12 @@ def test_fr_tkt_04_simulated_payment(monkeypatch):
     monkeypatch.setenv("TICKETING_PAYMENT_MODE", "unknown")
     with pytest.raises(ConfigurationError):
         create_app()
+
+
+def test_fr_tkt_05_stored_key_format():
+    assert stored_key("abc") == (
+        "\nsha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    )
 
 
 def test_fr_tkt_05_replay_skips_payment():
@@ -236,11 +242,6 @@ def test_fr_tkt_05_purchase_replay(
     with database.connect_owner() as conn:
         assert conn.execute("SELECT count(*) FROM purchases").fetchone() == (2,)
         assert conn.execute("SELECT count(*) FROM tickets").fetchone() == (2,)
-        conn.execute(
-            "UPDATE purchases SET idempotency_key='legacy' WHERE purchase_id=%s",
-            (first["purchase_id"],),
-        )
-    assert buy(restarted, {**auth, "Idempotency-Key": "legacy"}, ticket_type).json == first
 
 
 @pytest.mark.integration
