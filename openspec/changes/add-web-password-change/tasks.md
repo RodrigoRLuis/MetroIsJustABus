@@ -12,7 +12,7 @@
 
 ## 3. Verification and review evidence
 
-- [ ] 3.1 Run `npm run lint`, `npm test` and `npm run build` in `web/`, check with a mutation run that the new tests detect broken rules, field clearing, retry and mapping logic, check the form against core on the local stack, and run `openspec validate add-web-password-change --strict`. (Refs: NFR-TST-01, NFR-TST-05, NFR-TST-09)
+- [x] 3.1 Run `npm run lint`, `npm test` and `npm run build` in `web/`, check with a mutation run that the new tests detect broken rules, field clearing, retry and mapping logic, check the form against core on the local stack, and run `openspec validate add-web-password-change --strict`. (Refs: NFR-TST-01, NFR-TST-05, NFR-TST-09)
 - [x] 3.2 Write `review.md` with a PASS or DEFERRED verdict for each claim from fresh command output, and a follow-up for each deferral. (Refs: NFR-TST-07, NFR-TST-09)
 
 ## Workflow follow-up
