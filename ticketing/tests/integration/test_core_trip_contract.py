@@ -13,6 +13,7 @@ from werkzeug.serving import make_server
 from core.app import create_app
 from testsupport.core_seed import seed_trip
 from ticketing.backfill import CoreBackfillClient
+from ticketing.occupancy_repository import OccupancyRepository
 from ticketing.trip_read_model import read_model_row
 
 pytestmark = pytest.mark.integration
@@ -29,6 +30,8 @@ def core_url(database_factory):
         yield f"http://127.0.0.1:{server.server_port}", core_db
     finally:
         server.shutdown()
+        thread.join()
+        server.server_close()
 
 
 def test_nfr_com_03_ticketing_parses_core_trip_response(core_url, database_factory):
@@ -62,3 +65,42 @@ def test_nfr_com_03_ticketing_parses_core_trip_response(core_url, database_facto
         ).fetchone()
     assert stored[0] == snapshot
     assert stored[1] == row.source_occurred_at
+
+
+def test_nfr_com_05_cold_occupancy_recovers_from_core_database_timeout(
+    app, database, core_url,
+):
+    base_url, core_db = core_url
+    with core_db.connect_owner() as connection:
+        trip = seed_trip(
+            connection,
+            service_day=date(2026, 12, 8),
+            stop_times=[("13:00", "2026-12-08T13:00:00Z"), ("13:20", "2026-12-08T13:20:00Z")],
+            capacity=6,
+        )
+
+    pauses: list[float] = []
+    # Measure retry scheduling independently of the speed of the local test runner.
+    app.config["OCCUPANCY_BACKFILL"] = CoreBackfillClient(base_url, timeout=5, sleep=pauses.append)
+    client = app.test_client()
+    url = f"/api/v1/trips/{trip.trip_id}/occupancy"
+    repository = OccupancyRepository(database.app_url)
+    with core_db.connect_owner() as connection:
+        connection.execute("LOCK TABLE trips IN ACCESS EXCLUSIVE MODE")
+        response = client.get(url)
+        assert (response.status_code, response.json["error"]["code"]) == (
+            503, "DEPENDENCY_UNAVAILABLE",
+        )
+    assert pauses == [0.05, 0.1]
+    assert repository.trip(trip.trip_id) is None
+
+    response = client.get(url)
+    assert response.status_code == 200
+    assert response.json["capacity"] == response.json["available_capacity"] == 6
+    assert repository.trip(trip.trip_id)["payload"]["capacity"] == 6
+
+    with core_db.connect_owner() as connection:
+        connection.execute("LOCK TABLE trips IN ACCESS EXCLUSIVE MODE")
+        cached = client.get(url)
+    assert (cached.status_code, cached.json) == (200, response.json)
+    assert pauses == [0.05, 0.1]
