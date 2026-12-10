@@ -250,7 +250,9 @@ describe("Staff audit trail screen", () => {
     await waitFor(() => expect(entries()).toHaveLength(2));
     const [account, line] = entries();
     expect(within(account).getByRole("heading", { level: 3 })).toHaveTextContent("account (created)");
-    expect(account).toHaveTextContent(OTHER_STAFF_ID);
+    // The summary line itself falls back to the id, not only the "Item id" line below it.
+    const [summaryLine] = Array.from(account.querySelectorAll("p"));
+    expect(summaryLine).toHaveTextContent(OTHER_STAFF_ID);
     expect(account).not.toHaveTextContent("undefined");
     expect(within(line).getByRole("heading", { level: 3 })).toHaveTextContent("Line (merged)");
   });
