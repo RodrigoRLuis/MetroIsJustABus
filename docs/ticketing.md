@@ -30,6 +30,12 @@ A ticket is usable from `valid_from` through the instant before `valid_until` wh
 
 Ticketing returns 503 when its database is unavailable or the read times out. Web uses the consultation profile of 200 ms per attempt and one retry after 50 ms for retryable failures.
 
+## Staff ticket consultation
+
+Staff use a Core bearer token with `GET /api/v1/admin/tickets` to search across passenger accounts. Filter by `account_id`, `ticket_type_id`, effective `state`, or a purchase period. The `from` bound is inclusive and `until` is exclusive, compared as UTC instants. Results are ordered by purchase time descending, then ticket UUID descending. The default page size is 50 and the maximum is 100. Pass `next_cursor` with the same filters and limit to continue.
+
+Staff can use `GET /api/v1/admin/tickets/{ticket_id}` to read the owner UUID, purchased type and revision, purchase time, effective state, validity and journeys remaining. These operations only read data. Passenger endpoints still scope records to the caller's account.
+
 ## Trip occupancy
 
 `GET /api/v1/trips/{trip_id}/occupancy` returns the estimate, planned capacity and available capacity. A known trip starts with zero projected boardings. Ticketing reuses a stored trip snapshot and backfills a missing one from Core. An unknown trip returns 404. Unavailable storage or exhausted backfill returns 503. A cold read can exceed the Web consultation timeout while Ticketing fills its local cache.
