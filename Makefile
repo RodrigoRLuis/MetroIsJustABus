@@ -8,6 +8,8 @@ TEST_MQ_CONTAINER ?= metro-test-rabbitmq
 TEST_PG_PORT ?= 55432
 TEST_MQ_PORT ?= 55672
 TEST_MQ_MANAGEMENT_PORT ?= 55673
+# A throwaway broker client password per run (secure-broker-access TD-007): never a committed value.
+TEST_MQ_SECRET = python -c "import secrets; print(secrets.token_hex(16))"
 
 test:
 	python -m pytest -m "not integration"
@@ -32,6 +34,8 @@ test-integration:
 	RABBITMQ_DEFAULT_USER=test RABBITMQ_DEFAULT_PASS=test \
 	RABBITMQ_MANAGEMENT_URL=http://127.0.0.1:$(TEST_MQ_MANAGEMENT_PORT)/api \
 	RABBITMQ_DEFINITIONS_FILE=infra/rabbitmq/definitions.json \
+	RABBITMQ_CORE_PASSWORD=$$($(TEST_MQ_SECRET)) RABBITMQ_TICKETING_PASSWORD=$$($(TEST_MQ_SECRET)) \
+	RABBITMQ_NOTIFICATION_PASSWORD=$$($(TEST_MQ_SECRET)) RABBITMQ_DLQ_REPLAY_PASSWORD=$$($(TEST_MQ_SECRET)) \
 	sh infra/rabbitmq/load-definitions.sh; \
 	TEST_POSTGRES_URL=postgresql://postgres:postgres@127.0.0.1:$(TEST_PG_PORT)/postgres \
 	TEST_RABBITMQ_URL=amqp://test:test@127.0.0.1:$(TEST_MQ_PORT)/ \

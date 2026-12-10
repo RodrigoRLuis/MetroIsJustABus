@@ -4,9 +4,8 @@ import { Loading, useConsultation } from "../consultation/shared";
 import { formatLisbonDateTime, lisbonDate, lisbonDayRange } from "../format/time";
 import { useI18n } from "../i18n";
 import type { TranslationKey } from "../i18n/en";
-import { periodRule } from "./rules";
+import { periodRule, UUID } from "./rules";
 import { LoadMore, type Paged, StaffReadError, useStaff, useStaffPages, useStaffResource } from "./shared";
-import { UUID } from "./TicketsPage";
 
 /** A page of the history with the totals of the whole selection. */
 interface HistoryPage extends Paged<Validation> {

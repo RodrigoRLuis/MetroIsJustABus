@@ -26,6 +26,7 @@ export const STAFF_ROUTES = [
   "/staff/validations",
   "/staff/occupancy",
   "/staff/activity",
+  "/staff/audit",
   "/staff/accounts",
 ] as const;
 

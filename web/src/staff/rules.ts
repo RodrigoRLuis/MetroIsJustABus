@@ -7,6 +7,9 @@ import type { TranslationKey } from "../i18n/en";
 // The contract's rules, checked before sending so staff keep their input (TD-004). Core still
 // validates and its error code is shown.
 
+/** The contract's `format: uuid`, checked on ids staff type in before a read is sent. */
+export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 /** `LineStops` in core-v1.yaml (TD-008 of add-network-management). */
 export const MAX_TRAVEL_MINUTES = 1440;
 

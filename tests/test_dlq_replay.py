@@ -226,3 +226,24 @@ def test_nfr_com_05_single_event_not_found_exits_1(monkeypatch):
 
     assert code == 1
     assert channel.acked == []
+
+
+def test_nfr_sec_05_dlq_replay_runs_with_its_own_user():
+    """secure-broker-access TD-005: the operator tool connects as `dlq-replay`, not as core,
+    and `up` never starts it."""
+    from pathlib import Path
+
+    import yaml
+
+    services = yaml.safe_load(
+        (Path(__file__).resolve().parents[1] / "docker-compose.yml").read_text(encoding="utf-8")
+    )["services"]
+    tool = services["dlq-replay"]
+
+    assert tool["entrypoint"] == ["python", "-m", "platform_common.dlq_replay"]
+    assert tool["image"] == services["core-worker"]["image"]
+    assert tool["profiles"] == ["tools"]
+    assert tool["restart"] == "no"
+    assert "ports" not in tool
+    assert tool["environment"]["RABBITMQ_URL"].startswith("amqp://dlq-replay:${")
+    assert services["core-worker"]["environment"]["RABBITMQ_URL"].startswith("amqp://core:${")
