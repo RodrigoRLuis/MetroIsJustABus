@@ -117,7 +117,7 @@ Assumptions recorded while planning (confirm in review):
 
 ## 5. Integration checks
 
-- [ ] 5.1 Run the full validation:
+- [x] 5.1 Run the full validation:
   - CI's test command against real PostgreSQL 17 and RabbitMQ 4, with the definitions loaded;
   - ruff;
   - `openspec validate --all --strict`;
@@ -130,7 +130,7 @@ Assumptions recorded while planning (confirm in review):
   4. the count is 0 and the notification has a `read_at`.
 
   (Refs: NFR-TST-02, NFR-TST-07, FR-NOT-06)
-- [ ] 5.2 Write `openspec/changes/add-notification-read-state/review.md`. Give each claim its command, its exit
+- [x] 5.2 Write `openspec/changes/add-notification-read-state/review.md`. Give each claim its command, its exit
   code and a PASS or DEFERRED verdict. Mark the web badge DEFERRED, with #162 as its follow-up. Verify:
   `openspec validate add-notification-read-state --strict` exits 0. (Refs: NFR-MNT-01, NFR-TST-07, NFR-TST-09)
 
