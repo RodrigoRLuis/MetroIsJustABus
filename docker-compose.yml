@@ -51,7 +51,7 @@ services:
       APP_VERSION: ${APP_VERSION}
       GIT_COMMIT: ${GIT_COMMIT}
       CORE_DATABASE_URL: ${CORE_DATABASE_URL}
-      # Each broker client connects as its own user (secure-broker-access TD-001, TD-003, ADR-015).
+      # Each broker client connects as its own user (secure-broker-access TD-001, TD-003, ADR-016).
       RABBITMQ_URL: amqp://core:${RABBITMQ_CORE_PASSWORD:?set RABBITMQ_CORE_PASSWORD in the env file}@rabbitmq:5672/
     networks: [app, broker]
     restart: unless-stopped
@@ -398,7 +398,7 @@ secrets:
 networks:
   app:
     driver: bridge
-  # Only the broker, its loader, its clients and Prometheus join it (secure-broker-access TD-006, ADR-015).
+  # Only the broker, its loader, its clients and Prometheus join it (secure-broker-access TD-006, ADR-016).
   # `internal`: no route off the host, and Docker publishes no port of a container on it alone, so the
   # broker is unreachable from the host's network and from every container outside this network.
   broker:

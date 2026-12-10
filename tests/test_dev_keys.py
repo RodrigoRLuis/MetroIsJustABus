@@ -1,6 +1,6 @@
 """`make dev-keys` (infra/dev_keys.py): local secrets are generated, never committed.
 
-ADR-008, ADR-015.
+ADR-008, ADR-016.
 
 Requirements: NFR-SEC-02, NFR-DEP-05.
 """

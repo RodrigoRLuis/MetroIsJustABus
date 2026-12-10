@@ -211,7 +211,7 @@ jobs:
           echo "Generated an RSA 2048 key pair for this run."
 
       # The broker's administrator and client passwords live only as long as this stack, like the key pair
-      # (secure-broker-access TD-007, ADR-015). They replace the placeholders of .env.example, which the
+      # (secure-broker-access TD-007, ADR-016). They replace the placeholders of .env.example, which the
       # rabbitmq-definitions step refuses. Each value is masked before it reaches $GITHUB_ENV.
       - name: Generate throwaway broker passwords
         run: |
@@ -386,7 +386,7 @@ jobs:
           echo "Account smoke check passed."
 
       # The broker answers only its own network, and its client users only within their permissions
-      # (secure-broker-access TD-008, ADR-015). Production uses the same Compose file.
+      # (secure-broker-access TD-008, ADR-016). Production uses the same Compose file.
       - name: Check broker isolation and permissions
         run: bash infra/deploy/check-broker-access.sh docker compose --env-file .env.example
 

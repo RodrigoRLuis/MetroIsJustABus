@@ -336,7 +336,7 @@ remain; this is a known follow-up with the core owner.
 | `NOTIFICATION_DATABASE_URL` | Application role (`notification_app`), data rights only. Used by the API and by `notification-worker` |
 | `NOTIFICATION_MIGRATION_DATABASE_URL` | Migration role, used only by `notification-migrate` |
 | `JWT_PUBLIC_KEY` | Core's RS256 public key in PEM form. Must match core's `JWT_PRIVATE_KEY` in every environment. Notification checks it at startup with core's `platform_common.auth`: a missing or placeholder key, or an RSA key under 2048 bits, stops it with an error that names the variable. Run `make dev-keys` for a local pair. |
-| `RABBITMQ_URL` | Broker, for `notification-worker` only. Compose builds it for the `notification` broker user from `RABBITMQ_NOTIFICATION_PASSWORD` (ADR-015) |
+| `RABBITMQ_URL` | Broker, for `notification-worker` only. Compose builds it for the `notification` broker user from `RABBITMQ_NOTIFICATION_PASSWORD` (ADR-016) |
 
 Database calls use a 2 s connect timeout. The API's statement timeout is 150 ms; when the database is
 unreachable or slow, the passenger endpoints answer `503 DEPENDENCY_UNAVAILABLE`, and every other component

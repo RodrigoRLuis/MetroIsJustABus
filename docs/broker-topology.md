@@ -16,7 +16,7 @@ The broker is attached only to the Compose network `broker`, which is `internal`
 
 ## Users and permissions
 
-Each broker client connects as its own user, with only the rights it uses ([ADR-015](adr/015-broker-access-control.md)). The permissions are committed in `definitions.json` (`permissions`); the passwords are not:
+Each broker client connects as its own user, with only the rights it uses ([ADR-016](adr/016-broker-access-control.md)). The permissions are committed in `definitions.json` (`permissions`); the passwords are not:
 
 | User | Used by | Password variable | May |
 |---|---|---|---|

@@ -48,7 +48,7 @@ See proposal.md - Why. Current state, as found in the repository on 2026-12-10:
 
 ## Decisions
 
-### TD-001: One broker user per client, permissions committed in the definitions ([ADR-015](../../../docs/adr/015-broker-access-control.md))
+### TD-001: One broker user per client, permissions committed in the definitions ([ADR-016](../../../docs/adr/016-broker-access-control.md))
 
 **Requirements:** NFR-SEC-05, NFR-SEC-02.
 
@@ -72,7 +72,7 @@ notification, that change adds `^ticketing\.retry$`.
 
 The permissions go into `infra/rabbitmq/definitions.json` (`permissions` array), next to the topology they refer to,
 so they are reviewed and tested as one file. This sets a project-wide rule for every later broker client, so it is
-recorded as ADR-015.
+recorded as ADR-016.
 
 `dlq-replay`'s write on `amq.default` lets it publish to any queue by name. That is what replay needs (to each
 consumer's primary queue) and the tool is run only by operators on the VM; the narrower alternative would be a

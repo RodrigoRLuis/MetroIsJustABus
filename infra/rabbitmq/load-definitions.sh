@@ -4,7 +4,7 @@
 # with the user from the environment and the topology is applied here afterwards. The import is additive and
 # idempotent, so running it on every deployment is safe.
 #
-# It also provisions one broker user per client (secure-broker-access TD-002, ADR-015). The committed definitions
+# It also provisions one broker user per client (secure-broker-access TD-002, ADR-016). The committed definitions
 # hold each user's permissions; the passwords come only from the environment and are added to the posted document
 # here, never written to the repository. RabbitMQ imports users before permissions and sets each password again on
 # every import, so changing a password and redeploying rotates it.

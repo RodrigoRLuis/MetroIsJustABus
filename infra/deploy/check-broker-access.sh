@@ -1,6 +1,6 @@
 #!/bin/bash
 # Checks, on a deployed stack, that the broker is reachable only as designed (secure-broker-access TD-008,
-# ADR-015). The arguments are the Compose command of that stack, for example:
+# ADR-016). The arguments are the Compose command of that stack, for example:
 #   bash infra/deploy/check-broker-access.sh docker compose --env-file .env.example
 # Exits non-zero, naming each failed check, if the broker answers where it must not or grants a right it must
 # not. It prints no credential: the in-container check reads the worker's own RABBITMQ_URL.

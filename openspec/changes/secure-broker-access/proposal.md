@@ -75,7 +75,7 @@ None.
 - **Tests:** static configuration tests (`tests/test_broker_topology.py`, `tests/test_deployment_config.py`,
   `tests/test_notification_deployment.py`, `tests/test_dlq_replay.py`), a real-broker permission test
   (`core/tests/integration/`), notification worker unit tests, and the development deployment probes.
-- **Documentation:** new `docs/adr/015-broker-access-control.md`; ADR-008 gains an "Extended by" link;
+- **Documentation:** new `docs/adr/016-broker-access-control.md`; ADR-008 gains an "Extended by" link;
   `docs/broker-topology.md`, `docs/broker-operations.md` (replay command, rotation) and `README.md` (local setup).
 - **Deployment:** the VM's `/opt/metroisjustabus/.env` needs the four new broker passwords before merge. The
   broker container is recreated once on its new network, a short outage that the outbox and durable queues absorb.

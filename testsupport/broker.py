@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 LOADER = ROOT / "infra" / "rabbitmq" / "load-definitions.sh"
 DEFINITIONS = ROOT / "infra" / "rabbitmq" / "definitions.json"
 
-# Broker client user -> the variable holding its password (secure-broker-access TD-002, ADR-015).
+# Broker client user -> the variable holding its password (secure-broker-access TD-002, ADR-016).
 CLIENT_PASSWORD_VARIABLES = {
     "core": "RABBITMQ_CORE_PASSWORD",
     "ticketing": "RABBITMQ_TICKETING_PASSWORD",

@@ -1,7 +1,8 @@
-# ADR-015: Broker Access Control
+# ADR-016: Broker Access Control
 
 - Status: Proposed
 - Date: 2026-12-10
+- Number: written as ADR-015; renumbered on 2026-12-10, because `main` has 015 (web end-to-end testing, #160)
 - Change: `secure-broker-access` (TD-001, TD-002, TD-006), issue #67
 - Builds on: ADR-008 (deployment secrets per environment), ADR-006 (production deployment)
 

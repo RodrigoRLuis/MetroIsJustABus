@@ -2,7 +2,7 @@
 
 ## 1. Decision record
 
-- [x] 1.1 Write `docs/adr/015-broker-access-control.md`: one least-privilege user per broker client with permissions committed in `definitions.json`, users provisioned from environment passwords by the definitions loader, the internal broker network, and the alternatives of TD-001, TD-002 and TD-006. Add "Extended by: ADR-015" to ADR-008's header. Verify: the ADR exists, cites NFR-SEC-02, NFR-SEC-05, NFR-DEP-02 and NFR-DEP-05, and is linked from design.md TD-001 (Refs: NFR-SEC-05, NFR-SEC-02, TD-001, TD-002, TD-006)
+- [x] 1.1 Write `docs/adr/016-broker-access-control.md`: one least-privilege user per broker client with permissions committed in `definitions.json`, users provisioned from environment passwords by the definitions loader, the internal broker network, and the alternatives of TD-001, TD-002 and TD-006. Add "Extended by: ADR-016" to ADR-008's header. Verify: the ADR exists, cites NFR-SEC-02, NFR-SEC-05, NFR-DEP-02 and NFR-DEP-05, and is linked from design.md TD-001 (Refs: NFR-SEC-05, NFR-SEC-02, TD-001, TD-002, TD-006)
 
 ## 2. Broker users and permissions
 

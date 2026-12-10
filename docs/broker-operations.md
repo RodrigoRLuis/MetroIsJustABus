@@ -110,7 +110,7 @@ and reading the consumer's log around that time for the `event_id`.
 ### Inspect
 
 The tool runs as its own Compose service, `dlq-replay`, connected as the `dlq-replay` broker user, which may only
-read the two dead-letter queues and publish to the default exchange (ADR-015). It is in the `tools` profile, so
+read the two dead-letter queues and publish to the default exchange (ADR-016). It is in the `tools` profile, so
 `up` never starts it. List the events without changing the queue (one JSON line each, with no event data):
 
 ```sh

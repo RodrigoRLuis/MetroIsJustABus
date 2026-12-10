@@ -3,11 +3,11 @@
 Evidence for each task, recorded while applying the change on branch `feat/secure-broker-access`
 (Windows 11 host, Docker 29.9.1, Compose v5.6.0, Python 3.13.3). Each entry: Claim, Command, Exit code, Verdict.
 
-## 1.1 ADR-015
+## 1.1 ADR-016
 
-- **Claim:** `docs/adr/015-broker-access-control.md` exists, cites NFR-SEC-02, NFR-SEC-05, NFR-DEP-02 and NFR-DEP-05,
+- **Claim:** `docs/adr/016-broker-access-control.md` exists, cites NFR-SEC-02, NFR-SEC-05, NFR-DEP-02 and NFR-DEP-05,
   is linked from design.md TD-001, and ADR-008 names it under "Extended by".
-- **Command:** `for id in NFR-SEC-02 NFR-SEC-05 NFR-DEP-02 NFR-DEP-05; do grep -q "$id" docs/adr/015-broker-access-control.md && echo "$id ok"; done; grep -c "015-broker-access-control.md" openspec/changes/secure-broker-access/design.md; grep -n "Extended by: ADR-015" docs/adr/008-deployment-secrets.md`
+- **Command:** `for id in NFR-SEC-02 NFR-SEC-05 NFR-DEP-02 NFR-DEP-05; do grep -q "$id" docs/adr/016-broker-access-control.md && echo "$id ok"; done; grep -c "016-broker-access-control.md" openspec/changes/secure-broker-access/design.md; grep -n "Extended by: ADR-016" docs/adr/008-deployment-secrets.md`
 - **Exit code:** 0 (four `ok` lines, 1 link, line 6 of ADR-008)
 - **Verdict:** PASS
 
@@ -59,7 +59,7 @@ Throwaway broker: `docker run -d --rm --name sba-probe -e RABBITMQ_DEFAULT_USER=
 
   The spec scenario "Client cannot change the topology" said every purge is refused. It now refuses purge only on
   queues the client may not read, and explains why purging a queue it reads adds nothing. design.md TD-001 and
-  TD-004, ADR-015 and task 2.4 were updated to match.
+  TD-004, ADR-016 and task 2.4 were updated to match.
 - **Command:** probe script with pika 1.3.2 against the throwaway broker `sba-probe`
 - **Exit code:** 0
 - **Verdict:** PASS (after the artifact correction)
@@ -72,7 +72,7 @@ Throwaway broker: `docker run -d --rm --name sba-probe -e RABBITMQ_DEFAULT_USER=
   with a plain `password` inside the definitions `POST`: importing `{"users":[{"name":"viadefs","password":...,"tags":""}],"permissions":[...]}`
   returned 204, the first password logged in; a re-import with a second password returned 204, after which the first
   password gave `ProbableAuthenticationError` and the second logged in. The loader therefore adds a `users` array to
-  the posted document at run time, in a mode-600 temporary file deleted on exit. design.md TD-002, ADR-015 and task
+  the posted document at run time, in a mode-600 temporary file deleted on exit. design.md TD-002, ADR-016 and task
   2.2's wording were updated. Verdict: PASS.
 
 - **Claim:** the loader refuses placeholder, unset, short and URL- or JSON-unsafe passwords before any request,
@@ -246,7 +246,7 @@ runner is not shared.
 - **Command:** a Python `yaml.safe_load` of `docker-compose.yml` listing the services on `broker`, the network's
   `internal` flag, Prometheus's networks and the broker's `ports`, compared with the network paragraph of
   `docs/broker-topology.md` and ADR-014's communication table (now noting Prometheus on both networks, with
-  "Extended by: ADR-015" in its header)
+  "Extended by: ADR-016" in its header)
 - **Exit code:** 0. On `broker`: `core-worker`, `dlq-replay`, `notification-worker`, `prometheus`, `rabbitmq`,
   `rabbitmq-definitions`, `ticketing` (the same set the document names); `internal: True`; Prometheus on
   `['app', 'broker']`; broker `ports: None`.

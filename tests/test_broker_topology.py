@@ -97,7 +97,7 @@ def _definitions() -> dict:
     return json.loads(DEFINITIONS.read_text(encoding="utf-8"))
 
 
-# secure-broker-access TD-001 (ADR-015): what each client may write (publish to, bind into) and
+# secure-broker-access TD-001 (ADR-016): what each client may write (publish to, bind into) and
 # read (consume, purge, bind from). RabbitMQ checks the default exchange as `amq.default`.
 EXPECTED_RIGHTS = {
     "core": {"write": {"core.events.v1"}, "read": set()},

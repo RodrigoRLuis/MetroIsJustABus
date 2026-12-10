@@ -1,5 +1,5 @@
 """Write a fresh RS256 key pair for access tokens into a git-ignored env file (ADR-005, ADR-008),
-and fill the broker passwords it still lacks (ADR-015).
+and fill the broker passwords it still lacks (ADR-016).
 
 Used for a local `.env` and, on the production VM, for `/opt/metroisjustabus/.env`. CI development
 deployments generate throwaway values in the deploy job instead (ADR-008). Usage:

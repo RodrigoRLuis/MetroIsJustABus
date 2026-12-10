@@ -133,7 +133,7 @@ class Worker:
     def consume(self, connection: Any) -> None:
         channel = connection.channel()
         # Only checks that the queue exists: the definitions own the topology (TD-009), and the
-        # worker's broker user may not declare or delete it (secure-broker-access TD-004, ADR-015).
+        # worker's broker user may not declare or delete it (secure-broker-access TD-004, ADR-016).
         channel.queue_declare(queue=self.queue, passive=True)
         channel.basic_qos(prefetch_count=1)
         # A retry copy counts only once the broker confirmed it (TD-005).

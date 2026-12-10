@@ -5,7 +5,7 @@
 - Number: written as ADR-010; renumbered on 2026-12-09, because `main` has 010 to 013 (012 came with #131)
 - Resolves: the open decision "production observability stack" in `openspec/config.yaml`
 - Change: `add-broker-observability` (issue #66, FEAT-BRK-04), design TD-001 to TD-009
-- Extended by: ADR-015 (the broker moves to an internal network that Prometheus joins)
+- Extended by: ADR-016 (the broker moves to an internal network that Prometheus joins)
 
 ## Context
 
@@ -44,7 +44,7 @@ limits application paths (`openspec/config.yaml`, Architecture) is unchanged:
 
 | From | To | Carries |
 |---|---|---|
-| prometheus | rabbitmq `:15692` | Broker metrics (pull). Prometheus is on both the application network and the internal `broker` network, the only non-client service there (ADR-015) |
+| prometheus | rabbitmq `:15692` | Broker metrics (pull). Prometheus is on both the application network and the internal `broker` network, the only non-client service there (ADR-016) |
 | prometheus | alertmanager | Firing and resolved alerts |
 | alertmanager | team SMTP server | Alert emails |
 | alloy | Docker socket (read-only), loki | Container logs |

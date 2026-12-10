@@ -1,4 +1,4 @@
-"""Each broker client may do only what it does (secure-broker-access TD-001, TD-002, ADR-015).
+"""Each broker client may do only what it does (secure-broker-access TD-001, TD-002, ADR-016).
 
 Runs against the integration broker as its administrator, provisions the client users through
 the loader that the `rabbitmq-definitions` step runs, with fresh passwords, then acts as each

@@ -20,7 +20,7 @@ backend-to-backend path is ticketing's bounded trip backfill request to core.
 The checked-in `.env.example` contains development-only values and placeholders, and must not be
 used for production secrets. Core refuses to start with its placeholder signing key, and the broker
 refuses its placeholder passwords, so create a git-ignored `.env` with a local RS256 key pair and
-broker passwords first (ADR-005, ADR-015):
+broker passwords first (ADR-005, ADR-016):
 
 ```text
 make dev-keys
@@ -147,7 +147,7 @@ because it never promotes an account, and when a variable is missing.
 A missing or invalid key makes core exit at startup with an error naming `JWT_PRIVATE_KEY`, without
 printing the value, so the deployment fails its health checks.
 
-### Broker credentials per environment (ADR-015)
+### Broker credentials per environment (ADR-016)
 
 Each broker client connects as its own user with only the rights it needs: `core` (core-worker),
 `ticketing`, `notification` (notification-worker) and `dlq-replay` (the operator tool). Their passwords
