@@ -42,8 +42,9 @@ to it.
    that commit's images (rebuilding only if they were removed), probes again and fails the run either way, so
    the team sees that the pushed commit is not live.
 7. **Secrets:** production credentials live only in `/opt/metroisjustabus/.env` on the VM (database owner and
-   application passwords, broker password, JWT key pair). `docker-compose.yml` reads every password from the
-   environment and refuses to start without the database and broker passwords. `.env.example` keeps dummy
+   application passwords, the broker administrator password and one password per broker client (ADR-016),
+   JWT key pair). `docker-compose.yml` reads every password from the environment and refuses to start without
+   the database and broker passwords. `.env.example` keeps dummy
    development values for CI.
 
 ## Manual recovery

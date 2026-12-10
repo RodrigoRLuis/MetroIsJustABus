@@ -8,6 +8,7 @@ import subprocess
 from pathlib import Path
 from urllib.parse import urlsplit
 
+import pytest
 import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -188,8 +189,11 @@ def test_nfr_avl_04_core_worker_service_configured():
         "CORE_DATABASE_URL",
         "RABBITMQ_URL",
     }
-    # Every variable it reads is listed in .env.example; it needs no new one.
-    assert set(worker["environment"]) <= set(env_example())
+    # Every env-file variable it uses is in .env.example: its broker URL is built from its own
+    # password (secure-broker-access TD-003).
+    used = set(re.findall(r"\$\{([A-Z_]+)", str(worker["environment"])))
+    assert used == {"APP_VERSION", "GIT_COMMIT", "CORE_DATABASE_URL", "RABBITMQ_CORE_PASSWORD"}
+    assert used <= set(env_example())
     assert "ports" not in worker
     healthcheck = worker["healthcheck"]
     assert healthcheck["test"] == ["CMD", "python", "-m", "core.worker", "--healthcheck"]
@@ -210,7 +214,8 @@ def test_nfr_obs_04_production_deploy_removes_renamed_services():
         command.strip()
         for line in script.replace("\\\n", " ").splitlines()
         for command in line.split("||")
-        if "docker compose" in command and " up " in command
+        # The rollback runs Compose through an array that adds its hostname override.
+        if " up " in command and ("docker compose" in command or "${rollback[@]}" in command)
     ]
 
     assert len(commands) == 3
@@ -232,13 +237,13 @@ def test_nfr_dep_06_production_probe_checks_broker_and_workers():
     # The checker is copied out of the checkout before the first probe, so a rollback to a commit
     # that predates it still runs it; services that commit does not define are skipped.
     copy = script.index('cp infra/deploy/check-containers.sh "$checker"')
-    assert copy < script.index('if probe "$commit"')
+    assert copy < script.index('probe "$commit"; then')
     assert 'checker="$RUNNER_TEMP/check-containers.sh"' in script
     assert "config --services" in script
 
     # Observability is reported after a healthy deploy and never fails it.
     assert "containers --report prometheus alertmanager grafana loki alloy || true" in script
-    healthy = script[script.index('if probe "$commit"') : script.index("exit 0")]
+    healthy = script[script.index('probe "$commit"; then') : script.index("exit 0")]
     assert "report_observability" in healthy
 
     # Development waits for every container healthcheck, now including Grafana's ~90 s first start.
@@ -264,3 +269,249 @@ def test_nfr_sec_05_web_proxy_blocks_backend_metrics():
         assert not blocked.search(f"/api/{component}/health"), component
         assert not blocked.search(f"/api/{component}/api/v1/metrics-report"), component
         assert f"location /api/{component}/ {{" in config, component
+
+
+BROKER_STEP = "Generate throwaway broker passwords"
+
+
+def test_nfr_sec_02_dev_deploy_generates_broker_passwords(tmp_path):
+    """secure-broker-access TD-007: the development stack's broker passwords exist only for the run,
+    are masked before anything can print them, and replace the placeholders of .env.example."""
+    import os
+    import shutil
+
+    steps = deploy_job()["steps"]
+    names = [step.get("name") for step in steps]
+    # Generated before Compose first reads the configuration.
+    assert names.index(BROKER_STEP) < names.index("Validate Compose configuration")
+    step = steps[names.index(BROKER_STEP)]
+    github_env = tmp_path / "github_env"
+    result = subprocess.run(
+        # A full path: on Windows a bare `bash` resolves to System32's WSL launcher first.
+        [shutil.which("bash"), "-c", step["run"]],
+        env={"PATH": os.environ["PATH"], "GITHUB_ENV": str(github_env)},
+        capture_output=True, text=True, check=True,
+    )
+
+    written = dict(
+        line.split("=", 1) for line in github_env.read_text(encoding="utf-8").splitlines()
+    )
+    assert set(written) == {
+        "RABBITMQ_PASSWORD",
+        "RABBITMQ_CORE_PASSWORD",
+        "RABBITMQ_TICKETING_PASSWORD",
+        "RABBITMQ_NOTIFICATION_PASSWORD",
+        "RABBITMQ_DLQ_REPLAY_PASSWORD",
+    }
+    assert len(set(written.values())) == 5
+    for value in written.values():
+        # Accepted by the broker's loader: long enough, and safe in an amqp:// URL.
+        assert re.fullmatch(r"[0-9a-f]{32}", value)
+        # The only line showing a value is the mask command GitHub consumes.
+        assert [line for line in result.stdout.splitlines() if value in line] == [
+            f"::add-mask::{value}"
+        ]
+
+
+def test_nfr_sec_05_dev_deploy_checks_broker_access():
+    """secure-broker-access TD-008: once the stack is healthy, the deploy proves the broker is
+    isolated and its users limited, with the same Compose command as the deployment."""
+    steps = deploy_job()["steps"]
+    names = [step.get("name") for step in steps]
+    check = steps[names.index("Check broker isolation and permissions")]
+
+    assert check["run"] == (
+        "bash infra/deploy/check-broker-access.sh docker compose --env-file .env.example"
+    )
+    assert names.index("Verify service readiness and health probes") < names.index(check["name"])
+    assert names.index(check["name"]) < names.index("Teardown deployment")
+    # The isolation check runs inside notification: a step that stops it first starts it again.
+    for step in steps[: names.index(check["name"])]:
+        run = step.get("run", "")
+        if "stop notification" in run:
+            restart = run.index("up -d --wait notification")
+            assert run.index("stop notification") < restart, step["name"]
+    script = (REPO_ROOT / "infra" / "deploy" / "check-broker-access.sh").read_text(encoding="utf-8")
+    for port in ("5672", "15672", "15692"):
+        assert port in script
+    for check_text in ("getaddrinfo('rabbitmq'", "notification.core-events.v1", "/api/overview",
+                       'up%7Bjob%3D%22rabbitmq%22%7D'):
+        assert check_text in script
+
+
+# Stand-ins for the production runner's tools: git keeps the checked-out commit in a file, docker
+# fails every Compose command of the broken commit as a missing .env variable does, and curl answers
+# like a healthy stack running the checked-out commit.
+STUB_GIT = """#!/bin/bash
+case "$1" in
+  reset) echo "$3" > "$STUB_STATE/head" ;;
+  rev-parse) [ "$2" = "--short" ] && cut -c1-7 "$STUB_STATE/head" || cat "$STUB_STATE/head" ;;
+esac
+"""
+STUB_DOCKER = """#!/bin/bash
+echo "docker $*" >> "$STUB_STATE/calls"
+[ "$1" = compose ] || exit 0
+if [ "$(cat "$STUB_STATE/head")" = "$BROKEN_SHA" ]; then
+  echo "required variable RABBITMQ_CORE_PASSWORD is missing a value" >&2
+  exit 1
+fi
+case "$*" in
+  *"config --services"*) echo "rabbitmq rabbitmq-definitions core-worker notification-worker" ;;
+  *"ps -a --format"*) printf '%s\n' "rabbitmq|running|healthy|0" "rabbitmq-definitions|exited||0" \
+      "core-worker|running|healthy|0" "notification-worker|running|healthy|0" ;;
+esac
+"""
+STUB_CURL = """#!/bin/bash
+for url; do :; done
+case "$url" in
+  */version) printf '{"commit":"%s"}' "$(cut -c1-7 "$STUB_STATE/head")" ;;
+  *) printf '{"status":"ready"}' ;;
+esac
+"""
+
+
+def run_production_deploy(tmp_path, env_text):
+    """Runs deploy-production's script with stub git, docker and curl: the last healthy commit is
+    good, and the pushed one fails every Compose command."""
+    import os
+    import shutil
+
+    good, broken = "a" * 40, "b" * 40
+    workflow = REPO_ROOT / ".github" / "workflows" / "ci-cd.yml"
+    script = yaml.safe_load(workflow.read_text(encoding="utf-8"))["jobs"]["deploy-production"][
+        "steps"
+    ][0]["run"]
+    stubs, state, work = tmp_path / "bin", tmp_path / "state", tmp_path / "work"
+    for directory in (stubs, state, work / "infra" / "deploy"):
+        directory.mkdir(parents=True)
+    for name, text in (("git", STUB_GIT), ("docker", STUB_DOCKER), ("curl", STUB_CURL),
+                       ("sleep", "#!/bin/bash\n")):
+        (stubs / name).write_text(text, encoding="utf-8", newline="\n")
+        (stubs / name).chmod(0o755)
+    shutil.copy(REPO_ROOT / "infra" / "deploy" / "check-containers.sh", work / "infra" / "deploy")
+    (state / "head").write_text(good + "\n", encoding="utf-8")
+    (work / ".env").write_text(env_text + f"GIT_COMMIT={good[:7]}\n", encoding="utf-8")
+    (work / ".last-healthy-commit").write_text(good + "\n", encoding="utf-8")
+
+    result = subprocess.run(
+        [shutil.which("bash"), "-c", script],
+        cwd=work,
+        env={
+            "PATH": f"{stubs}{os.pathsep}{os.environ['PATH']}",
+            "STUB_STATE": str(state),
+            "BROKEN_SHA": broken,
+            "GITHUB_SHA": broken,
+            "RUNNER_TEMP": str(tmp_path),
+        },
+        capture_output=True, text=True, timeout=60,
+    )
+    calls_file = state / "calls"
+    calls = calls_file.read_text(encoding="utf-8").splitlines() if calls_file.exists() else []
+    return result, calls, work, good
+
+
+PINNED = "RABBITMQ_HOSTNAME=4f2a9c1d7e3b\n"
+
+
+def test_nfr_dep_06_failed_compose_up_rolls_back(tmp_path):
+    """secure-broker-access TD-008: a release whose `docker compose up` fails, as it does when the
+    VM's .env lacks a new broker password, is rolled back like one that fails its probes."""
+    result, calls, work, good = run_production_deploy(tmp_path, PINNED)
+
+    # The run fails, because the pushed commit is not live, but only after rolling back.
+    assert result.returncode == 1, result.stderr
+    assert f"Rolled back production to the last healthy commit {good[:7]}" in result.stdout
+    ups = [call for call in calls if " up " in call]
+    assert ups[0].endswith("up --build -d --remove-orphans")
+    # The rollback target may predate the broker's fixed hostname: an override keeps its node name,
+    # so the broker still reads its queued events (TD-009).
+    pin = tmp_path / "broker-hostname.override.yml"
+    assert ups[1].startswith("docker compose --env-file .env -f docker-compose.yml -f ")
+    assert ups[1].endswith("broker-hostname.override.yml up -d --no-build --remove-orphans")
+    assert yaml.safe_load(pin.read_text(encoding="utf-8")) == {
+        "services": {"rabbitmq": {"hostname": "${RABBITMQ_HOSTNAME}"}}
+    }
+    assert (work / ".env").read_text(encoding="utf-8") == PINNED + f"GIT_COMMIT={good[:7]}\n"
+    assert (work / ".last-healthy-commit").read_text(encoding="utf-8").strip() == good
+
+
+def test_nfr_rel_04_production_deploy_needs_broker_hostname(tmp_path):
+    """secure-broker-access TD-009: without a pinned node name the broker would start empty and
+    still pass every probe, so production refuses to change anything."""
+    result, calls, work, good = run_production_deploy(tmp_path, "")
+
+    assert result.returncode == 1
+    assert "RABBITMQ_HOSTNAME is not set in .env" in result.stdout
+    assert calls == []
+    assert (work / ".env").read_text(encoding="utf-8") == f"GIT_COMMIT={good[:7]}\n"
+
+
+def test_nfr_dep_02_environments_use_separate_broker_credentials():
+    """secure-broker-access TD-007: development runs on .env.example plus passwords generated for
+    the run and leaves nothing behind; production reads only the VM's .env."""
+    workflow = REPO_ROOT / ".github" / "workflows" / "ci-cd.yml"
+    jobs = yaml.safe_load(workflow.read_text(encoding="utf-8"))["jobs"]
+
+    def env_files(job: str) -> set[str]:
+        runs = "\n".join(step.get("run", "") for step in jobs[job]["steps"])
+        calls = re.findall(r"docker compose\b[^\n]*", runs)
+        assert calls, job
+        # Every Compose call names its env file, so none falls back to a stray .env.
+        assert all("--env-file " in call for call in calls), job
+        return set(re.findall(r"--env-file (\S+)", runs))
+
+    development = jobs["container-build-and-deploy-check"]["steps"]
+    names = [step.get("name") for step in development]
+    assert env_files("container-build-and-deploy-check") == {".env.example"}
+    assert names.index(BROKER_STEP) < min(
+        index for index, step in enumerate(development) if "docker compose" in step.get("run", "")
+    )
+    assert development[-1]["run"].strip() == "docker compose --env-file .env.example down -v"
+    assert development[-1].get("if") == "always()"
+
+    assert env_files("deploy-production") == {".env"}
+    assert ".env.example" not in yaml.safe_dump(jobs["deploy-production"])
+
+
+STUB_COMPOSE = """#!/bin/bash
+# Stands in for `docker compose ...`: `exec -T <service> ...` exits with $STATUS_<service>.
+[ "$1" = exec ] || exit 1
+service=${3//-/_}
+variable="STATUS_$service"
+exit "${!variable:-1}"
+"""
+
+
+@pytest.mark.parametrize(
+    ("status", "expected"),
+    [
+        ("3", "PASS: core cannot resolve the broker"),
+        ("0", "FAIL: core, outside the broker network, resolves the broker"),
+        ("1", "FAIL: core: the name lookup did not run (exit status 1)"),
+        ("137", "FAIL: core: the name lookup did not run (exit status 137)"),
+    ],
+)
+def test_nfr_sec_05_isolation_check_fails_when_lookup_cannot_run(tmp_path, status, expected):
+    """secure-broker-access TD-008: only a failed name lookup proves isolation; a stopped container
+    or a failing exec must not pass as one."""
+    import os
+    import shutil
+
+    stubs = tmp_path / "stubs"
+    stubs.mkdir()
+    for name, text in (("compose", STUB_COMPOSE), ("sleep", "#!/bin/bash\n")):
+        (stubs / name).write_text(text, encoding="utf-8", newline="\n")
+        (stubs / name).chmod(0o755)
+    result = subprocess.run(
+        [shutil.which("bash"), str(REPO_ROOT / "infra" / "deploy" / "check-broker-access.sh"),
+         str(stubs / "compose")],
+        env={**os.environ, "PATH": f"{stubs}{os.pathsep}{os.environ['PATH']}",
+             "STATUS_core": status, "STATUS_notification": "3"},
+        capture_output=True, text=True,
+    )
+
+    output = result.stdout + result.stderr
+    assert expected in output
+    assert "PASS: notification cannot resolve the broker" in output
+    # The stub fails every other check, so the script always exits non-zero here.
+    assert result.returncode == 1

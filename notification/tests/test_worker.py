@@ -11,7 +11,13 @@ import uuid
 
 import pika
 import pytest
-from pika.exceptions import AMQPConnectionError, ChannelClosedByBroker, NackError, StreamLostError
+from pika.exceptions import (
+    AMQPConnectionError,
+    ChannelClosedByBroker,
+    NackError,
+    ProbableAuthenticationError,
+    StreamLostError,
+)
 
 from notification import worker as worker_module
 from notification.events.service import Outcome, Result
@@ -88,10 +94,11 @@ class FakeChannel:
         self.connection = connection
         self.broker = connection.broker
 
-    def queue_declare(self, queue, durable):
+    def queue_declare(self, queue, passive=False, durable=False):
         if self.broker.declare_error is not None:
             raise self.broker.declare_error
-        self.broker.calls.append(("queue_declare", queue, durable))
+        # A non-passive declare needs the configure right, which the worker's user lacks.
+        self.broker.calls.append(("queue_declare", queue, "passive" if passive else "declare"))
 
     def basic_qos(self, prefetch_count):
         self.broker.calls.append(("basic_qos", prefetch_count))
@@ -194,7 +201,7 @@ def test_fr_not_05_event_acknowledged_only_after_commit(tmp_path):
     status = make_worker(broker, handler, tmp_path).run()
 
     assert status == 0
-    assert broker.calls[1:3] == [("queue_declare", QUEUE, True), ("basic_qos", 1)]
+    assert broker.calls[1:3] == [("queue_declare", QUEUE, "passive"), ("basic_qos", 1)]
     # handle_event commits before it returns; only then is the event acknowledged.
     assert names(broker.calls, "handle", "ack") == [
         ("handle", events[0]["event_id"]),
@@ -616,3 +623,34 @@ def test_nfr_avl_04_closing_a_lost_connection_is_not_an_error():
             raise StreamLostError("lost")
 
     worker_module.close(Lost())
+
+
+def test_nfr_sec_05_worker_checks_queue_passively(tmp_path):
+    """secure-broker-access TD-004: the worker only checks that its queue exists, so its broker user
+    needs no configure right, which would also let it delete the queue."""
+    broker = FakeBroker()
+
+    make_worker(broker, Handler(broker), tmp_path).run()
+
+    assert names(broker.calls, "queue_declare") == [("queue_declare", QUEUE, "passive")]
+
+
+def test_nfr_sec_05_worker_exits_and_restarts_on_broker_auth_refusal(tmp_path, caplog):
+    """secure-broker-access: a refused login is handled like an unreachable broker: retried with
+    backoff, then the worker exits for its restart policy, logging neither URL nor password."""
+    attempts = []
+
+    def refused():
+        attempts.append(1)
+        raise ProbableAuthenticationError("amqp://notification:secret-password@rabbitmq:5672/")
+
+    sleeps: list[float] = []
+    worker = Worker(refused, Handler(FakeBroker()), sleep=sleeps.append, heartbeat=None)
+
+    with caplog.at_level(logging.INFO, logger="notification.worker"):
+        assert worker.run() == 1
+
+    assert len(attempts) == 5
+    assert sleeps == [1, 2, 4, 8]
+    assert caplog.records[-1].levelno == logging.ERROR
+    assert "secret-password" not in caplog.text and "amqp://" not in caplog.text
