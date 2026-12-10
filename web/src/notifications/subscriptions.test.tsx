@@ -217,11 +217,14 @@ describe("Subscriptions screen", () => {
       await screen.findByText(/Sign in with a passenger account to follow lines, stops and trips/)
     ).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Notification preferences" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "When to notify me" })).not.toBeInTheDocument();
     view.unmount();
 
     const staff = notificationFetch();
     renderAt("/subscriptions", staff, tokenFor(STAFF_ID, "staff"));
     expect(await screen.findByRole("note")).toHaveTextContent("Subscriptions need a passenger account.");
+    expect(screen.queryByRole("heading", { name: "When to notify me" })).not.toBeInTheDocument();
+    // No Notification call at all, so no windows read either.
     expect(notificationCalls(visitor)).toHaveLength(0);
     expect(notificationCalls(staff)).toHaveLength(0);
   });

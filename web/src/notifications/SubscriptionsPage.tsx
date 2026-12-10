@@ -22,6 +22,7 @@ import {
   useSubscriptionAction,
   useSubscriptions,
 } from "./SubscriptionsContext";
+import { TimeWindowsSection } from "./TimeWindowsSection";
 
 export const TARGET_KEY: Record<TargetType, TranslationKey> = {
   line: "subs.type.line",
@@ -277,7 +278,7 @@ function PreferencesSection() {
   );
 }
 
-/** The passenger's subscriptions and notification preferences (FR-SUB-02, FR-SUB-03). */
+/** The passenger's subscriptions, notification preferences and time windows (FR-SUB-02 to FR-SUB-04). */
 export function SubscriptionsPage() {
   const { t } = useI18n();
   const { network } = useConsultation();
@@ -328,6 +329,7 @@ export function SubscriptionsPage() {
         )}
       </section>
       {signedIn && <PreferencesSection />}
+      {signedIn && <TimeWindowsSection />}
     </>
   );
 }
