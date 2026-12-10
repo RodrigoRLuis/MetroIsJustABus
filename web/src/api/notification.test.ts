@@ -91,6 +91,61 @@ describe("NotificationClient", () => {
     expect(JSON.parse(String(init?.body))).toEqual({ event_types: ["delay"] });
   });
 
+  it("test_fr_sub_04_client_reads_and_replaces_time_windows", async () => {
+    const window = { days: ["mon", "fri"], start: "07:00", end: "09:30" };
+    const { fetchMock, notification } = clientWith(ok({ time_windows: [window] }));
+
+    await expect(notification.getTimeWindows("jwt-1")).resolves.toEqual([window]);
+    await expect(
+      notification.replaceTimeWindows("jwt-1", [{ days: ["mon", "fri"], start: "07:00", end: "09:30" }])
+    ).resolves.toEqual([window]);
+
+    const calls = fetchMock.mock.calls.map(([url, init]) => ({
+      url: String(url),
+      method: init?.method ?? "GET",
+      auth: (init?.headers as Record<string, string>).Authorization,
+      body: init?.body ? JSON.parse(String(init.body)) : undefined,
+    }));
+    expect(calls).toEqual([
+      {
+        url: "http://notification/api/v1/notification-preferences/time-windows",
+        method: "GET",
+        auth: "Bearer jwt-1",
+        body: undefined,
+      },
+      {
+        url: "http://notification/api/v1/notification-preferences/time-windows",
+        method: "PUT",
+        auth: "Bearer jwt-1",
+        body: { time_windows: [window] },
+      },
+    ]);
+  });
+
+  it("test_nfr_com_05_windows_save_times_out_after_1_s_without_retry", async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi.fn(
+      (_url: RequestInfo | URL, init?: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () =>
+            reject(Object.assign(new Error("aborted"), { name: "AbortError" }))
+          );
+        })
+    );
+    const notification = new NotificationClient(
+      new BackendClient({ baseUrl: "http://notification", fetchImpl: fetchMock as unknown as typeof fetch })
+    );
+
+    const result = notification.replaceTimeWindows("jwt-1", []).catch((error: unknown) => error);
+    await vi.advanceTimersByTimeAsync(999);
+    expect(fetchMock.mock.calls[0][1]?.signal?.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+
+    expect(await result).toMatchObject({ code: "REQUEST_TIMEOUT", status: 0 });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   it("test_fr_not_06_notifications_page_with_limit_and_cursor", async () => {
     const { fetchMock, notification } = clientWith(ok({ items: [], next_cursor: null }));
 
