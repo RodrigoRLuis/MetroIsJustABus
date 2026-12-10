@@ -13,7 +13,7 @@ from werkzeug.serving import make_server
 
 from platform_common.runtime import ConfigurationError
 from ticketing.app import create_app
-from ticketing.purchase_repository import PurchaseRepository
+from ticketing.purchase_repository import PurchaseRepository, stored_key
 from ticketing.purchases import PurchaseService, SimulatedPayment
 
 PATH = "/api/v1/purchases"
@@ -55,6 +55,12 @@ def test_fr_tkt_04_simulated_payment(monkeypatch):
     monkeypatch.setenv("TICKETING_PAYMENT_MODE", "unknown")
     with pytest.raises(ConfigurationError):
         create_app()
+
+
+def test_fr_tkt_05_stored_key_format():
+    assert stored_key("abc") == (
+        "\nsha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    )
 
 
 def test_fr_tkt_05_replay_skips_payment():

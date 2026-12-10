@@ -11,7 +11,8 @@ def purchase_transaction(url):
 
 
 def stored_key(key):
-    # Keep the existing digest format so purchases can still be replayed after deployment.
+    # The newline originally distinguished digests from header values, which cannot contain it.
+    # Preserve the prefix so existing purchases can still be replayed.
     return "\nsha256:" + sha256(key.encode()).hexdigest()
 
 
