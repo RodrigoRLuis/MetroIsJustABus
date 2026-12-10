@@ -38,40 +38,59 @@ async function tabTo(page: Page, target: Locator, maxSteps: number) {
 const heading = (name: string) => async (page: Page) =>
   expect(page.getByRole("heading", { level: 2, name, exact: true })).toBeVisible();
 
-test("test_nfr_usa_03_visitor_screens_pass_axe", async ({ page }) => {
-  await openLoaded(page, "/", heading("Welcome to MetroIsJustABus"));
-  await openLoaded(page, "/lines", async (p) => {
-    await expect(p.getByRole("link", { name: `${network.lineCode} ${network.lineName}` })).toBeVisible();
-  });
-  await openLoaded(page, `/lines/${network.lineId}`, async (p) => {
-    // The timetable itself, not the "Schedule" section: both are regions with that name once it loads.
-    await expect(p.getByRole("columnheader", { name: "Trip 1", exact: true })).toBeVisible();
-  });
-  await openLoaded(page, "/disruptions", heading("Disruptions"));
-  await openLoaded(page, "/tickets", heading("Ticket types"));
-  await openLoaded(page, "/account", heading("Passenger Account"));
-  await openLoaded(page, "/staff", heading("Staff access required"));
-});
+// Every screen is checked in both themes. Emulating the system setting exercises the default System choice that
+// most visitors get (redesign-web-shell TD-009).
+for (const colorScheme of ["light", "dark"] as const) {
+  test.describe(`${colorScheme} theme`, () => {
+    test.use({ colorScheme });
 
-test("test_nfr_usa_03_passenger_screens_pass_axe", async ({ page, request }) => {
-  const passenger = newPassenger();
-  await registerPassenger(request, passenger);
-  await signIn(page, passenger);
-  await expectNoAxeViolations(page);
-  await openLoaded(page, "/subscriptions", heading("Subscriptions"));
-  await openLoaded(page, "/notifications", heading("Notifications"));
-  await openLoaded(page, "/tickets", heading("My tickets"));
-});
+    test("test_nfr_usa_03_visitor_screens_pass_axe", async ({ page }) => {
+      await openLoaded(page, "/", heading("Welcome to MetroIsJustABus"));
+      await expect(page.locator("html")).toHaveAttribute("data-theme", colorScheme);
+      await openLoaded(page, "/lines", async (p) => {
+        await expect(p.getByRole("link", { name: `${network.lineCode} ${network.lineName}` })).toBeVisible();
+      });
+      await openLoaded(page, `/lines/${network.lineId}`, async (p) => {
+        // The timetable itself, not the "Schedule" section: both are regions with that name once it loads.
+        await expect(p.getByRole("columnheader", { name: "Trip 1", exact: true })).toBeVisible();
+      });
+      await openLoaded(page, "/disruptions", heading("Disruptions"));
+      await openLoaded(page, "/tickets", heading("Ticket types"));
+      await openLoaded(page, "/account", heading("Passenger Account"));
+      await openLoaded(page, "/staff", heading("Staff access required"));
+      await openLoaded(page, "/status", async (p) => {
+        await expect(p.getByTestId("status-notification")).toContainText("Operational");
+      });
+    });
 
-test("test_nfr_usa_03_staff_screens_pass_axe", async ({ page }) => {
-  await signIn(page, staffCredentials());
-  await openLoaded(page, "/staff", heading("Staff Operations"));
-  await openLoaded(page, "/staff/disruptions", async (p) => {
-    await expect(p.getByRole("group", { name: "Lines" })).toBeVisible();
+    test("test_nfr_usa_03_passenger_screens_pass_axe", async ({ page, request }) => {
+      const passenger = newPassenger();
+      await registerPassenger(request, passenger);
+      await signIn(page, passenger);
+      await expectNoAxeViolations(page);
+      // The open account menu, with its links and theme choice.
+      await page.getByRole("button", { name: /^Account menu/ }).click();
+      await expect(page.getByRole("link", { name: "Subscriptions", exact: true })).toBeVisible();
+      await expectNoAxeViolations(page);
+      await openLoaded(page, "/", async (p) => {
+        await expect(p.getByRole("region", { name: "My tickets" }).getByRole("link", { name: "All my tickets" })).toBeVisible();
+      });
+      await openLoaded(page, "/subscriptions", heading("Subscriptions"));
+      await openLoaded(page, "/notifications", heading("Notifications"));
+      await openLoaded(page, "/tickets", heading("My tickets"));
+    });
+
+    test("test_nfr_usa_03_staff_screens_pass_axe", async ({ page }) => {
+      await signIn(page, staffCredentials());
+      await openLoaded(page, "/staff", heading("Staff Operations"));
+      await openLoaded(page, "/staff/disruptions", async (p) => {
+        await expect(p.getByRole("group", { name: "Lines" })).toBeVisible();
+      });
+      await openLoaded(page, "/staff/lines", heading("Lines"));
+      await openLoaded(page, "/staff/ticket-types", heading("Ticket types"));
+    });
   });
-  await openLoaded(page, "/staff/lines", heading("Lines"));
-  await openLoaded(page, "/staff/ticket-types", heading("Ticket types"));
-});
+}
 
 test("test_nfr_usa_03_sign_in_with_the_keyboard_alone", async ({ page, request }) => {
   const passenger = newPassenger();

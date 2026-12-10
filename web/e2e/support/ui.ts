@@ -20,6 +20,17 @@ export async function goTo(page: Page, linkName: string) {
     .click();
 }
 
+/** Opens the signed-in account menu and follows one of its links: Settings, Subscriptions or Staff operations. */
+export async function openFromAccountMenu(page: Page, linkName: string) {
+  await page.getByRole("button", { name: /^Account menu/ }).click();
+  await page.getByRole("link", { name: linkName, exact: true }).click();
+}
+
+/** Follows the passenger's notification bell, whatever its unread count says. */
+export async function openNotifications(page: Page) {
+  await page.getByRole("link", { name: /^Notifications/ }).click();
+}
+
 /**
  * Fails on any WCAG 2.0/2.1 A or AA violation axe finds on the page as it stands (NFR-USA-03, TD-005). The
  * message lists each rule and the elements it flagged, so a failure names what to fix.

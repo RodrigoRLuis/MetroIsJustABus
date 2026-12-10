@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { newPassenger, registerPassenger, runId, seedNetwork, StaffApi, type SeededNetwork } from "../support/api";
-import { goTo, signIn } from "../support/ui";
+import { goTo, openNotifications, signIn } from "../support/ui";
 
 // Passenger journeys on the deployed stack (NFR-TST-03, TD-001). Each test sets up its own data through the
 // staff API and drives the screens the way a passenger does.
@@ -86,7 +86,7 @@ test.describe("passenger journeys", () => {
     );
 
     // In-app history (FR-NOT-02, FR-NOT-06). Delivery is asynchronous, so the page is refreshed until it arrives.
-    await goTo(page, "Notifications");
+    await openNotifications(page);
     const notification = page
       .getByTestId("notification")
       .filter({ hasText: "A new disruption affects something you follow." });

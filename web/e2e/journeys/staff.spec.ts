@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { runId, seedNetwork, staffCredentials, StaffApi, type SeededNetwork } from "../support/api";
-import { goTo, signIn } from "../support/ui";
+import { openFromAccountMenu, signIn } from "../support/ui";
 
 // Staff disruption management on the deployed stack (NFR-TST-03, TD-001).
 
@@ -37,8 +37,8 @@ test.describe("staff journeys", () => {
     const endsAt = new Date(startsAt.getTime() + 2 * 24 * 3600 * 1000);
 
     await signIn(page, staffCredentials());
-    // Only a staff account sees the Staff entry (FR-ACC-04).
-    await goTo(page, "Staff");
+    // Only a staff account has Staff operations in its account menu (FR-ACC-04).
+    await openFromAccountMenu(page, "Staff operations");
     await expect(page.getByRole("heading", { level: 2, name: "Staff Operations" })).toBeVisible();
     await page.goto("/staff/disruptions");
 
