@@ -113,6 +113,43 @@ export interface Page<T> {
   next_cursor: string | null;
 }
 
+// contracts/schemas/audit-entry-v1.schema.json (FR-HIS-03).
+export type AuditEntityType = "stop" | "line" | "schedule" | "trip" | "disruption";
+export const AUDIT_ENTITY_TYPES: AuditEntityType[] = ["stop", "line", "schedule", "trip", "disruption"];
+export type AuditAction =
+  | "created"
+  | "updated"
+  | "deactivated"
+  | "published"
+  | "withdrawn"
+  | "capacity_overridden"
+  | "registered"
+  | "resolved";
+
+export interface AuditEntry {
+  audit_entry_id: string;
+  occurred_at: string;
+  /** The acting staff account's id only; null once anonymised two years after occurred_at. */
+  actor_account_id: string | null;
+  entity_type: AuditEntityType;
+  entity_id: string;
+  action: AuditAction;
+  correlation_id: string;
+  /** The response body of the change: a stop, line, schedule, trip or disruption. */
+  snapshot: Record<string, unknown>;
+}
+
+export interface AuditFilter {
+  /** Inclusive UTC instant. */
+  from?: string;
+  /** Exclusive UTC instant. */
+  until?: string;
+  entityType?: AuditEntityType;
+  entityId?: string;
+  actorAccountId?: string;
+  limit?: number;
+}
+
 /**
  * A publication writes up to 90 days of trips in one transaction, so staff writes wait 10 s per
  * attempt. They are never retried by the client: only staff decide to send them again (TD-002).
@@ -202,6 +239,20 @@ export class CoreAdminClient {
       cursor,
     });
     return this.client.get<Page<Disruption>>(path, { token });
+  }
+
+  /** The audit trail of staff changes, newest first (FR-HIS-03, `listAuditEntries` in core-v1.yaml). */
+  listAuditEntries(token: string, filter: AuditFilter, cursor?: string): Promise<Page<AuditEntry>> {
+    const path = withQuery("/api/v1/admin/audit-entries", {
+      from: filter.from,
+      until: filter.until,
+      entity_type: filter.entityType,
+      entity_id: filter.entityId,
+      actor_account_id: filter.actorAccountId,
+      limit: filter.limit,
+      cursor,
+    });
+    return this.client.get<Page<AuditEntry>>(path, { token });
   }
 
   getDisruption(token: string, disruptionId: string): Promise<Disruption> {
