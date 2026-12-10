@@ -7,16 +7,20 @@ import psycopg
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
-LATEST = """
+CATALOGUE_COLUMNS = """
     SELECT t.ticket_type_id, t.active, r.revision, r.name, r.conditions,
            r.validity_minutes, r.permitted_journeys,
            jsonb_build_object('amount', r.amount, 'currency', r.currency) AS price
     FROM ticket_types t
-    JOIN LATERAL (
+"""
+LATEST_REVISION = """
+    (
         SELECT * FROM ticket_type_revisions WHERE ticket_type_id = t.ticket_type_id
         ORDER BY revision DESC LIMIT 1
     ) r ON true
 """
+LATEST = CATALOGUE_COLUMNS + " JOIN LATERAL " + LATEST_REVISION
+STAFF_LATEST = CATALOGUE_COLUMNS + " LEFT JOIN LATERAL " + LATEST_REVISION
 
 
 def representation(row):
@@ -45,6 +49,21 @@ class CatalogueRepository:
         return [
             representation(row)
             for row in self.conn.execute(LATEST + " WHERE t.active ORDER BY t.ticket_type_id")
+        ]
+
+    def staff_types(self, active):
+        rows = self.conn.execute(
+            STAFF_LATEST + " WHERE (%s::boolean IS NULL OR t.active = %s)"
+            " ORDER BY t.ticket_type_id",
+            (active, active),
+        )
+        return [
+            representation(row) if row["revision"] is not None else {
+                "ticket_type_id": str(row["ticket_type_id"]),
+                "active": row["active"],
+                "revision": None,
+            }
+            for row in rows
         ]
 
     def latest(self, type_id, *, active_only=False):
