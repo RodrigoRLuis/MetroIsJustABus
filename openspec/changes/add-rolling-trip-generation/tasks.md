@@ -89,7 +89,17 @@ ports (`TEST_PG_CONTAINER`, `TEST_MQ_CONTAINER` and their ports overridden), so 
   - the rollback runbook.
 
   Update the line on rolling generation in ADR-013's Context. Check ADR numbering against `main` and open PRs.
-  Verify that the ADR links resolve and the team reviews it on the PR. (Refs: FR-NET-03, NFR-MNT-03, TD-007)
+  Verify that the ADR links resolve. (Refs: FR-NET-03, NFR-MNT-03, TD-007)
+- [x] 2.5 Update ADR-015 after the review of PR #168:
+  - decision 5: projected trips also cover the days the window has entered but not generated yet (TD-004);
+  - Consequences: a line that fails on every run stops the pass, with the follow-up issue's number
+    (design Risks, NFR-AVL-02);
+  - the numbering note: #160 now also proposes 015.
+
+  Verify that the ADR links resolve. (Refs: FR-INF-05, NFR-AVL-02, NFR-MNT-03, TD-004, TD-007)
+- [ ] 2.6 The team reviews ADR-015 on PR #168. On an approving review by a non-author, set its Status to
+  Accepted and record the reviewer and date in review.md, closing the DEFERRED row of 2.4. Just before merge,
+  check the number against `main` and #160 again, and renumber if #160 has taken 015. (Refs: NFR-MNT-03, TD-007)
 
 ## 3. Projected trips in `GET /api/v1/trips`
 
@@ -127,6 +137,28 @@ ports (`TEST_PG_CONTAINER`, `TEST_MQ_CONTAINER` and their ports overridden), so 
   trips. Add a
   query-plan check for it in `test_consultation_performance.py`. Verify that `make test-performance` reports its
   p95 under 200 ms on the compose stack, recorded in review.md. (Refs: NFR-PRF-01, NFR-PRF-05, TD-008)
+- [x] 3.5 Contract first: in `core-v1.yaml`, reword the `listTrips` description and the `include_projected`
+  parameter to TD-005's revised rule: projected trips for the requested days from today, within the window only
+  the template trips not stored yet, and no item listed both ways. Verify `python -m pytest tests/test_contracts.py`
+  passes, incl. `test_fr_inf_05_list_trips_contract_declares_projected_trips`. (Refs: FR-INF-05, NFR-COM-03, TD-005)
+- [x] 3.6 In `TripPlanner.project`, project each day from today: the winner's template trips with no stored trip
+  on the day and a first stop after now, sharing `_missing`'s rule, and reading stored trips' keys only for days
+  within the window. In `TripService.list_trips`, start the projected part at `max(service_day_from, today)`,
+  after the stored read. Verify with unit tests, and that the tests of 3.2 still pass:
+  - `test_fr_inf_05_day_entered_window_projected_until_generated`;
+  - `test_fr_inf_05_worker_down_days_projected`;
+  - `test_fr_inf_05_departed_run_of_ungenerated_today_not_projected`;
+  - `test_fr_inf_05_response_never_lists_a_trip_stored_and_projected`.
+
+  (Refs: FR-INF-05, FR-NET-03, NFR-DAT-03, TD-004, TD-005)
+- [x] 3.7 In `test_trip_endpoints.py` against PostgreSQL, add:
+  - `test_fr_inf_05_gap_day_projected_then_stored_end_to_end`, which moves the clock past Lisbon midnight,
+    lists the new day, runs the task and lists it again, with every response validated against `core-v1.yaml`;
+  - `test_fr_inf_05_window_run_while_paging_projected_trips`.
+
+  Extend `test_nfr_prf_01_projected_trip_read_uses_no_large_table_scan` to a projected read within the window.
+  Verify `make test-integration` passes and `make test-performance` keeps the projected read's p95 under 200 ms.
+  (Refs: FR-INF-05, NFR-PRF-01, TD-005, TD-008)
 
 ## 4. Web
 
@@ -160,8 +192,14 @@ ports (`TEST_PG_CONTAINER`, `TEST_MQ_CONTAINER` and their ports overridden), so 
   (Refs: NFR-MNT-01, NFR-MNT-02)
 - [x] 5.3 Write `review.md` in the change folder: each claim with the command, exit code and a PASS or DEFERRED
   verdict, and a reason and follow-up for each DEFERRED. (Refs: NFR-MNT-01)
+- [ ] 5.4 Run the commands of 5.2 again and append their rows, and those of 2.5 to 3.7, to `review.md`.
+  (Refs: NFR-MNT-01, NFR-MNT-02)
 
 ## Workflow follow-up
+
+- Open two issues with the team's agreement: an alert for `core-worker` (linked to #141), and moving a line
+  that fails on every `trip-window` run to the end of the pass (NFR-AVL-02). Cite them in ADR-015 (2.5) and
+  review.md.
 
 - The PR needs green CI, one approval from a non-author, and the web owner's approval for the web and contract
   changes.
