@@ -32,7 +32,11 @@ to it.
    `metroisjustabus/<component>:<short SHA>` (naming rule in `openspec/config.yaml`), so every release keeps
    its own images.
 5. **Validation:** the job waits up to about 60 s for web's `/health`, and for every backend's `/health` to be
-   `ready` and its `/version` to report the deployed commit (NFR-OBS-04, NFR-OBS-06).
+   `ready` and its `/version` to report the deployed commit (NFR-OBS-04, NFR-OBS-06). Since
+   `add-broker-observability`, it also waits for `rabbitmq`, `core-worker` and `notification-worker` to be
+   healthy and for `rabbitmq-definitions` to have exited 0 (`infra/deploy/check-containers.sh`), because the APIs
+   do not depend on the broker and would pass with a dead one. The observability services (ADR-014) are only
+   reported after a healthy deploy and never fail it.
 6. **Recovery:** after a healthy deploy, the job writes the full SHA to `/opt/metroisjustabus/.last-healthy-commit`.
    If the probes fail, it checks out that commit, points `GIT_COMMIT` back at it and restarts the stack from
    that commit's images (rebuilding only if they were removed), probes again and fails the run either way, so
