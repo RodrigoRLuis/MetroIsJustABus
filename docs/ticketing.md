@@ -4,6 +4,8 @@ The [Ticketing v1 contract](../contracts/openapi/ticketing-v1.yaml) describes th
 
 ## Ticket type catalogue
 
+Ticketing validates `JWT_PUBLIC_KEY` at startup and verifies Core's access tokens locally through the shared verifier from ADR-005. Protected endpoints require the role declared in the OpenAPI contract. Purchases continue to scope the idempotency key to the passenger account UUID in the verified token.
+
 Anyone can list active types at `GET /api/v1/ticket-types` or read one by appending its UUID. An empty catalogue returns 200 with an empty list. Inactive and unknown types return 404 on detail.
 
 Staff use a Core bearer token with `GET /api/v1/admin/ticket-types` to list active and inactive types in UUID order. Send `active=true` or `active=false` to filter by status. Each type includes its latest published revision. When a type has no published revision, the response contains its UUID, active flag and `revision: null`.
@@ -12,7 +14,9 @@ Staff use a Core bearer token to create types with `POST /api/v1/admin/ticket-ty
 
 Use `PUT /api/v1/admin/ticket-types/{ticket_type_id}` to replace the full configuration. Set `active` to false to deactivate. Changes to commercial terms append a revision and preserve earlier purchases. For an existing type with no revision, the first replacement publishes revision 1.
 
-Names and conditions must contain non-whitespace text and exclude NUL characters. Price is whole cents from 0 to 2147483647 with a three-letter uppercase currency. Validity in minutes and permitted journeys range from 1 to 2147483647. Invalid input returns 400. A database outage or a database statement exceeding 200 ms, including time waiting for a lock, returns 503. An interrupted write rolls back.
+Names and conditions must contain non-whitespace text and exclude NUL characters. Price is whole cents from 0 to 2147483647 with a three-letter uppercase currency. Validity in minutes and permitted journeys range from 1 to 2147483647. Invalid input returns 400. Catalogue writes retain the two-second connection timeout and 200 ms statement timeout. A database failure returns 503 and an interrupted write rolls back.
+
+Catalogue reads allow up to 50 ms to obtain a pooled connection and 150 ms for the SQL statement, including lock waits. The pool opens PostgreSQL connections in the background with libpq's two-second connection timeout. Reads return 503 `DEPENDENCY_UNAVAILABLE` when the configured database cannot supply a connection or answer within those budgets. A missing `TICKETING_DATABASE_URL` returns 500 `CONFIGURATION_ERROR` on catalogue reads and writes.
 
 ## Ticket purchases
 

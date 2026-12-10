@@ -1,5 +1,6 @@
 import json
 import shutil
+import socket
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
@@ -11,6 +12,7 @@ import psycopg
 import pytest
 from werkzeug.serving import make_server
 
+from platform_common.runtime import ConfigurationError
 from testsupport import contracts
 from testsupport.database import apply_counts, migrations_dir
 from ticketing.app import create_app
@@ -37,13 +39,13 @@ def test_fr_tkt_02_public_catalogue_contract():
     for path in (PUBLIC, PUBLIC + "/{ticket_type_id}"):
         operation = DOC["paths"][path]["get"]
         assert not operation.get("security")
-        assert {"200", "503"} <= operation["responses"].keys()
+        assert {"200", "500", "503"} <= operation["responses"].keys()
 
 
 @pytest.mark.parametrize("path,method", [(ADMIN, "post"), (ADMIN + "/{ticket_type_id}", "put")])
 def test_fr_tkt_01_ticket_type_contract(path, method):
     operation = DOC["paths"][path][method]
-    assert "503" in operation["responses"]
+    assert {"500", "503"} <= operation["responses"].keys()
     if method == "post":
         assert {"$ref": "#/components/parameters/IdempotencyKey"} in operation["parameters"]
         assert "409" in operation["responses"]
@@ -79,10 +81,8 @@ def test_fr_tkt_01_invalid_configuration(invalid):
         validate_terms({**TERMS, **invalid})
 
 
-def test_nfr_sec_01_staff_access(keys, token):
-    app = create_app()
-    app.config.update(JWT_PUBLIC_KEY=keys[1])
-    client = app.test_client()
+def test_nfr_sec_01_staff_access(app_factory, token):
+    client = app_factory().test_client()
     for credentials, status in [
         (None, 401),
         ("bad", 401),
@@ -101,18 +101,26 @@ def test_nfr_sec_01_staff_access(keys, token):
             )
 
 
-def test_fr_tkt_02_catalogue_database_unavailable():
-    app = create_app()
-    app.config["TICKETING_DATABASE_URL"] = None
-    response = app.test_client().get(PUBLIC)
-    assert response.status_code == 503
-    assert response.json["error"]["code"] == "DEPENDENCY_UNAVAILABLE"
-
-
-def test_fr_acc_04_nfr_sec_01_staff_catalogue_access(keys, token):
-    app = create_app()
-    app.config.update(JWT_PUBLIC_KEY=keys[1], TICKETING_DATABASE_URL=None)
+def test_fr_tkt_02_catalogue_missing_database_configuration(app_factory, headers):
+    app = app_factory()
     client = app.test_client()
+    reads = [(client.get, path, {}) for path in (PUBLIC, f"{PUBLIC}/{uuid4()}", ADMIN)]
+    writes = [(client.post, ADMIN, {"json": TERMS}),
+              (client.put, f"{ADMIN}/{uuid4()}", {"json": TERMS})]
+    for send, path, kwargs in reads + writes:
+        response = send(path, headers=headers, **kwargs)
+        assert (response.status_code, response.json["error"]["code"]) == (
+            500, "CONFIGURATION_ERROR",
+        )
+
+
+def test_nfr_com_05_invalid_catalogue_database_configuration():
+    with pytest.raises(ConfigurationError, match="TICKETING_DATABASE_URL"):
+        create_app(database_url="invalid-dsn")
+
+
+def test_fr_acc_04_nfr_sec_01_staff_catalogue_access(app_factory, token):
+    client = app_factory().test_client()
     for credentials, status, code in (
         ({}, 401, "AUTHENTICATION_REQUIRED"),
         ({"Authorization": "Bearer invalid"}, 401, "AUTHENTICATION_REQUIRED"),
@@ -124,23 +132,48 @@ def test_fr_acc_04_nfr_sec_01_staff_catalogue_access(keys, token):
 
 
 @pytest.mark.parametrize("query", ["active=", "active=1", "active=true&active=false"])
-def test_fr_tkt_10_staff_catalogue_rejects_invalid_filter(keys, headers, query):
-    app = create_app()
-    app.config.update(JWT_PUBLIC_KEY=keys[1], TICKETING_DATABASE_URL=None)
-    response = app.test_client().get(f"{ADMIN}?{query}", headers=headers)
+def test_fr_tkt_10_staff_catalogue_rejects_invalid_filter(app_factory, headers, query):
+    response = app_factory().test_client().get(f"{ADMIN}?{query}", headers=headers)
     assert response.status_code == 400
     assert response.json["error"]["code"] == "INVALID_INPUT"
 
 
-def test_nfr_com_05_staff_catalogue_database_unavailable(keys, headers, monkeypatch):
-    app = create_app()
-    app.config.update(JWT_PUBLIC_KEY=keys[1])
-    for failure in (psycopg.OperationalError, psycopg.errors.QueryCanceled):
-        monkeypatch.setattr("ticketing.catalogue_repository.ticketing_connection",
-                            Mock(side_effect=failure))
-        response = app.test_client().get(ADMIN, headers=headers)
-        assert response.status_code == 503
-        assert response.json["error"]["code"] == "DEPENDENCY_UNAVAILABLE"
+def test_nfr_prf_01_catalogue_times_out_waiting_for_configured_database(keys, auth_clock, headers):
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen()
+        port = listener.getsockname()[1]
+        # The socket accepts TCP connections but never completes a PostgreSQL handshake.
+        app = create_app(
+            public_key=keys[1].decode("ascii"), clock=auth_clock,
+            database_url=f"postgresql://test@127.0.0.1:{port}/test?sslmode=disable",
+        )
+        pool = app.extensions["ticketing.catalogue_pool"]
+        try:
+            assert pool.timeout == 0.05
+            for path in (PUBLIC, f"{PUBLIC}/{uuid4()}", ADMIN):
+                response = app.test_client().get(path, headers=headers)
+                assert (response.status_code, response.json["error"]["code"]) == (
+                    503, "DEPENDENCY_UNAVAILABLE",
+                )
+        finally:
+            pool.close()
+
+
+@pytest.mark.integration
+def test_nfr_com_05_staff_catalogue_recovers_from_statement_timeout(app, database, headers):
+    client = app.test_client()
+    with app.extensions["ticketing.catalogue_pool"].connection() as connection:
+        setting = connection.execute("SHOW statement_timeout").fetchone()
+        assert setting["statement_timeout"] == "150ms"
+    with database.connect_app() as connection:
+        connection.execute("LOCK TABLE ticket_types IN ACCESS EXCLUSIVE MODE")
+        response = client.get(ADMIN, headers=headers)
+        assert (response.status_code, response.json["error"]["code"]) == (
+            503, "DEPENDENCY_UNAVAILABLE",
+        )
+    recovered = client.get(ADMIN, headers=headers)
+    assert (recovered.status_code, recovered.json) == (200, [])
 
 
 @pytest.mark.integration

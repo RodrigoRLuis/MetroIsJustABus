@@ -1,11 +1,12 @@
 from functools import partial
 from uuid import UUID
 
-from flask import Blueprint, current_app, request
+from flask import Blueprint, current_app, g, request
 
+from platform_common.auth import require_auth
 from platform_common.runtime import error_response
 from ticketing.catalogue import InvalidInput
-from ticketing.http_api import register_error_handlers, unavailable, verified_subject
+from ticketing.http_api import register_error_handlers, unavailable
 from ticketing.purchase_repository import purchase_transaction
 from ticketing.purchases import PurchaseIncomplete, PurchaseService, TypeUnavailable
 
@@ -15,8 +16,8 @@ purchases.register_error_handler(PurchaseIncomplete, unavailable)
 
 
 @purchases.post("/purchases")
+@require_auth("passenger")
 def purchase():
-    account = verified_subject("passenger")
     key = request.headers.get("Idempotency-Key")
     if not key or any(c in key for c in "\x00\r\n"):
         raise InvalidInput("A purchase request key is required.")
@@ -38,7 +39,7 @@ def purchase():
         config["PAYMENT_SIMULATOR"],
         config["PURCHASE_CLOCK"],
     )
-    result = service.buy(account, key, type_id)
+    result = service.buy(g.principal.account_id, key, type_id)
     if result is None:
         return error_response("PAYMENT_DECLINED", "Simulated payment declined", 422)
     return result, 201
