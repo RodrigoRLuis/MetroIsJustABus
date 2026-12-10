@@ -31,3 +31,14 @@ scrape_configs:
   - job_name: loki
     static_configs:
       - targets: ["loki:3100"]
+  # Request metrics of each backend (add-service-request-metrics TD-003). The job is the component name,
+  # so dashboards and alerts group by `job`, and `up{job="core"}` is the service's health.
+  - job_name: core
+    static_configs:
+      - targets: ["core:8000"]
+  - job_name: ticketing
+    static_configs:
+      - targets: ["ticketing:8001"]
+  - job_name: notification
+    static_configs:
+      - targets: ["notification:8002"]
