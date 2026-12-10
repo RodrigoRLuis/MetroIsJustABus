@@ -1,7 +1,7 @@
 import { render } from "@testing-library/react";
 import { vi } from "vitest";
 import { App } from "../App";
-import type { Notification, NotificationPage, Subscription } from "../api/notification";
+import type { Notification, NotificationPage, Subscription, TimeWindow } from "../api/notification";
 import { createServiceClients } from "../api/services";
 import { SESSION_STORAGE_KEY } from "../auth/AuthContext";
 import { I18nProvider } from "../i18n";
@@ -90,6 +90,7 @@ export { notificationOf };
 interface Server {
   subscriptions?: Subscription[];
   preferences?: string[];
+  timeWindows?: TimeWindow[];
   /** Pages by cursor; "" is the first page. */
   pages?: Record<string, NotificationPage>;
 }
@@ -106,6 +107,7 @@ export function notificationFetch(server: Server = {}, override?: NotificationHa
   const store = {
     subscriptions: [...(server.subscriptions ?? [])],
     preferences: [...(server.preferences ?? ["delay", "cancellation", "diversion", "schedule_change"])],
+    timeWindows: [...(server.timeWindows ?? [])] as TimeWindow[],
   };
   let created = 0;
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -155,6 +157,10 @@ export function notificationFetch(server: Server = {}, override?: NotificationHa
     if (path === "/api/v1/notification-preferences") {
       if (method === "PUT") store.preferences = body.event_types;
       return json({ event_types: store.preferences });
+    }
+    if (path === "/api/v1/notification-preferences/time-windows") {
+      if (method === "PUT") store.timeWindows = body.time_windows;
+      return json({ time_windows: store.timeWindows });
     }
     if (path === "/api/v1/notifications") {
       const page = server.pages?.[url.searchParams.get("cursor") ?? ""];
