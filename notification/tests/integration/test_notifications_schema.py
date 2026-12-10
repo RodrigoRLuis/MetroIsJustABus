@@ -1,10 +1,12 @@
-"""Migration 004_notifications against a real PostgreSQL: one notification per account and core
-event, append-only history and value rules live in the database (FR-NOT-03, FR-HIS-01, NFR-DEP-08;
-invariants 4 and 9; TD-001, TD-003, TD-004, TD-005 of add-notification-history)."""
+"""Migrations 004_notifications and 007_read_state against a real PostgreSQL: one notification per
+account and core event, append-only history and value rules live in the database (FR-NOT-03,
+FR-HIS-01, NFR-DEP-08; invariants 4 and 9; TD-001, TD-003, TD-004, TD-005 of
+add-notification-history), and only the read state can change (TD-001, TD-002, TD-006 of
+add-notification-read-state)."""
 
 import shutil
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import psycopg
 import pytest
@@ -43,7 +45,7 @@ def test_fr_not_03_database_rejects_second_notification_for_same_event(notificat
     assert counts == (1, 3)
 
 
-def test_fr_his_01_application_role_cannot_update_notifications(notification_db):
+def test_fr_his_01_application_role_cannot_update_notification_content(notification_db):
     account = uuid.uuid4()
     with notification_db.connect_app(autocommit=True) as connection:
         notification_id = insert_notification(connection, account, DELIVERED)
@@ -51,9 +53,17 @@ def test_fr_his_01_application_role_cannot_update_notifications(notification_db)
             "SELECT * FROM notifications WHERE id = %s", (notification_id,)
         ).fetchone()
         for statement in (
+            "UPDATE notifications SET id = gen_random_uuid() WHERE id = %s",
+            "UPDATE notifications SET account_id = gen_random_uuid() WHERE id = %s",
+            "UPDATE notifications SET event_id = gen_random_uuid() WHERE id = %s",
             "UPDATE notifications SET event_type = 'cancellation' WHERE id = %s",
+            "UPDATE notifications SET change_type = 'core.trip.cancelled' WHERE id = %s",
+            "UPDATE notifications SET event_version = 2 WHERE id = %s",
+            "UPDATE notifications SET occurred_at = now() WHERE id = %s",
             "UPDATE notifications SET snapshot = '{}'::jsonb WHERE id = %s",
             "UPDATE notifications SET delivered_at = now() WHERE id = %s",
+            # Setting read_at does not open the other columns in the same statement.
+            "UPDATE notifications SET read_at = now(), snapshot = '{}'::jsonb WHERE id = %s",
         ):
             with pytest.raises(psycopg.errors.InsufficientPrivilege):
                 connection.execute(statement, (notification_id,))
@@ -61,6 +71,119 @@ def test_fr_his_01_application_role_cannot_update_notifications(notification_db)
             "SELECT * FROM notifications WHERE id = %s", (notification_id,)
         ).fetchone()
     assert after == before
+
+
+def test_fr_his_01_application_role_can_set_read_at(notification_db):
+    account = uuid.uuid4()
+    with notification_db.connect_app(autocommit=True) as connection:
+        # Inserted as the previous release inserts, without naming read_at: the row is unread.
+        notification_id = insert_notification(connection, account, DELIVERED)
+        before = connection.execute(
+            "SELECT * FROM notifications WHERE id = %s", (notification_id,)
+        ).fetchone()
+        assert before[-1] is None
+        connection.execute(
+            "UPDATE notifications SET read_at = delivered_at + interval '1 minute' WHERE id = %s",
+            (notification_id,),
+        )
+        after = connection.execute(
+            "SELECT * FROM notifications WHERE id = %s", (notification_id,)
+        ).fetchone()
+    assert after[:-1] == before[:-1]
+    assert after[-1] == datetime(2026, 12, 7, 7, 22, tzinfo=timezone.utc)
+
+
+def test_fr_his_01_read_at_before_delivery_rejected(notification_db):
+    with notification_db.connect_app(autocommit=True) as connection:
+        notification_id = insert_notification(connection, uuid.uuid4(), DELIVERED)
+        with pytest.raises(psycopg.errors.CheckViolation):
+            connection.execute(
+                "UPDATE notifications SET read_at = delivered_at - interval '1 microsecond'"
+                " WHERE id = %s",
+                (notification_id,),
+            )
+        read_at = connection.execute(
+            "SELECT read_at FROM notifications WHERE id = %s", (notification_id,)
+        ).fetchone()[0]
+    assert read_at is None
+
+
+def test_fr_not_06_history_before_migration_starts_read(database_factory, tmp_path):
+    # The release before the read state knows migrations 001 to 006 (TD-002).
+    previous = tmp_path / "previous"
+    previous.mkdir()
+    for path in migrations_dir("notification").glob("00[1-6]_*.sql"):
+        shutil.copy(path, previous / path.name)
+    database = database_factory("notification", migrate=False)
+    assert database.migrate(previous).returncode == 0
+    account, other = uuid.uuid4(), uuid.uuid4()
+    with database.connect_app(autocommit=True) as connection:
+        now = connection.execute("SELECT now()").fetchone()[0]
+        delivered = [
+            insert_notification(connection, account, now - timedelta(days=1)),
+            insert_notification(connection, account, now - timedelta(minutes=5)),
+            insert_notification(connection, other, now - timedelta(hours=2)),
+        ]
+        held = insert_notification(connection, account, now + timedelta(hours=1))
+
+    result = database.migrate()
+
+    assert result.returncode == 0, result.stderr
+    with database.connect_owner() as connection:
+        rows = dict(
+            connection.execute(
+                "SELECT id, read_at >= delivered_at FROM notifications"
+            ).fetchall()
+        )
+    assert rows == {**dict.fromkeys(delivered, True), held: None}
+
+
+def test_nfr_dep_08_007_creates_unread_index_and_column_grant(notification_db):
+    with notification_db.connect_owner() as connection:
+        index = connection.execute(
+            "SELECT indexdef FROM pg_indexes WHERE indexname = 'notifications_account_unread_idx'"
+        ).fetchone()[0]
+        grants = connection.execute(
+            "SELECT has_column_privilege('notification_app', 'notifications', 'read_at', 'UPDATE'),"
+            " has_table_privilege('notification_app', 'notifications', 'UPDATE')"
+        ).fetchone()
+    assert "(account_id, delivered_at) WHERE (read_at IS NULL)" in index
+    assert grants == (True, False)
+
+
+def test_nfr_dep_08_read_state_rollback(notification_db):
+    rolled_back = notification_db.rollback(revision="007_read_state")
+    assert rolled_back.returncode == 0, rolled_back.stderr
+    with notification_db.connect_owner() as connection:
+        columns = {
+            row[0]
+            for row in connection.execute(
+                "SELECT column_name FROM information_schema.columns"
+                " WHERE table_name = 'notifications'"
+            )
+        }
+        leftovers = connection.execute(
+            "SELECT (SELECT count(*) FROM pg_indexes"
+            "        WHERE indexname = 'notifications_account_unread_idx'),"
+            " (SELECT count(*) FROM pg_constraint"
+            "  WHERE conname = 'notifications_read_after_delivery'),"
+            " (SELECT count(*) FROM information_schema.column_privileges"
+            "  WHERE table_name = 'notifications' AND grantee = 'notification_app'"
+            "  AND privilege_type = 'UPDATE')"
+        ).fetchone()
+    assert "read_at" not in columns
+    assert {"snapshot", "delivered_at"} <= columns
+    assert leftovers == (0, 0, 0)
+    with notification_db.connect_app(autocommit=True) as connection:
+        notification_id = insert_notification(connection, uuid.uuid4(), DELIVERED)
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            connection.execute(
+                "UPDATE notifications SET event_type = 'cancellation' WHERE id = %s",
+                (notification_id,),
+            )
+
+    reapplied = notification_db.migrate()
+    assert reapplied.returncode == 0, reapplied.stderr
 
 
 def test_fr_his_01_application_role_can_insert_read_and_delete_notifications(notification_db):

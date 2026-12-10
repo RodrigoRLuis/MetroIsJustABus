@@ -48,6 +48,7 @@ limits application paths (`openspec/config.yaml`, Architecture) is unchanged:
 | alertmanager | team SMTP server | Alert emails |
 | alloy | Docker socket (read-only), loki | Container logs |
 | grafana | prometheus, loki, alertmanager | Dashboard queries |
+| prometheus | core, ticketing, notification `/metrics` | Request metrics (pull). Added by `add-service-request-metrics`; the web proxy does not route `/metrics` |
 
 ## Consequences
 

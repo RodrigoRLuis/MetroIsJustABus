@@ -8,9 +8,9 @@ comes from the token, never from the request.
 
 from typing import Any
 
-from flask import Blueprint, g, jsonify, request
+from flask import Blueprint, g, jsonify
 
-from notification.api_support import RequestInvalid, database_url, parse_uuid
+from notification.api_support import RequestInvalid, database_url, json_object, parse_uuid
 from notification.subscriptions.repository import SubscriptionRepository
 from notification.subscriptions.service import (
     EVENT_TYPES,
@@ -27,19 +27,6 @@ from platform_common.db import connect
 from platform_common.runtime import error_response
 
 blueprint = Blueprint("subscriptions", __name__)
-
-
-def json_object(fields: set[str]) -> dict[str, Any]:
-    """The JSON body, which must be an object with exactly these fields."""
-    body = request.get_json(silent=True)
-    if not isinstance(body, dict):
-        raise RequestInvalid("The body must be a JSON object.")
-    missing, unknown = sorted(fields - set(body)), sorted(set(body) - fields)
-    if missing:
-        raise RequestInvalid(f"{missing[0]} is required.")
-    if unknown:
-        raise RequestInvalid(f"{unknown[0]} is not a known field.")
-    return body
 
 
 def parse_target_type(value: Any) -> str:
