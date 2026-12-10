@@ -51,7 +51,7 @@ docker compose --env-file .env.example -f docker-compose.yml -f docker-compose.i
 docker compose --env-file .env.example -f docker-compose.yml -f docker-compose.integration.yml -p $project exec rabbitmq rabbitmqctl purge_queue -p / notification.core-events.v1.dlq
 ```
 
-Do not purge a dead-letter queue until its messages have been reviewed or otherwise handled. A message reaches a DLQ when its consumer rejects it with `requeue=False`: at once for a malformed event, or after its last retry (see [Delivery guarantees](#delivery-guarantees)). Publishing directly to a DLX does not verify rejection routing. A dead-lettered retry keeps its `retry_count` header, and the same `event_id` can appear twice if a worker stopped between scheduling a retry and acknowledging the original. Nothing replays a dead-lettered message automatically.
+Do not purge a dead-letter queue until its messages have been reviewed or otherwise handled. A message reaches a DLQ when its consumer rejects it with `requeue=False`: at once for a malformed event, or after its last retry (see [Delivery guarantees](#delivery-guarantees)). Publishing directly to a DLX does not verify rejection routing. A dead-lettered retry keeps its `retry_count` header, and the same `event_id` can appear twice if a worker stopped between scheduling a retry and acknowledging the original. Nothing replays a dead-lettered message automatically: an operator inspects and replays it with `platform_common.dlq_replay`, which resets its retries ([broker-operations.md](broker-operations.md#dead-lettered-events)). The dashboard and alerts that report dead-lettered events are described there too.
 
 ## Core worker and outbox relay
 

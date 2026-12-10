@@ -58,7 +58,7 @@ context: |
   - Authentication is by JWT with role `passenger` or `staff`. Pull requests are on GitHub.
 
   # Open decisions: do not assume an answer, ask the team and record it as an ADR
-  - Production observability stack, production infrastructure tooling.
+  - Production infrastructure tooling.
   - Policy proposals, not rules yet: fail CI below 80% line coverage on new or changed code only, so
     scaffolding and generated code don't block merges; two approvals for changes to requirements.md.
 

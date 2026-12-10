@@ -1,0 +1,33 @@
+# Metrics collection for add-broker-observability (TD-002). Retention (7 days) is a command-line flag in
+# docker-compose.yml, because Prometheus does not read it from this file.
+global:
+  scrape_interval: 15s
+  scrape_timeout: 10s
+  evaluation_interval: 15s
+
+rule_files:
+  - /etc/prometheus/alerts.yml
+
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ["alertmanager:9093"]
+
+scrape_configs:
+  # Broker-wide totals, resource alarms, and `up` for BrokerDown.
+  - job_name: rabbitmq
+    static_configs:
+      - targets: ["rabbitmq:15692"]
+  # Ready and unacknowledged messages and consumers for each queue. The aggregated endpoint above has no
+  # per-queue values, and /metrics/per-object returns every metric for every object.
+  - job_name: rabbitmq-queues
+    metrics_path: /metrics/detailed
+    params:
+      vhost: ["/"]
+      family: ["queue_coarse_metrics", "queue_consumer_count"]
+    static_configs:
+      - targets: ["rabbitmq:15692"]
+  # Loki's image has no shell for a container healthcheck, so its `up` shows here instead.
+  - job_name: loki
+    static_configs:
+      - targets: ["loki:3100"]

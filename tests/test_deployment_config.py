@@ -216,3 +216,35 @@ def test_nfr_obs_04_production_deploy_removes_renamed_services():
     assert len(commands) == 3
     for command in commands:
         assert "--remove-orphans" in command, command
+
+
+def test_nfr_dep_06_production_probe_checks_broker_and_workers():
+    """add-broker-observability TD-007: the APIs do not use the broker, so the probe checks it."""
+    workflow = REPO_ROOT / ".github" / "workflows" / "ci-cd.yml"
+    jobs = yaml.safe_load(workflow.read_text(encoding="utf-8"))["jobs"]
+    script = jobs["deploy-production"]["steps"][0]["run"]
+
+    probe = script[script.index("probe() {") : script.index("report_observability() {")]
+    gated = "containers rabbitmq rabbitmq-definitions core-worker notification-worker"
+    assert f"{gated} > /dev/null 2>&1 || ok=false" in probe
+    assert "logs --tail 50" in probe
+
+    # The checker is copied out of the checkout before the first probe, so a rollback to a commit
+    # that predates it still runs it; services that commit does not define are skipped.
+    copy = script.index('cp infra/deploy/check-containers.sh "$checker"')
+    assert copy < script.index('if probe "$commit"')
+    assert 'checker="$RUNNER_TEMP/check-containers.sh"' in script
+    assert "config --services" in script
+
+    # Observability is reported after a healthy deploy and never fails it.
+    assert "containers --report prometheus alertmanager grafana loki alloy || true" in script
+    healthy = script[script.index('if probe "$commit"') : script.index("exit 0")]
+    assert "report_observability" in healthy
+
+    # Development waits for every container healthcheck, now including Grafana's ~90 s first start.
+    readiness = next(
+        step["run"]
+        for step in deploy_job()["steps"]
+        if step.get("name") == "Verify service readiness and health probes"
+    )
+    assert "TIMEOUT=180" in readiness
