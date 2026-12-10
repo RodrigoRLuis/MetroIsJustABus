@@ -321,6 +321,7 @@ paths:
                     event_version: 2
                     occurred_at: "2026-12-07T07:45:00Z"
                     delivered_at: "2026-12-07T07:45:02.118420Z"
+                    read_at: null
                     snapshot:
                       line_id: a5b13220-b950-4065-9009-2f59b6881e59
                       code: "3"
@@ -338,6 +339,7 @@ paths:
                     event_version: 1
                     occurred_at: "2026-12-07T07:20:00Z"
                     delivered_at: "2026-12-07T07:20:41.512304Z"
+                    read_at: "2026-12-07T07:31:09.004215Z"
                     snapshot:
                       trip_id: 5703a225-fc60-4845-a289-0cd028558b74
                       line_id: a5b13220-b950-4065-9009-2f59b6881e59
@@ -358,6 +360,63 @@ paths:
         "403": {$ref: "#/components/responses/Forbidden"}
         "503": {$ref: "#/components/responses/DependencyUnavailable"}
 
+  /api/v1/notifications/read:
+    post:
+      tags: [notifications]
+      operationId: markNotificationsRead
+      summary: Mark the passenger's notifications read up to an instant
+      description: >-
+        Marks read every unread notification of the passenger delivered at or before up_to, and none delivered
+        after it (add-notification-read-state TD-003, TD-004). An up_to later than the present counts as the
+        present, so a notification held until the passenger's time window stays unread. Notifications already
+        read keep their read_at, so sending the same body again changes nothing. Web sends the delivered_at of
+        the newest notification it shows. The answer is the unread count that remains.
+      x-implemented: true
+      x-feature: FEAT-NOT-06
+      x-consumers: [web]
+      security: [{bearerAuth: [passenger]}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/MarkNotificationsRead"}
+            example: {up_to: "2026-12-07T07:45:02.118420Z"}
+      responses:
+        "200":
+          description: The passenger's unread count after the change
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/UnreadNotificationCount"}
+              example: {unread: 0}
+        "400": {$ref: "#/components/responses/ValidationError"}
+        "401": {$ref: "#/components/responses/AuthenticationRequired"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "503": {$ref: "#/components/responses/DependencyUnavailable"}
+
+  /api/v1/notifications/unread-count:
+    get:
+      tags: [notifications]
+      operationId: getUnreadNotificationCount
+      summary: Count the passenger's unread notifications
+      description: >-
+        The number of the passenger's delivered notifications that are unread, for the notification badge. A
+        notification held until the passenger's time window counts from its delivered_at. It reads one index
+        range, so web can poll it (add-notification-read-state TD-006).
+      x-implemented: true
+      x-feature: FEAT-NOT-06
+      x-consumers: [web]
+      security: [{bearerAuth: [passenger]}]
+      responses:
+        "200":
+          description: The passenger's unread count
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/UnreadNotificationCount"}
+              example: {unread: 3}
+        "401": {$ref: "#/components/responses/AuthenticationRequired"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "503": {$ref: "#/components/responses/DependencyUnavailable"}
+
   /api/v1/notifications/{notification_id}:
     parameters:
       - $ref: "#/components/parameters/NotificationId"
@@ -367,9 +426,10 @@ paths:
       summary: Read one of the passenger's notifications
       description: >-
         A notification is delivered when notification stores it for the account (ADR-007), so delivered_at is
-        its delivery status (TD-002). A notification never changes after delivery. A notification of another
-        account answers 404, exactly like one that does not exist, and so does one held until the passenger's
-        time window, until its delivered_at (add-notification-time-windows TD-007).
+        its delivery status (TD-002). Its content never changes after delivery; only read_at is set, once, when
+        the passenger marks it read (add-notification-read-state TD-001). A notification of another account
+        answers 404, exactly like one that does not exist, and so does one held until the passenger's time
+        window, until its delivered_at (add-notification-time-windows TD-007).
       x-implemented: true
       x-feature: FEAT-NOT-06
       security: [{bearerAuth: [passenger]}]
@@ -386,6 +446,7 @@ paths:
                 event_version: 1
                 occurred_at: "2026-12-01T09:30:00Z"
                 delivered_at: "2026-12-01T09:30:12.087113Z"
+                read_at: "2026-12-01T12:04:51.630002Z"
                 snapshot:
                   disruption_id: a5cd96de-1052-4648-aa35-89cd0a0574b5
                   type: diversion
@@ -401,6 +462,54 @@ paths:
                   stop_ids: [329cf1b7-fff7-4297-bc23-5323304680bb]
                   trip_ids: [5703a225-fc60-4845-a289-0cd028558b74]
                   updated_at: "2026-12-01T09:30:00Z"
+        "400": {$ref: "#/components/responses/ValidationError"}
+        "401": {$ref: "#/components/responses/AuthenticationRequired"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotificationNotFound"}
+        "503": {$ref: "#/components/responses/DependencyUnavailable"}
+
+  /api/v1/notifications/{notification_id}/read:
+    parameters:
+      - $ref: "#/components/parameters/NotificationId"
+    post:
+      tags: [notifications]
+      operationId: markNotificationRead
+      summary: Mark one of the passenger's notifications read
+      description: >-
+        Sets read_at of an unread notification to the present and answers with the notification. A notification
+        already read keeps its first read_at, so sending the request again changes nothing and answers the
+        same (add-notification-read-state TD-004). A notification of another account, or one held until the
+        passenger's time window, answers 404 exactly like one that does not exist, and is not changed. The
+        request has no body.
+      x-implemented: true
+      x-feature: FEAT-NOT-06
+      x-consumers: [web]
+      security: [{bearerAuth: [passenger]}]
+      responses:
+        "200":
+          description: The notification, read
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Notification"}
+              example:
+                notification_id: 6556c1fd-7612-4226-bd33-c51ba8931671
+                event_type: delay
+                change_type: core.trip.delayed
+                event_version: 1
+                occurred_at: "2026-10-24T22:41:00Z"
+                delivered_at: "2026-10-24T22:41:03.300125Z"
+                read_at: "2026-10-24T22:52:17.448910Z"
+                snapshot:
+                  trip_id: efbbde42-c229-4670-9171-afb49d8643ef
+                  line_id: e332e556-582d-463d-96ec-ade42bb2fb14
+                  schedule_id: 1931fc6b-1260-485d-a024-960d5ad12efe
+                  service_day: "2026-10-24"
+                  status: scheduled
+                  capacity: 60
+                  updated_at: "2026-10-24T22:41:00Z"
+                  stops:
+                    - {sequence: 1, stop_id: 738985b6-f41c-4484-8e96-2bc80d79c5bf, local_time: "23:50", scheduled_at: "2026-10-24T22:50:00Z", expected_at: "2026-10-24T22:50:00Z", not_served: false, alternative_stop_id: null}
+                    - {sequence: 2, stop_id: ac755c98-3dba-4d79-ac7a-3a286d0e8c24, local_time: "24:35", scheduled_at: "2026-10-24T23:35:00Z", expected_at: "2026-10-24T23:45:00Z", not_served: false, alternative_stop_id: null}
         "400": {$ref: "#/components/responses/ValidationError"}
         "401": {$ref: "#/components/responses/AuthenticationRequired"}
         "403": {$ref: "#/components/responses/Forbidden"}
@@ -644,10 +753,11 @@ components:
         - core.stop.deactivated
     Notification:
       description: >-
-        One delivered notification, kept unchanged as history. It holds no text: web builds the sentence from
-        event_type and change_type with its translation files and shows the snapshot (TD-003).
+        One delivered notification. Its content is kept unchanged as history; only read_at is set, once, when
+        the passenger reads it (add-notification-read-state TD-001). It holds no text: web builds the sentence
+        from event_type and change_type with its translation files and shows the snapshot (TD-003).
       type: object
-      required: [notification_id, event_type, change_type, event_version, occurred_at, delivered_at, snapshot]
+      required: [notification_id, event_type, change_type, event_version, occurred_at, delivered_at, read_at, snapshot]
       additionalProperties: false
       properties:
         notification_id: {$ref: "../schemas/common-v1.schema.json#/$defs/uuid"}
@@ -671,6 +781,14 @@ components:
             (ADR-007), or, for a notification held by the passenger's time windows, when the next window
             opened (add-notification-time-windows TD-003).
           $ref: "../schemas/common-v1.schema.json#/$defs/utc_instant"
+        read_at:
+          description: >-
+            When the passenger marked the notification read; null while it is unread. It is set once and never
+            earlier than delivered_at. Notifications delivered before the read state existed were marked read by
+            its migration, at the migration's time (add-notification-read-state TD-002).
+          oneOf:
+            - $ref: "../schemas/common-v1.schema.json#/$defs/utc_instant"
+            - {type: "null"}
         snapshot:
           description: >-
             The data of the core event, unchanged: the trip, disruption, schedule, line or stop as core
@@ -719,6 +837,7 @@ components:
           event_version: 1
           occurred_at: "2026-10-24T22:41:00Z"
           delivered_at: "2026-10-24T22:41:03.300125Z"
+          read_at: null
           snapshot:
             trip_id: efbbde42-c229-4670-9171-afb49d8643ef
             line_id: e332e556-582d-463d-96ec-ade42bb2fb14
@@ -744,3 +863,28 @@ components:
           type: [string, "null"]
       examples:
         - {items: [], next_cursor: null}
+    MarkNotificationsRead:
+      type: object
+      required: [up_to]
+      additionalProperties: false
+      properties:
+        up_to:
+          description: >-
+            Mark read every unread notification delivered at or before this instant. It must be a UTC instant
+            with a Z suffix, as every instant in this API; a local time or another offset is rejected. A future
+            instant counts as the present.
+          $ref: "../schemas/common-v1.schema.json#/$defs/utc_instant"
+      examples:
+        - {up_to: "2026-10-25T00:30:00Z"}
+    UnreadNotificationCount:
+      type: object
+      required: [unread]
+      additionalProperties: false
+      properties:
+        unread:
+          description: The passenger's delivered notifications that are unread.
+          type: integer
+          minimum: 0
+      examples:
+        - {unread: 0}
+        - {unread: 3}
