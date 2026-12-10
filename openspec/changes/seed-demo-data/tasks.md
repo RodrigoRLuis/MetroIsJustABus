@@ -127,10 +127,11 @@
   CLI, and `npx -y @fission-ai/openspec@latest validate --all --strict`. Verify: all exit 0. review.md names both
   CLI versions. (Refs: NFR-DEP-03, NFR-MNT-02)
 - [ ] 4.3 A team member who holds the production credentials runs the seed against production, following the
-  README: dry run, review the plan, then the real run. Production already serves every endpoint the seed calls,
-  so this can happen before merge. Verify: review.md has the dry-run plan, the run's output and summary, the
-  seed's commit, and the commit from production's `GET /version`. If the run has not happened before archive,
-  the claim is DEFERRED with the run as its follow-up. (Refs: NFR-DEP-03, NFR-SEC-02, TD-007)
+  README: after the merge is deployed, from the deploy checkout `/opt/metroisjustabus`, dry run, review the
+  plan, then the real run. Verify: review.md has the dry-run plan, the run's output and summary, the seed's
+  commit, and the commit from production's `GET /version`. If the run has not happened before archive, the
+  claim is DEFERRED with the run as its follow-up, and issue #148 stays open until it is recorded. (Refs:
+  NFR-DEP-03, NFR-SEC-02, TD-007)
 
 ## 5. Review
 

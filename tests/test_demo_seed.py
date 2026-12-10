@@ -731,9 +731,22 @@ def test_nfr_dep_03_existing_subscription_is_kept():
     report = seed(proxy)
 
     subscribes = [s for s in proxy.sent if s.path == f"{NOTIFICATION}/subscriptions"]
-    assert [s.status for s in subscribes] == [409, 409]
+    assert [s.method for s in subscribes] == ["GET"]
     assert len(proxy.subscriptions) == 2
     assert report.counts["created"] == 0
+
+
+@pytest.mark.parametrize("dry_run", [False, True])
+def test_nfr_dep_03_paused_subscription_is_warned_not_resumed(dry_run, capsys):
+    proxy = seeded()
+    proxy.subscriptions[0]["active"] = False
+
+    report = seed(proxy, dry_run=dry_run)
+
+    assert proxy.subscriptions[0]["active"] is False
+    assert posted(proxy, f"{NOTIFICATION}/subscriptions") == []
+    assert report.counts["warning"] == 1
+    assert "paused; not resumed" in capsys.readouterr().out
 
 
 def test_nfr_dep_03_preferences_are_always_put():

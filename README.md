@@ -681,8 +681,9 @@ record the p95s in the change's `review.md`.
 
 `make demo-seed` creates the same fictional demo data in any environment, through the public APIs behind
 the web proxy (`/api/core`, `/api/ticketing`, `/api/notification`), never through a database
-(seed-demo-data, issue #148). It needs only Python 3 (3.11 or later, as in CI) with its standard
-library, on any machine that reaches the web address. It creates:
+(seed-demo-data, issue #148). It needs only `make` and `python3` (3.11 or later, as in CI) with its
+standard library, on any machine that reaches the web address. Where the interpreter has another name,
+pass it as `DEMO_PYTHON`, for example `make demo-seed DEMO_PYTHON=python`. It creates:
 
 - 22 stops and 4 lines. `Central Square` is an interchange of lines 10, 20 and 40, `Riverside Station`
   of 10 and 30, and `Market Hall` of 20 and 30. Three pairs of stops of different lines stand
@@ -731,16 +732,20 @@ make demo-seed ARGS=--dry-run
 make demo-seed
 ```
 
-In production, a team member with access to the VM adds `DEMO_BASE_URL` and `DEMO_PASSENGER_*` to
-`/opt/metroisjustabus/.env`. They run the seed from a separate checkout of the commit to run, never by
-switching the deploy checkout in `/opt/metroisjustabus`. They review the dry run's plan before the real
-run, and watch the broker dashboard while the schedules are published (`docs/broker-operations.md`).
-Publication sends one `core.trip.scheduled` per trip.
+In production, the seed runs after its merge has been deployed, from the deploy checkout in
+`/opt/metroisjustabus`, which then holds `infra/demo/`. Running it changes no tracked file there, so it
+never gets in the way of the next deploy; never switch that checkout to another commit to run it. A team
+member with access to the VM first adds `DEMO_BASE_URL=http://localhost:8080` and `DEMO_PASSENGER_*` to
+`/opt/metroisjustabus/.env`. They review the dry run's plan before the real run, and watch the broker
+dashboard while the schedules are published (`docs/broker-operations.md`). Publication sends one
+`core.trip.scheduled` per trip.
 
 ```text
-make demo-seed DEMO_ENV_FILE=/opt/metroisjustabus/.env ARGS=--dry-run
-make demo-seed DEMO_ENV_FILE=/opt/metroisjustabus/.env
-curl -s http://localhost:8080/api/core/version   # the commit to record with the output
+cd /opt/metroisjustabus
+git log -1 --format=%h                           # must be the deployed commit
+curl -s http://localhost:8080/api/core/version   # ... and match production's; record both with the output
+make demo-seed ARGS=--dry-run
+make demo-seed
 ```
 
 The output starts with the run's correlation id, which every request carries, then lists one line per

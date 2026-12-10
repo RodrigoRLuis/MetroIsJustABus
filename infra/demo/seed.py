@@ -442,10 +442,12 @@ class Seeder:
     def passenger(self, email: str, password: str) -> None:
         passenger = self.plan.passenger
         token = self.passenger_account(email, password)
-        subscribed: set[tuple[str, str | None]] = set()
-        if self.dry_run and token is not None:
+        # Target -> active. A paused subscription still answers 409 on create, so only this read
+        # tells it apart from an active one.
+        subscribed: dict[tuple[str, str | None], bool] = {}
+        if token is not None:
             items = self.client.get("notification", "/api/v1/subscriptions", token=token)["items"]
-            subscribed = {(item["target_type"], item["target_id"]) for item in items}
+            subscribed = {(i["target_type"], i["target_id"]): i["active"] for i in items}
         targets = [
             ("line", f"line {code}", self.line_ids.get(code)) for code in passenger.line_codes
         ]
@@ -454,9 +456,16 @@ class Seeder:
         ]
         for target_type, label, target_id in targets:
             entity = f"subscription to {label}"
+            active = subscribed.get((target_type, target_id))
+            if active is True:
+                self.report("exists", entity)
+                continue
+            if active is False:
+                # Warn, don't resume: a pause is the passenger's own choice (as TD-006 for lines).
+                self.report("warning", entity, "paused; not resumed")
+                continue
             if self.dry_run:
-                exists = (target_type, target_id) in subscribed
-                self.report("exists" if exists else "created", entity)
+                self.report("created", entity)
                 continue
             try:
                 body = {"target_type": target_type, "target_id": target_id}

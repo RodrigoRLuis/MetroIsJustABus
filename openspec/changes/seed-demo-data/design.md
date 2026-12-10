@@ -242,10 +242,12 @@ trips stay as history (invariant 9).
 
 1. Local: on a fresh `make compose-up`, after `make dev-keys` and the staff bootstrap, set the `DEMO_*` values in
    `.env`. Then run `make demo-seed ARGS=--dry-run`, and `make demo-seed` twice. The second run creates nothing.
-2. Production: put `DEMO_BASE_URL`, `DEMO_PASSENGER_*` and the production `STAFF_BOOTSTRAP_*` into a git-ignored
-   file, for example the VM's `/opt/metroisjustabus/.env`, which already holds the staff values. Run
-   `make demo-seed DEMO_ENV_FILE=<file> ARGS=--dry-run` and review the plan. Then run it without `--dry-run`.
-   Record the output, which contains no secret, and the commit from `GET /version` as evidence.
+2. Production, after the merge is deployed: add `DEMO_BASE_URL` and `DEMO_PASSENGER_*` to the VM's
+   `/opt/metroisjustabus/.env`, which already holds the production `STAFF_BOOTSTRAP_*`. From the deploy
+   checkout `/opt/metroisjustabus`, which then holds the seed, run `make demo-seed ARGS=--dry-run` and review
+   the plan. Then run it without `--dry-run`. Record the output, which contains no secret, the checkout's
+   commit and the commit from `GET /version` as evidence. The team decided on 2026-12-10 that the run waits for
+   the merge rather than using a separate checkout, so there is one procedure, the README's.
 3. Recovery: the seeded data is ordinary data owned by each backend, so staff remove it through the same APIs.
    They withdraw the schedules, deactivate the lines and stops, and deactivate the ticket types (`PUT` with
    `active: false`). The demo passenger can delete their own account. Nothing is hard-deleted. There is no

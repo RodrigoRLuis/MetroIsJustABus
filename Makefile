@@ -74,6 +74,8 @@ dev-keys:
 
 # Demo data through the public APIs (seed-demo-data). Credentials come only from the git-ignored file
 # DEMO_ENV_FILE, never from arguments (TD-009). Dry run first: `make demo-seed ARGS=--dry-run`.
+# python3, not python: the production VM, like most servers, has no bare `python`.
 DEMO_ENV_FILE ?= .env
+DEMO_PYTHON ?= python3
 demo-seed:
-	set -a; . "$(abspath $(DEMO_ENV_FILE))"; set +a; python -m infra.demo.seed $(ARGS)
+	set -a; . "$(abspath $(DEMO_ENV_FILE))"; set +a; $(DEMO_PYTHON) -m infra.demo.seed $(ARGS)

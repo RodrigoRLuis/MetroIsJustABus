@@ -25,7 +25,7 @@ ruff) on PATH, so `python` below is that interpreter. CI runs Python 3.11.
 | 4.1 | The trips reached ticketing through core's outbox and the broker, not through backfill. | Read-only `SELECT`s on the local databases before any occupancy read: `count(*)` of core's `trips`, of ticketing's `trip_read_model`, and of core's `outbox_events` with `published_at is null`, repeated until drained | 0 | PASS: core 9,331 trips (2026-12-10 to 2027-01-08; the plan's 9,336 less five line-40 night runs already started at 02:13); the outbox drained at about 70 events/s, and at 02:16:08 UTC pending was 0 and ticketing held 9,331 |
 | 4.1 | Through `/api/core`, four lines and 22 stops are listed; line-40 trips under way now are listed by `GET /api/core/api/v1/trips` and answered by ticketing's occupancy read; the demo passenger has two active subscriptions and all four event types. | `python3 verify_local.py` (a read-only scratch script through `DEMO_BASE_URL`; it prints no secret) at 10:53 UTC | 0 | PASS: lines `['10', '20', '30', '40']`, 22 stops; three line-40 trips under way (10:15, 10:30 and 10:45 departures), each `200` from `/api/ticketing/api/v1/trips/{trip_id}/occupancy` with capacity 60, occupancy 0 and `observed_at` 02:13:59 UTC, the publication time the events carried, not the 10:53 read; subscriptions to `line 10` and `stop Market Hall`, both active |
 | 3.5 | The README section covers what the seed creates, the variables and where production keeps them, dry run first with the local and production commands, safe re-runs and no retries, one seed at a time, and the recovery path. Its local commands work as written. | Group 4.1 above, run from the section's commands | 0 | PASS. The production commands are verified by 4.3. |
-| 4.3 | A team member with the production credentials runs the README's production commands: dry run, review of the plan, real run. Recorded here: the plan, the output and summary, the seed's commit and the commit from production's `GET /version`. | Not run in this session: the agent holds no production credentials, and a production write is a human's call. | — | DEFERRED. The team found a production run before merge not possible (2026-12-10), unlike task 4.3's assumption. Follow-up: the production run after merge, from the deploy checkout once it holds the merge commit, following the README. Until then the task stays unticked. The local run (4.1) covers the seed's behaviour; it does not cover production's existing data, the VM's Python and `.env`, or the production broker's load. |
+| 4.3 | A team member with the production credentials runs the README's production commands: dry run, review of the plan, real run. Recorded here: the plan, the output and summary, the seed's commit and the commit from production's `GET /version`. | Not run in this session: the agent holds no production credentials, and a production write is a human's call. | — | DEFERRED. The team found a production run before merge not possible (2026-12-10), and task 4.3, design.md's rollout step 2 and the README now all say the run happens after the merge is deployed, from the deploy checkout with `make demo-seed` (`make` is installed on the VM). Follow-up: that run, recorded here; issue #148 stays open until then (the PR says `Refs #148`, not `Closes`). Until then the task stays unticked. The local run (4.1) covers the seed's behaviour; it does not cover production's existing data, the VM's Python and `.env`, or the production broker's load. |
 | 5.1 | Every task of groups 1-4 has an entry above (4.3 as DEFERRED). The change still validates with review.md in place. | `openspec validate seed-demo-data --strict` with the local CLI 1.16.0 and with `npx -y @fission-ai/openspec@latest` (2.3.0) | 0, 0 | PASS |
 
 ## Team decision: no retries in the demo scripts (TD-010)
@@ -68,6 +68,31 @@ The unit tests verify that it sends exactly one request at the failing step
 - **Python version.** The README asks for Python 3.11 or later. The unit tests ran on 3.12 and the make
   target on the system's 3.14. CI runs the tests on 3.11.
 - `.env.example` and the README match the delivered variables and behaviour. No drift found there.
+
+## Review fixes (PR #184)
+
+The first review asked for one production procedure and for the issue to stay open; it also suggested a
+warning for paused subscriptions.
+
+- **One production procedure.** README, design.md (rollout step 2) and task 4.3 now say: after the merge
+  is deployed, from `/opt/metroisjustabus`, `make demo-seed ARGS=--dry-run`, then `make demo-seed`. The
+  separate-checkout and no-`make` variants are gone.
+- **`python3` in the make target.** The target ran `python`, which servers such as the VM usually lack.
+  It now runs `$(DEMO_PYTHON)`, default `python3`, overridable (`make demo-seed DEMO_PYTHON=python`).
+- **Paused subscriptions.** A paused subscription answers `409 SUBSCRIPTION_ALREADY_EXISTS` like an
+  active one, so the seed reported it as `exists` and the indirect-matching demo could silently stop. The
+  seed now reads the passenger's subscriptions in both modes and reports a paused one as `warning`
+  ("paused; not resumed"), without resuming it, as TD-006 does for lines. Its create is no longer sent, so
+  a second run makes one `GET` instead of two `409` creates.
+- **`Closes #148` changed to `Refs #148`** in the PR, so the issue stays open until 4.3 is recorded.
+
+| Claim | Command | Exit code | Verdict |
+|---|---|---:|---|
+| A paused subscription is warned and not resumed, in the real run and the dry run; an active one is kept without a create | `python -m pytest tests/test_demo_seed.py -q` | 0 | PASS, 46 tests, including `test_nfr_dep_03_paused_subscription_is_warned_not_resumed[False/True]` and the updated `test_nfr_dep_03_existing_subscription_is_kept` |
+| The target loads the env file and runs `python3` | `make -n demo-seed ARGS=--dry-run` | 0 | PASS: `set -a; . "<absolute .env>"; set +a; python3 -m infra.demo.seed --dry-run` |
+| Against the local stack seeded in 4.1, the dry run and a real run still create nothing | `make demo-seed ARGS=--dry-run`, then `make demo-seed` | 0, 0 | PASS: `0 would create, 32 exists, 0 would publish, 8 skipped, 1 would replace, 0 warning`, then `0 created, 32 exists, 0 published, 8 skipped, 1 replaced, 0 warning` |
+| On the local stack, a paused subscription is warned and stays paused | A scratch script pauses the passenger's stop subscription through `PATCH /api/notification/api/v1/subscriptions/{id}`, then `make demo-seed`, then the script resumes it | 0 | PASS: `warning subscription to stop "Market Hall": paused; not resumed`, `0 created, 31 exists, ..., 1 warning`; the subscription read paused after the run, and active again after the resume |
+| Unit tests, lint and compose render | `make validate` | 0 | PASS: 1420 passed, 734 deselected (integration); ruff clean; compose renders |
 
 ## Findings for the production run
 
