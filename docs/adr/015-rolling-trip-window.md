@@ -2,9 +2,9 @@
 
 - Status: Proposed
 - Date: 2026-12-10
-- Number: 015, the next free number on `main` (001 to 014). Open PR #160 proposes
-  `014-web-end-to-end-and-accessibility-testing.md`, which clashes with `main`'s
-  [014](014-observability-stack.md) and may be renumbered to 015 as well; whichever merges second renumbers.
+- Number: 015, the next free number on `main` (001 to 014). Open PR #160 now also proposes
+  `015-web-end-to-end-and-accessibility-testing.md`: whichever of the two merges second renumbers, and the number
+  is checked again against `main` and #160 just before this one merges.
 - Change: `add-rolling-trip-generation` (issue #100), design TD-001 to TD-005, TD-009
 - Builds on: [ADR-013](013-core-background-worker.md), whose worker runs the task
 
@@ -36,12 +36,17 @@ rolling job until core had a periodic loop; [ADR-013](013-core-background-worker
 4. **Staff writes still update stored trips at once.** Publication and withdrawal reconcile only the days of the
    window; line edits and disruption writes recompute the stored trips in their own transaction, as before. Each is
    now bounded by the window.
-5. **Days after the window are listed as projected trips.** `GET /api/v1/trips?include_projected=true` computes
-   them on each request with the planner's own code: the winning schedule's template trips, the line's current
-   stops and the effects of the disruptions that match by line, stop and time. They are marked `projected: true`
-   and have no `trip_id` and no `updated_at`, because they are not stored. Without the parameter the list is
-   unchanged, so ticketing, `updated_since` catch-up and the staff screens see stored trips only. The web line page
-   shows them as planned.
+5. **Trips not stored yet are listed as projected trips.** `GET /api/v1/trips?include_projected=true` computes
+   them on each request, for each requested day from today, with the planner's own code: the winning schedule's
+   template trips that have no stored trip on the day and a first stop after now (the rule generation applies), the
+   line's current stops and the effects of the disruptions that match by line, stop and time. After the window
+   these are all of the winner's template trips. Within it they are the trips of a day that has entered the window
+   before the task stored it: up to an hour after Lisbon midnight, or for as long as the worker is down (TD-004).
+   They are marked `projected: true` and have no `trip_id` and no `updated_at`, because they are not stored. The
+   projected part reads stored trips after the stored part does, so no response lists a trip both ways; a trip
+   stored while a client pages may be missing from the later pages until the next request. Without the parameter
+   the list is unchanged, so ticketing, `updated_since` catch-up and the staff screens see stored trips only. The
+   web line page shows them as planned.
 6. **A schedule may span up to 366 days** instead of 90 (migration 013), since its length no longer costs anything
    at publication.
 
@@ -60,7 +65,13 @@ rolling job until core had a periodic loop; [ADR-013](013-core-background-worker
 - **The worker matters for trips, not only for events.** If it stays down for more than 6 days, today has no
   trips and ticketing cannot validate them. The worker turns unhealthy after 5 failed runs (ADR-013), which its
   container healthcheck shows; no alert of [ADR-014](014-observability-stack.md) covers it yet, since those watch
-  the broker and its queues. A publication still generates its window at once.
+  the broker and its queues; issue #175 adds one. A publication still generates its window at once, and the line
+  page still shows the days the worker has not stored, as planned trips.
+- **A line that fails on every run stops the pass.** A line leaves the task's queue only after its commit, so a
+  line whose run raises an error other than an unavailable database or a lock wait is first again on every retry,
+  and no later line's window is extended. The worker turns unhealthy after 5 failed runs (ADR-013). Projected
+  trips keep the line page filled, but ticketing cannot validate trips that are never stored (NFR-AVL-02).
+  Follow-up: issue #176, which moves such a line to the end of the pass after repeated failures and logs it.
 - **Events arrive in small batches.** `core.trip.scheduled` is written by the worker as well, a few per line each
   hour. Consumers already deduplicate on `event_id` and accept the event from any writer.
 
