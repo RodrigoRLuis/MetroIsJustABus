@@ -25,6 +25,7 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/TicketTypes'}
               example: [{"ticket_type_id":"95b07318-6370-46eb-a53b-e8bd957c5295","revision":1,"name":"Single journey","price":{"amount":160,"currency":"EUR"},"validity_minutes":60,"permitted_journeys":1,"conditions":"Valid on all lines","active":true}]
+        '500': {$ref: '#/components/responses/CONFIGURATION_ERROR'}
         '503': {$ref: '#/components/responses/DEPENDENCY_UNAVAILABLE'}
   /api/v1/ticket-types/{ticket_type_id}:
     get:
@@ -39,6 +40,7 @@ paths:
               schema: {$ref: '#/components/schemas/TicketType'}
               example: {"ticket_type_id":"95b07318-6370-46eb-a53b-e8bd957c5295","revision":1,"name":"Single journey","price":{"amount":160,"currency":"EUR"},"validity_minutes":60,"permitted_journeys":1,"conditions":"Valid on all lines","active":true}
         '404': {$ref: '#/components/responses/NOT_FOUND'}
+        '500': {$ref: '#/components/responses/CONFIGURATION_ERROR'}
         '503': {$ref: '#/components/responses/DEPENDENCY_UNAVAILABLE'}
   /api/v1/admin/ticket-types:
     get:
@@ -85,6 +87,7 @@ paths:
         '400': {$ref: '#/components/responses/INVALID_INPUT'}
         '401': {$ref: '#/components/responses/AUTHENTICATION_REQUIRED'}
         '403': {$ref: '#/components/responses/FORBIDDEN'}
+        '500': {$ref: '#/components/responses/CONFIGURATION_ERROR'}
         '503': {$ref: '#/components/responses/DEPENDENCY_UNAVAILABLE'}
     post:
       summary: Create a ticket type
@@ -470,6 +473,12 @@ components:
               value: {"error":{"code":"TICKET_TYPE_UNAVAILABLE","message":"The ticket type is unavailable for purchase","correlation_id":"95b07318-6370-46eb-a53b-e8bd957c5295"}}
             declined:
               value: {"error":{"code":"PAYMENT_DECLINED","message":"Simulated payment declined","correlation_id":"95b07318-6370-46eb-a53b-e8bd957c5295"}}
+    CONFIGURATION_ERROR:
+      description: Required service configuration is missing
+      content:
+        application/json:
+          schema: {$ref: '../schemas/error-v1.schema.json'}
+          example: {"error":{"code":"CONFIGURATION_ERROR","message":"Required environment variable TICKETING_DATABASE_URL is missing","correlation_id":"95b07318-6370-46eb-a53b-e8bd957c5295"}}
     DEPENDENCY_UNAVAILABLE:
       description: Required dependency unavailable
       content:

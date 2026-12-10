@@ -5,13 +5,14 @@ from uuid import UUID
 
 from flask import Blueprint, current_app, request
 
+from platform_common.runtime import ConfigurationError
 from ticketing.catalogue import (
     CatalogueService,
     InvalidInput,
     UnknownType,
     validate_terms,
 )
-from ticketing.catalogue_repository import catalogue_transaction
+from ticketing.catalogue_repository import catalogue_read_transaction, catalogue_transaction
 from ticketing.http_api import register_error_handlers, verified_subject
 
 catalogue = Blueprint("catalogue", __name__, url_prefix="/api/v1")
@@ -22,6 +23,13 @@ def service():
     return CatalogueService(
         partial(catalogue_transaction, current_app.config["TICKETING_DATABASE_URL"])
     )
+
+
+def read_service():
+    pool = current_app.extensions.get("ticketing.catalogue_pool")
+    if pool is None:
+        raise ConfigurationError("Required environment variable TICKETING_DATABASE_URL is missing")
+    return CatalogueService(partial(catalogue_read_transaction, pool))
 
 
 def request_terms():
@@ -46,12 +54,12 @@ def identifier(value):
 
 @catalogue.get("/ticket-types")
 def list_types():
-    return service().available()
+    return read_service().available()
 
 
 @catalogue.get("/ticket-types/<type_id>")
 def get_type(type_id):
-    return service().detail(identifier(type_id))
+    return read_service().detail(identifier(type_id))
 
 
 @catalogue.get("/admin/ticket-types")
@@ -59,10 +67,10 @@ def list_staff_types():
     verified_subject("staff")
     values = request.args.getlist("active")
     if not values:
-        return service().staff_types(None)
+        return read_service().staff_types(None)
     if len(values) != 1 or values[0] not in ("true", "false"):
         raise InvalidInput("Specify active once as true or false.")
-    return service().staff_types(values[0] == "true")
+    return read_service().staff_types(values[0] == "true")
 
 
 @catalogue.post("/admin/ticket-types")

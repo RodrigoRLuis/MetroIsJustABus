@@ -52,17 +52,23 @@ def database(database_factory):
 
 @pytest.fixture
 def app_factory(keys):
+    pools = []
+
     def configure(database):
-        app = create_app()
+        app = create_app(database_url=database.app_url)
+        pool = app.extensions["ticketing.catalogue_pool"]
+        pools.append(pool)
+        pool.wait()
         app.config.update(
             TESTING=True,
             JWT_PUBLIC_KEY=keys[1],
-            TICKETING_DATABASE_URL=database.app_url,
             OCCUPANCY_CLOCK=lambda: datetime(2026, 12, 8, 12, tzinfo=timezone.utc),
         )
         return app
 
-    return configure
+    yield configure
+    for pool in pools:
+        pool.close()
 
 
 @pytest.fixture
