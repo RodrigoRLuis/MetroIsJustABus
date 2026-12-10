@@ -16,10 +16,34 @@ Evidence from 2026-12-10 on `feat/add-web-staff-audit-trail`, branched from `mai
 | FR-ACC-04, NFR-SEC-01: visitors and passengers get the access notice and send no audit read, and the staff menu lists Audit trail (`test_fr_acc_04_audit_trail_needs_staff_role`). A `401` ends the session (`test_nfr_sec_01_audit_401_expires_session`), and a `403` shows the access notice (`test_nfr_sec_01_audit_403_shows_access_notice`) | `npm test` | 0 | PASS |
 | NFR-COM-05, NFR-AVL-03: a `503` after the read's retry shows the unavailable message with the correlation id, and Retry loads the trail (`test_nfr_com_05_audit_read_down_offers_retry`) | `npm test` | 0 | PASS |
 | NFR-USA-04: the screen in Portuguese shows whole phrases that agree in gender ("Perturbação registada", "Horário publicado"), "(você)" and "Conta anonimizada" (`test_nfr_usa_04_audit_trail_in_portuguese`). `en` and `pt` have the same keys (`test_nfr_usa_04_language_switching`) | `npm test` | 0 | PASS |
-| NFR-TST-09: the new tests detect broken logic. 10 mutations, all killed: the cursor dropped; an anonymised actor shown raw; UTC instead of Lisbon midnight; the item id not lower-cased; a wrong phrase for a published schedule; the id rule removed; every entry marked "(you)"; the whole trail refused; the page size dropped on apply; the raw-type fallback removed. The page-size one survived the first run, so the filter test now checks `limit` | one replacement per mutation, then `npx vitest run src/staff/audit.test.tsx` | 1 per mutation (expected) | PASS |
+| NFR-TST-09: the new tests detect broken logic. 11 mutations, all killed: the cursor dropped; an anonymised actor shown raw; UTC instead of Lisbon midnight; the item id not lower-cased; a wrong phrase for a published schedule; the id rule removed; every entry marked "(you)"; the whole trail refused; the page size dropped on apply; the raw-type fallback removed; the item-id fallback of the summary line removed. The page-size one survived the first run, so the filter test now checks `limit`. The item-id one survived until the third review, so the test now reads the summary line itself | one replacement per mutation, then `npx vitest run src/staff/audit.test.tsx` | 1 per mutation (expected) | PASS |
 | NFR-TST-05: type check and production build | `npm run lint`, `npm run build` | 0 | PASS |
 | The change and every spec are valid | `openspec validate add-web-staff-audit-trail --strict`, `openspec validate --all --strict` (15 passed) | 0 | PASS |
-| FR-HIS-03, NFR-USA-03: the screen against the real core on the local Compose stack, with the web image built from this branch at the review fixes, at Pixel 7 size in Chromium. Steps: <br>1. Sign in through the Account page as the local staff account. <br>2. Open Staff, then Audit trail in "Staff sections". <br>3. Read the list. <br>4. Press Load more. <br>5. Run axe with the WCAG 2.0/2.1 A and AA tags. <br>6. Choose item type Disruption, press Only my changes, then Show changes. <br>7. Open the first Saved result and run axe again. <br>8. Switch to PT. <br>Results: <br>• The first read sent `from=2026-12-04T00:00:00Z`, `until=2026-12-11T00:00:00Z` and `limit=50`. It showed 50 entries newest first ("Disruption resolved", "Disruption registered", "Schedule published"). <br>• Load more sent the cursor and showed 100 of the 103 entries core returns for the same period (`GET /api/v1/admin/audit-entries?limit=500&from=2026-12-04T00:00:00Z`, staff token). <br>• The filter sent `entity_type=disruption` and the signed-in account's `actor_account_id`. All 13 entries shown are disruptions marked "(you)". <br>• The snapshot opened as JSON. <br>• axe found 0 violations with the snapshot closed and open. <br>• PT shows "Perturbação resolvida". | a Playwright script against `http://localhost:8080` running the steps listed, kept outside the repository because the e2e suite (#160) is not on `main` yet | 0 | PASS. Follow-up: add these steps as an audit journey to `web/e2e/journeys/staff.spec.ts` once #160 is merged |
+| FR-HIS-03, NFR-USA-03: the screen against the real core on the local Compose stack, with the web image built from this branch at the review fixes, at Pixel 7 size in Chromium. Steps and results in [Real-stack check](#real-stack-check) below. | a Playwright script against `http://localhost:8080` running the steps listed, kept outside the repository because the e2e suite (#160) is not on `main` yet | 0 | PASS |
+
+## Real-stack check
+
+Steps:
+
+1. Sign in through the Account page as the local staff account.
+2. Open Staff, then Audit trail in "Staff sections".
+3. Read the list.
+4. Press Load more.
+5. Run axe with the WCAG 2.0/2.1 A and AA tags.
+6. Choose item type Disruption, press Only my changes, then Show changes.
+7. Open the first Saved result and run axe again.
+8. Switch to PT.
+
+Results:
+
+- The first read sent `from=2026-12-04T00:00:00Z`, `until=2026-12-11T00:00:00Z` and `limit=50`. It showed 50 entries newest first ("Disruption resolved", "Disruption registered", "Schedule published").
+- Load more sent the cursor and showed 100 of the 103 entries core returns for the same period (`GET /api/v1/admin/audit-entries?limit=500&from=2026-12-04T00:00:00Z`, staff token).
+- The filter sent `entity_type=disruption` and the signed-in account's `actor_account_id`. All 13 entries shown are disruptions marked "(you)".
+- The snapshot opened as JSON.
+- axe found 0 violations with the snapshot closed and open.
+- PT shows "Perturbação resolvida".
+
+Follow-up: add these steps as an audit journey to `web/e2e/journeys/staff.spec.ts` once #160 is merged.
 
 ## AI-assisted rework
 
@@ -34,3 +58,4 @@ Evidence from 2026-12-10 on `feat/add-web-staff-audit-trail`, branched from `mai
   - `UUID` moved to `web/src/staff/rules.ts`.
   - A failed Load more has its own test.
 - In one full run during the fixes, `test_fr_dis_01_staff_register_line_cancellation_after_preview` in `operations.test.tsx` failed once. It passed in three runs of that file and in two full runs, and it is not touched by this change.
+- **Third review of PR #161:** the reviewer's own mutation (summary line without its item-id fallback) survived, because the test only checked that the entry contained the id, which the "Item id" line always shows. The test now checks the summary line. The real-stack row's verdict is a bare PASS, with its steps moved to a list below the table, and task 2.1 got its missing comma.

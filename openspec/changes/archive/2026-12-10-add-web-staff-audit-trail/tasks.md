@@ -12,7 +12,7 @@
 
 ## 2. Access and failures
 
-- [x] 2.1 Serve the audit read in the staff fetch double (`web/src/test/opsFixtures.ts`), with two pages, an own entry, a colleague's entry and an anonymised one. Verify access and failures with `test_fr_acc_04_audit_trail_needs_staff_role`, `test_nfr_sec_01_audit_401_expires_session`, `test_nfr_sec_01_audit_403_shows_access_notice` `test_nfr_com_05_audit_read_down_offers_retry` and `test_nfr_avl_03_failed_load_more_keeps_entries`. (Refs: FR-ACC-04, NFR-SEC-01, NFR-COM-05, NFR-AVL-03, TD-006)
+- [x] 2.1 Serve the audit read in the staff fetch double (`web/src/test/opsFixtures.ts`), with two pages, an own entry, a colleague's entry and an anonymised one. Verify access and failures with `test_fr_acc_04_audit_trail_needs_staff_role`, `test_nfr_sec_01_audit_401_expires_session`, `test_nfr_sec_01_audit_403_shows_access_notice`, `test_nfr_com_05_audit_read_down_offers_retry` and `test_nfr_avl_03_failed_load_more_keeps_entries`. (Refs: FR-ACC-04, NFR-SEC-01, NFR-COM-05, NFR-AVL-03, TD-006)
 
 ## 3. Verification and review evidence
 
