@@ -1,3 +1,4 @@
+import json
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
 from functools import partial
@@ -29,6 +30,7 @@ from ticketing.trip_event_worker import (
     broker_parameters,
     consume_session,
     consume_trip_events,
+    handle_delivery,
 )
 from ticketing.trip_read_model import read_model_row
 
@@ -134,6 +136,35 @@ def broker_url(rabbitmq_url):
     purge()
     yield rabbitmq_url
     purge()
+
+
+def test_nfr_rel_02_nfr_com_06_trip_event_redelivered_after_consumer_disconnect(
+    database, trip_store, event_consumer, broker_url,
+):
+    event = update(snapshot(), 7, START + timedelta(seconds=1))
+    trip_id = event["data"]["trip_id"]
+    parameters = broker_parameters(broker_url)
+    with pika.BlockingConnection(parameters) as broker:
+        EventPublisher(broker).publish(event)
+        delivery, _, body = broker.channel().basic_get(QUEUE, auto_ack=False)
+        assert delivery is not None and not delivery.redelivered
+        event_consumer.handle(json.loads(body))
+        assert trip_store.trip(trip_id)["payload"]["capacity"] == 7
+        # Closing before the ACK reproduces a lost consumer connection after commit.
+
+    replacement_consumer = EventConsumer(partial(persist_trip_event, database.app_url))
+    with pika.BlockingConnection(parameters) as broker:
+        channel = broker.channel()
+        delivery, _, body = channel.basic_get(QUEUE, auto_ack=False)
+        assert delivery is not None and delivery.redelivered
+        handle_delivery(broker, channel, delivery.delivery_tag, body, replacement_consumer)
+
+    with pika.BlockingConnection(parameters) as broker:
+        assert broker.channel().basic_get(QUEUE, auto_ack=False) == (None, None, None)
+    with database.connect_app() as connection:
+        processed = connection.execute("SELECT event_id FROM processed_events").fetchall()
+    assert processed == [(UUID(event["event_id"]),)]
+    assert trip_store.trip(trip_id)["payload"] == event["data"]
 
 
 def test_fr_occ_03_core_capacity_update_reaches_occupancy(

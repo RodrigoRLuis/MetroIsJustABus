@@ -54,6 +54,19 @@ Core owns accounts, trips, stops, lines and scheduled capacity. Ticketing consum
 
 Keep one local snapshot per trip. Record the event ID and apply a newer snapshot atomically. Duplicate events and older snapshots leave the current copy intact. During an outage, use the local copy. For a required validation backfill, allow three 250 ms attempts separated by 50 and 100 ms. Exhaustion returns 503 before consuming a journey. A definitive unknown trip returns 404. Core access is limited to these APIs and events. Ticketing owns all commercial and boarding records.
 
+## Integration and reliability checks
+
+Run `make test-integration` with Docker to provision PostgreSQL and RabbitMQ and load the broker definitions. The GitHub Actions backend job provisions the same services, runs Ruff and runs the full pytest suite. To run a narrower selection against an isolated test stack, set `TEST_POSTGRES_URL` and `TEST_RABBITMQ_URL` and run the test modules below with `python -m pytest`.
+
+| What the checks verify | Automated evidence |
+| --- | --- |
+| Schema upgrades, historical data and Ticketing database constraints | `ticketing/tests/test_ticketing_schema.py`, `test_nfr_dat_01_validation_migration_preserves_history` and `test_nfr_dat_01_terminal_migration_preserves_history` |
+| Versioned HTTP contracts, backfill from Core's real HTTP endpoint and recovery after Core's database times out | `ticketing/tests/test_ticketing_contract.py` and `ticketing/tests/integration/test_core_trip_contract.py` |
+| Routing through RabbitMQ, redelivery after a lost consumer connection, transactional rollback, deduplication and older snapshots | `ticketing/tests/test_trip_events.py` and `ticketing/tests/test_trip_event_worker.py` |
+| Purchase and validation retries, and one occupancy observation per committed boarding | `test_fr_tkt_05_purchase_replay`, `test_fr_val_06_validation_replays_original_decision`, `test_fr_val_04_committed_boarding_projects_once` and `test_fr_occ_06_projection_is_idempotent` |
+
+The Core recovery test locks the trip table until Ticketing returns 503, verifies that no snapshot was cached, releases the lock and retries. The next request fills the cache, and that copy stays readable during a subsequent outage. The broker recovery test closes a consumer connection after the inbox and snapshot commit, before acknowledging the delivery. RabbitMQ redelivers the same message to a fresh consumer, which acknowledges it while leaving one inbox row and retaining the cached snapshot.
+
 ## PostgreSQL model
 
 | Table | Relationships and lifetime |
