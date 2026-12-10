@@ -28,3 +28,13 @@ class TicketService:
         if row is None:
             return None
         return effective_ticket(row, instant)
+
+    def list_staff(self, filters, *, limit, after):
+        rows = self.repository.list_staff(filters, at=self.clock(), limit=limit + 1, after=after)
+        if len(rows) <= limit:
+            return rows, None
+        last = rows[limit - 1]
+        return rows[:limit], (last["purchased_at"], last["ticket_id"])
+
+    def get_staff(self, ticket_id: UUID):
+        return self.repository.find_staff(ticket_id, self.clock())

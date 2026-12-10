@@ -21,6 +21,7 @@ class TicketLifecycle:
             raise ValueError("Invalid stored ticket state")
 
     def state_at(self, instant: datetime) -> TicketState:
+        # Keep the pre-pagination state filter in ticket_repository.STAFF_TICKETS in sync.
         if self.stored_state == "exhausted" or self.remaining_journeys == 0:
             return "exhausted"
         if self.stored_state == "expired" or instant >= self.valid_until:
