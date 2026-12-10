@@ -121,3 +121,54 @@ tests:
       - eval_time: 150s
         alertname: DeadLetteredMessages
         exp_alerts: []
+
+  # ServiceErrorRate (add-service-request-metrics TD-006): one case per spec scenario, samples 30 s apart.
+  # core: 10% of requests return 503 throughout -> fires. ticketing: every request fails for 2 minutes
+  # (4m to 6m), then recovers -> does not fire; with a 5-minute window it would, at 9m30s. notification: half
+  # its requests are 4xx -> does not fire.
+  - interval: 30s
+    input_series:
+      - series: 'http_requests_total{job="core", instance="core:8000", route="/api/v1/lines", method="GET", status="200"}'
+        values: "0+45x30"
+      - series: 'http_requests_total{job="core", instance="core:8000", route="/api/v1/lines", method="GET", status="503"}'
+        values: "0+5x30"
+      - series: 'http_requests_total{job="ticketing", instance="ticketing:8001", route="/api/v1/tickets", method="GET", status="200"}'
+        values: "0+50x7 350x4 400+50x18"
+      - series: 'http_requests_total{job="ticketing", instance="ticketing:8001", route="/api/v1/tickets", method="GET", status="503"}'
+        values: "0x7 50+50x3 200x18"
+      - series: 'http_requests_total{job="notification", instance="notification:8002", route="/api/v1/subscriptions", method="GET", status="200"}'
+        values: "0+25x30"
+      - series: 'http_requests_total{job="notification", instance="notification:8002", route="/api/v1/subscriptions", method="GET", status="401"}'
+        values: "0+15x30"
+      - series: 'http_requests_total{job="notification", instance="notification:8002", route="/api/v1/subscriptions", method="GET", status="404"}'
+        values: "0+10x30"
+    alert_rule_test:
+      # The condition holds from 30s; firing needs 5 more minutes.
+      - eval_time: 5m
+        alertname: ServiceErrorRate
+        exp_alerts: []
+      - eval_time: 9m30s
+        alertname: ServiceErrorRate
+        exp_alerts:
+          - exp_labels: {job: core, severity: warning}
+            exp_annotations:
+              summary: "core: 10% of requests returned 5xx for 5 minutes"
+              runbook: "docs/service-operations.md#serviceerrorrate"
+      - eval_time: 14m
+        alertname: ServiceErrorRate
+        exp_alerts:
+          - exp_labels: {job: core, severity: warning}
+            exp_annotations:
+              summary: "core: 10% of requests returned 5xx for 5 minutes"
+              runbook: "docs/service-operations.md#serviceerrorrate"
+
+  # ServiceErrorRate with no traffic: counters that never move give 0/0 (NaN), which does not fire, even when
+  # the only requests counted before were 5xx.
+  - interval: 1m
+    input_series:
+      - series: 'http_requests_total{job="core", instance="core:8000", route="/api/v1/lines", method="GET", status="500"}'
+        values: "3x15"
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: ServiceErrorRate
+        exp_alerts: []
