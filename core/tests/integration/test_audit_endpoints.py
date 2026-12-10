@@ -877,3 +877,94 @@ def test_nfr_dat_03_entry_in_repeated_hour_compared_in_utc(core_db, owner):
     anonymisation(core_db).run_once(utc("2026-10-27T01:30:01Z"))
 
     assert actors(owner) == {repeated_hour: None, one_second_later: ACTOR}
+
+
+# Staff account creation (add-staff-account-creation, TD-005) -------------------------------------
+
+ADMIN_ACCOUNTS = "/api/v1/admin/accounts"
+NEW_STAFF = {"email": "rui@example.org", "password": "correct-horse-2", "display_name": "Rui"}
+
+
+def test_fr_his_03_staff_account_creation_recorded_without_personal_data(client, owner, staff):
+    created = checked(
+        client.post(ADMIN_ACCOUNTS, json=NEW_STAFF, headers=staff), ADMIN_ACCOUNTS, "post", 201
+    )
+
+    (entry,) = audit_entries(owner)
+    assert (entry["entity_type"], entry["action"]) == ("account", "created")
+    assert entry["entity_id"] == created["account_id"]
+    assert entry["actor_account_id"] == ACTOR
+    assert entry["correlation_id"] == staff["X-Correlation-Id"]
+    assert entry["occurred_at"] == created["created_at"]
+    # Unlike other entities, not the response body: it holds the email and name (TD-005).
+    assert entry["snapshot"] == {
+        "account_id": created["account_id"], "role": "staff", "created_at": created["created_at"],
+    }
+
+    response = client.get(f"{AUDIT}?entity_id={created['account_id']}", headers=staff)
+    page = checked(response, AUDIT, "get", 200)
+    assert [item["audit_entry_id"] for item in page["items"]] == [entry["audit_entry_id"]]
+    text = response.get_data(as_text=True)
+    assert NEW_STAFF["email"] not in text and NEW_STAFF["display_name"] not in text
+
+
+def test_fr_his_03_rejected_account_creation_records_nothing(client, owner, staff, token):
+    client.post("/api/v1/accounts", json={**NEW_STAFF, "email": "ana@example.org"})
+    assert checked(client.post(ADMIN_ACCOUNTS, json=NEW_STAFF, headers=staff),
+                   ADMIN_ACCOUNTS, "post", 201)
+    entries = audit_entries(owner)
+    accounts_before = count(owner, "accounts")
+
+    rejected = [
+        (client.post(ADMIN_ACCOUNTS, json={**NEW_STAFF, "email": "ANA@example.org"},
+                     headers=token()), 409, "EMAIL_ALREADY_REGISTERED"),
+        (client.post(ADMIN_ACCOUNTS, json=NEW_STAFF, headers=token()),
+         409, "EMAIL_ALREADY_REGISTERED"),
+        (client.post(ADMIN_ACCOUNTS, json={**NEW_STAFF, "password": "x" * 11}, headers=token()),
+         400, "VALIDATION_ERROR"),
+        (client.post(ADMIN_ACCOUNTS, json={**NEW_STAFF, "email": "new@example.org"},
+                     headers=token("passenger")), 403, "FORBIDDEN"),
+        (client.post(ADMIN_ACCOUNTS, json={**NEW_STAFF, "email": "new@example.org"}),
+         401, "AUTHENTICATION_REQUIRED"),
+    ]
+
+    for response, status, code in rejected:
+        assert_error(response, status, code)
+        assert not contracts.validate_response(ADMIN_ACCOUNTS, "post", status, response.json)
+    assert audit_entries(owner) == entries
+    assert count(owner, "accounts") == accounts_before
+
+
+def test_fr_his_03_audit_write_failure_rolls_back_account_creation(client, owner, staff, token):
+    owner.execute("REVOKE INSERT ON audit_entries FROM core_app")
+
+    response = client.post(ADMIN_ACCOUNTS, json=NEW_STAFF, headers=staff)
+
+    assert_error(response, 503, "DEPENDENCY_UNAVAILABLE")
+    assert not contracts.validate_response(ADMIN_ACCOUNTS, "post", 503, response.json)
+    assert (count(owner, "accounts"), count(owner, "audit_entries")) == (0, 0)
+
+    # Nothing was created, so the same request succeeds once the audit trail is writable again.
+    owner.execute("GRANT INSERT ON audit_entries TO core_app")
+    again = client.post(ADMIN_ACCOUNTS, json=NEW_STAFF, headers=token())
+    checked(again, ADMIN_ACCOUNTS, "post", 201)
+
+
+def test_fr_his_02_filter_audit_by_account_entity(client, owner, staff):
+    stop = checked(
+        client.post(STOPS, json={"name": "Rato", "latitude": 38.72, "longitude": -9.154},
+                    headers=staff),
+        STOPS, "post", 201,
+    )
+    created = checked(
+        client.post(ADMIN_ACCOUNTS, json=NEW_STAFF, headers=staff), ADMIN_ACCOUNTS, "post", 201
+    )
+    assert {entry["entity_id"] for entry in audit_entries(owner)} == {
+        stop["stop_id"], created["account_id"],
+    }
+
+    page = read(client, staff, "?entity_type=account")
+
+    assert [(item["entity_id"], item["action"]) for item in page["items"]] == [
+        (created["account_id"], "created")
+    ]

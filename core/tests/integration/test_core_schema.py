@@ -10,6 +10,7 @@ from datetime import date, datetime, timezone
 import psycopg
 import pytest
 from psycopg import errors
+from psycopg.types.json import Jsonb
 
 from testsupport.core_seed import (
     insert_line,
@@ -698,7 +699,7 @@ def test_nfr_dat_01_app_role_can_anonymise_actor(app_connection):
 
 @pytest.mark.parametrize(
     "column, value",
-    [("entity_type", "account"), ("action", "deleted")],
+    [("entity_type", "ticket"), ("action", "deleted")],
     ids=["entity_type", "action"],
 )
 def test_fr_his_03_audit_entry_type_and_action_checked(connection, column, value):
@@ -788,3 +789,63 @@ def test_fr_net_05_window_migration_rollback_refused_while_longer_schedule_exist
         assert schema_snapshot(connection) == schema_before
         assert schedule_rows(connection) == rows_before
         assert "< 366" in window_check(connection)
+
+
+# add-staff-account-creation: migration 014 (TD-006) ----------------------------------------------
+
+def insert_account_entry(connection) -> str:
+    account_id = "3c6e9f2a-4b7d-4e1a-9c8f-5d2b7a0e3f61"
+    return str(connection.execute(
+        "INSERT INTO audit_entries (occurred_at, actor_account_id, entity_type, entity_id, action,"
+        " correlation_id, snapshot)"
+        " VALUES ('2026-12-10T09:00:00Z', %s, 'account', %s, 'created', 'cid-2', %s)"
+        " RETURNING audit_entry_id",
+        (ACTOR, account_id, Jsonb(
+            {"account_id": account_id, "role": "staff", "created_at": "2026-12-10T09:00:00Z"}
+        )),
+    ).fetchone()[0])
+
+
+def test_fr_his_03_audit_accepts_account_entity(app_connection):
+    entry_id = insert_account_entry(app_connection)
+    (row,) = audit_rows(app_connection)
+    assert str(row[0]) == entry_id
+    assert (row[3], row[5]) == ("account", "created")
+
+
+def test_fr_his_03_account_entity_migration_rollback_and_reapply(core_db):
+    with core_db.connect_owner(autocommit=True) as connection:
+        insert_audit_entry(connection)
+        schema_before = schema_snapshot(connection)
+        rows_before = audit_rows(connection)
+
+    rolled_back = core_db.rollback(revision="014_audit_account_entity")
+    assert rolled_back.returncode == 0, rolled_back.stderr
+    with core_db.connect_owner(autocommit=True) as connection:
+        assert "014_audit_account_entity" not in applied_ids(connection)
+        assert "012_audit_entries" in applied_ids(connection)
+        assert audit_rows(connection) == rows_before
+        with pytest.raises(errors.CheckViolation):
+            insert_account_entry(connection)
+
+    reapplied = core_db.migrate()
+    assert reapplied.returncode == 0, reapplied.stderr
+    with core_db.connect_owner() as connection:
+        assert schema_snapshot(connection) == schema_before
+        assert audit_rows(connection) == rows_before
+
+
+def test_fr_his_03_account_entity_rollback_refused_while_account_entry_exists(core_db):
+    with core_db.connect_owner(autocommit=True) as connection:
+        insert_account_entry(connection)
+        schema_before = schema_snapshot(connection)
+        rows_before = audit_rows(connection)
+
+    rolled_back = core_db.rollback(revision="014_audit_account_entity")
+
+    assert rolled_back.returncode != 0
+    assert "audit_entries holds account entries" in rolled_back.stderr + rolled_back.stdout
+    with core_db.connect_owner() as connection:
+        assert "014_audit_account_entity" in applied_ids(connection)
+        assert schema_snapshot(connection) == schema_before
+        assert audit_rows(connection) == rows_before

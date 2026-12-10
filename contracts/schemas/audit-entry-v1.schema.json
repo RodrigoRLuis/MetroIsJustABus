@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Audit entry v1",
-  "description": "One committed staff change in core (FR-HIS-03; TD-002, TD-003 of add-history-and-audit). Item of the staff audit read. The snapshot is the response body of the request that made the change: a stop, line, schedule summary (a schedule detail, with its template trips, for action created), trip or disruption. actor_account_id is the staff account's id only, never a name or email, and is null once anonymised two years after occurred_at (TD-006, TD-008). Entries are never changed otherwise.",
+  "description": "One committed staff change in core (FR-HIS-03; TD-002, TD-003 of add-history-and-audit). Item of the staff audit read. The snapshot is the response body of the request that made the change: a stop, line, schedule summary (a schedule detail, with its template trips, for action created), trip or disruption. An account creation is the exception: its snapshot holds only account_id, role and created_at, never the email or display name, because entries are never deleted (TD-005 of add-staff-account-creation). actor_account_id is the staff account's id only, never a name or email, and is null once anonymised two years after occurred_at (TD-006, TD-008). Entries are never changed otherwise.",
   "x-consumers": ["web"],
   "type": "object",
   "required": [
@@ -15,7 +15,7 @@
       "description": "The acting staff account; null once anonymised.",
       "oneOf": [{"$ref": "common-v1.schema.json#/$defs/uuid"}, {"type": "null"}]
     },
-    "entity_type": {"enum": ["stop", "line", "schedule", "trip", "disruption"]},
+    "entity_type": {"enum": ["stop", "line", "schedule", "trip", "disruption", "account"]},
     "entity_id": {"$ref": "common-v1.schema.json#/$defs/uuid"},
     "action": {
       "enum": [
@@ -76,6 +76,24 @@
         "properties": {
           "action": {"enum": ["registered", "updated", "resolved", "withdrawn"]},
           "snapshot": {"$ref": "disruption-v1.schema.json"}
+        }
+      }
+    },
+    {
+      "if": {"properties": {"entity_type": {"const": "account"}}},
+      "then": {
+        "properties": {
+          "action": {"const": "created"},
+          "snapshot": {
+            "type": "object",
+            "required": ["account_id", "role", "created_at"],
+            "additionalProperties": false,
+            "properties": {
+              "account_id": {"$ref": "common-v1.schema.json#/$defs/uuid"},
+              "role": {"const": "staff"},
+              "created_at": {"$ref": "common-v1.schema.json#/$defs/utc_instant"}
+            }
+          }
         }
       }
     }
@@ -191,6 +209,20 @@
         "stop_ids": ["329cf1b7-fff7-4297-bc23-5323304680bb"],
         "trip_ids": ["5703a225-fc60-4845-a289-0cd028558b74"],
         "updated_at": "2024-11-30T09:30:00Z"
+      }
+    },
+    {
+      "audit_entry_id": "8d2f4a6c-1e3b-4c5d-9f7a-0b2c4d6e8f1a",
+      "occurred_at": "2026-12-10T09:00:00Z",
+      "actor_account_id": "0b7f3d52-6c1e-4f0a-9d8b-2e4c6a8f1b3d",
+      "entity_type": "account",
+      "entity_id": "3c6e9f2a-4b7d-4e1a-9c8f-5d2b7a0e3f61",
+      "action": "created",
+      "correlation_id": "5a7c9e1b-3d5f-4a7c-9e1b-3d5f7a9c1e3b",
+      "snapshot": {
+        "account_id": "3c6e9f2a-4b7d-4e1a-9c8f-5d2b7a0e3f61",
+        "role": "staff",
+        "created_at": "2026-12-10T09:00:00Z"
       }
     }
   ]
