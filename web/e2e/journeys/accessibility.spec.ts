@@ -27,7 +27,8 @@ test("test_nfr_usa_03_visitor_screens_pass_axe", async ({ page }) => {
     await expect(p.getByRole("link", { name: `${network.lineCode} ${network.lineName}` })).toBeVisible();
   });
   await openLoaded(page, `/lines/${network.lineId}`, async (p) => {
-    await expect(p.getByRole("region", { name: "Schedule" })).toBeVisible();
+    // The timetable itself, not the "Schedule" section: both are regions with that name once it loads.
+    await expect(p.getByRole("columnheader", { name: "Trip 1", exact: true })).toBeVisible();
   });
   await openLoaded(page, "/disruptions", heading("Disruptions"));
   await openLoaded(page, "/tickets", heading("Ticket types"));

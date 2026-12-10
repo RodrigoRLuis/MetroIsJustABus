@@ -23,7 +23,7 @@ Evidence from 2026-12-10 on `test/add-web-end-to-end-tests`, branched from `main
 | TD-002: the read-only smoke passes against a running stack (`test_nfr_tst_03_smoke_every_backend_answers_through_the_web_proxy`, `test_nfr_tst_03_smoke_public_screens_load_their_data`) | `npx playwright test --project=smoke` | 0 | PASS |
 | TD-007, NFR-TST-05: the app and the e2e code type-check, Vitest runs only `src/` (195 tests passed), and the production build passes | `npm run lint`, `npm test`, `npm run build` | 0 | PASS |
 | The change and every spec are valid | `openspec validate add-web-end-to-end-tests --strict`, `openspec validate --all --strict` (14 passed) | 0 | PASS |
-| TD-001, TD-004: the container job creates the run's staff account, runs the journeys on the CI stack and uploads the report on failure | — | — | DEFERRED: only a pipeline run can show it, and none has run yet. Follow-up: the CI run of this PR. |
+| TD-001, TD-004: the container job creates the run's staff account, runs the journeys on the CI stack and uploads the report on failure | [run 48451457797](https://github.com/RodrigoRLuis/MetroIsJustABus/actions/runs/48451457797): `bootstrap_staff` ran, 8 of 9 journeys passed, and the one failure uploaded `playwright-report` (artifact 16358687010). That failure was the test locator fixed below | 1 | PASS for the wiring. A green run of this PR is still due |
 | TD-002: the smoke runs on the production VM after a healthy deploy, in `mcr.microsoft.com/playwright:v1.65.2-noble` | — | — | DEFERRED: `deploy-production` runs only on a push to `main`. Follow-up: check the first `main` run after merge. |
 | The reinstated-trip text delivered by the deployed system, deferred to #62 by `show-reinstated-trip-text` | — | — | DEFERRED: the journey needs a schedule that withdraws a trip and another that brings it back, a setup as large as this whole change. Follow-up: a new issue for a schedule-change journey, built on `seedNetwork`. |
 
@@ -32,3 +32,8 @@ Evidence from 2026-12-10 on `test/add-web-end-to-end-tests`, branched from `main
 - The UI labels and API shapes came from the component tests and `contracts/`. The first local run passed without changes, so the probes above check that the tests can fail: for axe, and for the notification wait.
 - The disruption windows start now and span two days, and the schedule's departures run from 06:00 to 23:45. This keeps the journeys independent of the time of day (TD-003). A first draft started the staff disruption a minute ahead, which would have made it planned rather than in effect, so it could not be resolved.
 - The headings in the axe tests match exactly. A substring match on "Lines" would also have matched "All lines".
+- **First CI run of PR #160:** `test_nfr_usa_03_visitor_screens_pass_axe` failed with a strict-mode error.
+  - Its readiness check looked up the line page's "Schedule" region. Once the timetable loads, that name matches both the section and the scrollable table.
+  - Locally the check had run before the data arrived, so it matched only the section.
+  - The check now waits for the timetable's "Trip 1" column header, which is also what the axe scan needs loaded.
+  - After the fix, the accessibility spec passed 3 times in a row and all 9 journeys passed on the local stack (`npx playwright test --project=journeys --repeat-each=3 accessibility`, then `npx playwright test --project=journeys`, exit 0).
