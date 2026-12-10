@@ -171,8 +171,14 @@ Loki, Alloy and Alertmanager stay on `app` only, so the name `rabbitmq` does not
 the broker no route off the host, and Docker does not publish ports of a container on an internal network only,
 so a stray `ports:` line could not expose it either.
 
-`docker-compose.integration.yml` (host-run tests only) overrides the network with `internal: false` so its
-`127.0.0.1` ports keep working; normal deployments never include it (already documented).
+`internal` alone still lets the Docker host itself reach the broker on its container IP, because the host has
+the network's gateway address (found in review of PR #177; review.md 4.5). The network therefore also sets
+`driver_opts: com.docker.network.bridge.inhibit_ipv4: "true"`: the host gets no address on it, and the containers on
+it still reach each other by name. The network is new in this change, so the option needs no migration.
+
+`docker-compose.integration.yml` (host-run tests only) overrides the network with `internal: false` and
+`inhibit_ipv4: "false"` so its `127.0.0.1` ports keep working; normal deployments never include it (already
+documented).
 
 Alternatives considered:
 - **No published port only (current):** every container on the host, Grafana and web included, can open AMQP and
@@ -270,6 +276,12 @@ Alternatives:
   hidden.
 - **Moving the old node's data directory to the new name:** rejected. It edits the broker's internal storage by hand.
 
+A rollback runs the previous commit's Compose file, which may set no hostname. `deploy-production` (the workflow of
+the commit being deployed) therefore runs the rollback with an override in `$RUNNER_TEMP` that sets
+`services.rabbitmq.hostname: ${RABBITMQ_HOSTNAME}`, so a rolled-back broker keeps the node name and its queued events.
+Before changing anything, `deploy-production` also fails when the VM's `.env` has no `RABBITMQ_HOSTNAME`, so a
+forgotten setting cannot silently start an empty broker.
+
 ## Risks / Trade-offs
 
 - [The VM's `.env` lacks the new passwords when the change merges] → every Compose command fails; with TD-008 the
@@ -302,10 +314,9 @@ Alternatives:
 
 **Rollback:** automatic, to the last healthy commit (ADR-006). Its Compose file puts the broker back on `app` and
 the clients on the administrator's `RABBITMQ_URL`. The new users stay in the broker, unused and harmless. That
-commit sets no broker hostname, so the rolled-back broker starts under a new node name, with empty queues; events
-already in the queues stay in the volume under the pinned name and are read again on the next deploy of this
-change. Events committed meanwhile are still published from core's outbox. Before a manual rollback, let the
-consumers drain their queues and note any DLQ contents.
+commit sets no broker hostname; the automatic rollback adds it through an override (TD-009), so the rolled-back
+broker keeps its node name and its queued events. A manual rollback must do the same
+(`docs/broker-operations.md`).
 
 ## Open Questions
 

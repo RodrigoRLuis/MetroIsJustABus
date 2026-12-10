@@ -202,7 +202,14 @@ docker inspect -f '{{.Config.Hostname}}' "$(dc ps -q rabbitmq)"
 
 If queued events seem to have vanished after a deploy, compare `dc exec rabbitmq hostname` with the
 `rabbit@...` directories in `dc exec rabbitmq ls /var/lib/rabbitmq/mnesia`; setting `RABBITMQ_HOSTNAME` back to
-the old name and running `dc up -d` makes the broker read that data again.
+the old name and running `dc up -d` makes the broker read that data again. A production deploy fails while
+`RABBITMQ_HOSTNAME` is missing from `.env`, and its automatic rollback keeps the name even on a commit that predates
+it. For a manual rollback to such a commit, add the same override:
+
+```sh
+printf 'services:\n  rabbitmq:\n    hostname: ${RABBITMQ_HOSTNAME}\n' > /tmp/broker-hostname.yml
+docker compose --env-file .env -f docker-compose.yml -f /tmp/broker-hostname.yml up -d --remove-orphans
+```
 
 **The broker is unreachable from my laptop:** expected. It is on an internal network and publishes no port. Use
 `dc exec rabbitmq ...` on the VM, or the dashboard.

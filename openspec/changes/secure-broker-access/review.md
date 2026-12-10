@@ -362,3 +362,34 @@ runner is not shared.
   script prints the same FAIL; after `up -d --wait notification`, both name checks, the permission check and the
   Prometheus check pass (5672 is the user's unrelated `openspec-rabbitmq-test`). pytest on the two config files:
   32 passed, 1 failed (the pre-existing Windows-only key-step test).
+
+## 4.5 Second review of PR #177: rollback keeps the node name; host cannot reach the container IP
+
+- **Claim (rollback):** a rollback to a commit whose Compose file sets no broker hostname keeps the node name and the
+  queued events, through an override the deploy adds; a production deploy without `RABBITMQ_HOSTNAME` changes nothing.
+- **Command:** this branch's Compose file, project `rb-test`, `RABBITMQ_HOSTNAME=prodnode4f2a`, a persistent message
+  published to `notification.core-events.v1.dlq`; then a worktree of `43a65d0` (`main` before this change),
+  `docker compose --env-file .env -p rb-test -f docker-compose.yml -f broker-hostname.override.yml up -d --wait
+  --remove-orphans rabbitmq rabbitmq-definitions` (the override the workflow writes); control: the same without the
+  override. `python -m pytest -q -p no:cacheprovider tests/test_deployment_config.py -k "rolls_back or needs_broker_hostname or removes_renamed or production_probe or separate_broker"`
+- **Exit code:** all 0. With the override: hostname `prodnode4f2a`, network `rb-test_app`, DLQ 1 message. Without:
+  hostname `e9dfb7371890`, queue absent. pytest: 5 passed. The stacks and worktree were removed.
+- **Verdict:** PASS
+
+- **Claim (host isolation):** with `internal: true` only, the Docker host reaches the broker's container IP; with
+  `inhibit_ipv4` it does not, the clients and the Prometheus scrape still work, and `check-broker-access.sh` checks it.
+  The integration override still publishes its ports.
+- **Command:** `docker run --network host busybox nc -z -w 3 <broker ip> <port>` on `sba-local` (old network);
+  a throwaway internal network with `-o com.docker.network.bridge.inhibit_ipv4=true` (container-to-container by
+  name, host to container); the check script run from the Docker host's network
+  (`docker run --network host -v /var/run/docker.sock ... docker:cli bash infra/deploy/check-broker-access.sh docker compose ... -p sba-local ...`)
+  before and after recreating `sba-local` with the new network (`down` keeping volumes, `up -d --wait`); the
+  integration override with an alternative management port (`127.0.0.1:25673`), `GET /`;
+  `python -m pytest -q -p no:cacheprovider tests/test_broker_topology.py -k internal_network`
+- **Exit code:** old network: 5672, 15672 and 15692 reachable on `172.26.0.2`; the script printed three
+  `FAIL: the broker port ... is reachable from the host at its container address 172.26.0.2` (exit 1). Throwaway
+  network: container-to-container OK, host not reachable. New network (`inhibit_ipv4:true`, no gateway): the three
+  container-address checks PASS, both name checks, the permission check and the Prometheus check PASS, every client
+  healthy; the only FAIL is `127.0.0.1:5672`, the user's unrelated `openspec-rabbitmq-test`. Integration override:
+  `internal=false`, `inhibit_ipv4:false`, management `200`. pytest: 1 passed.
+- **Verdict:** PASS. Engine 29.9.1 (Docker Desktop); the CI run (5.5) repeats the check on the Linux runner.

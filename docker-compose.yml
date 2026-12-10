@@ -406,9 +406,13 @@ networks:
   # Only the broker, its loader, its clients and Prometheus join it (secure-broker-access TD-006, ADR-016).
   # `internal`: no route off the host, and Docker publishes no port of a container on it alone, so the
   # broker is unreachable from the host's network and from every container outside this network.
+  # `inhibit_ipv4` gives the host no address on this network, so the host itself cannot reach the broker
+  # through its container IP either; the containers on it still reach each other by name (TD-006).
   broker:
     driver: bridge
     internal: true
+    driver_opts:
+      com.docker.network.bridge.inhibit_ipv4: "true"
 
 volumes:
   core-data:

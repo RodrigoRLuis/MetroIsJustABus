@@ -214,7 +214,8 @@ def test_nfr_obs_04_production_deploy_removes_renamed_services():
         command.strip()
         for line in script.replace("\\\n", " ").splitlines()
         for command in line.split("||")
-        if "docker compose" in command and " up " in command
+        # The rollback runs Compose through an array that adds its hostname override.
+        if " up " in command and ("docker compose" in command or "${rollback[@]}" in command)
     ]
 
     assert len(commands) == 3
@@ -369,9 +370,9 @@ esac
 """
 
 
-def test_nfr_dep_06_failed_compose_up_rolls_back(tmp_path):
-    """secure-broker-access TD-008: a release whose `docker compose up` fails, as it does when the
-    VM's .env lacks a new broker password, is rolled back like one that fails its probes."""
+def run_production_deploy(tmp_path, env_text):
+    """Runs deploy-production's script with stub git, docker and curl: the last healthy commit is
+    good, and the pushed one fails every Compose command."""
     import os
     import shutil
 
@@ -389,7 +390,7 @@ def test_nfr_dep_06_failed_compose_up_rolls_back(tmp_path):
         (stubs / name).chmod(0o755)
     shutil.copy(REPO_ROOT / "infra" / "deploy" / "check-containers.sh", work / "infra" / "deploy")
     (state / "head").write_text(good + "\n", encoding="utf-8")
-    (work / ".env").write_text(f"GIT_COMMIT={good[:7]}\n", encoding="utf-8")
+    (work / ".env").write_text(env_text + f"GIT_COMMIT={good[:7]}\n", encoding="utf-8")
     (work / ".last-healthy-commit").write_text(good + "\n", encoding="utf-8")
 
     result = subprocess.run(
@@ -404,16 +405,45 @@ def test_nfr_dep_06_failed_compose_up_rolls_back(tmp_path):
         },
         capture_output=True, text=True, timeout=60,
     )
+    calls_file = state / "calls"
+    calls = calls_file.read_text(encoding="utf-8").splitlines() if calls_file.exists() else []
+    return result, calls, work, good
+
+
+PINNED = "RABBITMQ_HOSTNAME=4f2a9c1d7e3b\n"
+
+
+def test_nfr_dep_06_failed_compose_up_rolls_back(tmp_path):
+    """secure-broker-access TD-008: a release whose `docker compose up` fails, as it does when the
+    VM's .env lacks a new broker password, is rolled back like one that fails its probes."""
+    result, calls, work, good = run_production_deploy(tmp_path, PINNED)
 
     # The run fails, because the pushed commit is not live, but only after rolling back.
     assert result.returncode == 1, result.stderr
     assert f"Rolled back production to the last healthy commit {good[:7]}" in result.stdout
-    calls = (state / "calls").read_text(encoding="utf-8").splitlines()
     ups = [call for call in calls if " up " in call]
     assert ups[0].endswith("up --build -d --remove-orphans")
-    assert ups[1].endswith("up -d --no-build --remove-orphans")
-    assert (work / ".env").read_text(encoding="utf-8") == f"GIT_COMMIT={good[:7]}\n"
+    # The rollback target may predate the broker's fixed hostname: an override keeps its node name,
+    # so the broker still reads its queued events (TD-009).
+    pin = tmp_path / "broker-hostname.override.yml"
+    assert ups[1].startswith("docker compose --env-file .env -f docker-compose.yml -f ")
+    assert ups[1].endswith("broker-hostname.override.yml up -d --no-build --remove-orphans")
+    assert yaml.safe_load(pin.read_text(encoding="utf-8")) == {
+        "services": {"rabbitmq": {"hostname": "${RABBITMQ_HOSTNAME}"}}
+    }
+    assert (work / ".env").read_text(encoding="utf-8") == PINNED + f"GIT_COMMIT={good[:7]}\n"
     assert (work / ".last-healthy-commit").read_text(encoding="utf-8").strip() == good
+
+
+def test_nfr_rel_04_production_deploy_needs_broker_hostname(tmp_path):
+    """secure-broker-access TD-009: without a pinned node name the broker would start empty and
+    still pass every probe, so production refuses to change anything."""
+    result, calls, work, good = run_production_deploy(tmp_path, "")
+
+    assert result.returncode == 1
+    assert "RABBITMQ_HOSTNAME is not set in .env" in result.stdout
+    assert calls == []
+    assert (work / ".env").read_text(encoding="utf-8") == f"GIT_COMMIT={good[:7]}\n"
 
 
 def test_nfr_dep_02_environments_use_separate_broker_credentials():

@@ -62,7 +62,10 @@ that adds the client.
 - The broker's metrics port has no authentication; it is reachable only on the internal network.
 - Moving the broker to its network recreates its container. The broker therefore keeps a fixed hostname,
   `RABBITMQ_HOSTNAME` (default `rabbitmq`), because RabbitMQ stores its data under `rabbit@<hostname>`; production
-  keeps its previous container hostname so its queued events survive the move (design TD-009).
+  keeps its previous container hostname so its queued events survive the move, a rollback keeps it through an
+  override, and a production deploy fails without it (design TD-009).
+- `internal` does not stop the Docker host itself from reaching a container's IP, so the broker network also sets
+  `inhibit_ipv4`: the host has no address on it (design TD-006).
 
 ## Alternatives
 

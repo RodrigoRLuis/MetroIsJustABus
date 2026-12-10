@@ -477,6 +477,13 @@ jobs:
 
           previous=$(cat .last-healthy-commit 2>/dev/null || true)
 
+          # The broker's data lives under its node name, so production pins it before any container
+          # changes: without it the broker would start empty and still pass every probe (TD-009).
+          if ! grep -Eq '^RABBITMQ_HOSTNAME=.+' .env; then
+            echo "::error::RABBITMQ_HOSTNAME is not set in .env; see docs/broker-operations.md (broker node name)."
+            exit 1
+          fi
+
           # Deploy the commit that triggered this run, so the run, the image tags and GET /version agree.
           git fetch origin
           git reset --hard "$GITHUB_SHA"
@@ -512,8 +519,13 @@ jobs:
           git reset --hard "$previous"
           previous_short=$(git rev-parse --short HEAD)
           set_commit "$previous_short"
-          docker compose --env-file .env up -d --no-build --remove-orphans \
-            || docker compose --env-file .env up -d --build --remove-orphans
+          # A commit that predates the broker's fixed hostname gets it from this override, so the broker
+          # keeps its node name and its queued events (TD-009).
+          pin="$RUNNER_TEMP/broker-hostname.override.yml"
+          printf 'services:\n  rabbitmq:\n    hostname: ${RABBITMQ_HOSTNAME}\n' > "$pin"
+          rollback=(docker compose --env-file .env -f docker-compose.yml -f "$pin")
+          "${rollback[@]}" up -d --no-build --remove-orphans \
+            || "${rollback[@]}" up -d --build --remove-orphans
           if probe "$previous_short"; then
             echo "::warning::Rolled back production to the last healthy commit $previous_short."
             show_versions

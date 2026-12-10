@@ -21,6 +21,27 @@ for port in 5672 15672 15692; do
   fi
 done
 
+# 1b. Nor on the broker's own container address: the host has no address on the broker network.
+broker_container=$("${compose[@]}" ps -q rabbitmq 2> /dev/null || true)
+addresses=""
+if [ -n "$broker_container" ]; then
+  addresses=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}' \
+    "$broker_container" 2> /dev/null || true)
+fi
+if [ -z "${addresses// /}" ]; then
+  fail "the broker's container address could not be read, so its isolation from the host is unchecked"
+else
+  for address in $addresses; do
+    for port in 5672 15672 15692; do
+      if timeout 3 bash -c "exec 3<>/dev/tcp/$address/$port" 2> /dev/null; then
+        fail "the broker port $port is reachable from the host at its container address $address"
+      else
+        pass "port $port is closed from the host at the broker's container address $address"
+      fi
+    done
+  done
+fi
+
 # 2. A container outside the broker network cannot even resolve the broker's name.
 # Only exit status 3, a failed name lookup, passes: any other failure (container stopped, exec or Python
 # failing) means the check did not run.

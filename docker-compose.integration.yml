@@ -10,3 +10,6 @@ services:
 networks:
   broker:
     internal: false
+    # A published port needs the host's address on the network.
+    driver_opts:
+      com.docker.network.bridge.inhibit_ipv4: "false"

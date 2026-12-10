@@ -287,6 +287,9 @@ def test_nfr_sec_05_broker_only_on_internal_network():
     services = compose["services"]
 
     assert compose["networks"]["broker"]["internal"] is True
+    # Without an address on the network, the host cannot reach the broker's container IP either.
+    inhibit = "com.docker.network.bridge.inhibit_ipv4"
+    assert compose["networks"]["broker"]["driver_opts"] == {inhibit: "true"}
     assert "ports" not in services["rabbitmq"]
     assert services["rabbitmq"]["networks"] == ["broker"]
     assert services["rabbitmq-definitions"]["networks"] == ["broker"]
@@ -309,7 +312,9 @@ def test_nfr_sec_05_broker_only_on_internal_network():
     integration = yaml.safe_load(
         (ROOT / "docker-compose.integration.yml").read_text(encoding="utf-8")
     )
-    assert integration["networks"] == {"broker": {"internal": False}}
+    assert integration["networks"] == {
+        "broker": {"internal": False, "driver_opts": {inhibit: "false"}}
+    }
 
 
 def test_nfr_rel_04_broker_keeps_a_fixed_node_name():

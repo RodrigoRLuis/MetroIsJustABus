@@ -78,7 +78,7 @@ Implements: NFR-SEC-05, NFR-DEP-05
 
 #### Scenario: Broker not reachable from the host network
 
-- **WHEN** a connection is opened from the host to the broker's AMQP, management or metrics port
+- **WHEN** a connection is opened from the host to the broker's AMQP, management or metrics port, on a host address or on the broker's container address
 - **THEN** the connection is refused or cannot be routed
 
 #### Scenario: Broker not reachable from containers outside its network
@@ -103,6 +103,17 @@ Implements: NFR-REL-04, NFR-REL-02, NFR-DEP-05
 - **WHEN** the stack is deployed with this change and `RABBITMQ_HOSTNAME` set to that broker's hostname
 - **THEN** the recreated broker on the `broker` network still holds the message
 - **AND** the client users of this change exist besides the administrator.
+
+#### Scenario: Rollback to a commit without the fixed node name
+
+- **GIVEN** the broker runs with a pinned `RABBITMQ_HOSTNAME` and holds a persistent message
+- **WHEN** production rolls back to a commit whose Compose file sets no broker hostname
+- **THEN** the rolled-back broker has the same hostname and still holds the message.
+
+#### Scenario: Production node name not set
+
+- **WHEN** a production deployment starts and the VM's `.env` has no `RABBITMQ_HOSTNAME`
+- **THEN** the deployment fails, naming the variable, before any container or the checkout changes.
 
 #### Scenario: New environment
 
