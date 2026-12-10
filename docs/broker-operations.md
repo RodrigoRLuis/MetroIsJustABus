@@ -190,6 +190,20 @@ dc exec rabbitmq rabbitmqctl change_password metro '<new password>'
 dc exec rabbitmq rabbitmqctl delete_user <user>
 ```
 
+**The broker's node name:** RabbitMQ keeps its queues, users and permissions under `rabbit@<hostname>`, and the
+Compose file fixes the hostname to `RABBITMQ_HOSTNAME` (default `rabbitmq`). Never change it on a running
+environment: the broker would start empty while its data stays unread in the volume, and every healthcheck would
+still pass. An environment whose broker ran before the name was fixed keeps its old one; read it before the first
+deploy with the setting, and put it in `.env`:
+
+```sh
+docker inspect -f '{{.Config.Hostname}}' "$(dc ps -q rabbitmq)"
+```
+
+If queued events seem to have vanished after a deploy, compare `dc exec rabbitmq hostname` with the
+`rabbit@...` directories in `dc exec rabbitmq ls /var/lib/rabbitmq/mnesia`; setting `RABBITMQ_HOSTNAME` back to
+the old name and running `dc up -d` makes the broker read that data again.
+
 **The broker is unreachable from my laptop:** expected. It is on an internal network and publishes no port. Use
 `dc exec rabbitmq ...` on the VM, or the dashboard.
 

@@ -8,6 +8,7 @@ import subprocess
 from pathlib import Path
 from urllib.parse import urlsplit
 
+import pytest
 import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -434,3 +435,47 @@ def test_nfr_dep_02_environments_use_separate_broker_credentials():
 
     assert env_files("deploy-production") == {".env"}
     assert ".env.example" not in yaml.safe_dump(jobs["deploy-production"])
+
+
+STUB_COMPOSE = """#!/bin/bash
+# Stands in for `docker compose ...`: `exec -T <service> ...` exits with $STATUS_<service>.
+[ "$1" = exec ] || exit 1
+service=${3//-/_}
+variable="STATUS_$service"
+exit "${!variable:-1}"
+"""
+
+
+@pytest.mark.parametrize(
+    ("status", "expected"),
+    [
+        ("3", "PASS: core cannot resolve the broker"),
+        ("0", "FAIL: core, outside the broker network, resolves the broker"),
+        ("1", "FAIL: core: the name lookup did not run (exit status 1)"),
+        ("137", "FAIL: core: the name lookup did not run (exit status 137)"),
+    ],
+)
+def test_nfr_sec_05_isolation_check_fails_when_lookup_cannot_run(tmp_path, status, expected):
+    """secure-broker-access TD-008: only a failed name lookup proves isolation; a stopped container
+    or a failing exec must not pass as one."""
+    import os
+    import shutil
+
+    stubs = tmp_path / "stubs"
+    stubs.mkdir()
+    for name, text in (("compose", STUB_COMPOSE), ("sleep", "#!/bin/bash\n")):
+        (stubs / name).write_text(text, encoding="utf-8", newline="\n")
+        (stubs / name).chmod(0o755)
+    result = subprocess.run(
+        [shutil.which("bash"), str(REPO_ROOT / "infra" / "deploy" / "check-broker-access.sh"),
+         str(stubs / "compose")],
+        env={**os.environ, "PATH": f"{stubs}{os.pathsep}{os.environ['PATH']}",
+             "STATUS_core": status, "STATUS_notification": "3"},
+        capture_output=True, text=True,
+    )
+
+    output = result.stdout + result.stderr
+    assert expected in output
+    assert "PASS: notification cannot resolve the broker" in output
+    # The stub fails every other check, so the script always exits non-zero here.
+    assert result.returncode == 1

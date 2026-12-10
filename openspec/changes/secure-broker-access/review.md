@@ -314,3 +314,41 @@ runner is not shared.
   (0, 7 passed); the Makefile's loader invocation, scripted, in the run above (0).
 - **Verdict:** PASS for the restricted run. The full `make test-integration` suite is DEFERRED to the backend CI job
   of 5.5: locally it would take over an hour on this host, almost all in tests that do not touch the broker.
+
+## 4.4 The broker keeps its node name (review of PR #177, finding P1)
+
+- **Claim:** the broker's data is stored under `rabbit@<hostname>`; without a fixed hostname the recreation caused by
+  the network change starts an empty broker that passes every healthcheck. With `RABBITMQ_HOSTNAME` set to the old
+  container hostname the data is kept, and the default `rabbitmq` keeps data across later recreations.
+- **Command:** a worktree of `43a65d0` (`main` before this change) started `rabbitmq` and `rabbitmq-definitions` as
+  project `p1-mig` with its `.env.example`; a persistent message was published to `notification.core-events.v1.dlq`
+  through the management API inside the container; then this branch's Compose file, same project and volume:
+  (a) without `hostname`; (b) with `hostname: ${RABBITMQ_HOSTNAME:-rabbitmq}` and `RABBITMQ_HOSTNAME=<old hostname>`,
+  then `--force-recreate`; (c) a fresh project `p1-new` with the default, a message queued, `--force-recreate`.
+  `rabbitmqctl -q list_queues name messages`, `list_users`, `ls /var/lib/rabbitmq/mnesia`.
+  `python -m pytest -q -p no:cacheprovider tests/test_broker_topology.py -k fixed_node_name`
+- **Exit code:** all 0. Old hostname `95fb25aa8e38`, DLQ 1 message. (a) hostname `2c93f83dd4f2`, definitions exit 0,
+  broker healthy, DLQ **0** messages, and both `rabbit@2c93f83dd4f2` and `rabbit@95fb25aa8e38` in `mnesia`: the defect
+  reproduced. (b) hostname `95fb25aa8e38`, DLQ 1 message, users `core dlq-replay metro notification ticketing`; after a
+  forced recreation still 1. (c) hostname `rabbitmq`, 1 message before and after a forced recreation, one node
+  directory. pytest: 1 passed. The probe stacks, volumes and worktree were removed.
+- **Verdict:** PASS. Production needs `RABBITMQ_HOSTNAME` in the VM's `.env` before the merge (Migration Plan step 1).
+
+## 5.6 The isolation check fails when it cannot run (review of PR #177, finding P2)
+
+- **Claim:** check 2 of `check-broker-access.sh` passes only on a failed name lookup (exit status 3); a resolved name
+  or any other failure (stopped container, exec or Python failing) is a FAIL that says so.
+- **Command:** `python -m pytest -q -p no:cacheprovider tests/test_deployment_config.py -k isolation_check` (a stub
+  Compose command returning each exit status); mutation: the previous script restored from `HEAD`, test rerun, script
+  restored.
+- **Exit code:** 0 (4 passed); mutation: 1 (2 failed: statuses 1 and 137 passed as isolation).
+- **Verdict:** PASS
+
+## 6.1 Production variables (in progress)
+
+- **Claim:** the VM's `.env` holds the four client passwords before the merge.
+- **Evidence:** PR #177 comment by the VM administrator (RodrigoRLuis, 2026-12-10T15:59:54Z): the four variables are
+  set, each 32 hex characters from `openssl rand -hex 16`, `RABBITMQ_PASSWORD` unchanged, the previous `.env` backed
+  up; no value quoted.
+- **Verdict:** PASS for the passwords. Still open: `RABBITMQ_HOSTNAME` (4.4) before the merge, and the post-merge
+  `list_permissions` / `list_connections user` check on the VM.

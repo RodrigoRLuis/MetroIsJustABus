@@ -22,13 +22,22 @@ for port in 5672 15672 15692; do
 done
 
 # 2. A container outside the broker network cannot even resolve the broker's name.
+# Only exit status 3, a failed name lookup, passes: any other failure (container stopped, exec or Python
+# failing) means the check did not run.
 for service in core notification; do
-  if "${compose[@]}" exec -T "$service" python -c \
-      "import socket; socket.getaddrinfo('rabbitmq', 5672)" > /dev/null 2>&1; then
-    fail "$service, outside the broker network, resolves the broker"
-  else
-    pass "$service cannot resolve the broker"
-  fi
+  status=0
+  "${compose[@]}" exec -T "$service" python -c "
+import socket, sys
+try:
+    socket.getaddrinfo('rabbitmq', 5672)
+except socket.gaierror:
+    sys.exit(3)
+" > /dev/null 2>&1 || status=$?
+  case "$status" in
+    3) pass "$service cannot resolve the broker" ;;
+    0) fail "$service, outside the broker network, resolves the broker" ;;
+    *) fail "$service: the name lookup did not run (exit status $status)" ;;
+  esac
 done
 
 # 3. Inside core-worker, its own user is refused outside its permissions and by the management API.

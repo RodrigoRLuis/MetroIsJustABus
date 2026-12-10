@@ -248,6 +248,28 @@ The broker users and permissions are platform data in the `rabbitmq-data` volume
 migration. Lifecycle: a user lives as long as the volume and is updated on every deploy; a user removed from the
 configuration stays until an operator deletes it (`rabbitmqctl delete_user`). No personal data is involved.
 
+### TD-009: The broker keeps a fixed node name
+
+Serves NFR-REL-04, NFR-REL-02, NFR-DEP-05.
+
+Found in review of PR #177 (review.md 4.4). RabbitMQ keeps its data under its node name, `rabbit@<hostname>`, and
+the Compose service set no hostname, so Docker gave each container its short ID. Recreating the container, which
+TD-006's network change does on every environment, started a broker with empty queues while the previous node's
+data stayed unread in the volume; the definitions step then recreated the topology and users, so every healthcheck
+passed. The `rabbitmq` service now sets `hostname: ${RABBITMQ_HOSTNAME:-rabbitmq}`:
+
+- New environments, CI and local stacks use `rabbitmq`, stable across every later recreation.
+- An environment whose broker ran before this change sets `RABBITMQ_HOSTNAME` to its current container's hostname
+  (`docker inspect -f '{{.Config.Hostname}}' <container>`), so the recreated broker reads the same data. Production
+  does this before the merge (Migration Plan step 1).
+
+Alternatives:
+
+- **`hostname: rabbitmq` only, after draining every queue:** rejected by the team (2026-12-10). It depends on a
+  manual check at deploy time, and events arriving between the check and the deploy, or waiting in a DLQ, would be
+  hidden.
+- **Moving the old node's data directory to the new name:** rejected. It edits the broker's internal storage by hand.
+
 ## Risks / Trade-offs
 
 - [The VM's `.env` lacks the new passwords when the change merges] → every Compose command fails; with TD-008 the
@@ -270,7 +292,8 @@ configuration stays until an operator deletes it (`rabbitmqctl delete_user`). No
 1. Before merge: a VM administrator adds `RABBITMQ_CORE_PASSWORD`, `RABBITMQ_TICKETING_PASSWORD`,
    `RABBITMQ_NOTIFICATION_PASSWORD` and `RABBITMQ_DLQ_REPLAY_PASSWORD` (each `openssl rand -hex 16`) to
    `/opt/metroisjustabus/.env`, mode 600. `RABBITMQ_URL` and `RABBITMQ_PASSWORD` stay: the first is the rollback
-   target's, the second is the administrator's.
+   target's, the second is the administrator's. The administrator also sets `RABBITMQ_HOSTNAME` to the current
+   broker container's hostname (TD-009), so the recreated broker keeps its queued events.
 2. Merge: `deploy-production` recreates `rabbitmq` on the `broker` network (volume kept), the loader creates the four
    users and loads the permissions, and the clients reconnect as their own users. The existing probes check it.
 3. Verify on the VM: `dc exec rabbitmq rabbitmqctl list_permissions -p /` shows the four users with the patterns of
@@ -278,8 +301,11 @@ configuration stays until an operator deletes it (`rabbitmqctl delete_user`). No
 4. After the next healthy release, remove `RABBITMQ_URL` from the VM's `.env`.
 
 **Rollback:** automatic, to the last healthy commit (ADR-006). Its Compose file puts the broker back on `app` and
-the clients on the administrator's `RABBITMQ_URL`. The new users stay in the broker, unused and harmless. No data
-is rolled back or lost.
+the clients on the administrator's `RABBITMQ_URL`. The new users stay in the broker, unused and harmless. That
+commit sets no broker hostname, so the rolled-back broker starts under a new node name, with empty queues; events
+already in the queues stay in the volume under the pinned name and are read again on the next deploy of this
+change. Events committed meanwhile are still published from core's outbox. Before a manual rollback, let the
+consumers drain their queues and note any DLQ contents.
 
 ## Open Questions
 

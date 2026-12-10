@@ -219,6 +219,11 @@ services:
     healthcheck: {test: ["CMD-SHELL", "pg_isready -U notification -d notification_db"], interval: 5s, timeout: 3s, retries: 10}
   rabbitmq:
     image: rabbitmq:4-management-alpine
+    # RabbitMQ keeps its data under its node name, rabbit@<hostname>. Without a fixed hostname each recreated
+    # container gets a new one and starts with empty queues, while the old data stays unread in the volume.
+    # An environment whose broker ran before this setting keeps its old name through RABBITMQ_HOSTNAME
+    # (docs/broker-operations.md).
+    hostname: ${RABBITMQ_HOSTNAME:-rabbitmq}
     environment:
       RABBITMQ_DEFAULT_USER: ${RABBITMQ_DEFAULT_USER:?set RABBITMQ_DEFAULT_USER in the env file}
       RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?set RABBITMQ_PASSWORD in the env file}

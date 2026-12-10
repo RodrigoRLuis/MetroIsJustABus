@@ -90,3 +90,21 @@ Implements: NFR-SEC-05, NFR-DEP-05
 
 - **WHEN** the stack is deployed
 - **THEN** `core-worker`, ticketing, `notification-worker` and the replay tool connect to the broker, and Prometheus still collects the broker's metrics
+
+### Requirement: The broker keeps its data when it is recreated
+
+The broker SHALL keep a fixed node name, so that its queues, their messages, its users and its permissions survive the recreation of its container, including the recreation caused by moving it to the `broker` network. An environment whose broker ran before the name was fixed SHALL keep its previous node name.
+
+Implements: NFR-REL-04, NFR-REL-02, NFR-DEP-05
+
+#### Scenario: Persistent message survives the move to the broker network
+
+- **GIVEN** a broker started from the Compose file before this change, with a persistent message in `notification.core-events.v1.dlq`
+- **WHEN** the stack is deployed with this change and `RABBITMQ_HOSTNAME` set to that broker's hostname
+- **THEN** the recreated broker on the `broker` network still holds the message
+- **AND** the client users of this change exist besides the administrator.
+
+#### Scenario: New environment
+
+- **WHEN** a broker without a previous node is started and its container is later recreated
+- **THEN** its hostname is `rabbitmq` and its queued persistent messages survive the recreation.

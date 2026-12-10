@@ -310,3 +310,12 @@ def test_nfr_sec_05_broker_only_on_internal_network():
         (ROOT / "docker-compose.integration.yml").read_text(encoding="utf-8")
     )
     assert integration["networks"] == {"broker": {"internal": False}}
+
+
+def test_nfr_rel_04_broker_keeps_a_fixed_node_name():
+    """secure-broker-access TD-009: RabbitMQ stores its data under rabbit@<hostname>, so a recreated
+    container must keep the hostname, or it starts empty while the old data stays unread."""
+    services = yaml.safe_load((ROOT / "docker-compose.yml").read_text(encoding="utf-8"))["services"]
+    assert services["rabbitmq"]["hostname"] == "${RABBITMQ_HOSTNAME:-rabbitmq}"
+    env_example = (ROOT / ".env.example").read_text(encoding="utf-8").splitlines()
+    assert "RABBITMQ_HOSTNAME=rabbitmq" in env_example

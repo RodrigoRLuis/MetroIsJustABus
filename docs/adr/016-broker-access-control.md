@@ -60,6 +60,9 @@ that adds the client.
 - `dlq-replay` may publish to any queue by name through the default exchange, which replay needs. It is run only by
   operators on the VM.
 - The broker's metrics port has no authentication; it is reachable only on the internal network.
+- Moving the broker to its network recreates its container. The broker therefore keeps a fixed hostname,
+  `RABBITMQ_HOSTNAME` (default `rabbitmq`), because RabbitMQ stores its data under `rabbit@<hostname>`; production
+  keeps its previous container hostname so its queued events survive the move (design TD-009).
 
 ## Alternatives
 
