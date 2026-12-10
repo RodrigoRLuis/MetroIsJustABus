@@ -101,7 +101,7 @@ Assumptions recorded while planning (confirm in review):
   `python -m pytest -q tests/test_contracts.py -k notification` pass against real PostgreSQL 17.
   (Refs: FR-NOT-02, FR-NOT-06, NFR-SEC-01, NFR-SEC-08, NFR-COM-05, NFR-COM-06, NFR-DAT-03, NFR-PRF-01, NFR-TST-06,
   TD-003, TD-004, TD-006, TD-008)
-- [ ] 3.4 Extend the account deletion test in `notification/tests/integration/test_event_service_database.py` to
+- [x] 3.4 Extend the account deletion test in `notification/tests/integration/test_event_service_database.py` to
   read and unread notifications. Verify: both are deleted, and no log line has the account id.
   (Refs: NFR-DAT-01, TD-001)
 
