@@ -24,6 +24,7 @@ from core.database import connect
 from core.messaging import EventPublisher
 from core.outbox_purge import OutboxPurge
 from core.relay import OutboxRelay, broker_parameters
+from core.trip_window import TripWindow, database_transaction
 from platform_common import heartbeat
 from platform_common.heartbeat import healthy
 from platform_common.runtime import ConfigurationError, configure_logging, required_env
@@ -172,8 +173,12 @@ def main(argv: list[str]) -> int:
     purge = OutboxPurge(partial(connect, database_url), stopping=stop.is_set)
     # Daily, clearing the actor of audit entries over two years old (add-history-and-audit TD-006).
     anonymise = AuditAnonymisation(partial(connect, database_url), stopping=stop.is_set)
+    # Hourly, generating each line's days as they enter the rolling window
+    # (add-rolling-trip-generation TD-002). After the relay, which then publishes each line's
+    # events between two lines.
+    window = TripWindow(partial(database_transaction, database_url), utc_clock)
     # The order of each pass.
-    tasks: list[Task] = [relay, purge, anonymise]
+    tasks: list[Task] = [relay, window, purge, anonymise]
     worker = Worker(
         tasks, utc_clock, stop=stop, wait=lambda seconds: relay.pause(seconds, stop.wait)
     )

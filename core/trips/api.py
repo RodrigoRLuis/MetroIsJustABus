@@ -19,7 +19,9 @@ from core.database import connect
 from core.network.model import StopNotFound
 from core.network.repository import NetworkRepository
 from core.outbox import Outbox
-from core.trips.model import Position, TripFilter
+from core.schedules.planner import TripPlanner
+from core.schedules.repository import ScheduleRepository
+from core.trips.model import Position, ProjectedPosition, TripFilter
 from core.trips.repository import TripRepository
 from core.trips.service import TripNotFound, TripService, TripStateInvalid
 from platform_common.auth import require_auth
@@ -30,6 +32,9 @@ MAX_LIMIT = 500
 DEPARTURES_DEFAULT_LIMIT = 10
 DEPARTURES_MAX_LIMIT = 50
 CURSOR_VERSION = 1
+# A cursor into the projected part of the list (TD-005 of add-rolling-trip-generation).
+PROJECTED_CURSOR_VERSION = 2
+BOOLEANS = {"true": True, "false": False}
 
 UUID_PATTERN = re.compile(r"^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$")
 DATE_PATTERN = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -105,12 +110,48 @@ def decode_keyset(value: str) -> tuple[datetime, uuid.UUID]:
         raise RequestInvalid("cursor was not issued by core.") from error
 
 
-def encode_cursor(position: Position) -> str:
-    return encode_keyset(position.updated_at, position.trip_id)
+def encode_payload(payload: dict[str, Any]) -> str:
+    raw = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+    return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
 
 
-def decode_cursor(value: str) -> Position:
-    return Position(*decode_keyset(value))
+def encode_cursor(position: Position | ProjectedPosition) -> str:
+    if isinstance(position, Position):
+        return encode_keyset(position.updated_at, position.trip_id)
+    return encode_payload({
+        "v": PROJECTED_CURSOR_VERSION,
+        "d": position.service_day.isoformat(),
+        "m": position.departure_minutes,
+        "l": str(position.line_id),
+        "s": str(position.schedule_trip_id),
+    })
+
+
+def decode_cursor(value: str) -> Position | ProjectedPosition:
+    """Version 1 is a position among stored trips, version 2 one among projected trips."""
+    try:
+        raw = base64.urlsafe_b64decode(value + "=" * (-len(value) % 4))
+        payload = json.loads(raw)
+    except (binascii.Error, UnicodeDecodeError, ValueError) as error:
+        raise RequestInvalid("cursor was not issued by core.") from error
+    if not isinstance(payload, dict) or payload.get("v") != PROJECTED_CURSOR_VERSION:
+        return Position(*decode_keyset(value))
+    try:
+        minutes = payload["m"]
+        if not isinstance(minutes, int) or isinstance(minutes, bool) or minutes < -1:
+            raise ValueError("departure minutes")
+        return ProjectedPosition(
+            parse_date("cursor", payload["d"]), minutes, parse_uuid("cursor", payload["l"]),
+            parse_uuid("cursor", payload["s"]),
+        )
+    except (KeyError, TypeError, ValueError) as error:
+        raise RequestInvalid("cursor was not issued by core.") from error
+
+
+def parse_boolean(name: str, value: str) -> bool:
+    if value not in BOOLEANS:
+        raise RequestInvalid(f"{name} must be true or false.")
+    return BOOLEANS[value]
 
 
 def optional(name: str, parse: Any) -> Any:
@@ -120,13 +161,16 @@ def optional(name: str, parse: Any) -> Any:
 
 def service(connection: Any, actor: uuid.UUID | None = None) -> TripService:
     """The capacity override passes the signed-in account as actor of its audit entry (TD-005
-    of add-history-and-audit); reads pass none."""
+    of add-history-and-audit); reads pass none. The planner projects trips past the window
+    (TD-004 of add-rolling-trip-generation)."""
+    outbox = Outbox(connection)
     return TripService(
         TripRepository(connection),
         current_app.extensions["core.clock"],
-        Outbox(connection),
+        outbox,
         NetworkRepository(connection),
         AuditLog(connection, actor) if actor is not None else None,
+        TripPlanner(ScheduleRepository(connection), outbox),
     )
 
 
@@ -150,12 +194,19 @@ def list_trips() -> Any:
         service_day_to=optional("service_day_to", parse_date),
         updated_since=optional("updated_since", parse_instant),
         stop_id=optional("stop_id", parse_uuid),
+        include_projected=optional("include_projected", parse_boolean) or False,
     )
     if filters.service_day_from and filters.service_day_to:
         if filters.service_day_from > filters.service_day_to:
             raise RequestInvalid("service_day_from must not be after service_day_to.")
+    if filters.include_projected and filters.service_day_to is None:
+        raise RequestInvalid("include_projected requires service_day_to.")
+    if filters.include_projected and filters.updated_since is not None:
+        raise RequestInvalid("include_projected cannot be combined with updated_since.")
     cursor = request.args.get("cursor")
     after = decode_cursor(cursor) if cursor is not None else None
+    if isinstance(after, ProjectedPosition) and not filters.include_projected:
+        raise RequestInvalid("cursor was not issued by core.")
     limit = parse_limit(request.args.get("limit"))
 
     with connect(database_url()) as connection:

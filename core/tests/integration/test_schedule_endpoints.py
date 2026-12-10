@@ -4,6 +4,7 @@ of add-schedules-and-trips)."""
 
 import uuid
 from datetime import datetime, timezone
+from functools import partial
 
 import pytest
 
@@ -13,6 +14,7 @@ from core.outbox import Outbox
 from core.schedules.planner import TripPlanner
 from core.schedules.repository import ScheduleRepository
 from core.schedules.service import ScheduleService
+from core.trip_window import TripWindow, database_transaction
 from testsupport import contracts, core_api
 from testsupport.clock import FixedClock
 from testsupport.core_api import (
@@ -201,24 +203,39 @@ def test_fr_net_05_malformed_schedule_rejected(client, owner, staff, line, chang
     assert count(owner, "schedules") == 0
 
 
-@pytest.mark.parametrize(
-    "valid_from, valid_to",
-    [("2026-12-18", "2026-12-07"), ("2026-12-07", "2027-03-07")],
-    ids=["ends-before-start", "longer-than-90-days"],
-)
-def test_fr_net_04_invalid_schedule_window_rejected(
-    client, owner, staff, line, valid_from, valid_to
-):
+def test_fr_net_04_invalid_schedule_window_rejected(client, owner, staff, line):
     line_id, _ = line
-    payload = schedule_input(line_id, valid_from=valid_from, valid_to=valid_to)
+    payload = schedule_input(line_id, valid_from="2026-12-18", valid_to="2026-12-07")
 
     response = client.post(SCHEDULES, json=payload, headers=staff)
 
     assert_error(response, 422, "INVALID_SCHEDULE")
     assert contracts.validate_response(SCHEDULES, "post", 422, response.json) == []
     assert count(owner, "schedules") == 0
-    # 90 service days, 2026-12-07 to 2027-03-06, is the longest window.
-    new_schedule(client, staff, line_id, valid_to="2027-03-06")
+
+
+def test_fr_net_04_schedule_for_a_whole_year_accepted(client, owner, staff, line):
+    line_id, _ = line
+
+    body = new_schedule(client, staff, line_id, valid_from="2027-01-01", valid_to="2027-12-31")
+
+    assert (body["status"], body["valid_from"], body["valid_to"]) == (
+        "draft", "2027-01-01", "2027-12-31"
+    )
+    # 366 service days, a leap year's timetable, is the longest window (TD-009).
+    new_schedule(client, staff, line_id, valid_from="2027-01-01", valid_to="2028-01-01")
+    assert count(owner, "schedules") == 2
+
+
+def test_fr_net_04_window_over_366_days_rejected(client, owner, staff, line):
+    line_id, _ = line
+    payload = schedule_input(line_id, valid_from="2027-01-01", valid_to="2028-01-02")
+
+    response = client.post(SCHEDULES, json=payload, headers=staff)
+
+    assert_error(response, 422, "INVALID_SCHEDULE")
+    assert contracts.validate_response(SCHEDULES, "post", 422, response.json) == []
+    assert count(owner, "schedules") == 0
 
 
 def test_fr_net_03_unknown_or_deactivated_line_rejected(client, owner, staff, line):
@@ -389,10 +406,9 @@ def scheduled_at(client, trip_id) -> list[str]:
     return [stop["scheduled_at"] for stop in client.get(f"{TRIPS}/{trip_id}").json["stops"]]
 
 
-WEEKDAYS_FROM_DEC_7 = [
-    "2026-12-07", "2026-12-08", "2026-12-09", "2026-12-10", "2026-12-11",
-    "2026-12-14", "2026-12-15", "2026-12-16", "2026-12-17", "2026-12-18",
-]
+# The weekdays of the rolling window at NOW, which runs from Monday 2026-12-07 to Sunday 2026-12-13
+# (TD-001 of add-rolling-trip-generation); 2026-12-14 to 2026-12-18 lie after it.
+WEEKDAYS_FROM_DEC_7 = ["2026-12-07", "2026-12-08", "2026-12-09", "2026-12-10", "2026-12-11"]
 
 
 def test_fr_net_03_publish_generates_trips_of_window(client, owner, staff, line):
@@ -412,14 +428,15 @@ def test_fr_net_03_publish_generates_trips_of_window(client, owner, staff, line)
         [(day, "23:30") for day in WEEKDAYS_FROM_DEC_7]
         + [(day, "07:15") for day in WEEKDAYS_FROM_DEC_7[1:]]
     )
-    assert len(generated) == 19
+    assert len(generated) == 9
+    assert max(day for day, _ in generated) <= "2026-12-13"
     [schedule_event] = schedule_events(owner)
     assert schedule_event["event_type"] == "core.schedule.published"
     assert schedule_event["event_version"] == 2
     assert schedule_event["data"] == body
     assert contracts.errors(event_schema("core.schedule.published"), schedule_event) == []
     trip_published = trip_events(owner)
-    assert len(trip_published) == 19
+    assert len(trip_published) == 9
     for event in [schedule_event, *trip_published]:
         assert event["correlation_id"] == CORRELATION_ID
         assert event["occurred_at"] == "2026-12-07T10:00:00Z"
@@ -429,14 +446,14 @@ def test_fr_net_03_publish_generates_trips_of_window(client, owner, staff, line)
         # The event carries exactly what the trip endpoint shows.
         assert client.get(f"{TRIPS}/{event['data']['trip_id']}").json == event["data"]
 
-    [late] = [trip for trip in trips(owner) if trip[:2] == ("2026-12-18", "23:30")]
+    [late] = [trip for trip in trips(owner) if trip[:2] == ("2026-12-11", "23:30")]
     trip = client.get(f"{TRIPS}/{late[3]}").json
     assert contracts.errors(TRIP_SCHEMA, trip) == []
     assert (trip["schedule_id"], trip["line_id"], trip["capacity"]) == (schedule_id, line_id, 40)
     assert [(s["stop_id"], s["local_time"], s["scheduled_at"]) for s in trip["stops"]] == [
-        (a, "23:30", "2026-12-18T23:30:00Z"),
-        (b, "24:10", "2026-12-19T00:10:00Z"),
-        (c, "24:45", "2026-12-19T00:45:00Z"),
+        (a, "23:30", "2026-12-11T23:30:00Z"),
+        (b, "24:10", "2026-12-12T00:10:00Z"),
+        (c, "24:45", "2026-12-12T00:45:00Z"),
     ]
     assert all(s["expected_at"] == s["scheduled_at"] for s in trip["stops"])
 
@@ -447,8 +464,8 @@ def test_fr_net_04_publish_skips_days_before_today(client, owner, staff, line):
     published(client, staff, line_id, valid_from="2026-12-01", valid_to="2026-12-18")
 
     days = {day for day, _, _, _ in trips(owner)}
-    assert min(days) == "2026-12-07"
-    assert len(trips(owner)) == 19
+    assert (min(days), max(days)) == ("2026-12-07", "2026-12-11")
+    assert len(trips(owner)) == 9
 
 
 def test_fr_net_04_publish_window_in_past_rejected(client, owner, staff, line):
@@ -466,7 +483,12 @@ def test_fr_net_04_publish_window_in_past_rejected(client, owner, staff, line):
     assert trips(owner) == [] and schedule_events(owner) == []
 
 
-def test_nfr_dat_03_publish_generates_across_spring_forward(client, owner, staff):
+def test_fr_net_03_dst_trips_generated_when_window_reaches_them(
+    client, core_db, owner, token, clock
+):
+    # Monday 2027-03-22: the window runs to Sunday 2027-03-28, the night clocks go forward.
+    clock.now = datetime(2027, 3, 22, 10, 0, tzinfo=timezone.utc)
+    staff = token()
     stop_ids = new_stops(client, staff, 3)
     line_id = new_line(client, staff, stop_ids, minutes=[0, 45, 120])
 
@@ -474,9 +496,17 @@ def test_nfr_dat_03_publish_generates_across_spring_forward(client, owner, staff
         client, staff, line_id, days_of_week=[7], valid_from="2027-03-21",
         valid_to="2027-04-04", trips=[{"departure": "00:30", "capacity": 80}],
     )
+    assert [day for day, _, _, _ in trips(owner)] == ["2027-03-28"]
+
+    # A week later the rolling generation reaches the following Sunday (TD-002 of
+    # add-rolling-trip-generation).
+    clock.now = datetime(2027, 3, 29, 10, 0, tzinfo=timezone.utc)
+    task = TripWindow(partial(database_transaction, core_db.app_url), clock)
+    while task.run_once(clock()):
+        pass
 
     by_day = {day: trip_id for day, _, _, trip_id in trips(owner)}
-    assert sorted(by_day) == ["2027-03-21", "2027-03-28", "2027-04-04"]
+    assert sorted(by_day) == ["2027-03-28", "2027-04-04"]
     assert scheduled_at(client, by_day["2027-03-28"]) == [
         "2027-03-28T00:30:00Z", "2027-03-28T01:00:00Z", "2027-03-28T01:30:00Z"
     ]
@@ -594,7 +624,7 @@ def test_nfr_rel_02_broker_down_publish_succeeds(client, owner, staff, line, mon
         "SELECT count(*) FROM outbox_events WHERE published_at IS NULL"
         " AND (event_type = 'core.schedule.published' OR event_type = 'core.trip.scheduled')"
     ).fetchone()[0]
-    assert waiting == 20
+    assert waiting == 10
 
 
 def test_nfr_sec_01_passenger_or_anonymous_cannot_publish_schedule(
@@ -655,13 +685,15 @@ def test_fr_net_04_withdraw_published_keeps_started_and_past_trips(
     path = f"{SCHEDULES}/{{schedule_id}}/withdrawal"
     assert contracts.validate_response(path, "post", 200, body) == []
     assert (body["status"], body["updated_at"]) == ("withdrawn", "2026-12-09T07:30:00Z")
-    assert len(ran) == 4 and len(to_come) == 15
+    # The window at publication ended on 2026-12-13, so the trips to come are those of 2026-12-09
+    # to 2026-12-11.
+    assert len(ran) == 4 and len(to_come) == 5
     assert {trip[3] for trip in trips(owner, status="withdrawn")} == {trip[3] for trip in to_come}
     assert {
         trip_id: (trip_row(owner, trip_id), stored_stops(owner, trip_id)) for trip_id in kept
     } == kept
     written = new_events(owner, before)
-    assert event_types(written) == ["core.schedule.withdrawn"] + ["core.trip.withdrawn"] * 15
+    assert event_types(written) == ["core.schedule.withdrawn"] + ["core.trip.withdrawn"] * 5
     assert written[0]["event_version"] == 2
     for event in written:
         assert contracts.errors(event_schema(event["event_type"]), event) == []
@@ -712,6 +744,9 @@ def test_fr_net_04_withdraw_unknown_schedule_not_found(client, staff):
 
 
 CHRISTMAS_EVE = "2026-12-24"
+# Monday of Christmas week, 10:00Z: the rolling window runs from 2026-12-21 to 2026-12-27, so it
+# holds Christmas Eve (TD-001 of add-rolling-trip-generation).
+CHRISTMAS_WEEK = datetime(2026, 12, 21, 10, 0, tzinfo=timezone.utc)
 BASE = {"valid_from": "2026-12-21", "valid_to": "2026-12-31"}
 OVERRIDE = {"days_of_week": [4], "valid_from": CHRISTMAS_EVE, "valid_to": CHRISTMAS_EVE}
 
@@ -720,8 +755,10 @@ def on_day(owner, schedule_id, day=CHRISTMAS_EVE) -> list[tuple]:
     return [trip for trip in trips(owner, schedule_id) if trip[0] == day]
 
 
-def test_fr_net_04_holiday_override_withdraws_base_trips_of_day(client, owner, staff, line):
+def test_fr_net_04_holiday_override_withdraws_base_trips_of_day(client, owner, token, line, clock):
     line_id, _ = line
+    clock.now = CHRISTMAS_WEEK
+    staff = token()
     base = published(client, staff, line_id, **BASE)
     base_before = trips(owner, base)
     before = events(owner)
@@ -747,8 +784,10 @@ def test_fr_net_04_holiday_override_withdraws_base_trips_of_day(client, owner, s
     ]
 
 
-def test_fr_net_04_stacked_overrides_reinstate_next_priority(client, owner, staff, line):
+def test_fr_net_04_stacked_overrides_reinstate_next_priority(client, owner, token, line, clock):
     line_id, _ = line
+    clock.now = CHRISTMAS_WEEK
+    staff = token()
     base = published(client, staff, line_id, **BASE)
     holiday = published(
         client, staff, line_id, priority=1,
@@ -783,10 +822,11 @@ def test_fr_net_04_stacked_overrides_reinstate_next_priority(client, owner, staf
     assert {(data["status"], data["capacity"]) for data in reinstated} == {("scheduled", 60)}
 
 
-def test_fr_net_04_override_keeps_started_base_trip(client, owner, staff, token, line, clock):
+def test_fr_net_04_override_keeps_started_base_trip(client, owner, token, line, clock):
     line_id, _ = line
+    clock.now = CHRISTMAS_WEEK
     base = published(
-        client, staff, line_id,
+        client, token(), line_id,
         trips=[{"departure": "07:15", "capacity": 80}, {"departure": "11:30", "capacity": 80},
                {"departure": "23:30", "capacity": 40}],
         **BASE,
@@ -813,8 +853,10 @@ def test_fr_net_04_override_keeps_started_base_trip(client, owner, staff, token,
     ]
 
 
-def test_fr_net_07_reinstated_trip_follows_current_line(client, owner, staff, line, clock):
+def test_fr_net_07_reinstated_trip_follows_current_line(client, owner, token, line, clock):
     line_id, (a, b, c) = line
+    clock.now = CHRISTMAS_WEEK
+    staff = token()
     base = published(client, staff, line_id, **BASE)
     [early, late] = on_day(owner, base)
     holiday = published(
@@ -837,7 +879,7 @@ def test_fr_net_07_reinstated_trip_follows_current_line(client, owner, staff, li
         (early[3], "scheduled"), (late[3], "scheduled")
     ]
     trip = client.get(f"{TRIPS}/{late[3]}").json
-    assert (trip["capacity"], trip["updated_at"]) == (75, "2026-12-07T10:02:00Z")
+    assert (trip["capacity"], trip["updated_at"]) == (75, "2026-12-21T10:02:00Z")
     assert [(s["stop_id"], s["local_time"], s["scheduled_at"]) for s in trip["stops"]] == [
         (a, "23:30", "2026-12-24T23:30:00Z"),
         (d, "23:50", "2026-12-24T23:50:00Z"),
@@ -872,9 +914,11 @@ def schedule_service(connection, clock) -> ScheduleService:
 
 @pytest.mark.parametrize("first", ["base-first", "override-first"])
 def test_fr_net_04_concurrent_stacked_publications_one_winner_per_day(
-    client, core_db, owner, staff, line, clock, first
+    client, core_db, owner, token, line, clock, first
 ):
     line_id, _ = line
+    clock.now = CHRISTMAS_WEEK
+    staff = token()
     base = uuid.UUID(new_schedule(client, staff, line_id, **BASE)["schedule_id"])
     holiday = uuid.UUID(new_schedule(
         client, staff, line_id, priority=1, trips=[{"departure": "09:00", "capacity": 60}],
@@ -894,9 +938,9 @@ def test_fr_net_04_concurrent_stacked_publications_one_winner_per_day(
         "SELECT service_day::text, schedule_id FROM trips WHERE status = 'scheduled'"
     ).fetchall()}
     assert {schedule for day, schedule in scheduled if day == CHRISTMAS_EVE} == {str(holiday)}
+    # The window ends on Sunday 2026-12-27: the base schedule's later days have no trips yet.
     assert {day for day, schedule in scheduled if schedule == str(base)} == {
-        "2026-12-21", "2026-12-22", "2026-12-23", "2026-12-25", "2026-12-28", "2026-12-29",
-        "2026-12-30", "2026-12-31",
+        "2026-12-21", "2026-12-22", "2026-12-23", "2026-12-25",
     }
 
 
@@ -1008,6 +1052,8 @@ def local_plus(local_time: str, minutes: int) -> str:
 
 
 def test_nfr_dat_03_recompute_across_spring_forward(client, owner, token, clock):
+    # Published on the morning of the day, so the day lies in the rolling window.
+    clock.now = datetime(2027, 3, 27, 10, 0, tzinfo=timezone.utc)
     stop_ids = new_stops(client, token(), 3)
     line_id = new_line(client, token(), stop_ids, minutes=[0, 45, 120])
     published(

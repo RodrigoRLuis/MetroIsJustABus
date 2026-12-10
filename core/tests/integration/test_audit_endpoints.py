@@ -183,7 +183,9 @@ def test_fr_his_03_line_edit_recompute_writes_one_entry(client, owner, staff, to
     )
     assert published.status_code == 200, published.json
     trips = count(owner, "trips")
-    assert trips == 90 * 12
+    # Only the rolling window is generated, 2026-12-08 to 2026-12-13 at NOW (TD-003 of
+    # add-rolling-trip-generation).
+    assert trips == 6 * 12
     entries_before = len(audit_entries(owner))
 
     edit = token()

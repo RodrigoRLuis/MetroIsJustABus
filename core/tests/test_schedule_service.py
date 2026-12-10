@@ -6,152 +6,39 @@ import uuid
 from dataclasses import replace
 from datetime import date, datetime, timezone
 
+import pytest
+
 from core.disruptions.model import Disruption
-from core.network.model import ACTIVE, DEACTIVATED, LineStop
+from core.network.model import DEACTIVATED, LineStop
 from core.schedules.model import (
     CANCELLED,
     DRAFT,
     PUBLISHED,
     SCHEDULED,
     WITHDRAWN,
-    PlannedTrip,
+    InvalidSchedule,
     Schedule,
     TemplateTrip,
     days,
     winning_schedule,
 )
-from core.schedules.planner import LineDays, TripPlanner, stop_rows
+from core.schedules.planner import LineDays, TripPlanner, window_end
 from core.schedules.service import ScheduleService, template_trips
-from core.trips.timing import stop_times
 from testsupport.audit import MemoryAudit
 from testsupport.clock import FixedClock
+from testsupport.schedules import (
+    LINE,
+    A,
+    B,
+    C,
+    D,
+    MemoryOutbox,
+    MemoryPlannerStore,
+    minutes,
+)
 
 NOW = datetime(2026, 12, 7, 10, 0, tzinfo=timezone.utc)
 CID = "3c0a6f9e-2b7d-4e51-8a3f-9d6c1b2e4f70"
-LINE = uuid.UUID(int=1)
-A, B, C, D = (uuid.UUID(int=index) for index in range(10, 14))
-WEEKDAYS = (1, 2, 3, 4, 5)
-
-
-def minutes(local_time: str) -> int:
-    hours, mins = local_time.split(":")
-    return int(hours) * 60 + int(mins)
-
-
-class MemoryPlannerStore:
-    def __init__(self, stops=((A, 0), (B, 40), (C, 75))):
-        self.status = ACTIVE
-        self.stops = [LineStop(*stop) for stop in stops]
-        self.schedules: list[Schedule] = []
-        self.trips: dict[uuid.UUID, PlannedTrip] = {}
-        self.times: dict[uuid.UUID, list[dict]] = {}
-        self.updated: dict[uuid.UUID, datetime] = {}
-        self.disruptions: list = []
-        self.links: dict[uuid.UUID, set[uuid.UUID]] = {}
-
-    def line_status(self, line_id):
-        return self.status
-
-    def line_stops(self, line_id):
-        return list(self.stops)
-
-    def published_schedules(self, line_id, first, last):
-        return [
-            schedule for schedule in self.schedules
-            if schedule.status == PUBLISHED and schedule.valid_from <= last
-            and schedule.valid_to >= first
-        ]
-
-    def lock_trips(self, line_id, first, last):
-        pass
-
-    def trips_on_days(self, line_id, first, last):
-        return [trip for trip in self.trips.values() if first <= trip.service_day <= last]
-
-    def unstarted_trips(self, line_id, now, first):
-        return [
-            trip for trip in self.trips.values()
-            if trip.status == SCHEDULED and trip.service_day >= first
-            and trip.first_expected_at > now
-        ]
-
-    def stop_times_of(self, trip_ids):
-        return {trip_id: self.times[trip_id] for trip_id in trip_ids}
-
-    def lock_trips_by_id(self, trip_ids):
-        return [self.trips[trip_id] for trip_id in sorted(set(trip_ids)) if trip_id in self.trips]
-
-    def _store(self, trip, times, now):
-        self.trips[trip.trip_id] = replace(trip, first_expected_at=times[0]["expected_at"])
-        self.times[trip.trip_id] = times
-        self.updated[trip.trip_id] = now
-
-    def insert_trips(self, trips, now):
-        for trip, rows in trips:
-            self._store(trip, rows, now)
-
-    def set_trip_status(self, trip_ids, status, now):
-        for trip_id in trip_ids:
-            self.trips[trip_id] = replace(self.trips[trip_id], status=status)
-            self.updated[trip_id] = now
-
-    def replace_stop_times(self, trips, now):
-        for trip_id, rows in trips.items():
-            self._store(self.trips[trip_id], rows, now)
-
-    def covering_disruptions(self, line_id, since):
-        # Coarser than the SQL (no window filter): the effects function filters exactly.
-        return [
-            item for item in self.disruptions
-            if line_id in item.line_ids and item.withdrawn_at is None
-        ]
-
-    def link_trips(self, disruption_id, trip_ids):
-        self.links.setdefault(disruption_id, set()).update(trip_ids)
-
-    # Test helpers ------------------------------------------------------------------------------
-
-    def publish(self, priority, valid_from, valid_to, departures=("07:15", "23:30"),
-                days_of_week=WEEKDAYS) -> Schedule:
-        schedule = Schedule(
-            uuid.uuid4(), LINE, f"Priority {priority}", PUBLISHED, days_of_week, valid_from,
-            valid_to, priority, NOW,
-            tuple(TemplateTrip(uuid.uuid4(), minutes(d), 80) for d in departures),
-        )
-        self.schedules.append(schedule)
-        return schedule
-
-    def seed(self, schedule, day, status=SCHEDULED, template=0, line_stops=None) -> uuid.UUID:
-        """A trip of the template on the day, with the times of the given (or current) line."""
-        template_trip = schedule.trips[template]
-        times = stop_times(day, template_trip.departure_minutes, line_stops or self.stops)
-        trip = PlannedTrip(
-            uuid.uuid4(), LINE, schedule.schedule_id, template_trip.schedule_trip_id, day, status,
-            template_trip.capacity, template_trip.departure_minutes, None,
-        )
-        self._store(trip, stop_rows(times), datetime(2026, 12, 1, tzinfo=timezone.utc))
-        return trip.trip_id
-
-    def on(self, day, status=None) -> dict[uuid.UUID, list[str]]:
-        """Schedule id -> sorted statuses of its trips on the day."""
-        found: dict = {}
-        for trip in self.trips.values():
-            if trip.service_day == day and status in (None, trip.status):
-                found.setdefault(trip.schedule_id, []).append(trip.status)
-        return {key: sorted(value) for key, value in found.items()}
-
-
-class MemoryOutbox:
-    def __init__(self):
-        self.events: list[dict] = []
-
-    def append(self, event):
-        self.events.append(event)
-
-    def types(self) -> list[str]:
-        return [event["event_type"] for event in self.events]
-
-
 def planner(store):
     outbox = MemoryOutbox()
     return TripPlanner(store, outbox), outbox
@@ -668,3 +555,139 @@ def test_fr_his_03_repeated_publish_or_withdraw_records_nothing():
         ("schedule", "created"), ("schedule", "published"), ("schedule", "withdrawn"),
     ]
     assert len(outbox.events) == 2
+
+
+# The rolling window (TD-001, TD-003 of add-rolling-trip-generation) -------------------------------
+
+
+class RecordingPlanner(TripPlanner):
+    """The real planner, recording the day ranges the service locks and reconciles."""
+
+    def __init__(self, store, outbox):
+        super().__init__(store, outbox)
+        self.locked: list[tuple] = []
+        self.reconciled: list[tuple] = []
+
+    def lock_trips(self, line_id, first, last=None):
+        self.locked.append((first, last))
+        super().lock_trips(line_id, first, last)
+
+    def reconcile(self, line_id, first, last, now, correlation_id):
+        self.reconciled.append((first, last))
+        super().reconcile(line_id, first, last, now, correlation_id)
+
+
+def window_service():
+    store, outbox, audit = MemoryScheduleStore(), MemoryOutbox(), MemoryAudit()
+    clock = FixedClock(NOW)
+    trip_planner = RecordingPlanner(store, outbox)
+    return ScheduleService(store, trip_planner, clock, outbox, audit=audit), store, outbox, clock
+
+
+def published(service, valid_from, valid_to, priority=0, departures=("07:15", "23:30"),
+              days_of_week=(1, 2, 3, 4, 5)) -> uuid.UUID:
+    created = service.create(
+        LINE, f"Priority {priority}", list(days_of_week), valid_from, valid_to, priority,
+        [(minutes(d), 80) for d in departures], CID,
+    )
+    schedule_id = uuid.UUID(created["schedule_id"])
+    service.publish(schedule_id, CID)
+    return schedule_id
+
+
+def test_fr_net_03_publication_generates_only_the_window():
+    service, store, outbox, _ = window_service()
+
+    published(service, date(2026, 12, 7), date(2026, 12, 18))
+
+    generated = sorted((trip.service_day, trip.departure_minutes) for trip in store.trips.values())
+    # Monday 2026-12-07 at 10:00Z: the window ends on Sunday 2026-12-13, and today's 07:15 run
+    # has departed.
+    assert generated == sorted(
+        [(date(2026, 12, day), minutes("23:30")) for day in range(7, 12)]
+        + [(date(2026, 12, day), minutes("07:15")) for day in range(8, 12)]
+    )
+    assert outbox.types().count("core.trip.scheduled") == 9
+    assert service.planner.locked == [(date(2026, 12, 7), date(2026, 12, 13))]
+    assert service.planner.reconciled == [(date(2026, 12, 7), date(2026, 12, 13))]
+
+
+def test_fr_net_03_schedule_starting_after_the_window_generates_nothing():
+    service, store, outbox, _ = window_service()
+
+    schedule_id = published(service, date(2027, 1, 4), date(2027, 1, 29))
+
+    assert store.find_schedule(schedule_id).status == PUBLISHED
+    assert store.trips == {}
+    assert outbox.types() == ["core.schedule.published"]
+
+
+def test_fr_net_04_override_after_the_window_changes_no_stored_trip():
+    service, store, outbox, _ = window_service()
+    published(service, date(2026, 12, 7), date(2027, 1, 31))
+    before = dict(store.trips)
+    events = len(outbox.events)
+
+    # Wednesday 2027-01-20 lies after the window, which ends on 2026-12-13.
+    published(service, date(2027, 1, 20), date(2027, 1, 20), priority=1, departures=("09:00",))
+
+    assert store.trips == before
+    assert outbox.types()[events:] == ["core.schedule.published"]
+    assert max(trip.service_day for trip in store.trips.values()) <= date(2026, 12, 13)
+
+
+def test_fr_net_07_withdrawal_reconciles_only_the_window():
+    service, store, outbox, clock = window_service()
+    schedule_id = published(service, date(2026, 12, 7), date(2027, 1, 31))
+    service.planner.locked.clear()
+    service.planner.reconciled.clear()
+    clock.advance(3600)
+
+    service.withdraw(schedule_id, CID)
+
+    window = (date(2026, 12, 7), date(2026, 12, 13))
+    assert service.planner.locked == [window]
+    assert service.planner.reconciled == [window]
+    assert {trip.status for trip in store.trips.values()} == {WITHDRAWN}
+    assert outbox.types().count("core.trip.withdrawn") == len(store.trips)
+
+
+def test_nfr_dat_03_window_end_follows_lisbon_date_in_summer_time():
+    # 23:30Z on 1 June is 00:30 on 2 June in Lisbon (UTC+1): the window ends on 8 June.
+    assert window_end(utc("2027-06-01T23:30:00Z")) == date(2027, 6, 8)
+    assert window_end(utc("2027-06-01T22:59:00Z")) == date(2027, 6, 7)
+    # In winter Lisbon is on UTC.
+    assert window_end(utc("2026-12-10T23:30:00Z")) == date(2026, 12, 16)
+    assert window_end(utc("2026-12-11T00:30:00Z")) == date(2026, 12, 17)
+
+
+# The window may span a year (TD-009 of add-rolling-trip-generation) ------------------------------
+
+
+def year_draft(service, valid_to):
+    return service.create(
+        LINE, "Line 15E 2027", [1, 2, 3, 4, 5], date(2027, 1, 1), valid_to, 0,
+        [(minutes("07:15"), 80)], CID,
+    )
+
+
+def test_fr_net_04_schedule_for_a_whole_year_accepted():
+    service, _, audit, _ = schedule_service()
+
+    whole_year = year_draft(service, date(2027, 12, 31))
+    # 366 service days, a leap year's timetable, is the longest window.
+    longest = year_draft(service, date(2028, 1, 1))
+
+    assert (whole_year["status"], whole_year["valid_to"]) == (DRAFT, "2027-12-31")
+    assert longest["valid_to"] == "2028-01-01"
+    assert len(audit.entries) == 2
+
+
+def test_fr_net_04_window_over_366_days_rejected():
+    service, outbox, audit, _ = schedule_service()
+
+    with pytest.raises(InvalidSchedule):
+        year_draft(service, date(2028, 1, 2))
+
+    assert service.store.schedules == []
+    assert (outbox.events, audit.entries) == ([], [])

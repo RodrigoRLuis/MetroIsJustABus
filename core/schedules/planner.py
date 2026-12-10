@@ -7,13 +7,16 @@ are never changed. Every stop time comes from `core.trips.timing.stop_times`, so
 recompute and reinstatement agree. Right after that function, `core.disruptions.effects.apply`
 gives each trip the effects of the disruptions that cover it (TD-005 of add-disruption-management),
 so a generated trip may be born cancelled or with stops not served, and a recompute keeps delays.
+
+Trips are stored only within the rolling window (TD-001 to TD-003 of add-rolling-trip-generation):
+staff schedule actions and the `trip-window` worker task reconcile at most its 7 days.
 """
 
 import uuid
 from collections import defaultdict
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, replace
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Any, Protocol
 
 from core.disruptions import effects
@@ -30,9 +33,23 @@ from core.schedules.model import (
     days,
     winning_schedule,
 )
+from core.trips.model import ProjectedTrip
 from core.trips.service import snapshot
-from core.trips.timing import StopTime, lisbon_date, stop_times
+from core.trips.timing import StopTime, lisbon_date, lisbon_day_bounds, stop_times
 from platform_common.events import event_envelope
+
+# TD-001 of add-rolling-trip-generation: today in Lisbon and the 6 days after it. A product rule,
+# the same in every environment; tests move the clock instead.
+TRIP_WINDOW_DAYS = 7
+
+
+# A projected trip is never stored, so no disruption names it: this id matches no named trip.
+UNSTORED_TRIP_ID = uuid.UUID(int=0)
+
+
+def window_end(now: datetime) -> date:
+    """The last service day of the rolling window at `now`."""
+    return lisbon_date(now) + timedelta(days=TRIP_WINDOW_DAYS - 1)
 
 
 class PlannerStore(Protocol):
@@ -286,6 +303,48 @@ class TripPlanner:
             event_type = change_event(trip.status, stored[trip.trip_id], state)
             self._event(event_type, trip, state.status, state.stops, now, cid, cause)
 
+    def window_end(self, now: datetime) -> date:
+        """The TripProjection of core/trips: where stored trips end and projected ones begin."""
+        return window_end(now)
+
+    def project(
+        self, line_id: uuid.UUID, first: date, last: date, now: datetime
+    ) -> Iterator[tuple[date, list[ProjectedTrip]]]:
+        """TD-004 of add-rolling-trip-generation: the trips the window will generate on each day
+        of the range after the window, computed as generation does (the day's winner, `stop_times`
+        on the line's current stops, `effects.apply` for a new trip) and writing nothing. No stored
+        trip is read: none is stored after the window. The line's data is read once, on the first
+        day asked for; the days are computed one at a time, so a caller that stops early pays
+        less. Yields each day that has trips, in order."""
+        first = max(first, window_end(now) + timedelta(days=1))
+        if first > last or self.store.line_status(line_id) != ACTIVE:
+            return
+        stops = self.store.line_stops(line_id)
+        schedules = self.store.published_schedules(line_id, first, last)
+        # A disruption that names trips cannot name an unstored one (TD-004).
+        disruptions = [
+            disruption
+            for disruption in self.store.covering_disruptions(line_id, lisbon_day_bounds(first)[0])
+            if not disruption.trips_named and disruption.window() is not None
+        ]
+        for day in days(first, last):
+            winner = winning_schedule(schedules, day)
+            if winner is None:
+                continue
+            projected = []
+            for template in winner.trips:
+                times = stop_times(day, template.departure_minutes, stops)
+                trip = PlannedTrip(
+                    UNSTORED_TRIP_ID, line_id, winner.schedule_id, template.schedule_trip_id, day,
+                    SCHEDULED, template.capacity, template.departure_minutes, times[0].expected_at,
+                )
+                state = effects.apply(trip, times, None, spanning(disruptions, times), now)
+                projected.append(ProjectedTrip(
+                    line_id, winner.schedule_id, template.schedule_trip_id, day, state.status,
+                    template.capacity, state.stops,
+                ))
+            yield day, projected
+
     # Steps -------------------------------------------------------------------------------------
 
     def _line_days(self, line_id: uuid.UUID, first: date, last: date) -> LineDays:
@@ -438,6 +497,22 @@ class TripPlanner:
         self.outbox.append(
             event_envelope(event_type, data, correlation_id, "core", occurred_at=now)
         )
+
+
+def spanning(disruptions: list[Disruption], times: list[StopTime]) -> list[Disruption]:
+    """The disruptions whose window holds one of the trip's stop times: every effect of a
+    disruption that does not name trips needs a stop time inside its window, so the others change
+    nothing. Narrowing them first keeps a page of projected trips within its budget (TD-008 of
+    add-rolling-trip-generation)."""
+    first, last = times[0].scheduled_at, times[-1].scheduled_at
+    result = []
+    for disruption in disruptions:
+        window = disruption.window()
+        assert window is not None
+        start, end = window
+        if start <= last and (end is None or end > first):
+            result.append(disruption)
+    return result
 
 
 def change_event(

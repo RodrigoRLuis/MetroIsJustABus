@@ -131,18 +131,18 @@ def test_nfr_arc_04_concurrent_overlapping_publication_one_commits(core_db, conn
     assert status[0] == "draft"
 
 
-@pytest.mark.parametrize(
-    "valid_from, valid_to",
-    [(date(2026, 12, 10), date(2026, 12, 9)), (date(2026, 12, 1), date(2027, 3, 1))],
-    ids=["ends-before-start", "longer-than-90-days"],
-)
-def test_nfr_arc_04_invalid_schedule_window_rejected(connection, line_id, valid_from, valid_to):
+def test_nfr_arc_04_invalid_schedule_window_rejected(connection, line_id):
     with pytest.raises(errors.CheckViolation):
-        insert_schedule(connection, line_id, valid_from=valid_from, valid_to=valid_to)
+        insert_schedule(
+            connection, line_id, valid_from=date(2026, 12, 10), valid_to=date(2026, 12, 9)
+        )
 
 
-def test_nfr_arc_04_schedule_window_of_90_days_accepted(connection, line_id):
-    insert_schedule(connection, line_id, valid_from=date(2026, 12, 1), valid_to=date(2027, 2, 28))
+def test_fr_net_05_database_rejects_window_over_366_days(connection, line_id):
+    # 2027-01-01 to 2028-01-01 spans 366 service days, the longest window (migration 013).
+    insert_schedule(connection, line_id, valid_from=date(2027, 1, 1), valid_to=date(2028, 1, 1))
+    with pytest.raises(errors.CheckViolation):
+        insert_schedule(connection, line_id, valid_from=date(2027, 1, 1), valid_to=date(2028, 1, 2))
 
 
 @pytest.mark.parametrize(
@@ -726,3 +726,65 @@ def test_fr_his_03_migration_012_rollback_drops_audit_entries(core_db):
     with core_db.connect_owner() as connection:
         assert schema_snapshot(connection) == schema_before
         assert audit_rows(connection) == []
+
+
+# add-rolling-trip-generation: migration 013 (TD-009) ---------------------------------------------
+
+
+def window_check(connection) -> str:
+    return connection.execute(
+        "SELECT pg_get_constraintdef(oid) FROM pg_constraint"
+        " WHERE conname = 'schedules_window_check'"
+    ).fetchone()[0]
+
+
+def test_fr_net_05_window_migration_rollback_and_reapply(core_db):
+    # Schedules of at most 90 service days: the only state in which 013 may be rolled back.
+    with core_db.connect_owner(autocommit=True) as connection:
+        stops = [insert_stop(connection, f"Stop {index}") for index in range(2)]
+        line_id = insert_line(connection, stops, code="15E")
+        insert_schedule(
+            connection, line_id, valid_from=date(2027, 1, 1), valid_to=date(2027, 3, 31)
+        )
+        schema_before = schema_snapshot(connection)
+        rows_before = schedule_rows(connection)
+        assert "< 366" in window_check(connection)
+
+    rolled_back = core_db.rollback(revision="013_schedule_window_year")
+    assert rolled_back.returncode == 0, rolled_back.stderr
+    with core_db.connect_owner(autocommit=True) as connection:
+        assert "013_schedule_window_year" not in applied_ids(connection)
+        assert "012_audit_entries" in applied_ids(connection)
+        assert "< 90" in window_check(connection)
+        assert schedule_rows(connection) == rows_before
+        with pytest.raises(errors.CheckViolation):
+            insert_schedule(
+                connection, line_id, valid_from=date(2027, 4, 1), valid_to=date(2027, 6, 30)
+            )
+
+    reapplied = core_db.migrate()
+    assert reapplied.returncode == 0, reapplied.stderr
+    with core_db.connect_owner() as connection:
+        assert schema_snapshot(connection) == schema_before
+        assert schedule_rows(connection) == rows_before
+        assert "< 366" in window_check(connection)
+
+
+def test_fr_net_05_window_migration_rollback_refused_while_longer_schedule_exists(core_db):
+    with core_db.connect_owner(autocommit=True) as connection:
+        stops = [insert_stop(connection, f"Stop {index}") for index in range(2)]
+        line_id = insert_line(connection, stops, code="15E")
+        # 2027-01-01 to 2027-04-01 spans 91 service days.
+        insert_schedule(connection, line_id, valid_from=date(2027, 1, 1), valid_to=date(2027, 4, 1))
+        schema_before = schema_snapshot(connection)
+        rows_before = schedule_rows(connection)
+
+    rolled_back = core_db.rollback(revision="013_schedule_window_year")
+
+    assert rolled_back.returncode != 0
+    assert "spans more than 90 days" in rolled_back.stderr + rolled_back.stdout
+    with core_db.connect_owner() as connection:
+        assert "013_schedule_window_year" in applied_ids(connection)
+        assert schema_snapshot(connection) == schema_before
+        assert schedule_rows(connection) == rows_before
+        assert "< 366" in window_check(connection)

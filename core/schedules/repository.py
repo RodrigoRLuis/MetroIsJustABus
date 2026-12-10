@@ -188,6 +188,28 @@ class ScheduleRepository:
         )
         return self._schedules(rows)
 
+    def lines_in_window(self, first: date, last: date) -> list[uuid.UUID]:
+        """Active lines with a published schedule covering a day of [first, last], by id: the
+        queue of the trip-window task (TD-002 of add-rolling-trip-generation)."""
+        rows = self._rows(
+            "SELECT DISTINCT lines.id FROM lines JOIN schedules ON schedules.line_id = lines.id"
+            " WHERE lines.status = 'active' AND schedules.status = 'published'"
+            " AND schedules.valid_from <= %s AND schedules.valid_to >= %s ORDER BY lines.id",
+            (last, first),
+        )
+        return [row["id"] for row in rows]
+
+    def lines_with_published_schedules(self) -> list[tuple[uuid.UUID, date]]:
+        """Each active line with a published schedule, and the last day such a schedule covers:
+        the range of `python -m core.trip_window --through-schedule-end`."""
+        rows = self._rows(
+            "SELECT lines.id, max(schedules.valid_to) AS last FROM lines"
+            " JOIN schedules ON schedules.line_id = lines.id"
+            " WHERE lines.status = 'active' AND schedules.status = 'published'"
+            " GROUP BY lines.id ORDER BY lines.id"
+        )
+        return [(row["id"], row["last"]) for row in rows]
+
     # Trips -------------------------------------------------------------------------------------
 
     def lock_trips(self, line_id: uuid.UUID, first: date, last: date | None) -> None:
