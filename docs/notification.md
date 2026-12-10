@@ -236,6 +236,12 @@ worker takes its queue name and those event types from the same contracts. It de
 arguments, as in the definitions) so that it can start before the definitions are loaded, and leaves the bindings,
 the dead-letter policy and the retry policy to the definitions. The passenger API does not use the broker.
 
+Run exactly one `notification-worker` (one replica, `prefetch_count=1`). Events are then stored one transaction
+after another, so a later notification never has an earlier `delivered_at` than one already visible. "Read up to"
+relies on that: with several workers, a notification committed late with an earlier `delivered_at` could be marked
+read without being shown. Before scaling the worker out, revisit that risk in the design of
+`add-notification-read-state` (archived, Risks).
+
 For each message, one at a time:
 
 1. **Validate.** The body must be a JSON object that follows its event contract: the envelope, an `event_version`
