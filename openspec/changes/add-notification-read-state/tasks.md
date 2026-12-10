@@ -36,7 +36,7 @@ Assumptions recorded while planning (confirm in review):
 
 ## 2. Storage
 
-- [ ] 2.1 Add `notification/migrations/007_read_state.sql` and `007_read_state.rollback.sql`: the column, the
+- [x] 2.1 Add `notification/migrations/007_read_state.sql` and `007_read_state.rollback.sql`: the column, the
   check, the grant, the backfill and the partial index of TD-001, TD-002 and TD-006.
 
   Schema tests in `notification/tests/integration/test_notifications_schema.py`:
