@@ -11,6 +11,7 @@ from core.accounts.model import (
     Account,
     AccountGone,
     CurrentPasswordIncorrect,
+    EmailAlreadyRegistered,
     InvalidCredentials,
     PasswordUnchanged,
     StaffAccountNotDeletable,
@@ -195,6 +196,23 @@ class FakeStore:
         row = self.accounts.get(account_id)
         return (row["account"].role, row["deleted"]) if row else None
 
+    def insert(self, email, password_hash, display_name, role, created_at):
+        # The unique index on lower(email) of the real store.
+        if self.find_credentials(email) is not None:
+            raise EmailAlreadyRegistered()
+        account = Account(uuid.uuid4(), email, display_name, role, created_at)
+        self.accounts[account.account_id] = {
+            "account": account, "hash": password_hash, "deleted": False,
+        }
+        return account
+
+    def list_active(self, role):
+        rows = [row["account"] for row in self.accounts.values() if not row["deleted"]]
+        return sorted(
+            (account for account in rows if account.role == role),
+            key=lambda account: (account.created_at, account.account_id),
+        )
+
     def find_password_hash(self, account_id):
         row = self.accounts.get(account_id)
         return row["hash"] if row and not row["deleted"] else None
@@ -219,6 +237,16 @@ class ReadOnlyStore(FakeStore):
 
     def replace_password_hash(self, account_id, expected_hash, new_hash):
         raise AssertionError("the store must not be written")
+
+
+class FakeAudit:
+    def __init__(self):
+        self.entries = []
+
+    def record(self, entity_type, entity_id, action, snapshot, occurred_at, correlation_id):
+        self.entries.append(
+            (entity_type, entity_id, action, snapshot, occurred_at, correlation_id)
+        )
 
 
 class FakeOutbox:
@@ -373,3 +401,153 @@ def test_fr_acc_05_service_refuses_staff_and_unknown_accounts():
     with pytest.raises(AccountGone):
         service.delete_own(uuid.uuid4(), "correlation")
     assert outbox.events == []
+
+
+# add-staff-account-creation: the service (TD-002, TD-005, TD-007) ------------------------------
+
+STAFF_INPUT = {"email": "rui@example.org", "password": "correct-horse-2", "display_name": "Rui"}
+
+
+def staff_service(store: FakeStore) -> tuple[AccountService, FakeAudit]:
+    audit = FakeAudit()
+    return AccountService(store, FixedClock(NOW), audit=audit), audit
+
+
+def test_fr_acc_04_create_staff_sets_role_and_records_audit_entry():
+    store = FakeStore()
+    service, audit = staff_service(store)
+
+    account = service.create_staff(**STAFF_INPUT, correlation_id="correlation-1")
+
+    assert (account.email, account.display_name) == ("rui@example.org", "Rui")
+    assert (account.role, account.created_at) == ("staff", NOW)
+    _, password_hash = store.find_credentials("RUI@example.org")
+    assert passwords.verify_password(password_hash, STAFF_INPUT["password"])
+    (entry,) = audit.entries
+    assert entry[:3] == ("account", account.account_id, "created")
+    assert entry[4:] == (NOW, "correlation-1")
+    assert service.list_staff() == [account]
+
+
+@pytest.mark.parametrize("role", ["passenger", "staff"])
+def test_fr_acc_04_create_staff_taken_email_records_nothing(role):
+    store = FakeStore()
+    existing_id = store.add(role=role)
+    before = dict(store.accounts[existing_id])
+    service, audit = staff_service(store)
+
+    with pytest.raises(EmailAlreadyRegistered):
+        service.create_staff(
+            **dict(STAFF_INPUT, email=f"{existing_id}@EXAMPLE.org"), correlation_id="c"
+        )
+
+    # TD-002: never a promotion, and nothing else changes.
+    assert store.accounts == {existing_id: before}
+    assert audit.entries == []
+
+
+def test_nfr_sec_06_account_audit_snapshot_holds_no_personal_data():
+    service, audit = staff_service(FakeStore())
+
+    account = service.create_staff(**STAFF_INPUT, correlation_id="correlation-1")
+
+    ((_, _, _, snapshot, _, _),) = audit.entries
+    assert snapshot == {
+        "account_id": str(account.account_id),
+        "role": "staff",
+        "created_at": "2026-12-06T12:00:00Z",
+    }
+    text = repr(audit.entries)
+    for value in STAFF_INPUT.values():
+        assert value not in text
+
+
+# add-staff-account-creation: the handlers (TD-001, TD-004, TD-007) -----------------------------
+
+ADMIN_ACCOUNTS = "/api/v1/admin/accounts"
+
+
+def bearer(app, role: str) -> dict:
+    value = app.extensions["core.token_issuer"].issue(uuid.uuid4(), role, NOW)
+    return {"Authorization": f"Bearer {value}"}
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        dict(STAFF_INPUT, password="x" * 11),
+        dict(STAFF_INPUT, email="not-an-email"),
+        dict(STAFF_INPUT, display_name=""),
+        {key: value for key, value in STAFF_INPUT.items() if key != "display_name"},
+        dict(STAFF_INPUT, role="staff"),
+        dict(STAFF_INPUT, role="passenger"),
+        ["not", "an", "object"],
+    ],
+    ids=[
+        "short-password", "invalid-email", "empty-name", "missing-name", "role-staff",
+        "role-passenger", "array-body",
+    ],
+)
+def test_fr_acc_04_create_staff_invalid_body_rejected_before_database(payload):
+    # The database is unreachable: a 400 proves the body is checked before any database access.
+    test_client = client()
+    response = test_client.post(
+        ADMIN_ACCOUNTS, json=payload, headers=bearer(test_client.application, "staff")
+    )
+
+    assert response.status_code == 400
+    assert response.json["error"]["code"] == "VALIDATION_ERROR"
+    assert validate_response(ADMIN_ACCOUNTS, "post", 400, response.json) == []
+    assert STAFF_INPUT["password"] not in response.get_data(as_text=True)
+
+
+@pytest.mark.parametrize(
+    "method, path",
+    [("post", ADMIN_ACCOUNTS), ("get", f"{ADMIN_ACCOUNTS}?role=staff")],
+    ids=["create", "list"],
+)
+def test_nfr_sec_01_staff_account_endpoints_reject_passenger_and_anonymous(method, path):
+    test_client = client()
+    cases = [
+        ({}, 401, "AUTHENTICATION_REQUIRED"),
+        ({"Authorization": "Bearer not-a-jwt"}, 401, "AUTHENTICATION_REQUIRED"),
+        (bearer(test_client.application, "passenger"), 403, "FORBIDDEN"),
+    ]
+    for headers, status, code in cases:
+        # A valid body: the token, not the input, decides, and before the unreachable database.
+        response = getattr(test_client, method)(path, json=STAFF_INPUT, headers=headers)
+
+        assert response.status_code == status, code
+        assert response.json["error"]["code"] == code
+        assert validate_response(ADMIN_ACCOUNTS, method, status, response.json) == []
+
+
+@pytest.mark.parametrize(
+    "query", ["", "?role=passenger", "?role=", "?role=STAFF", "?other=staff"],
+    ids=["missing", "passenger", "empty", "upper-case", "other-parameter"],
+)
+def test_fr_acc_04_list_staff_requires_role_staff(query):
+    test_client = client()
+    response = test_client.get(
+        ADMIN_ACCOUNTS + query, headers=bearer(test_client.application, "staff")
+    )
+
+    assert response.status_code == 400
+    assert response.json["error"]["code"] == "VALIDATION_ERROR"
+    assert validate_response(ADMIN_ACCOUNTS, "get", 400, response.json) == []
+
+
+@pytest.mark.parametrize(
+    "method, path",
+    [("post", ADMIN_ACCOUNTS), ("get", f"{ADMIN_ACCOUNTS}?role=staff")],
+    ids=["create", "list"],
+)
+def test_nfr_com_05_staff_account_endpoints_database_down_503(method, path):
+    test_client = client()
+    response = getattr(test_client, method)(
+        path, json=STAFF_INPUT, headers=bearer(test_client.application, "staff")
+    )
+
+    assert response.status_code == 503
+    assert response.json["error"]["code"] == "DEPENDENCY_UNAVAILABLE"
+    assert validate_response(ADMIN_ACCOUNTS, method, 503, response.json) == []

@@ -872,6 +872,18 @@ a {
   margin-bottom: 0.5rem;
 }
 
+/* An audit entry's snapshot: raw JSON that scrolls inside the card on phone screens (#145). */
+.snapshot {
+  overflow-x: auto;
+  max-height: 20rem;
+  margin: 0.5rem 0;
+  padding: 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  font-size: 0.8125rem;
+}
+
+.snapshot:focus-visible,
 .table-scroll:focus-visible,
 .form-input:focus-visible,
 a:focus-visible {

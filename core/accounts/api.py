@@ -1,5 +1,6 @@
-"""HTTP handlers for /api/v1/accounts and /api/v1/sessions: validate input, check the token,
-call the service, map results and errors. Bodies follow contracts/openapi/core-v1.yaml."""
+"""HTTP handlers for /api/v1/accounts, /api/v1/admin/accounts and /api/v1/sessions: validate input,
+check the token, call the service, map results and errors. Bodies follow
+contracts/openapi/core-v1.yaml."""
 
 import logging
 import re
@@ -19,7 +20,8 @@ from core.accounts.model import (
     StaffAccountNotDeletable,
 )
 from core.accounts.repository import AccountRepository
-from core.accounts.service import PASSENGER, AccountService
+from core.accounts.service import PASSENGER, STAFF, AccountService
+from core.audit.log import AuditLog
 from core.database import connect
 from core.outbox import Outbox
 from platform_common.auth import TOKEN_LIFETIME_SECONDS, require_auth, unauthenticated
@@ -74,9 +76,13 @@ def database_url() -> str:
     return current_app.config.get("CORE_DATABASE_URL") or required_env("CORE_DATABASE_URL")
 
 
-def service(connection: Any) -> AccountService:
+def service(connection: Any, actor: uuid.UUID | None = None) -> AccountService:
+    # The audit entry goes on the same connection, so the account and its entry commit together.
     return AccountService(
-        AccountRepository(connection), current_app.extensions["core.clock"], Outbox(connection)
+        AccountRepository(connection),
+        current_app.extensions["core.clock"],
+        Outbox(connection),
+        AuditLog(connection, actor) if actor is not None else None,
     )
 
 
@@ -98,9 +104,10 @@ def account_json(account: Account) -> dict[str, Any]:
     }
 
 
-@blueprint.post("/api/v1/accounts")
-def register_account() -> Any:
-    fields = body(
+def new_account_fields() -> dict[str, Any]:
+    """The body of a registration, also used by staff creating staff (TD-001 of
+    add-staff-account-creation): a role field is unknown, so it is rejected."""
+    return body(
         {
             "email": email,
             "password": text(PASSWORD_MIN, PASSWORD_MAX),
@@ -108,10 +115,37 @@ def register_account() -> Any:
         },
         required={"email", "password", "display_name"},
     )
+
+
+@blueprint.post("/api/v1/accounts")
+def register_account() -> Any:
+    fields = new_account_fields()
     with connect(database_url()) as connection:
         account = service(connection).register(**fields)
     log("Account registered", account.account_id)
     return jsonify(account_json(account)), 201
+
+
+@blueprint.post("/api/v1/admin/accounts")
+@require_auth(role=STAFF)
+def create_staff_account() -> Any:
+    fields = new_account_fields()
+    actor = g.principal.account_id
+    with connect(database_url()) as connection:
+        account = service(connection, actor).create_staff(**fields, correlation_id=g.correlation_id)
+    log(f"Staff account created actor_account_id={actor}", account.account_id)
+    return jsonify(account_json(account)), 201
+
+
+@blueprint.get("/api/v1/admin/accounts")
+@require_auth(role=STAFF)
+def list_staff_accounts() -> Any:
+    # TD-004: only staff may be listed, so the endpoint can never expose passengers' emails.
+    if request.args.get("role") != STAFF:
+        raise RequestInvalid("role is required and must be staff.")
+    with connect(database_url()) as connection:
+        accounts = service(connection).list_staff()
+    return jsonify({"items": [account_json(account) for account in accounts]})
 
 
 @blueprint.post("/api/v1/sessions")

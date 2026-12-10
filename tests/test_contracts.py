@@ -732,6 +732,66 @@ def test_fr_acc_03_change_own_password_contract():
         assert contracts.errors(schema, invalid), invalid
 
 
+STAFF_ACCOUNT_OPERATIONS = {
+    "createStaffAccount": "post",
+    "listStaffAccounts": "get",
+}
+
+
+def test_fr_acc_04_staff_account_operations_staff_only():
+    document = contracts.load(contracts.CORE_OPENAPI)
+    for operation_id, method in STAFF_ACCOUNT_OPERATIONS.items():
+        operation = admin_operation(document, "accounts", method)
+        assert operation["operationId"] == operation_id
+        assert operation["x-implemented"] is True, operation_id
+        assert operation["x-feature"] == "FEAT-CORE-02", operation_id
+        assert operation["x-consumers"] == ["web"], operation_id
+        assert operation["security"] == [{"bearerAuth": ["staff"]}], operation_id
+        assert error_code(document, operation, "400") == "VALIDATION_ERROR", operation_id
+        assert error_code(document, operation, "401") == "AUTHENTICATION_REQUIRED", operation_id
+        assert error_code(document, operation, "403") == "FORBIDDEN", operation_id
+        assert error_code(document, operation, "503") == "DEPENDENCY_UNAVAILABLE", operation_id
+        assert "no password" in operation["description"].lower(), operation_id
+
+    create = admin_operation(document, "accounts", "post")
+    assert sorted(create["responses"]) == ["201", "400", "401", "403", "409", "503"]
+    assert error_code(document, create, "409") == "EMAIL_ALREADY_REGISTERED"
+    created = create["responses"]["201"]["content"]["application/json"]
+    assert created["schema"] == {"$ref": "#/components/schemas/Account"}
+    assert created["example"]["role"] == "staff"
+    # TD-002, TD-003: the description promises no promotion and a 409 on retry.
+    for rule in ("never promoted", "retry after a lost response answers 409"):
+        assert rule in create["description"], rule
+
+    listing = admin_operation(document, "accounts", "get")
+    assert sorted(listing["responses"]) == ["200", "400", "401", "403", "503"]
+    (role,) = listing["parameters"]
+    assert role == {"name": "role", "in": "query", "required": True, "schema": {"enum": ["staff"]}}
+    schema = listing["responses"]["200"]["content"]["application/json"]["schema"]
+    assert schema == {"$ref": "#/components/schemas/StaffAccountList"}
+    page = document["components"]["schemas"]["StaffAccountList"]
+    assert page["required"] == ["items"]
+    assert page["properties"]["items"]["items"] == {"$ref": "#/components/schemas/Account"}
+
+
+def test_fr_acc_04_staff_account_creation_has_no_role_field():
+    document = contracts.load(contracts.CORE_OPENAPI)
+    schemas = document["components"]["schemas"]
+    creation = schemas["StaffAccountCreation"]
+    # TD-001: the same fields and limits as registration, and the role cannot be chosen.
+    shape = ("type", "required", "additionalProperties", "properties")
+    assert {key: creation[key] for key in shape} == schemas["AccountRegistration"]
+    assert "role" not in creation["properties"]
+
+    schema = f"{CORE_SCHEMAS}/StaffAccountCreation"
+    valid = {"email": "rui@example.org", "password": "x" * 12, "display_name": "Rui"}
+    assert contracts.errors(schema, valid) == []
+    assert contracts.errors(schema, {**valid, "role": "staff"})
+    assert contracts.errors(schema, {**valid, "password": "x" * 11})
+    # NFR-SEC-08: the account returned by both operations has no password field.
+    assert not {"password", "password_hash"} & set(schemas["Account"]["properties"])
+
+
 CORE_SCHEMAS = f"{contracts.uri(contracts.CORE_OPENAPI)}#/components/schemas"
 STOP_SCHEMA = contracts.uri(contracts.CONTRACTS / "schemas" / "stop-v2.schema.json")
 
@@ -1233,8 +1293,12 @@ def test_fr_his_02_audit_read_staff_only_and_paged():
     assert page["properties"]["items"]["items"] == {"$ref": "../schemas/audit-entry-v1.schema.json"}
     assert page["properties"]["next_cursor"]["type"] == ["string", "null"]
 
-    # TD-002, TD-003, TD-008: eight actions over five entity types, an actor that may be null, and
-    # no field that could hold a name or email.
+    # TD-002, TD-003, TD-008: eight actions over six entity types, an actor that may be null, and
+    # no field that could hold a name or email. account is TD-005 of add-staff-account-creation.
+    assert entry["properties"]["entity_type"]["enum"] == [
+        "stop", "line", "schedule", "trip", "disruption", "account",
+    ]
+    assert "Each of the 15 staff writes" in operation["description"]
     assert entry["x-consumers"] == ["web"]
     assert set(entry["required"]) == set(entry["properties"])
     assert len(entry["properties"]["action"]["enum"]) == 8
@@ -1246,6 +1310,26 @@ def test_fr_his_02_audit_read_staff_only_and_paged():
     entry_uri = contracts.uri(AUDIT_ENTRY_SCHEMA)
     mismatched = {**entry["examples"][0], "action": "published"}
     assert contracts.errors(entry_uri, mismatched), "a stop is never published"
+
+
+def test_nfr_sec_06_account_audit_snapshot_has_no_email_or_name():
+    entry_uri = contracts.uri(AUDIT_ENTRY_SCHEMA)
+    (account,) = [
+        example
+        for example in contracts.load(AUDIT_ENTRY_SCHEMA)["examples"]
+        if example["entity_type"] == "account"
+    ]
+    assert contracts.errors(entry_uri, account) == []
+    assert set(account["snapshot"]) == {"account_id", "role", "created_at"}
+
+    # Entries are never deleted, so personal data in a snapshot could never be erased.
+    for field, value in (("email", "rui@example.org"), ("display_name", "Rui")):
+        leaking = {**account, "snapshot": {**account["snapshot"], field: value}}
+        assert contracts.errors(entry_uri, leaking), field
+    missing = {**account, "snapshot": {"account_id": account["entity_id"], "role": "staff"}}
+    assert contracts.errors(entry_uri, missing), "created_at is required"
+    for action in ("updated", "deactivated"):
+        assert contracts.errors(entry_uri, {**account, "action": action}), action
 
 
 def test_fr_his_02_list_trips_accepts_stop_id():

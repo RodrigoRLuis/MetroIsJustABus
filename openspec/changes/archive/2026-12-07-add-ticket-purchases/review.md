@@ -1,5 +1,7 @@
 # Issue 35 verification
 
+> Follow-up #94 (2026-12-10, FR-TKT-05, TD-002). The raw-key fallback and its test case were removed. `test_fr_tkt_05_purchase_replay` still covers same-account replay and account isolation. `test_fr_tkt_05_stored_key_format` pins the exact format used by existing rows. `python -m pytest -x -q -p no:cacheprovider --tb=short ticketing/tests/test_purchases.py` ran with PostgreSQL 17 and returned exit code 0 (PASS, 12 tests).
+
 The Ticketing owner confirmed simulated payment and requested a local review before publication. Codex prepared ADR-009, implemented the purchase service, HTTP handler and repository, and added contract, service and PostgreSQL tests. The change reuses the tables from migration 003. A transaction-scoped lock serializes each passenger's purchase intent. Tests cover legacy raw keys and new digest-backed keys, replay after restart and catalogue changes, and rollback between the purchase and ticket writes.
 
 | Claim | Command or evidence | Exit | Verdict |

@@ -4,7 +4,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import datetime
 
-ENTITY_TYPES = ("stop", "line", "schedule", "trip", "disruption")
+ENTITY_TYPES = ("stop", "line", "schedule", "trip", "disruption", "account")
 
 
 @dataclass(frozen=True)
