@@ -98,7 +98,7 @@ It never reads for visitors or staff, and while the document is hidden it does n
 - **Failure.** A `503`, a timeout or a network failure sets the count to `null`, which hides the badge. The bell stays a working link, and nothing else on the screen changes (NFR-AVL-03).
 - **`401`.** The issue asks that a `401` ends the session, as ticketing's do. The subscriptions list keeps the session on a background `401` (`add-web-subscription-screens` TD-002). The badge follows the issue instead: the count is a passenger read like the ticket list, and a token that notification refuses would leave a badge that never works.
 
-The bell is a link to `/notifications`, named "Notifications". When the count is above zero, the link holds the badge, which shows the count, or "9+" above nine, and visually hidden text "3 unread notifications". So the link reads "Notifications, 3 unread notifications". At zero or `null` there is no badge.
+The bell is a link to `/notifications`, named "Notifications". When the count is above zero, the link holds the badge, which shows the count, or "9+" above nine. The badge is `aria-hidden`, and the link's `aria-label`, passed through a new `ariaLabel` prop of `NavLink`, reads "Notifications, 3 unread notifications", so a screen reader hears the exact count even above nine. At zero or `null` there is no badge and the name is "Notifications".
 
 The provider also exposes `setUnread(n)`, which the notifications screen uses after marking notifications read (TD-004).
 
@@ -117,7 +117,7 @@ After the first page loads with at least one notification, the screen sends `POS
 - **Timeout and retries.** It uses notification's 1 s write timeout and is never retried by the client (`NOTIFICATION_WRITE_TIMEOUT_MS`). The call is idempotent, and the next visit sends it again.
 - **Success.** The badge takes the `unread` the answer gives, which counts notifications delivered after `up_to`. The issue says the badge is set to 0; the answer is the same in the usual case and right in the rare case where one arrived meanwhile.
 - **Failure.** The list stays as shown, with no error message, since the passenger asked to see notifications, not to mark them. The badge keeps its count until the next read.
-- **`401`.** Ends the session, as TD-003.
+- **`401`.** Ends the session, as TD-003. The history read on the same screen keeps the session on a `401` (`add-web-subscription-screens` TD-002), so one screen has two rules. The split is kept on purpose: issue #162 asks that the badge's calls end the session, and this change does not reopen the earlier decision for reads. In practice they agree when a token has really expired, because the badge's own read ends the session as soon as the app loads. Aligning the history read is left to the team, as a change to that earlier decision.
 
 Unread notifications, those with `read_at` null in the page as read, are highlighted. They get a brand-coloured edge and an "Unread" tag, so the highlight does not depend on colour alone. The highlight stays for the visit, so the passenger can see what was new. Older pages are read after the marking and arrive read.
 
@@ -132,13 +132,16 @@ Implements: NFR-USA-03
 
 `styles.css` defines every colour once. Light-theme tokens are on `:root`, and dark-theme tokens on `:root[data-theme="dark"]`. No rule outside the token blocks names a colour.
 
-The tokens follow the issue's table, with three additions the table does not cover:
+The tokens follow the issue's table, with these additions the table does not cover:
 
 | Token | Light | Dark | Why |
 |---|---|---|---|
 | `--input-border` | `#71717A` | `#8A8A93` | WCAG 1.4.11 asks 3:1 for an input's edge; the issue's `--border` (`#D4D4D8`, 1.5:1) stays for dividers |
 | `--focus` | `#141513` | `#FCBD1B` | the issue puts the focus ring in `--brand`, but yellow on white is 1.7:1; near-black is 18:1 |
 | `--ok-*`, `--warn-*`, `--planned-*` | as now | new dark values | status colours need dark values with the same contrast |
+| `--danger-solid`, `--on-danger` | `#B3261E`, `#FFFFFF` | the same | `--danger` is a text colour and turns light red in the dark theme; the filled danger button needs a red that keeps white text at 4.5:1 in both |
+| `--on-badge` | `#FFFFFF` | the same | the text on the unread badge (`--badge`), named so its contrast is tested like every other pair |
+| `--shadow` | 15% near-black | 50% black | the account menu's panel needs a shadow that still shows on the dark page |
 
 Each theme sets `color-scheme`, so form controls and scroll bars follow.
 

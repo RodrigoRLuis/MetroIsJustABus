@@ -23,7 +23,7 @@
 
 ## 5. End-to-end tests
 
-- [ ] 5.1 Update the journeys, axe checks and production smoke in `web/e2e/` for the new navigation, both themes and `/status`. Verify with `npx playwright test --project=journeys` against a local stack built from this branch, including `test_nfr_usa_03_visitor_screens_pass_axe`, `test_nfr_usa_03_passenger_screens_pass_axe` and `test_nfr_usa_03_staff_screens_pass_axe`, and with `npm run lint`, which type-checks `e2e/`. (Refs: NFR-USA-03, NFR-USA-01, TD-009)
+- [x] 5.1 Update the journeys, axe checks and production smoke in `web/e2e/` for the new navigation, both themes and `/status`. Verify with `npx playwright test --project=journeys` against a stack built from this branch (the PR's CI development deployment), including `test_nfr_usa_03_visitor_screens_pass_axe`, `test_nfr_usa_03_passenger_screens_pass_axe` and `test_nfr_usa_03_staff_screens_pass_axe`, and with `npm run lint`, which type-checks `e2e/`. (Refs: NFR-USA-03, NFR-USA-01, TD-009)
 
 ## 6. Verification and review evidence
 
