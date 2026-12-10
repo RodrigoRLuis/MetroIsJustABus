@@ -13,6 +13,7 @@ import pytest
 
 from core.messaging import EventPublisher
 from platform_common.events import event_envelope, serialize_event
+from testsupport import broker as broker_support
 from testsupport import contracts
 from testsupport.database import require_url
 
@@ -41,20 +42,7 @@ def management_url() -> str:
 
 def load_definitions(broker_url: str) -> None:
     """Load the definitions with the same script the rabbitmq-definitions step and CI run."""
-    broker = urlsplit(broker_url)
-    subprocess.run(
-        ["sh", str(ROOT / "infra" / "rabbitmq" / "load-definitions.sh")],
-        env={
-            **os.environ,
-            "RABBITMQ_DEFAULT_USER": unquote(broker.username or ""),
-            "RABBITMQ_DEFAULT_PASS": unquote(broker.password or ""),
-            "RABBITMQ_MANAGEMENT_URL": management_url(),
-            "RABBITMQ_DEFINITIONS_FILE": str(ROOT / "infra" / "rabbitmq" / "definitions.json"),
-            "RABBITMQ_DEFINITIONS_ATTEMPTS": "1",
-        },
-        check=True,
-        timeout=30,
-    )
+    broker_support.load_definitions(broker_url, management_url())
 
 
 def notification_routing_keys(broker_url: str) -> list[str]:
@@ -284,7 +272,8 @@ def test_nfr_rel_02_rejected_delivery_reaches_consumer_dlq(connections):
     )
 
 
-def test_nfr_rel_02_persistent_event_survives_broker_restart(broker_url, connections):
+def restart_project(broker_url: str) -> str:
+    """The opt-in Compose project whose broker a test may restart; skip unless it is named."""
     project = os.getenv("RABBITMQ_TEST_COMPOSE_PROJECT")
     if not project:
         pytest.skip("RABBITMQ_TEST_COMPOSE_PROJECT must name the dedicated test broker project")
@@ -303,6 +292,37 @@ def test_nfr_rel_02_persistent_event_survives_broker_restart(broker_url, connect
             "The opt-in restart test requires the dedicated Compose broker at "
             "127.0.0.1:5673 and its Management API at 127.0.0.1:15673."
         )
+    return project
+
+
+def restart_broker(project: str) -> None:
+    """Restart the project's broker, keeping its volume.
+
+    The project runs from the local `.env`, which `make dev-keys` fills: `.env.example` holds
+    placeholders only (secure-broker-access TD-007).
+    """
+    compose = [
+        "docker",
+        "compose",
+        "--env-file",
+        str(ROOT / ".env"),
+        "-f",
+        str(ROOT / "docker-compose.yml"),
+        "-f",
+        str(ROOT / "docker-compose.integration.yml"),
+        "-p",
+        project,
+    ]
+    subprocess.run(compose + ["restart", "rabbitmq"], cwd=ROOT, check=True)
+    subprocess.run(
+        compose + ["up", "--detach", "--wait", "--wait-timeout", "90", "rabbitmq"],
+        cwd=ROOT,
+        check=True,
+    )
+
+
+def test_nfr_rel_02_persistent_event_survives_broker_restart(broker_url, connections):
+    project = restart_project(broker_url)
 
     published = event("core.trip.cancelled")
     publisher_connection = connections()
@@ -317,24 +337,7 @@ def test_nfr_rel_02_persistent_event_survives_broker_restart(broker_url, connect
     # the fixture's teardown.
     retry_connection.close()
 
-    compose = [
-        "docker",
-        "compose",
-        "--env-file",
-        str(ROOT / ".env.example"),
-        "-f",
-        str(ROOT / "docker-compose.yml"),
-        "-f",
-        str(ROOT / "docker-compose.integration.yml"),
-        "-p",
-        project,
-    ]
-    subprocess.run(compose + ["restart", "rabbitmq"], cwd=ROOT, check=True)
-    subprocess.run(
-        compose + ["up", "--detach", "--wait", "--wait-timeout", "90", "rabbitmq"],
-        cwd=ROOT,
-        check=True,
-    )
+    restart_broker(project)
 
     consumer = connections()
     channel = consumer.channel()
@@ -383,6 +386,36 @@ def test_nfr_rel_02_persistent_event_survives_broker_restart(broker_url, connect
         assert [message["event_id"] for message in received(consumer, queue)] == [
             routed_after_restart["event_id"]
         ]
+
+
+def test_nfr_sec_05_users_survive_broker_restart(broker_url):
+    """secure-broker-access TD-002: users and permissions live in the broker's volume."""
+    project = restart_project(broker_url)
+    passwords = broker_support.load_definitions(broker_url, management_url())
+    expected = {
+        entry["user"]: {key: entry[key] for key in ("configure", "write", "read")}
+        for entry in json.loads(broker_support.DEFINITIONS.read_text(encoding="utf-8"))[
+            "permissions"
+        ]
+    }
+
+    restart_broker(project)
+
+    broker = urlsplit(broker_url)
+    request = urllib.request.Request(f"{management_url()}/permissions")
+    credentials = f"{unquote(broker.username or '')}:{unquote(broker.password or '')}"
+    request.add_header("Authorization", "Basic " + base64.b64encode(credentials.encode()).decode())
+    with urllib.request.urlopen(request, timeout=5) as response:
+        granted = {
+            entry["user"]: {key: entry[key] for key in ("configure", "write", "read")}
+            for entry in json.load(response)
+            if entry["user"] in expected and entry["vhost"] == "/"
+        }
+    assert granted == expected
+    for user, password in passwords.items():
+        pika.BlockingConnection(
+            pika.URLParameters(broker_support.client_url(broker_url, user, password))
+        ).close()
 
 
 def first_message(connection: pika.BlockingConnection, queue: str, within: float, event_id: str):

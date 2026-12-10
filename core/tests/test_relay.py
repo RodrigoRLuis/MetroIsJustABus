@@ -17,6 +17,7 @@ from pika.exceptions import (
     AMQPConnectionError,
     ConnectionBlockedTimeout,
     NackError,
+    ProbableAuthenticationError,
     StreamLostError,
     UnroutableError,
 )
@@ -460,3 +461,35 @@ def test_nfr_obs_01_publish_log_has_no_event_data(caplog):
         assert line["correlation_id"] == "corr-account"
     assert event_lines[-1]["message"] == f"core.account.deleted {event['event_id']}: published."
     assert account_id not in caplog.text
+
+
+def test_nfr_sec_05_relay_retries_on_broker_auth_refusal(tmp_path, caplog):
+    """secure-broker-access: a refused login (a wrong password, or a user not provisioned yet) is an
+    outage: retried on the relay's backoff, logged without the URL, and published once accepted."""
+
+    class RefusingBroker(FakeBroker):
+        refusals = 2
+
+        def connect(self):
+            if self.refusals:
+                self.refusals -= 1
+                raise ProbableAuthenticationError("amqp://core:secret-password@rabbitmq:5672/")
+            return super().connect()
+
+    database = FakeOutboxDatabase(event_at("2026-12-08T10:00:00Z"))
+    broker = RefusingBroker(database.calls)
+    relay = make(database, broker)
+
+    with caplog.at_level(logging.INFO):
+        runs = run_worker(relay, tmp_path, seconds=3)
+
+    # Refused at 0 s and 1 s, then published on the backoff's next run at 3 s.
+    assert runs[:3] == [0, 1, 3]
+    assert len(broker.published) == 1
+    assert database.pending() == []
+    failures = [
+        record for record in caplog.records if record.getMessage().startswith("Task outbox-relay")
+    ]
+    assert [record.levelno for record in failures[:2]] == [logging.WARNING] * 2
+    assert "ProbableAuthenticationError" in failures[0].getMessage()
+    assert "secret-password" not in caplog.text and "amqp://" not in caplog.text

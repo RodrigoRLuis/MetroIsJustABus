@@ -5,7 +5,7 @@ import { Loading } from "../consultation/shared";
 import { formatLisbonDateTime, lisbonDayRange } from "../format/time";
 import { useI18n } from "../i18n";
 import type { TranslationKey } from "../i18n/en";
-import { periodRule } from "./rules";
+import { periodRule, UUID } from "./rules";
 import { LoadMore, StaffReadError, useStaff, useStaffPages, useStaffResource } from "./shared";
 
 const STATES: Ticket["state"][] = ["issued", "expired", "exhausted"];
@@ -15,8 +15,6 @@ const STATE_KEY: Record<Ticket["state"], TranslationKey> = {
   expired: "tickets.state.expired",
   exhausted: "tickets.state.exhausted",
 };
-
-export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function TicketDetails({ ticket, typeName }: { ticket: StaffTicket; typeName: string }) {
   const { t, locale } = useI18n();

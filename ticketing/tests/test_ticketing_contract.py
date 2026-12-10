@@ -170,7 +170,7 @@ def test_fr_tkt_10_staff_catalogue_includes_inactive_types():
     assert staff.get("x-implemented", True) is True
     assert staff["parameters"][0]["name"] == "active"
     assert staff["parameters"][0]["schema"] == {"type": "boolean"}
-    assert set(staff["responses"]) == {"200", "400", "401", "403", "503"}
+    assert set(staff["responses"]) == {"200", "400", "401", "403", "500", "503"}
     assert "active and inactive" in staff["description"]
     media = "application/json"
     examples = staff["responses"]["200"]["content"][media]["example"]

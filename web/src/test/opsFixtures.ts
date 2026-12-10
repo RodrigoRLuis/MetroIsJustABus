@@ -1,9 +1,19 @@
+import type { AuditEntry } from "../api/coreAdmin";
 import type { Disruption } from "../api/coreNetwork";
 import type { Occupancy } from "../api/ticketing";
 import type { StaffTicket, StaffTicketType, ValidationHistory } from "../api/ticketingAdmin";
 import { DAY_TRIPS, staffFetch, type StaffHandler, TRIP_TO_COME } from "./adminFixtures";
 import { DISRUPTIONS, errorResponse, json, LINE_3, SANTOS, SODRE, TRIP_DELAYED } from "./networkFixtures";
-import { DAY_PASS, occupancyOf, OTHER_PASSENGER_ID, PASSENGER_ID, RETIRED_TYPE, SINGLE, TICKET_TYPES } from "./ticketFixtures";
+import {
+  DAY_PASS,
+  occupancyOf,
+  OTHER_PASSENGER_ID,
+  PASSENGER_ID,
+  RETIRED_TYPE,
+  SINGLE,
+  STAFF_ID,
+  TICKET_TYPES,
+} from "./ticketFixtures";
 
 // Fixtures follow disruption-v1 and the staff operations of core-v1.yaml and ticketing-v1.yaml.
 // NOW is 2026-12-07T10:00:00Z (networkFixtures).
@@ -101,6 +111,56 @@ export const OBSERVATIONS: Occupancy[] = [
   { ...occupancyOf(TRIP_TO_COME, 12, 80), observed_at: "2026-12-07T09:30:00Z" },
 ];
 
+// ---- Audit trail (audit-entry-v1) ----
+
+export const OTHER_STAFF_ID = "7d7d7d7d-8e8e-4f9f-a0a0-b1b1b1b1b1b1";
+export const SCHEDULE_ID = "b9be73fe-1927-4c26-b743-56d3b00fa720";
+
+const entry = (
+  n: number,
+  occurredAt: string,
+  actor: string | null,
+  rest: Pick<AuditEntry, "entity_type" | "entity_id" | "action" | "snapshot">
+): AuditEntry => ({
+  audit_entry_id: `${n}${n}${n}${n}${n}${n}${n}${n}-0000-4000-8000-00000000000${n}`,
+  occurred_at: occurredAt,
+  actor_account_id: actor,
+  correlation_id: `corr-${n}`,
+  ...rest,
+});
+
+/** First page, newest first: the signed-in staff member's disruption, then a colleague's line change. */
+export const AUDIT_PAGE_1: AuditEntry[] = [
+  entry(1, "2026-12-07T09:30:00Z", STAFF_ID, {
+    entity_type: "disruption",
+    entity_id: RESOLVED_ID,
+    action: "registered",
+    snapshot: { ...RESOLVED, status: "planned", resolved_at: null },
+  }),
+  entry(2, "2026-12-06T15:00:00Z", OTHER_STAFF_ID, {
+    entity_type: "line",
+    entity_id: LINE_3,
+    action: "updated",
+    snapshot: { line_id: LINE_3, code: "3", name: "Praça do Comércio - Alcântara", status: "active", stops: [] },
+  }),
+];
+
+/** Second page: a published schedule and an anonymised stop deactivation. */
+export const AUDIT_PAGE_2: AuditEntry[] = [
+  entry(3, "2026-12-03T10:00:00Z", OTHER_STAFF_ID, {
+    entity_type: "schedule",
+    entity_id: SCHEDULE_ID,
+    action: "published",
+    snapshot: { schedule_id: SCHEDULE_ID, line_id: LINE_3, name: "Line 3 weekdays, December", status: "published" },
+  }),
+  entry(4, "2024-11-30T09:30:00Z", null, {
+    entity_type: "stop",
+    entity_id: SODRE,
+    action: "deactivated",
+    snapshot: { stop_id: SODRE, name: "Cais do Sodré", latitude: 38.706, longitude: -9.145, status: "deactivated" },
+  }),
+];
+
 /** A route Ticketing does not serve yet: no error envelope, as Flask or nginx answer (TD-003). */
 export const notServed = (status = 404) => new Response("<!doctype html><title>Not Found</title>", { status });
 
@@ -139,6 +199,11 @@ export function opsFetch(override?: StaffHandler) {
           items: ADMIN_DISRUPTIONS.filter((d) => !status || d.status === status),
           next_cursor: null,
         });
+      }
+      if (path === "/api/v1/admin/audit-entries") {
+        return url.searchParams.get("cursor") === "page-2"
+          ? json({ items: AUDIT_PAGE_2, next_cursor: null })
+          : json({ items: AUDIT_PAGE_1, next_cursor: "page-2" });
       }
       if (path === "/api/v1/admin/disruptions/preview") {
         return json({ line_ids: body.line_ids ?? [LINE_3], stop_ids: [SODRE], trip_ids: [TRIP_DELAYED] });

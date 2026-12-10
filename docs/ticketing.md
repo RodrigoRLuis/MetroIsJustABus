@@ -4,6 +4,8 @@ The [Ticketing v1 contract](../contracts/openapi/ticketing-v1.yaml) describes th
 
 ## Ticket type catalogue
 
+Ticketing validates `JWT_PUBLIC_KEY` at startup and verifies Core's access tokens locally through the shared verifier from ADR-005. Protected endpoints require the role declared in the OpenAPI contract. Purchases continue to scope the idempotency key to the passenger account UUID in the verified token.
+
 Anyone can list active types at `GET /api/v1/ticket-types` or read one by appending its UUID. An empty catalogue returns 200 with an empty list. Inactive and unknown types return 404 on detail.
 
 Staff use a Core bearer token with `GET /api/v1/admin/ticket-types` to list active and inactive types in UUID order. Send `active=true` or `active=false` to filter by status. Each type includes its latest published revision. When a type has no published revision, the response contains its UUID, active flag and `revision: null`.
@@ -12,7 +14,9 @@ Staff use a Core bearer token to create types with `POST /api/v1/admin/ticket-ty
 
 Use `PUT /api/v1/admin/ticket-types/{ticket_type_id}` to replace the full configuration. Set `active` to false to deactivate. Changes to commercial terms append a revision and preserve earlier purchases. For an existing type with no revision, the first replacement publishes revision 1.
 
-Names and conditions must contain non-whitespace text and exclude NUL characters. Price is whole cents from 0 to 2147483647 with a three-letter uppercase currency. Validity in minutes and permitted journeys range from 1 to 2147483647. Invalid input returns 400. A database outage or a database statement exceeding 200 ms, including time waiting for a lock, returns 503. An interrupted write rolls back.
+Names and conditions must contain non-whitespace text and exclude NUL characters. Price is whole cents from 0 to 2147483647 with a three-letter uppercase currency. Validity in minutes and permitted journeys range from 1 to 2147483647. Invalid input returns 400. Catalogue writes retain the two-second connection timeout and 200 ms statement timeout. A database failure returns 503 and an interrupted write rolls back.
+
+Catalogue reads allow up to 50 ms to obtain a pooled connection and 150 ms for the SQL statement, including lock waits. The pool opens PostgreSQL connections in the background with libpq's two-second connection timeout. Reads return 503 `DEPENDENCY_UNAVAILABLE` when the configured database cannot supply a connection or answer within those budgets. A missing `TICKETING_DATABASE_URL` returns 500 `CONFIGURATION_ERROR` on catalogue reads and writes.
 
 ## Ticket purchases
 
@@ -46,7 +50,7 @@ Staff can use `GET /api/v1/admin/tickets/{ticket_id}` to read the owner UUID, pu
 
 Staff can call `GET /api/v1/admin/trips/{trip_id}/occupancy` with optional UTC `from` (inclusive) and `until` (exclusive) bounds. The endpoint returns observations in chronological order with the capacity recorded at the time, or an empty list for a known trip without matching observations.
 
-The Ticketing trip-event worker consumes Core's snapshots from `ticketing.core-events.v1`. Set `RABBITMQ_URL` using the existing broker configuration. The worker starts alongside the HTTP service and occupancy projector. It acknowledges a delivery after committing both the inbox marker and the snapshot update, and retries transient failures without blocking HTTP reads. Duplicate and older snapshots cannot replace the current trip version. If the broker is temporarily unavailable, already cached trips remain readable.
+The Ticketing trip-event worker consumes Core's snapshots from `ticketing.core-events.v1`. Compose sets its `RABBITMQ_URL` for the `ticketing` broker user, which may only read that queue, from `RABBITMQ_TICKETING_PASSWORD` (ADR-016). The worker starts alongside the HTTP service and occupancy projector. It acknowledges a delivery after committing both the inbox marker and the snapshot update, and retries transient failures without blocking HTTP reads. Duplicate and older snapshots cannot replace the current trip version. If the broker is temporarily unavailable, already cached trips remain readable.
 
 The Ticketing process polls for committed accepted validations and records one observation per validation. Rejected validations do not contribute. The published estimate is bounded by the current capacity, and recorded observations retain their original capacity. For scheduled trips, all remaining passengers are estimated to leave at the last served stop's expected UTC arrival. This includes diversion alternatives and skips stops with no replacement. The current estimate becomes zero at that instant. The worker appends one final zero observation and keeps earlier entries. If a projection fails, the worker logs the failure, continues processing other trips and retries the failed work after reaching the end of the pending list.
 

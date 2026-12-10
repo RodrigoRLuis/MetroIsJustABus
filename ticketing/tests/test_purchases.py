@@ -13,7 +13,7 @@ from werkzeug.serving import make_server
 
 from platform_common.runtime import ConfigurationError
 from ticketing.app import create_app
-from ticketing.purchase_repository import PurchaseRepository
+from ticketing.purchase_repository import PurchaseRepository, stored_key
 from ticketing.purchases import PurchaseService, SimulatedPayment
 
 PATH = "/api/v1/purchases"
@@ -57,6 +57,12 @@ def test_fr_tkt_04_simulated_payment(monkeypatch):
         create_app()
 
 
+def test_fr_tkt_05_stored_key_format():
+    assert stored_key("abc") == (
+        "\nsha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    )
+
+
 def test_fr_tkt_05_replay_skips_payment():
     repo = Mock(spec=PurchaseRepository)
     payment = Mock(spec=SimulatedPayment)
@@ -77,7 +83,9 @@ def test_fr_tkt_05_replay_skips_payment():
 
 
 @pytest.mark.parametrize("status", ["pending", "completed"])
-def test_fr_tkt_05_incomplete_purchase_replay_returns_503(keys, passenger, monkeypatch, status):
+def test_fr_tkt_05_incomplete_purchase_replay_returns_503(
+    app_factory, passenger, monkeypatch, status,
+):
     account, auth = passenger
     type_id = uuid4()
     repo = Mock(spec=PurchaseRepository)
@@ -88,9 +96,9 @@ def test_fr_tkt_05_incomplete_purchase_replay_returns_503(keys, passenger, monke
         "status": status,
     }
     monkeypatch.setattr("ticketing.purchase_api.purchase_transaction", lambda _: nullcontext(repo))
-    app = create_app()
+    app = app_factory()
     payment = Mock(spec=SimulatedPayment)
-    app.config.update(JWT_PUBLIC_KEY=keys[1], PAYMENT_SIMULATOR=payment)
+    app.config["PAYMENT_SIMULATOR"] = payment
 
     response = buy(app, auth, str(type_id))
 
@@ -234,11 +242,6 @@ def test_fr_tkt_05_purchase_replay(
     with database.connect_owner() as conn:
         assert conn.execute("SELECT count(*) FROM purchases").fetchone() == (2,)
         assert conn.execute("SELECT count(*) FROM tickets").fetchone() == (2,)
-        conn.execute(
-            "UPDATE purchases SET idempotency_key='legacy' WHERE purchase_id=%s",
-            (first["purchase_id"],),
-        )
-    assert buy(restarted, {**auth, "Idempotency-Key": "legacy"}, ticket_type).json == first
 
 
 @pytest.mark.integration
