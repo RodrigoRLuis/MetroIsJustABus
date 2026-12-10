@@ -130,6 +130,29 @@ docker compose --env-file .env run --rm -e STAFF_BOOTSTRAP_EMAIL -e STAFF_BOOTST
 Running it again changes nothing. It fails without changes when the email belongs to a passenger,
 because it never promotes an account, and when a variable is missing.
 
+### Further staff accounts
+
+The bootstrap command is only for the first staff account. A signed-in staff member creates every
+further one through core's API (the web screen is
+[issue #157](https://github.com/RodrigoRLuis/MetroIsJustABus/issues/157)):
+
+```text
+POST /api/v1/admin/accounts
+Authorization: Bearer <staff access token>
+
+{"email": "rui@example.org", "password": "<initial password, 12 to 200 characters>", "display_name": "Rui"}
+```
+
+It answers `201` with the new account, role `staff`, and never returns the password. An email that any
+account already has, passenger or staff, answers `409 EMAIL_ALREADY_REGISTERED` and changes nothing: a
+passenger is never promoted. A retry after a lost response also answers `409`; check the result with
+`GET /api/v1/admin/accounts?role=staff`, which lists every active staff account, oldest first. Each
+creation is in the [audit trail](#audit-trail) with the acting staff account.
+
+Share the initial password with the new colleague out of band, never in a ticket or chat channel that
+others read. They change it once self-service password change lands
+([issue #158](https://github.com/RodrigoRLuis/MetroIsJustABus/issues/158)).
+
 ### Signing keys per environment (ADR-008)
 
 - Local: `make dev-keys` writes a pair into your git-ignored `.env`.
@@ -520,12 +543,13 @@ what?". Entries are written in the same transaction as the change: a change is n
 its entry. If the entry cannot be written, the request answers `503 DEPENDENCY_UNAVAILABLE` and
 nothing is stored.
 
-**What is recorded:** one entry for each of these 14 staff operations, when it changes something:
+**What is recorded:** one entry for each of these 15 staff operations, when it changes something:
 
 - stops and lines: create, update, deactivate;
 - schedules: create (a draft too), publish, withdraw (a discarded draft too);
 - trips: capacity override;
-- disruptions: register, update, resolve, withdraw.
+- disruptions: register, update, resolve, withdraw;
+- staff accounts: create.
 
 A command that recomputes thousands of trips still writes one entry. Its `correlation_id` is the one
 on every event the command wrote, trip events included, so the two can be joined.
@@ -536,9 +560,10 @@ requests, previews, reads, logins and passenger actions.
 
 Each entry holds the acting staff account's id, the entity type and id, the action, the request's
 `correlation_id`, the instant in UTC and, as `snapshot`, the body the request answered. The difference
-between two consecutive entries of one entity is what changed. Entries are never edited or deleted:
-the database refuses any `UPDATE` or `DELETE` from core's application account, except the
-anonymisation below.
+between two consecutive entries of one entity is what changed. A staff account entry is the exception:
+its snapshot holds only `account_id`, `role` and `created_at`, never the email or display name, because
+entries are never deleted. Entries are never edited or deleted: the database refuses any `UPDATE` or
+`DELETE` from core's application account, except the anonymisation below.
 
 **The actor is an account id only**, never a name or email. To mark your own entries, compare
 `actor_account_id` with the `sub` of your access token.
@@ -552,7 +577,7 @@ Staff read the trail with `GET /api/v1/admin/audit-entries`, newest first, in pa
 | Query parameter    | Keeps                                                                |
 |--------------------|----------------------------------------------------------------------|
 | `from`, `until`    | entries at or after `from` and before `until`, instants with a zone  |
-| `entity_type`      | `stop`, `line`, `schedule`, `trip` or `disruption`                   |
+| `entity_type`      | `stop`, `line`, `schedule`, `trip`, `disruption` or `account`        |
 | `entity_id`        | one entity's history                                                 |
 | `actor_account_id` | one staff account's changes (anonymised entries never match)         |
 | `cursor`, `limit`  | the next page; 1 to 500 entries per page, 100 by default             |

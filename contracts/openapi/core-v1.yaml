@@ -214,6 +214,74 @@ paths:
                   value: {error: {code: PASSWORD_UNCHANGED, message: The new password is the same as the current one., correlation_id: 6f1d0c2a-6a4e-4a43-9d1e-3c8f6b0a9e21}}
         "503": {$ref: "#/components/responses/DependencyUnavailable"}
 
+  /api/v1/admin/accounts:
+    post:
+      tags: [admin]
+      operationId: createStaffAccount
+      summary: Create a staff account
+      description: >-
+        A signed-in staff member creates an active account with role staff, validated as a registration
+        (TD-001 of add-staff-account-creation). The body has no role field. An email already taken by any
+        account, passenger or staff, compared case-insensitively, answers 409 EMAIL_ALREADY_REGISTERED and
+        changes nothing: a passenger is never promoted (TD-002). There is no Idempotency-Key: a retry after a
+        lost response answers 409, and the staff list confirms the result (TD-003). No password or password
+        hash is returned. Stores one audit entry whose snapshot holds no email or name (TD-005).
+      x-implemented: true
+      x-feature: FEAT-CORE-02
+      x-consumers: [web]
+      security: [{bearerAuth: [staff]}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/StaffAccountCreation"}
+            example: {email: rui@example.org, password: correct-horse-battery, display_name: Rui}
+      responses:
+        "201":
+          description: Staff account created
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Account"}
+              example:
+                account_id: 3c6e9f2a-4b7d-4e1a-9c8f-5d2b7a0e3f61
+                email: rui@example.org
+                display_name: Rui
+                role: staff
+                created_at: "2026-12-10T09:00:00Z"
+        "400": {$ref: "#/components/responses/ValidationError"}
+        "401": {$ref: "#/components/responses/AuthenticationRequired"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "409": {$ref: "#/components/responses/EmailAlreadyRegistered"}
+        "503": {$ref: "#/components/responses/DependencyUnavailable"}
+    get:
+      tags: [admin]
+      operationId: listStaffAccounts
+      summary: List the active staff accounts
+      description: >-
+        Every active staff account, ordered by created_at, then account_id, in one page (TD-004 of
+        add-staff-account-creation). role is required and accepts only staff, so passengers are never
+        listed; a missing or other role answers 400 VALIDATION_ERROR. No password or password hash is
+        returned.
+      x-implemented: true
+      x-feature: FEAT-CORE-02
+      x-consumers: [web]
+      security: [{bearerAuth: [staff]}]
+      parameters:
+        - name: role
+          in: query
+          required: true
+          schema: {enum: [staff]}
+      responses:
+        "200":
+          description: The active staff accounts, oldest first
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/StaffAccountList"}
+        "400": {$ref: "#/components/responses/ValidationError"}
+        "401": {$ref: "#/components/responses/AuthenticationRequired"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "503": {$ref: "#/components/responses/DependencyUnavailable"}
+
   /api/v1/stops:
     get:
       tags: [network]
@@ -1228,16 +1296,17 @@ paths:
       operationId: listAuditEntries
       summary: List the audit trail of staff changes
       description: >-
-        Lists the audit entries of committed staff changes in core (FR-HIS-02, FR-HIS-03). Each of the 14
-        staff writes that changes data stores one entry, with the response body as snapshot; no-ops, replays
-        of an Idempotency-Key, rejected requests, previews, reads and logins store none (TD-002). The actor is
-        an account id only, never a name or email, and is null once anonymised two years after occurred_at
-        (TD-006, TD-008). from (inclusive) and until (exclusive) compare with occurred_at as UTC instants;
-        from must be before until. All filters combine. Items are ordered by occurred_at descending, then
-        audit_entry_id descending, in pages linked by an opaque cursor; entries never change, so an entry
-        stored while staff page appears only before the first page. next_cursor is null on the last page. An
-        unknown entity_type, a malformed id, instant or cursor, a limit out of range, or from not before
-        until answer 400 VALIDATION_ERROR (TD-007).
+        Lists the audit entries of committed staff changes in core (FR-HIS-02, FR-HIS-03). Each of the 15
+        staff writes that changes data stores one entry, with the response body as snapshot, except a staff
+        account creation, whose snapshot holds only account_id, role and created_at (TD-005 of
+        add-staff-account-creation); no-ops, replays of an Idempotency-Key, rejected requests, previews, reads
+        and logins store none (TD-002). The actor is an account id only, never a name or email, and is null
+        once anonymised two years after occurred_at (TD-006, TD-008). from (inclusive) and until (exclusive)
+        compare with occurred_at as UTC instants; from must be before until. All filters combine. Items are
+        ordered by occurred_at descending, then audit_entry_id descending, in pages linked by an opaque
+        cursor; entries never change, so an entry stored while staff page appears only before the first page.
+        next_cursor is null on the last page. An unknown entity_type, a malformed id, instant or cursor, a
+        limit out of range, or from not before until answer 400 VALIDATION_ERROR (TD-007).
       x-implemented: true
       x-feature: FEAT-CORE-08
       x-consumers: [web]
@@ -1255,7 +1324,7 @@ paths:
           example: "2026-12-05T00:00:00Z"
         - name: entity_type
           in: query
-          schema: {type: string, enum: [stop, line, schedule, trip, disruption]}
+          schema: {type: string, enum: [stop, line, schedule, trip, disruption, account]}
         - name: entity_id
           in: query
           schema: {$ref: "../schemas/common-v1.schema.json#/$defs/uuid"}
@@ -1513,6 +1582,22 @@ components:
         email: {type: string, format: email, maxLength: 320}
         password: {type: string, minLength: 12, maxLength: 200}
         display_name: {type: string, minLength: 1, maxLength: 100}
+    StaffAccountCreation:
+      description: The role is always staff and cannot be chosen (TD-001 of add-staff-account-creation).
+      type: object
+      required: [email, password, display_name]
+      additionalProperties: false
+      properties:
+        email: {type: string, format: email, maxLength: 320}
+        password: {type: string, minLength: 12, maxLength: 200}
+        display_name: {type: string, minLength: 1, maxLength: 100}
+    StaffAccountList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: {$ref: "#/components/schemas/Account"}
     AccountUpdate:
       type: object
       minProperties: 1
