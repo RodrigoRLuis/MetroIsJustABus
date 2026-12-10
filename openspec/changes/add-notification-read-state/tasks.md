@@ -14,7 +14,7 @@ Assumptions recorded while planning (confirm in review):
 
 ## 1. Contract
 
-- [ ] 1.1 Update `contracts/openapi/notification-v1.yaml`, before any code:
+- [x] 1.1 Update `contracts/openapi/notification-v1.yaml`, before any code:
   - `markNotificationRead` on `POST /api/v1/notifications/{notification_id}/read`;
   - `markNotificationsRead` on `POST /api/v1/notifications/read`;
   - `getUnreadNotificationCount` on `GET /api/v1/notifications/unread-count`.
