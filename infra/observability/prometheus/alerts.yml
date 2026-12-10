@@ -55,3 +55,20 @@ groups:
         annotations:
           summary: "{{ $labels.queue }} holds {{ $value }} dead-lettered message(s)"
           runbook: "docs/broker-operations.md#deadletteredmessages"
+
+  # Backend server errors (add-service-request-metrics TD-006, NFR-OBS-05). A 2-minute window, so a short burst
+  # clears before `for: 5m`. 0/0 with no traffic is NaN and never fires; 4xx are client errors and
+  # are not counted. The runbook is docs/service-operations.md#serviceerrorrate.
+  - name: services
+    rules:
+      - alert: ServiceErrorRate
+        expr: |
+          sum by (job) (rate(http_requests_total{job=~"core|ticketing|notification", status=~"5.."}[2m]))
+            / sum by (job) (rate(http_requests_total{job=~"core|ticketing|notification"}[2m]))
+            > 0.05
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.job }}: {{ $value | humanizePercentage }} of requests returned 5xx for 5 minutes"
+          runbook: "docs/service-operations.md#serviceerrorrate"

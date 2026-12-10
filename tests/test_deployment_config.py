@@ -248,3 +248,19 @@ def test_nfr_dep_06_production_probe_checks_broker_and_workers():
         if step.get("name") == "Verify service readiness and health probes"
     )
     assert "TIMEOUT=180" in readiness
+
+
+def test_nfr_sec_05_web_proxy_blocks_backend_metrics():
+    # add-service-request-metrics TD-004: /metrics is for Prometheus on the internal network only.
+    config = (REPO_ROOT / "web" / "nginx.conf").read_text(encoding="utf-8")
+    blocks = re.findall(r"location ~ (\S+) \{\s*return (\d+);\s*\}", config)
+    pattern = next(regex for regex, status in blocks if status == "404" and "metrics" in regex)
+    blocked = re.compile(pattern)
+
+    for component in ("core", "ticketing", "notification"):
+        assert blocked.search(f"/api/{component}/metrics"), component
+        assert blocked.search(f"/api/{component}/metrics/"), component
+        # Every other backend route is still proxied.
+        assert not blocked.search(f"/api/{component}/health"), component
+        assert not blocked.search(f"/api/{component}/api/v1/metrics-report"), component
+        assert f"location /api/{component}/ {{" in config, component

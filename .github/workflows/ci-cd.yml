@@ -272,6 +272,16 @@ jobs:
           curl -f -s http://localhost:8080/ > /dev/null
           curl -f -s http://localhost:8080/health | grep '"component":"web"'
 
+          # Backend metrics are served on the internal network, never through the web proxy
+          # (add-service-request-metrics TD-004, NFR-SEC-05).
+          echo "Verifying backend metrics are internal only..."
+          curl -f -s http://localhost:8000/metrics | grep -q '^# TYPE http_requests_total counter'
+          for component in core ticketing notification; do
+            STATUS_CODE=$(curl -s -o /dev/null -w "%{http_code}" "http://localhost:8080/api/$component/metrics")
+            echo "Proxy status for /api/$component/metrics: $STATUS_CODE"
+            test "$STATUS_CODE" = "404"
+          done
+
           echo "Verifying graceful degradation when notification is stopped..."
           docker compose --env-file .env.example stop notification
           curl -f -s http://localhost:8080/ > /dev/null
