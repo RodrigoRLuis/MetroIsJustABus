@@ -17,6 +17,8 @@ Requirements: FR-ACC-03 (Must), FR-ACC-02 (Must), NFR-SEC-01 (Must), NFR-SEC-06 
 - A wrong `current_password` changes nothing. Every wrong value gets the same answer: `422 CURRENT_PASSWORD_INCORRECT`.
   This is a new error code. It is not `401`, because the token is valid and a `401` would make the web client
   sign the user out.
+- A `new_password` equal to the current password changes nothing and answers `422 PASSWORD_UNCHANGED`, also a
+  new error code. A wrong `current_password` is still reported first.
 - Core stores only the argon2id hash of the new password. The swap is a compare-and-set on the old hash, so of
   two concurrent changes only one succeeds.
 - The passwords never appear in a log or a response.
@@ -45,8 +47,8 @@ Requirements: FR-ACC-03 (Must), FR-ACC-02 (Must), NFR-SEC-01 (Must), NFR-SEC-06 
 - **Owner**: core (FR-ACC). No other component changes. Ticketing and notification verify tokens locally and do
   not need to change, because earlier tokens stay valid.
 - **Contracts**: `contracts/openapi/core-v1.yaml` gets the path `/api/v1/accounts/me/password` (operationId
-  `changeOwnPassword`, `x-implemented: true`), a `PasswordChange` request schema, a
-  `CurrentPasswordIncorrect` 422 response, and a description of how earlier tokens behave. The change is
+  `changeOwnPassword`, `x-implemented: true`), a `PasswordChange` request schema, a 422 response with the codes
+  `CURRENT_PASSWORD_INCORRECT` and `PASSWORD_UNCHANGED`, and a description of how earlier tokens behave. The change is
   additive, so no version bump.
 - **Code**: `core/accounts/` (handler, service, repository, model exception). No migration: the existing
   `accounts.password_hash` column is enough.

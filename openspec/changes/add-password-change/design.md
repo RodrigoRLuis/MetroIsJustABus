@@ -36,7 +36,19 @@ Serves FR-ACC-03 and FR-ACC-02. The endpoint is a sub-resource of the own accoun
 `body()` and `text()`: `new_password` is 12 to 200 characters, the same as registration, and `current_password`
 is 1 to 200, the same as login.
 
+A `new_password` equal to the current password changes nothing and answers `422 PASSWORD_UNCHANGED`, a new error
+code asked for in the review of PR #167. A silent `204` would let a user believe they had replaced a password
+that is still the old one. The service checks this after `current_password` is verified. A verified
+`current_password` is the stored password, so a plain comparison of the two request fields is enough: no second
+argon2id run is needed, and the new password is not hashed. A wrong `current_password` therefore still answers
+`CURRENT_PASSWORD_INCORRECT` first, whatever `new_password` is. The status is `422`, not `400`, because the body
+is valid on its own and the rule depends on the stored password.
+
 Alternatives:
+- Accept a new password equal to the current one and answer `204`. Rejected in the review of PR #167: the
+  request then does nothing while reporting success.
+- Compare the two fields before verifying `current_password`. Rejected: which error a caller gets would then
+  depend on input the caller has not proved, and the rule is about the stored password, not about two strings.
 - Accept `password` in `PATCH /accounts/me`. Rejected: that operation is a partial update of profile fields, and
   it would need `current_password` as a field that is not part of the profile. It would also break the existing
   scenario that `PATCH` rejects `password` with `400`.
@@ -100,15 +112,18 @@ token still worked against ticketing and notification. That gives a false sense 
 ### TD-006: logging
 
 Serves NFR-SEC-06. The handler logs `Password changed account_id=<id>` on success and
-`Password change refused account_id=<id>` on a wrong current password. It logs no field of the body. A new
-`CurrentPasswordIncorrect` exception in `model.py` carries no data.
+`Password change refused account_id=<id>` on a wrong current password or an unchanged password. It logs no field
+of the body. The new `CurrentPasswordIncorrect` and `PasswordUnchanged` exceptions in `model.py` carry no data.
 
 ## Cross-component interactions
 
 None. The endpoint is called by the web client (web → core over REST, an allowed path) in #159, synchronously,
 because the user waits for the result (NFR-COM-04). The contract is `contracts/openapi/core-v1.yaml`. Core's
 database calls follow the existing pattern: if the database is unreachable, core answers
-`503 DEPENDENCY_UNAVAILABLE` through the application's error handler (NFR-COM-05). Duplicates are covered by
+`503 DEPENDENCY_UNAVAILABLE` through the application's error handler (NFR-COM-05). The read, the
+compare-and-set and the commit share one transaction (`with connection:` in `core/database.py`), so a connection
+that drops before the commit leaves the old hash in place. An integration test shows this by ending the
+request's own database connection before and after the compare-and-set. Duplicates are covered by
 TD-004 (NFR-COM-06). No operation spans more than one component (NFR-COM-07).
 
 ## Data

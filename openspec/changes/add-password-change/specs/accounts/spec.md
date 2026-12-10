@@ -2,9 +2,9 @@
 
 ### Requirement: Own password change
 
-Core SHALL let an authenticated passenger or staff account replace its own password with
+Core SHALL let a signed-in passenger or staff account replace its own password with
 `POST /api/v1/accounts/me/password`. The new password SHALL be accepted only when the request's current password
-matches. Core SHALL store only the hash of the new password, never return or log either password, and change no
+matches and differs from it. Core SHALL store only the hash of the new password, never return or log either password, and change no
 other account. Tokens issued before the change SHALL stay valid until they expire.
 
 Implements: FR-ACC-03, FR-ACC-02, NFR-SEC-01, NFR-SEC-06, NFR-SEC-08
@@ -31,6 +31,15 @@ Implements: FR-ACC-03, FR-ACC-02, NFR-SEC-01, NFR-SEC-06, NFR-SEC-08
 - **THEN** core answers `422` with error code `CURRENT_PASSWORD_INCORRECT` and the same message for every wrong
   value
 - **AND** the stored password hash is unchanged and the old password still signs in.
+
+#### Scenario: New password equal to the current one
+
+- **WHEN** a signed-in account sends a password change whose `current_password` is correct and whose
+  `new_password` is the same value
+- **THEN** core answers `422` with error code `PASSWORD_UNCHANGED`
+- **AND** the stored password hash is unchanged and the password still signs in
+- **AND** the same request with a wrong `current_password` answers `422` with error code
+  `CURRENT_PASSWORD_INCORRECT`, even when `new_password` equals it.
 
 #### Scenario: New password breaks the rules or the body is invalid
 
@@ -75,9 +84,10 @@ Implements: FR-ACC-03, FR-ACC-02, NFR-SEC-01, NFR-SEC-06, NFR-SEC-08
 
 #### Scenario: Database down during a password change
 
-- **WHEN** core's database is unreachable while an account changes its password
+- **WHEN** core's database is unreachable when an account changes its password, or the connection drops in the
+  middle of the change, before or after the hash update but before it is committed
 - **THEN** core answers `503` with error code `DEPENDENCY_UNAVAILABLE`
-- **AND** the old password still signs in once the database is back.
+- **AND** once the database is back, the old password still signs in and the new one does not.
 
 #### Scenario: Passwords never in logs or responses
 

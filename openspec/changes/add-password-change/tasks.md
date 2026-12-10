@@ -29,6 +29,18 @@
 
 - [x] 4.1 Run `make lint`, the unit and contract tests, the core integration suite, `openspec validate add-password-change --strict` with the local CLI, and `npx -y @fission-ai/openspec@latest validate --all --strict`. Write `review.md` with the claim, command, exit code and verdict (PASS or DEFERRED with reason and follow-up) for every spec scenario, and name the CLI versions. Comment on #92 that this endpoint should share the login rate limiter. (Refs: FR-ACC-03, FR-ACC-02, NFR-SEC-01, NFR-SEC-06, NFR-SEC-08)
 
+## 5. PR #167 review follow-ups
+
+- [ ] 5.1 In `contracts/openapi/core-v1.yaml`, make the `422` of `changeOwnPassword` an inline response with the named `examples` `CURRENT_PASSWORD_INCORRECT` and `PASSWORD_UNCHANGED`, and remove the shared `CurrentPasswordIncorrect` response if nothing else uses it. In `test_fr_acc_03_change_own_password_contract`, check both codes under `422`. (Refs: FR-ACC-03, NFR-SEC-08, TD-001, TD-002)
+- [ ] 5.2 Add `PasswordUnchanged` to `core/accounts/model.py`. In `AccountService.change_password`, raise it after `current_password` is verified and before the new password is hashed, when `new_password == current_password`. In the handler, map it to `422 PASSWORD_UNCHANGED` and log `Password change refused account_id=<id>` (TD-006). Unit tests in `core/tests/test_account_api.py`: `test_fr_acc_03_change_password_unchanged_rejected` (the store is never written) and `test_fr_acc_03_change_password_unchanged_wrong_current_is_incorrect`. (Refs: FR-ACC-03, NFR-SEC-06, TD-001, TD-006)
+- [ ] 5.3 In `core/tests/integration/test_accounts.py`, add:
+  - `test_fr_acc_03_new_password_equal_to_current_unchanged`: `422 PASSWORD_UNCHANGED`, row unchanged, the password still signs in, and a wrong current password with an equal new password gets `CURRENT_PASSWORD_INCORRECT`;
+  - `test_fr_acc_03_connection_drop_mid_change_old_password_signs_in`, parametrised `before_update` and `after_update`: wrap `AccountRepository.replace_password_hash` so the test's owner connection runs `pg_terminate_backend` on the request's own backend before or after the compare-and-set; assert `503 DEPENDENCY_UNAVAILABLE` matching the contract, the row unchanged, the old password signing in and the new one refused.
+
+  Show that the `after_update` case guards the rollback: with the compare-and-set temporarily committed before the connection is ended, the test fails; then restore. Run with unique container names and free ports.
+  (Refs: FR-ACC-03, NFR-COM-05, NFR-SEC-06, TD-001, TD-003)
+- [ ] 5.4 Rerun `make lint`, the unit and contract tests, the core integration suite, `openspec validate add-password-change --strict` and `npx -y @fission-ai/openspec@latest validate --all --strict`. In `review.md`, add evidence for 5.1 to 5.3, a row for "New password equal to the current one", and turn "Database down: the old password still signs in once the database is back" from DEFERRED to PASS. (Refs: FR-ACC-03, NFR-SEC-06, NFR-SEC-08)
+
 ## Workflow follow-up
 
 - Archive as the last commit of the implementation PR, after review.
