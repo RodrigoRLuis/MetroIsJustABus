@@ -19,6 +19,8 @@ The operator CLI delegates to the reconciliation service. TD-002 records the sta
 
 | Claim | Command | Exit | Verdict |
 | --- | --- | --- | --- |
-| The reconciliation service decides eligibility before writing. Tests cover refusal, cancellation replay, inaccessible database handling, the absence of an HTTP reconciliation route, and the PostgreSQL operator and replay flow. | `python -m pytest -x -q -p no:cacheprovider --tb=short ticketing/tests/test_purchases.py ticketing/tests/test_ticketing_schema.py ticketing/tests/test_ticketing_contract.py tests/test_contracts.py` against PostgreSQL 17. | 1 | PASS for all 24 purchase tests. The combined run stopped on a connection failure during the following schema suite. |
+| The reconciliation service decides eligibility before writing. Tests cover refusal, cancellation replay, inaccessible database handling, the allowed HTTP write routes, and the PostgreSQL operator and replay flow. | `python -m pytest -q -p no:cacheprovider --tb=short ticketing/tests/test_purchases.py` against PostgreSQL 17. | 0 | PASS, 24 tests. |
 | Purchase and shared contract checks, including stable HTTP outcomes. | `python -m pytest -x -q -p no:cacheprovider --tb=short ticketing/tests/test_ticketing_contract.py tests/test_contracts.py` with the full `EVENT_CONTRACT_BASE_REF` SHA. | 0 | PASS, 325 tests. |
 | Ticketing migration and schema checks. | `python -m pytest -q -p no:cacheprovider --tb=short ticketing/tests/test_ticketing_schema.py` against an isolated PostgreSQL 17 instance after retrying the local connection. | 0 | PASS, 5 tests. |
+
+The earlier combined command stopped on a connection failure during the schema suite. The purchase, schema and contract commands above verify their respective claims in separate runs.

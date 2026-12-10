@@ -148,8 +148,17 @@ def test_fr_tkt_05_reconciliation_checks_eligibility(status, has_ticket, confirm
 
 
 def test_fr_tkt_05_reconciliation_has_no_http_route(app_factory):
-    routes = app_factory().url_map.iter_rules()
-    assert all("reconcil" not in rule.rule and "cancel" not in rule.rule for rule in routes)
+    write_routes = {
+        (method, rule.rule)
+        for rule in app_factory().url_map.iter_rules()
+        for method in rule.methods - {"GET", "HEAD", "OPTIONS"}
+    }
+    assert write_routes == {
+        ("POST", PATH),
+        ("POST", ADMIN),
+        ("PUT", f"{ADMIN}/<type_id>"),
+        ("POST", "/api/v1/validations"),
+    }
 
 
 def test_nfr_rel_01_reconciliation_command_reports_database_unavailable(monkeypatch, capsys):
