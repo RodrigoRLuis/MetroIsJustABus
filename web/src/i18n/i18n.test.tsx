@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App";
 import { createServiceClients } from "../api/services";
@@ -43,15 +43,19 @@ describe("i18n translations", () => {
     expect(document.documentElement.lang).toBe("en");
     expect(screen.getByRole("link", { name: en["nav.lines"] })).toBeInTheDocument();
     expect(screen.getByRole("heading", { level: 2, name: en["page.home.title"] })).toBeInTheDocument();
-    await waitFor(() => {
-      expect(screen.getByTestId("status-core")).toHaveTextContent(en["status.ready"]);
-    });
+    expect(screen.getByRole("link", { name: en["nav.signIn"] })).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: en["lang.pt"] }));
+    // The language switch is in the footer, for visitors too.
+    const footer = screen.getByRole("contentinfo");
+    fireEvent.click(within(footer).getByRole("button", { name: en["lang.pt"] }));
 
     expect(document.documentElement.lang).toBe("pt");
+    expect(within(footer).getByRole("button", { name: pt["lang.pt"] })).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByRole("link", { name: pt["nav.lines"] })).toBeInTheDocument();
     expect(screen.getByRole("heading", { level: 2, name: pt["page.home.title"] })).toBeInTheDocument();
-    expect(screen.getByTestId("status-core")).toHaveTextContent(pt["status.ready"]);
+    expect(screen.getByRole("link", { name: pt["nav.signIn"] })).toBeInTheDocument();
+    expect(within(footer).getByRole("link", { name: pt["status.title"] })).toBeInTheDocument();
+    expect(within(footer).getByRole("button", { name: pt["theme.dark"] })).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText(pt["home.disruptions.none"])).toBeInTheDocument());
   });
 });

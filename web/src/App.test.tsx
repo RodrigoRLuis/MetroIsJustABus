@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
 import { createServiceClients } from "./api/services";
@@ -47,134 +47,133 @@ function makeHealthyFetch() {
   });
 }
 
+function renderApp(fetchMock: ReturnType<typeof vi.fn>) {
+  const clients = createServiceClients({
+    coreBaseUrl: "http://core",
+    ticketingBaseUrl: "http://ticketing",
+    notificationBaseUrl: "http://notification",
+    fetchImpl: fetchMock as unknown as typeof fetch,
+  });
+  return render(
+    <I18nProvider>
+      <App clients={clients} nowSeconds={clock} />
+    </I18nProvider>
+  );
+}
+
+/** Health answers, with notification down: 503 NOTIFICATION_UNAVAILABLE on /health and on every API read. */
+function notificationDownFetch() {
+  return vi.fn(async (url: RequestInfo | URL) => {
+    const target = String(url);
+    if (target.startsWith("http://notification")) {
+      return new Response(
+        JSON.stringify({
+          error: { code: "NOTIFICATION_UNAVAILABLE", message: "Down", correlation_id: "cid-banner-99" },
+        }),
+        { status: 503, headers: { "Content-Type": "application/json" } }
+      );
+    }
+    if (target.endsWith("/api/v1/disruptions")) {
+      return new Response(JSON.stringify({ items: [] }), { status: 200 });
+    }
+    const component = target.startsWith("http://core") ? "core" : "ticketing";
+    return new Response(JSON.stringify({ status: "ready", component }), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    });
+  });
+}
+
 describe("App shell, routing, role gating, and graceful degradation", () => {
   beforeEach(() => {
     window.history.pushState({}, "", "/");
     window.sessionStorage.clear();
   });
 
-  it("test_nfr_usa_01_responsive_shell_and_area_routing", async () => {
-    const fetchMock = makeHealthyFetch();
-    const clients = createServiceClients({
-      coreBaseUrl: "http://core",
-      ticketingBaseUrl: "http://ticketing",
-      notificationBaseUrl: "http://notification",
-      fetchImpl: fetchMock as unknown as typeof fetch,
-    });
+  it("test_nfr_usa_01_top_bar_and_primary_navigation", async () => {
+    renderApp(makeHealthyFetch());
 
-    render(
-      <I18nProvider>
-        <App clients={clients} nowSeconds={clock} />
-      </I18nProvider>
-    );
+    expect(screen.getByRole("heading", { level: 2, name: /Welcome to MetroIsJustABus/i })).toBeInTheDocument();
+    // Three sections in the primary navigation; no Home, Account, Subscriptions or Staff link there.
+    const nav = screen.getByRole("navigation", { name: "Primary navigation" });
+    expect(within(nav).getAllByRole("link").map((link) => link.textContent)).toEqual([
+      "Lines & Stops",
+      "Disruptions",
+      "Tickets",
+    ]);
+    expect(screen.queryByRole("link", { name: "Home" })).not.toBeInTheDocument();
+    expect(screen.queryByTestId("area-badge")).not.toBeInTheDocument();
 
-    expect(screen.getByTestId("area-badge")).toHaveTextContent("Passenger");
-    expect(
-      screen.getByRole("heading", { level: 2, name: /Welcome to MetroIsJustABus/i })
-    ).toBeInTheDocument();
+    fireEvent.click(within(nav).getByRole("link", { name: "Disruptions" }));
+    expect(screen.getByRole("heading", { level: 2, name: "Disruptions" })).toBeInTheDocument();
+    expect(within(nav).getByRole("link", { name: "Disruptions" })).toHaveAttribute("aria-current", "page");
 
-    fireEvent.click(screen.getByRole("link", { name: "Account" }));
-    expect(
-      screen.getByRole("heading", { level: 2, name: /Passenger Account/i })
-    ).toBeInTheDocument();
-
-    await waitFor(() => {
-      expect(screen.getByTestId("status-core")).toHaveTextContent("Operational");
-      expect(screen.getByTestId("status-ticketing")).toHaveTextContent("Operational");
-      expect(screen.getByTestId("status-notification")).toHaveTextContent("Operational");
-    });
-    expect(screen.queryByTestId("degraded-banner")).not.toBeInTheDocument();
+    // The app name links home.
+    const home = screen.getByRole("link", { name: "MetroIsJustABus" });
+    expect(home).toHaveAttribute("href", "/");
+    fireEvent.click(home);
+    expect(window.location.pathname).toBe("/");
+    expect(screen.getByRole("heading", { level: 2, name: /Welcome to MetroIsJustABus/i })).toBeInTheDocument();
+    expect(home).toHaveAttribute("aria-current", "page");
   });
 
   it("test_fr_acc_04_staff_route_gating", async () => {
-    const fetchMock = makeHealthyFetch();
-    const clients = createServiceClients({
-      coreBaseUrl: "http://core",
-      ticketingBaseUrl: "http://ticketing",
-      notificationBaseUrl: "http://notification",
-      fetchImpl: fetchMock as unknown as typeof fetch,
-    });
-
-    // Unauthenticated user cannot see Staff nav link and sees denied view on /staff
+    // A visitor sees no way into the staff area, and an access notice on /staff.
     window.history.pushState({}, "", "/staff");
-    const { unmount } = render(
-      <I18nProvider>
-        <App clients={clients} nowSeconds={clock} />
-      </I18nProvider>
-    );
-    expect(screen.queryByRole("link", { name: "Staff" })).not.toBeInTheDocument();
-    expect(
-      screen.getByRole("heading", { level: 2, name: "Staff access required" })
-    ).toBeInTheDocument();
+    const { unmount } = renderApp(makeHealthyFetch());
+    expect(screen.queryByRole("link", { name: "Staff operations" })).not.toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 2, name: "Staff access required" })).toBeInTheDocument();
     unmount();
 
-    // Passenger role cannot access /staff
+    // A passenger neither: the account menu has no Staff operations.
     window.sessionStorage.setItem(SESSION_STORAGE_KEY, makeJwt("passenger"));
-    const { unmount: unmountPassenger } = render(
-      <I18nProvider>
-        <App clients={clients} nowSeconds={clock} />
-      </I18nProvider>
-    );
-    expect(screen.queryByRole("link", { name: "Staff" })).not.toBeInTheDocument();
-    expect(
-      screen.getByRole("heading", { level: 2, name: "Staff access required" })
-    ).toBeInTheDocument();
+    const { unmount: unmountPassenger } = renderApp(makeHealthyFetch());
+    fireEvent.click(screen.getByRole("button", { name: /^Account menu/ }));
+    expect(screen.queryByRole("link", { name: "Staff operations" })).not.toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 2, name: "Staff access required" })).toBeInTheDocument();
     unmountPassenger();
 
-    // Staff role sees Staff nav link and Staff Operations view
+    // Staff reach the staff area from the account menu.
     window.sessionStorage.setItem(SESSION_STORAGE_KEY, makeJwt("staff"));
-    render(
-      <I18nProvider>
-        <App clients={clients} nowSeconds={clock} />
-      </I18nProvider>
-    );
-    expect(screen.getByRole("link", { name: "Staff" })).toBeInTheDocument();
-    expect(screen.getByTestId("area-badge")).toHaveTextContent("Staff Operations");
-    expect(
-      screen.getByRole("heading", { level: 2, name: "Staff Operations" })
-    ).toBeInTheDocument();
+    window.history.pushState({}, "", "/");
+    renderApp(makeHealthyFetch());
+    fireEvent.click(await screen.findByRole("button", { name: "Account menu for Staff User" }));
+    fireEvent.click(screen.getByRole("link", { name: "Staff operations" }));
+    expect(screen.getByRole("heading", { level: 2, name: "Staff Operations" })).toBeInTheDocument();
   });
 
-  it("test_nfr_avl_03_degraded_banner_renders_with_correlation_id", async () => {
-    const fetchMock = vi.fn(async (url: RequestInfo | URL) => {
-      const target = String(url);
-      if (target.startsWith("http://notification")) {
-        return new Response(
-          JSON.stringify({
-            error: {
-              code: "NOTIFICATION_UNAVAILABLE",
-              message: "Down",
-              correlation_id: "cid-banner-99",
-            },
-          }),
-          { status: 503, headers: { "Content-Type": "application/json" } }
-        );
-      }
-      const component = target.startsWith("http://core") ? "core" : "ticketing";
-      return new Response(JSON.stringify({ status: "ready", component }), {
-        status: 200,
-        headers: { "Content-Type": "application/json" },
-      });
-    });
+  it("test_nfr_avl_03_status_screen_shows_backend_health", async () => {
+    const fetchMock = notificationDownFetch();
+    renderApp(fetchMock);
 
-    const clients = createServiceClients({
-      coreBaseUrl: "http://core",
-      ticketingBaseUrl: "http://ticketing",
-      notificationBaseUrl: "http://notification",
-      fetchImpl: fetchMock as unknown as typeof fetch,
-    });
+    // Linked from the footer, for visitors too.
+    fireEvent.click(within(screen.getByRole("contentinfo")).getByRole("link", { name: "System status" }));
+    expect(screen.getByRole("heading", { level: 2, name: "System status" })).toBeInTheDocument();
 
-    render(
-      <I18nProvider>
-        <App clients={clients} nowSeconds={clock} />
-      </I18nProvider>
-    );
-
-    const banner = await screen.findByTestId("degraded-banner");
-    expect(banner).toHaveTextContent("NOTIFICATION_UNAVAILABLE");
-    expect(banner).toHaveTextContent("cid-banner-99");
+    await waitFor(() => expect(screen.getByTestId("status-notification")).toHaveTextContent("Service unavailable"));
+    expect(screen.getByTestId("status-notification")).toHaveTextContent("NOTIFICATION_UNAVAILABLE");
+    expect(screen.getByTestId("status-notification")).toHaveTextContent("cid-banner-99");
     expect(screen.getByTestId("status-core")).toHaveTextContent("Operational");
     expect(screen.getByTestId("status-ticketing")).toHaveTextContent("Operational");
-    expect(screen.getByTestId("status-notification")).toHaveTextContent("Service unavailable");
+
+    // Check again reads every backend's health again.
+    const healthReads = () => fetchMock.mock.calls.filter(([url]) => String(url).endsWith("/health")).length;
+    // One read per backend, and the client's one retry of notification's failed GET.
+    expect(healthReads()).toBe(4);
+    fireEvent.click(screen.getByRole("button", { name: "Check again" }));
+    await waitFor(() => expect(healthReads()).toBe(8));
+  });
+
+  it("test_nfr_avl_03_no_shell_banner", async () => {
+    const fetchMock = notificationDownFetch();
+    renderApp(fetchMock);
+
+    // The home page reads core only for a visitor; notification being down shows nowhere.
+    expect(await screen.findByText("No disruptions right now. All lines run as scheduled.")).toBeInTheDocument();
+    expect(screen.queryByTestId("degraded-banner")).not.toBeInTheDocument();
+    expect(screen.queryByText(/temporarily unavailable/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    // The shell no longer reads health on its own.
+    expect(fetchMock.mock.calls.filter(([url]) => String(url).endsWith("/health"))).toHaveLength(0);
   });
 });

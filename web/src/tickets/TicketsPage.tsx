@@ -97,7 +97,7 @@ type Boarding =
   | { kind: "failed"; ticketId: string; failure: keyof typeof FAILURE_KEY; error: ApiError };
 
 /** A ticket that can still board: issued with a journey left. Ticketing still checks its validity window. */
-const canBoard = (ticket: Ticket) => ticket.state === "issued" && ticket.remaining_journeys > 0;
+export const canBoard = (ticket: Ticket) => ticket.state === "issued" && ticket.remaining_journeys > 0;
 
 type Phase =
   | { kind: "idle" }

@@ -9,7 +9,9 @@ export const PASSENGER_ROUTES = [
   "/disruptions",
   "/tickets",
   "/subscriptions",
+  "/notifications",
   "/account",
+  "/status",
 ] as const;
 
 export const STAFF_ROUTES = [
@@ -81,6 +83,7 @@ export function NavLink({
   children,
   className = "",
   sections = [],
+  ariaLabel,
 }: {
   to: string;
   currentPath: string;
@@ -89,6 +92,8 @@ export function NavLink({
   className?: string;
   /** Other path prefixes whose detail pages belong to this link's section ("/stops" for "/lines"). */
   sections?: string[];
+  /** A name other than the link text, for an icon link whose text is a badge (the notification bell). */
+  ariaLabel?: string;
 }) {
   // On its own page the link is the current page; on a detail page of its section it stays
   // highlighted but is only the current location, so screen readers do not announce it as the page.
@@ -111,6 +116,7 @@ export function NavLink({
       href={to}
       onClick={handleClick}
       aria-current={isPage ? "page" : inSection ? "true" : undefined}
+      aria-label={ariaLabel}
       className={`${className} ${isActive ? "nav-link--active" : ""}`.trim()}
     >
       {children}

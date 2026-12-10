@@ -161,4 +161,56 @@ describe("NotificationClient", () => {
       expect((init?.headers as Record<string, string>).Authorization).toBe("Bearer jwt-1");
     }
   });
+
+  it("test_fr_not_06_unread_count_and_mark_read_requests", async () => {
+    const { fetchMock, notification } = clientWith(ok({ unread: 3 }));
+
+    await expect(notification.getUnreadCount("jwt-1")).resolves.toBe(3);
+    await expect(notification.markReadUpTo("jwt-1", "2026-12-07T07:45:02.118420Z")).resolves.toBe(3);
+
+    const calls = fetchMock.mock.calls.map(([url, init]) => ({
+      url: String(url),
+      method: init?.method ?? "GET",
+      auth: (init?.headers as Record<string, string>).Authorization,
+      body: init?.body ? JSON.parse(String(init.body)) : undefined,
+    }));
+    expect(calls).toEqual([
+      {
+        url: "http://notification/api/v1/notifications/unread-count",
+        method: "GET",
+        auth: "Bearer jwt-1",
+        body: undefined,
+      },
+      {
+        url: "http://notification/api/v1/notifications/read",
+        method: "POST",
+        auth: "Bearer jwt-1",
+        body: { up_to: "2026-12-07T07:45:02.118420Z" },
+      },
+    ]);
+  });
+
+  it("test_nfr_com_05_mark_read_times_out_after_1_s_without_retry", async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi.fn(
+      (_url: RequestInfo | URL, init?: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () =>
+            reject(Object.assign(new Error("aborted"), { name: "AbortError" }))
+          );
+        })
+    );
+    const notification = new NotificationClient(
+      new BackendClient({ baseUrl: "http://notification", fetchImpl: fetchMock as unknown as typeof fetch })
+    );
+
+    const result = notification.markReadUpTo("jwt-1", "2026-12-07T07:45:02Z").catch((error: unknown) => error);
+    await vi.advanceTimersByTimeAsync(999);
+    expect(fetchMock.mock.calls[0][1]?.signal?.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+
+    expect(await result).toMatchObject({ code: "REQUEST_TIMEOUT", status: 0 });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
 });

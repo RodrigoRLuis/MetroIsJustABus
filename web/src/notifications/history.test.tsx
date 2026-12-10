@@ -154,10 +154,12 @@ describe("Notification history screen", () => {
 
     await waitFor(() => expect(screen.getAllByTestId("notification")).toHaveLength(5));
     expect(screen.queryByRole("button", { name: "Show older notifications" })).not.toBeInTheDocument();
-    const cursors = notificationCalls(fetchMock, "/api/v1/notifications").map((c) =>
-      c.url.searchParams.get("cursor")
-    );
+    const cursors = notificationCalls(fetchMock, "/api/v1/notifications")
+      .filter((c) => c.url.pathname === "/api/v1/notifications")
+      .map((c) => c.url.searchParams.get("cursor"));
     expect(cursors).toEqual([null, "cursor-2"]);
+    // Older notifications were delivered before the first page's newest, so they are not marked again (TD-004).
+    expect(notificationCalls(fetchMock, "/api/v1/notifications/read")).toHaveLength(1);
 
     // Refresh reads the first page again and replaces the list.
     fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
@@ -228,5 +230,91 @@ describe("Notification history screen", () => {
     reject = false;
     fireEvent.click(within(alert).getByRole("button", { name: "Retry" }));
     expect(await screen.findByTestId("notification")).toBeInTheDocument();
+  });
+
+  describe("read state", () => {
+    const markCalls = (fetchMock: ReturnType<typeof notificationFetch>) =>
+      notificationCalls(fetchMock, "/api/v1/notifications/read");
+    const newest = { ...NOTIFICATIONS[0], delivered_at: "2026-12-07T07:45:02.118420Z" };
+    const older = { ...NOTIFICATIONS[1], read_at: "2026-12-07T07:30:00Z" };
+
+    it("test_fr_not_06_opening_history_marks_read", async () => {
+      const fetchMock = notificationFetch({ unread: 4, pages: onePage([newest, older]) });
+      renderAt("/notifications", fetchMock, passenger);
+
+      // The badge shows the count until the screen marks the notifications read.
+      await waitFor(() => expect(markCalls(fetchMock)).toHaveLength(1));
+      const [call] = markCalls(fetchMock);
+      expect(call.method).toBe("POST");
+      expect(call.headers.Authorization).toBe(`Bearer ${passenger}`);
+      expect(call.body).toEqual({ up_to: "2026-12-07T07:45:02.118420Z" });
+      // The badge takes the count the answer gives.
+      await waitFor(() => expect(screen.getByRole("link", { name: "Notifications" })).toBeInTheDocument());
+      expect(screen.queryByTestId("unread-badge")).not.toBeInTheDocument();
+
+      // Older pages do not mark again; Refresh does.
+      fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+      await waitFor(() => expect(markCalls(fetchMock)).toHaveLength(2));
+    });
+
+    it("test_fr_not_06_empty_history_marks_nothing", async () => {
+      const fetchMock = notificationFetch({ unread: 0 });
+      renderAt("/notifications", fetchMock, passenger);
+
+      expect(await screen.findByText("You have no notifications yet.")).toBeInTheDocument();
+      expect(markCalls(fetchMock)).toHaveLength(0);
+    });
+
+    it("test_fr_not_06_unread_highlighted", async () => {
+      renderAt("/notifications", notificationFetch({ unread: 1, pages: onePage([newest, older]) }), passenger);
+
+      const [unread, read] = await screen.findAllByTestId("notification");
+      expect(unread).toHaveClass("notification--unread");
+      expect(within(unread).getByText("Unread")).toBeInTheDocument();
+      expect(read).not.toHaveClass("notification--unread");
+      expect(within(read).queryByText("Unread")).not.toBeInTheDocument();
+      // The highlight stays for the visit after the marking succeeded.
+      await waitFor(() => expect(screen.queryByTestId("unread-badge")).not.toBeInTheDocument());
+      expect(within(unread).getByText("Unread")).toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole("button", { name: "PT" }));
+      expect(within(unread).getByText("Por ler")).toBeInTheDocument();
+    });
+
+    it("test_nfr_com_05_mark_read_failure_keeps_list", async () => {
+      for (const failure of [
+        () => errorResponse("DEPENDENCY_UNAVAILABLE", 503, "cid-mark"),
+        () => Promise.reject(new TypeError("Failed to fetch")),
+      ]) {
+        window.sessionStorage.clear();
+        const fetchMock = notificationFetch({ unread: 2, pages: onePage([newest, older]) }, (url, init) =>
+          url.pathname === "/api/v1/notifications/read" && init?.method === "POST"
+            ? (failure() as unknown as Response)
+            : undefined
+        );
+        const view = renderAt("/notifications", fetchMock, passenger);
+
+        await waitFor(() => expect(markCalls(fetchMock)).toHaveLength(1));
+        expect(await screen.findAllByTestId("notification")).toHaveLength(2);
+        // No error message for a marking the passenger did not ask for, and the badge keeps its count.
+        expect(within(screen.getByRole("main")).queryByRole("alert")).not.toBeInTheDocument();
+        expect(await screen.findByRole("link", { name: "Notifications, 2 unread notifications" })).toBeInTheDocument();
+        // Sent once, never retried by the client.
+        expect(markCalls(fetchMock)).toHaveLength(1);
+        view.unmount();
+      }
+    });
+
+    it("test_nfr_sec_01_mark_read_401_ends_session", async () => {
+      const fetchMock = notificationFetch({ unread: 2, pages: onePage([newest]) }, (url, init) =>
+        url.pathname === "/api/v1/notifications/read" && init?.method === "POST"
+          ? errorResponse("AUTHENTICATION_REQUIRED", 401)
+          : undefined
+      );
+      renderAt("/notifications", fetchMock, passenger);
+
+      await waitFor(() => expect(window.sessionStorage.getItem(SESSION_STORAGE_KEY)).toBeNull());
+      expect(screen.getByRole("link", { name: "Sign in" })).toBeInTheDocument();
+    });
   });
 });

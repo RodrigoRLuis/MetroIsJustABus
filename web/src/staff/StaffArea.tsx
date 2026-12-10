@@ -55,6 +55,8 @@ const SECTIONS: Array<{ to: string; label: TranslationKey; description: Translat
     label: "staff.menu.activity",
     description: "staff.menu.activityDescription",
   },
+  // The System status screen lives outside the staff area; staff reach it here as well (redesign-web-shell TD-007).
+  { to: "/status", label: "staff.menu.status", description: "staff.menu.statusDescription" },
 ];
 
 function AccessNotice({ onSignIn }: { onSignIn?: () => void }) {

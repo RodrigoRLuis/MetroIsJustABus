@@ -9,6 +9,7 @@ import { useI18n } from "../i18n";
 import type { TranslationKey } from "../i18n/en";
 import { EVENT_TYPE_KEY, PassengerOnly } from "./SubscriptionsPage";
 import { NotificationError, useSubscriptions } from "./SubscriptionsContext";
+import { useUnreadNotifications } from "./UnreadContext";
 
 /**
  * One sentence per core event type in the contract's ChangeType (TD-003). `core.trip.updated` is no
@@ -138,9 +139,12 @@ function NotificationItem({ notification, lines }: { notification: Notification;
   const { t, locale } = useI18n();
   const sentence = sentenceKey(notification);
   const eventKey = EVENT_TYPE_KEY[notification.event_type];
+  // Unread as the page was read: the highlight stays for the visit, so the passenger sees what was new (TD-004).
+  const unread = notification.read_at === null;
   return (
-    <li data-testid="notification">
+    <li data-testid="notification" className={unread ? "notification--unread" : undefined}>
       <p>
+        {unread && <span className="notification__tag notification__unread">{t("notify.unreadTag")}</span>}{" "}
         {eventKey && <span className="notification__tag">{t(eventKey)}</span>}{" "}
         <strong>{t(sentence ?? "notify.change.generic")}</strong>
       </p>
@@ -180,7 +184,8 @@ interface HistoryState {
 export function NotificationsPage() {
   const { t } = useI18n();
   const { network } = useConsultation();
-  const { client, token } = useSubscriptions();
+  const { client, token, expire } = useSubscriptions();
+  const { setUnread } = useUnreadNotifications();
   const [state, setState] = useState<HistoryState>({
     items: [],
     next: null,
@@ -192,6 +197,26 @@ export function NotificationsPage() {
   );
   // Answers that arrive after the screen is left, or after a newer read, are dropped.
   const generation = useRef(0);
+
+  /**
+   * Marks read everything up to the newest notification shown and gives the badge the count left (TD-004). Sent
+   * once with the write timeout; a failure leaves the list as it is and the next visit or Refresh sends it again.
+   */
+  const markRead = useCallback(
+    async (upTo: string) => {
+      if (!token) {
+        return;
+      }
+      try {
+        setUnread(await client.markReadUpTo(token, upTo));
+      } catch (reason) {
+        if (toApiError(reason).status === 401) {
+          expire();
+        }
+      }
+    },
+    [client, token, setUnread, expire]
+  );
 
   const load = useCallback(
     async (cursor?: string) => {
@@ -209,6 +234,10 @@ export function NotificationsPage() {
             loading: false,
             error: null,
           }));
+          // The first page is newest first, so its first item bounds everything shown.
+          if (!cursor && page.items.length > 0) {
+            void markRead(page.items[0].delivered_at);
+          }
         }
       } catch (reason) {
         // A `401` to a read keeps the session and is shown as a Notification failure (TD-002).
@@ -218,7 +247,7 @@ export function NotificationsPage() {
         }
       }
     },
-    [client, token]
+    [client, token, markRead]
   );
 
   useEffect(() => {

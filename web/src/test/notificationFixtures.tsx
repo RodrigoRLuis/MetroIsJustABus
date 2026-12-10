@@ -56,6 +56,7 @@ const notificationOf = (
   event_version: 1,
   occurred_at: "2026-12-07T07:20:00Z",
   delivered_at: "2026-12-07T07:20:41.512304Z",
+  read_at: null,
   snapshot,
 });
 
@@ -93,6 +94,8 @@ interface Server {
   timeWindows?: TimeWindow[];
   /** Pages by cursor; "" is the first page. */
   pages?: Record<string, NotificationPage>;
+  /** The unread count; marking read up to an instant sets it to 0. */
+  unread?: number;
 }
 
 export type NotificationHandler = (url: URL, init?: RequestInit) => Response | undefined;
@@ -108,6 +111,7 @@ export function notificationFetch(server: Server = {}, override?: NotificationHa
     subscriptions: [...(server.subscriptions ?? [])],
     preferences: [...(server.preferences ?? ["delay", "cancellation", "diversion", "schedule_change"])],
     timeWindows: [...(server.timeWindows ?? [])] as TimeWindow[],
+    unread: server.unread ?? 0,
   };
   let created = 0;
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -161,6 +165,13 @@ export function notificationFetch(server: Server = {}, override?: NotificationHa
     if (path === "/api/v1/notification-preferences/time-windows") {
       if (method === "PUT") store.timeWindows = body.time_windows;
       return json({ time_windows: store.timeWindows });
+    }
+    if (path === "/api/v1/notifications/unread-count") {
+      return json({ unread: store.unread });
+    }
+    if (path === "/api/v1/notifications/read" && method === "POST") {
+      store.unread = 0;
+      return json({ unread: store.unread });
     }
     if (path === "/api/v1/notifications") {
       const page = server.pages?.[url.searchParams.get("cursor") ?? ""];

@@ -1,16 +1,64 @@
+/*
+ * Colour tokens (redesign-web-shell TD-005). Every colour of the app is defined here, once per theme; no rule
+ * below names a colour. Brand yellow #FCBD1B and near-black #141513 come from the Metro Mondego logo's colours
+ * only. src/theme/palette.test.ts checks the pairs the app uses against WCAG 2.1 AA in both themes.
+ */
 :root {
-  --bg: #f6f8fa;
-  --surface: #ffffff;
-  --text: #111827;
-  --muted: #4b5563;
-  --primary: #0f4c81;
-  --primary-contrast: #ffffff;
-  --border: #d1d5db;
+  color-scheme: light;
+  --brand: #fcbd1b;
+  --on-brand: #141513;
+  --brand-text: #8a6100;
+  --bg: #ffffff;
+  --surface: #f4f4f5;
+  --border: #d4d4d8;
+  --input-border: #71717a;
+  --text: #18181b;
+  --text-muted: #52525b;
+  --focus: #141513;
+  --danger: #b3261e;
+  --danger-solid: #b3261e;
+  --on-danger: #ffffff;
+  --badge: #d93025;
+  --on-badge: #ffffff;
   --ok-bg: #ecfdf5;
   --ok-text: #065f46;
+  --ok-border: #a7f3d0;
   --warn-bg: #fef2f2;
   --warn-text: #991b1b;
   --warn-border: #fca5a5;
+  --planned-bg: #fffbeb;
+  --planned-text: #92400e;
+  --planned-border: #fcd34d;
+  --shadow: 0 0.5rem 1.5rem rgb(20 21 19 / 0.15);
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --brand: #fcbd1b;
+  --on-brand: #141513;
+  --brand-text: #fcbd1b;
+  --bg: #141513;
+  --surface: #1e1f22;
+  --border: #3f3f46;
+  --input-border: #8a8a93;
+  --text: #f4f4f5;
+  --text-muted: #a1a1aa;
+  --focus: #fcbd1b;
+  --danger: #f28b82;
+  --danger-solid: #b3261e;
+  --on-danger: #ffffff;
+  --badge: #d93025;
+  --on-badge: #ffffff;
+  --ok-bg: #10291f;
+  --ok-text: #6ee7b7;
+  --ok-border: #2f6b55;
+  --warn-bg: #3b1517;
+  --warn-text: #fca5a5;
+  --warn-border: #7f2a2e;
+  --planned-bg: #2e2410;
+  --planned-text: #fcd34d;
+  --planned-border: #7a5a12;
+  --shadow: 0 0.5rem 1.5rem rgb(0 0 0 / 0.5);
 }
 
 * {
@@ -25,95 +73,305 @@ body {
   line-height: 1.5;
 }
 
+h2 {
+  margin-top: 0;
+  line-height: 1.25;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* ---- Shell: top bar, primary navigation, account menu, footer (TD-001, TD-002, TD-008) ---- */
+
 .app-shell {
   min-height: 100vh;
   display: flex;
   flex-direction: column;
 }
 
-.app-header {
-  background: var(--primary);
-  color: var(--primary-contrast);
-  padding: 0.75rem 1rem;
-  display: flex;
-  flex-direction: column;
-  gap: 0.5rem;
+.top-bar {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  background: var(--surface);
+  border-bottom: 0.25rem solid var(--brand);
 }
 
-.app-header__top {
+.top-bar__inner {
+  max-width: 72rem;
+  margin: 0 auto;
+  padding: 0.5rem 1rem;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 0.5rem;
+  gap: 1rem;
 }
 
 .app-brand {
   margin: 0;
   font-size: 1.125rem;
-  font-weight: 700;
+  font-weight: 800;
+  letter-spacing: -0.01em;
 }
 
-.area-badge {
-  font-size: 0.75rem;
-  padding: 0.125rem 0.5rem;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.2);
-}
-
-.lang-switcher {
+.app-brand a {
+  color: var(--text);
+  text-decoration: none;
   display: inline-flex;
-  gap: 0.25rem;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 2.75rem;
 }
 
-.lang-btn {
+.app-brand__mark {
+  display: inline-grid;
+  place-items: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  border-radius: 0.5rem;
+  background: var(--brand);
+  color: var(--on-brand);
+}
+
+.account-area {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+/* Phone first: the primary navigation is a bottom bar of three equal targets. */
+.app-nav {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 20;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  background: var(--surface);
+  border-top: 1px solid var(--border);
+}
+
+.app-nav .nav-link {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.125rem;
+  min-height: 3.5rem;
+  padding: 0.375rem 0.25rem;
+  color: var(--text);
+  text-decoration: none;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  text-align: center;
+}
+
+.app-nav .nav-link--active {
+  background: var(--brand);
+  color: var(--on-brand);
+  /* The fill alone is 1.6:1 against the light bar; the underline marks the state at 10.8:1 (WCAG 1.4.11). */
+  box-shadow: inset 0 -0.1875rem 0 var(--on-brand);
+}
+
+.icon {
+  width: 1.25rem;
+  height: 1.25rem;
+  flex: none;
+}
+
+.icon-button {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  width: 2.75rem;
+  height: 2.75rem;
+  border-radius: 999px;
+  color: var(--text);
   background: transparent;
-  color: var(--primary-contrast);
-  border: 1px solid rgba(255, 255, 255, 0.5);
-  border-radius: 0.25rem;
-  padding: 0.25rem 0.5rem;
-  font-size: 0.75rem;
+  border: 1px solid transparent;
   cursor: pointer;
 }
 
-.lang-btn[aria-pressed="true"] {
-  background: var(--primary-contrast);
-  color: var(--primary);
+.icon-button:hover {
+  border-color: var(--input-border);
+}
+
+.icon-button.nav-link--active {
+  background: var(--brand);
+  color: var(--on-brand);
+}
+
+.badge {
+  position: absolute;
+  top: 0.125rem;
+  right: 0.125rem;
+  min-width: 1.25rem;
+  height: 1.25rem;
+  padding: 0 0.25rem;
+  border-radius: 999px;
+  background: var(--badge);
+  color: var(--on-badge);
+  font-size: 0.75rem;
+  font-weight: 700;
+  line-height: 1.25rem;
+  text-align: center;
+}
+
+.avatar {
+  display: inline-grid;
+  place-items: center;
+  width: 2.75rem;
+  height: 2.75rem;
+  border-radius: 999px;
+  background: var(--brand);
+  color: var(--on-brand);
+  border: 2px solid var(--brand);
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.avatar[aria-expanded="true"] {
+  border-color: var(--text);
+}
+
+.account-menu {
+  position: relative;
+}
+
+.account-menu__panel {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 0.5rem);
+  z-index: 30;
+  width: min(18rem, calc(100vw - 2rem));
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 0.75rem;
+  box-shadow: var(--shadow);
+  padding: 0.5rem;
+}
+
+.account-menu__who {
+  padding: 0.5rem 0.75rem;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 0.25rem;
+}
+
+.account-menu__who strong,
+.account-menu__who span {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
+.account-menu__who span {
+  color: var(--text-muted);
+  font-size: 0.875rem;
+}
+
+.account-menu__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.account-menu__item {
+  display: flex;
+  width: 100%;
+  min-height: 2.75rem;
+  align-items: center;
+  padding: 0.5rem 0.75rem;
+  border-radius: 0.5rem;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.account-menu__item:hover {
+  background: var(--surface);
+}
+
+.account-menu__section {
+  padding: 0.25rem 0 0;
+  border-top: 1px solid var(--border);
+  margin-top: 0.25rem;
+}
+
+/* The theme choice is not an item, so it carries the items' inner padding itself. */
+.account-menu__section--padded {
+  padding: 0.5rem 0.75rem;
+}
+
+.segmented {
+  display: inline-flex;
+  border: 1px solid var(--input-border);
+  border-radius: 0.5rem;
+  overflow: hidden;
+}
+
+.segmented button {
+  min-height: 2.25rem;
+  padding: 0.25rem 0.625rem;
+  border: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.875rem;
+  cursor: pointer;
+}
+
+.segmented button + button {
+  border-left: 1px solid var(--input-border);
+}
+
+.segmented button[aria-pressed="true"] {
+  background: var(--brand);
+  color: var(--on-brand);
   font-weight: 700;
 }
 
-.app-nav {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.375rem;
-}
-
-.nav-link {
-  color: var(--primary-contrast);
-  text-decoration: none;
-  padding: 0.375rem 0.625rem;
-  border-radius: 0.375rem;
-  font-size: 0.875rem;
-  background: rgba(255, 255, 255, 0.1);
-}
-
-.nav-link--active {
-  background: var(--primary-contrast);
-  color: var(--primary);
+.segmented-label {
+  display: block;
+  font-size: 0.8125rem;
   font-weight: 600;
+  color: var(--text-muted);
+  margin-bottom: 0.25rem;
 }
 
-.nav-link:focus-visible,
-button:focus-visible {
-  outline: 2px solid #fbbf24;
-  outline-offset: 2px;
+.btn-sign-in {
+  min-height: 2.75rem;
+  padding: 0.5rem 1rem;
+  border-radius: 999px;
+  border: 1px solid var(--brand);
+  background: var(--brand);
+  color: var(--on-brand);
+  font-weight: 700;
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
 }
 
 .app-main {
   flex: 1;
   width: 100%;
-  max-width: 960px;
+  max-width: 60rem;
   margin: 0 auto;
-  padding: 1rem;
+  /* Room for the bottom bar on phones. */
+  padding: 1rem 1rem 5rem;
   display: flex;
   flex-direction: column;
   gap: 1rem;
@@ -122,51 +380,176 @@ button:focus-visible {
 .card {
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 0.5rem;
+  border-radius: 0.75rem;
   padding: 1rem;
 }
 
-.degraded-banner {
-  background: var(--warn-bg);
-  color: var(--warn-text);
-  border: 1px solid var(--warn-border);
-  border-radius: 0.5rem;
-  padding: 0.75rem 1rem;
-  display: flex;
-  flex-direction: column;
-  gap: 0.5rem;
+.app-footer {
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+  /* Above the bottom bar on phones. */
+  padding: 1rem 1rem 5rem;
 }
 
-.degraded-banner__list {
-  margin: 0;
-  padding-left: 1.25rem;
+.app-footer__inner {
+  max-width: 60rem;
+  margin: 0 auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 1rem 1.5rem;
   font-size: 0.875rem;
 }
 
-.btn-secondary {
-  align-self: flex-start;
-  background: var(--surface);
-  color: var(--text);
-  border: 1px solid var(--border);
-  border-radius: 0.375rem;
-  padding: 0.375rem 0.75rem;
-  cursor: pointer;
+.app-footer__inner .form-input {
+  width: auto;
+  min-height: 2.25rem;
+  padding: 0.25rem 0.5rem;
+  font-size: 0.875rem;
 }
+
+.app-footer__status {
+  margin-left: auto;
+  align-self: center;
+}
+
+a:focus-visible,
+button:focus-visible,
+select:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+@media (min-width: 48rem) {
+  .top-bar__inner {
+    padding: 0.5rem 1.5rem;
+  }
+
+  /* Wide screens: the same navigation sits in the top bar, centred between the name and the account area. */
+  .app-nav {
+    position: static;
+    display: flex;
+    justify-content: center;
+    gap: 0.25rem;
+    flex: 1;
+    background: transparent;
+    border-top: 0;
+  }
+
+  .app-nav .nav-link {
+    flex-direction: row;
+    min-height: 2.75rem;
+    padding: 0.375rem 0.875rem;
+    border-radius: 999px;
+    font-size: 0.9375rem;
+  }
+
+  .account-area {
+    margin-left: 0;
+  }
+
+  .app-main {
+    padding: 1.5rem;
+  }
+
+  .app-footer {
+    padding: 1rem 1.5rem;
+  }
+}
+
+/* ---- Home page (TD-006) ---- */
+
+.hero {
+  background: var(--brand);
+  color: var(--on-brand);
+  border-radius: 0.75rem;
+  padding: 1.5rem 1rem;
+}
+
+.hero h2 {
+  font-size: 1.5rem;
+  margin: 0 0 0.5rem;
+}
+
+.hero p {
+  margin: 0 0 1rem;
+}
+
+.quick-actions {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 0.5rem;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.quick-actions a {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 3rem;
+  padding: 0.5rem 0.875rem;
+  border-radius: 0.5rem;
+  background: var(--bg);
+  color: var(--text);
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.home-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 1rem;
+}
+
+.home-grid .card h3 {
+  margin: 0 0 0.5rem;
+  font-size: 1.0625rem;
+}
+
+@media (min-width: 48rem) {
+  .hero {
+    padding: 2rem;
+  }
+
+  .quick-actions {
+    grid-template-columns: repeat(3, 1fr);
+  }
+
+  .home-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
+/* ---- System status (TD-007) ---- */
 
 .status-grid {
   display: grid;
   grid-template-columns: 1fr;
   gap: 0.5rem;
+  list-style: none;
+  margin: 0 0 1rem;
+  padding: 0;
 }
 
 .status-item {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
+  gap: 0.25rem 0.5rem;
   padding: 0.5rem 0.75rem;
-  border-radius: 0.375rem;
+  border-radius: 0.5rem;
   border: 1px solid var(--border);
+  background: var(--bg);
   font-size: 0.875rem;
+}
+
+.status-item__detail {
+  flex-basis: 100%;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
 }
 
 .status-pill--ready {
@@ -183,14 +566,29 @@ button:focus-visible {
   border-radius: 999px;
 }
 
-@media (min-width: 768px) {
-  .app-header {
-    padding: 1rem 1.5rem;
-  }
+/* ---- Notifications read state (TD-004) ---- */
 
-  .status-grid {
-    grid-template-columns: repeat(3, 1fr);
-  }
+.notification--unread {
+  border-left: 0.25rem solid var(--brand);
+  padding-left: 0.5rem;
+}
+
+.notification__unread {
+  background: var(--brand);
+  color: var(--on-brand);
+  border-color: var(--brand);
+}
+
+/* ---- Shared controls and screens ---- */
+
+.btn-secondary {
+  align-self: flex-start;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--input-border);
+  border-radius: 0.375rem;
+  padding: 0.375rem 0.75rem;
+  cursor: pointer;
 }
 
 .tab-group {
@@ -217,24 +615,24 @@ button:focus-visible {
 .form-input {
   width: 100%;
   padding: 0.5rem 0.625rem;
-  border: 1px solid var(--border);
+  border: 1px solid var(--input-border);
   border-radius: 0.375rem;
   font-size: 1rem;
-  background: var(--surface);
+  background: var(--bg);
   color: var(--text);
 }
 
 .form-hint {
   font-size: 0.75rem;
-  color: var(--muted);
+  color: var(--text-muted);
   font-weight: 400;
 }
 
 .btn-primary {
   align-self: flex-start;
-  background: var(--primary);
-  color: var(--primary-contrast);
-  border: 1px solid var(--primary);
+  background: var(--brand);
+  color: var(--on-brand);
+  border: 1px solid var(--brand);
   border-radius: 0.375rem;
   padding: 0.5rem 1rem;
   font-weight: 600;
@@ -243,9 +641,9 @@ button:focus-visible {
 
 .btn-danger {
   align-self: flex-start;
-  background: #b91c1c;
-  color: #ffffff;
-  border: 1px solid #991b1b;
+  background: var(--danger-solid);
+  color: var(--on-danger);
+  border: 1px solid var(--danger-solid);
   border-radius: 0.375rem;
   padding: 0.5rem 1rem;
   font-weight: 600;
@@ -262,7 +660,7 @@ button:focus-visible {
 .feedback-ok {
   background: var(--ok-bg);
   color: var(--ok-text);
-  border: 1px solid #a7f3d0;
+  border: 1px solid var(--ok-border);
   border-radius: 0.375rem;
   padding: 0.5rem 0.75rem;
   margin-bottom: 0.75rem;
@@ -287,7 +685,7 @@ button:focus-visible {
 
 .profile-list dt {
   font-weight: 600;
-  color: var(--muted);
+  color: var(--text-muted);
 }
 
 .profile-list dd {
@@ -302,11 +700,6 @@ button:focus-visible {
 
 /* ---- Network and disruption consultation (FR-INF, NFR-USA-02) ---- */
 
-:root {
-  --planned-bg: #fffbeb;
-  --planned-text: #92400e;
-  --planned-border: #fcd34d;
-}
 
 .item-list {
   list-style: none;
@@ -335,9 +728,8 @@ button:focus-visible {
   display: list-item;
 }
 
-.item-list a,
-.timetable a {
-  color: var(--primary);
+a {
+  color: var(--brand-text);
 }
 
 .line-code {
@@ -345,8 +737,8 @@ button:focus-visible {
   min-width: 2rem;
   padding: 0 0.375rem;
   border-radius: 0.25rem;
-  background: var(--primary);
-  color: var(--primary-contrast);
+  background: var(--brand);
+  color: var(--on-brand);
   text-align: center;
   font-weight: 700;
 }
@@ -426,7 +818,7 @@ button:focus-visible {
 
 .next-day {
   font-size: 0.8125rem;
-  color: var(--muted);
+  color: var(--text-muted);
 }
 
 .time--late {
@@ -483,7 +875,7 @@ button:focus-visible {
 .table-scroll:focus-visible,
 .form-input:focus-visible,
 a:focus-visible {
-  outline: 2px solid #fbbf24;
+  outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
 
@@ -564,14 +956,15 @@ a:focus-visible {
 }
 
 .staff-nav .nav-link {
-  color: var(--primary);
-  border: 1px solid var(--primary);
+  color: var(--text);
+  border: 1px solid var(--input-border);
   background: var(--surface);
 }
 
 .staff-nav .nav-link--active {
-  color: var(--primary-contrast);
-  background: var(--primary);
+  color: var(--on-brand);
+  background: var(--brand);
+  border-color: var(--brand);
 }
 
 .staff-menu .form-hint {
@@ -596,7 +989,7 @@ a:focus-visible {
   border: 1px solid var(--border);
   font-size: 0.75rem;
   font-weight: 600;
-  color: var(--muted);
+  color: var(--text-muted);
 }
 
 .status-tag--active,
@@ -606,7 +999,7 @@ a:focus-visible {
 .status-tag--accepted {
   color: var(--ok-text);
   background: var(--ok-bg);
-  border-color: #a7f3d0;
+  border-color: var(--ok-border);
 }
 
 .status-tag--draft,
@@ -714,7 +1107,7 @@ a:focus-visible {
 
 .detail-list dt {
   font-weight: 600;
-  color: var(--muted);
+  color: var(--text-muted);
 }
 
 .detail-list dd {
