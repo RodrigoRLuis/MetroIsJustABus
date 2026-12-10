@@ -5,6 +5,7 @@ import base64
 import json
 import uuid
 from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -38,6 +39,7 @@ class FakeStore:
             "event_version": 1,
             "occurred_at": delivered_at - timedelta(seconds=40),
             "delivered_at": delivered_at,
+            "read_at": None,
             "snapshot": {"trip_id": "5703a225-fc60-4845-a289-0cd028558b74"},
             **fields,
         }
@@ -189,6 +191,7 @@ def test_fr_not_06_notification_shape_carries_no_text():
         "event_version": 1,
         "occurred_at": "2026-12-07T07:20:01.512304Z",
         "delivered_at": "2026-12-07T07:20:41.512304Z",
+        "read_at": None,
         "snapshot": {"trip_id": "5703a225-fc60-4845-a289-0cd028558b74"},
     }
 
@@ -204,3 +207,17 @@ def test_nfr_dat_03_instants_returned_in_utc_with_z():
     shown = NotificationService(store).get(account, row["id"])
     assert shown["delivered_at"] == "2026-10-25T00:30:00Z"
     assert shown["occurred_at"] == "2026-10-25T00:29:30Z"
+
+
+def test_nfr_dat_03_read_at_returned_in_utc():
+    # 01:30 happens twice in Lisbon on 2026-10-25: first in summer time (fold 0, 00:30Z), then in
+    # winter time (fold 1, 01:30Z). read_at keeps the instant, whichever 01:30 it was.
+    store, account, lisbon = FakeStore(), uuid.uuid4(), ZoneInfo("Europe/Lisbon")
+    service = NotificationService(store)
+    delivered = datetime(2026, 10, 25, 0, 10, tzinfo=timezone.utc)
+    summer = store.add(account, delivered, read_at=datetime(2026, 10, 25, 1, 30, tzinfo=lisbon))
+    winter = store.add(
+        account, delivered, read_at=datetime(2026, 10, 25, 1, 30, fold=1, tzinfo=lisbon)
+    )
+    assert service.get(account, summer["id"])["read_at"] == "2026-10-25T00:30:00Z"
+    assert service.get(account, winter["id"])["read_at"] == "2026-10-25T01:30:00Z"

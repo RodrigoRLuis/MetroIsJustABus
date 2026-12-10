@@ -11,7 +11,9 @@ from psycopg.rows import dict_row
 
 from notification.notifications.service import Position
 
-COLUMNS = "id, event_type, change_type, event_version, occurred_at, delivered_at, snapshot"
+COLUMNS = (
+    "id, event_type, change_type, event_version, occurred_at, delivered_at, read_at, snapshot"
+)
 # Matches the index notifications_account_delivered_idx (TD-007).
 NEWEST_FIRST = "ORDER BY delivered_at DESC, id DESC"
 DELIVERED = "delivered_at <= now()"

@@ -188,6 +188,35 @@ def test_fr_not_06_held_notification_not_found_until_delivered(client, delivery)
     assert datetime.fromisoformat(response.json["delivered_at"]) == until
 
 
+def test_fr_not_06_new_notification_is_unread(client, delivery):
+    ana = Passenger(client)
+    notification_id = deliver(delivery, ana, 0)
+
+    response = ana.get(notification_id)
+
+    assert response.status_code == 200, response.json
+    assert response.json["read_at"] is None
+    assert [item["read_at"] for item in ana.page()["items"]] == [None]
+
+
+def test_nfr_dat_03_read_at_returned_in_utc(client, delivery):
+    # Marked read at 01:30 Lisbon winter time on the night the clocks go back: 01:30Z. Set through
+    # the column the application may update; the endpoints that set it come with their own tests.
+    ana = Passenger(client)
+    delivered = datetime(2026, 10, 25, 0, 10, tzinfo=timezone.utc)
+    notification_id = str(insert_notification(delivery, ana.account_id, delivered))
+    delivery.execute(
+        "UPDATE notifications SET read_at = '2026-10-25 01:30:00+00' WHERE id = %s",
+        (notification_id,),
+    )
+
+    response = ana.get(notification_id)
+
+    assert response.status_code == 200, response.json
+    assert response.json["read_at"] == "2026-10-25T01:30:00Z"
+    assert ana.page()["items"][0]["read_at"] == "2026-10-25T01:30:00Z"
+
+
 def test_fr_not_06_empty_history(client):
     assert Passenger(client).page() == {"items": [], "next_cursor": None}
 
@@ -214,6 +243,7 @@ def test_fr_not_06_read_one_notification_with_delivered_at(client, delivery):
         "event_version": event["event_version"],
         "occurred_at": event["occurred_at"],
         "delivered_at": "2026-12-07T07:00:00Z",
+        "read_at": None,
         "snapshot": event["data"],
     }
     assert response.json["snapshot"]["description"].startswith("Santos is not served")

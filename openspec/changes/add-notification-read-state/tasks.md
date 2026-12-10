@@ -54,7 +54,7 @@ Assumptions recorded while planning (confirm in review):
 
 ## 3. Service, repository and endpoints
 
-- [ ] 3.1 Return `read_at` in the list and in the read by id: add it to the repository's `COLUMNS`, and map it in
+- [x] 3.1 Return `read_at` in the list and in the read by id: add it to the repository's `COLUMNS`, and map it in
   `notification(row)` with `utc()` or `None`.
 
   Tests:

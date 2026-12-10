@@ -84,6 +84,8 @@ def notification(row: dict[str, Any]) -> dict[str, Any]:
         "event_version": row["event_version"],
         "occurred_at": utc(row["occurred_at"]),
         "delivered_at": utc(row["delivered_at"]),
+        # Null while unread (add-notification-read-state TD-007).
+        "read_at": None if row["read_at"] is None else utc(row["read_at"]),
         "snapshot": row["snapshot"],
     }
 
