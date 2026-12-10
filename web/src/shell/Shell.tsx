@@ -131,7 +131,10 @@ function AccountMenu({ path, navigate }: { path: string; navigate: (to: string) 
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         setOpen(false);
-        button.current?.focus();
+        // Focus returns to the avatar only from inside the menu; Escape elsewhere must not move it.
+        if (wrapper.current?.contains(document.activeElement)) {
+          button.current?.focus();
+        }
       }
     };
     document.addEventListener("pointerdown", onPointerDown);

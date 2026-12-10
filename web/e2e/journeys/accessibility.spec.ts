@@ -88,6 +88,10 @@ for (const colorScheme of ["light", "dark"] as const) {
       });
       await openLoaded(page, "/staff/lines", heading("Lines"));
       await openLoaded(page, "/staff/ticket-types", heading("Ticket types"));
+      // The network seeded above is audited this week, so the default period lists entries and their snapshots.
+      await openLoaded(page, "/staff/audit", async (p) => {
+        await expect(p.getByTestId("audit-entry").first()).toBeVisible();
+      });
     });
   });
 }

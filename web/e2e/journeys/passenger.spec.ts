@@ -85,7 +85,15 @@ test.describe("passenger journeys", () => {
       new Date(now + 2 * DAY_MS)
     );
 
-    // In-app history (FR-NOT-02, FR-NOT-06). Delivery is asynchronous, so the page is refreshed until it arrives.
+    // The bell's badge (redesign-web-shell TD-003, TD-004). Delivery is asynchronous and the badge polls once a
+    // minute, so the page is reloaded until the unread notification shows on the bell.
+    const bell = page.getByRole("link", { name: /^Notifications/ });
+    await expect(async () => {
+      await page.reload();
+      await expect(bell).toHaveAccessibleName(/^Notifications, \d+ unread notifications?$/, { timeout: 2_000 });
+    }).toPass({ timeout: 60_000 });
+
+    // In-app history (FR-NOT-02, FR-NOT-06); opening it marks the notifications read and clears the badge.
     await openNotifications(page);
     const notification = page
       .getByTestId("notification")
@@ -93,6 +101,7 @@ test.describe("passenger journeys", () => {
     await expect(async () => {
       await page.getByRole("button", { name: "Refresh" }).click();
       await expect(notification).toHaveCount(1, { timeout: 2_000 });
-    }).toPass({ timeout: 60_000 });
+    }).toPass({ timeout: 30_000 });
+    await expect(bell).toHaveAccessibleName("Notifications");
   });
 });

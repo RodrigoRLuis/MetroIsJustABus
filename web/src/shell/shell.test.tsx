@@ -109,6 +109,14 @@ describe("Top bar account control", () => {
     expect(panel()).not.toBeVisible();
     expect(avatar).toHaveFocus();
 
+    // Escape with the focus already outside the menu closes it but leaves the focus where it is.
+    fireEvent.click(avatar);
+    const search = screen.getAllByRole("link")[0];
+    search.focus();
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(avatar).toHaveAttribute("aria-expanded", "false");
+    expect(search).toHaveFocus();
+
     // Another key leaves it open.
     fireEvent.click(avatar);
     fireEvent.keyDown(document, { key: "Tab" });
