@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { ApiError } from "../api/client";
 import { useAuth } from "../auth/AuthContext";
+import { isUnavailable } from "../consultation/shared";
 import { useI18n } from "../i18n";
 import type { TranslationKey } from "../i18n/en";
 
@@ -30,6 +31,152 @@ function translateAuthError(error: unknown, t: (key: TranslationKey) => string):
       : t(messageKey);
   }
   return t("auth.error.generic");
+}
+
+function withCorrelation(message: string, error: ApiError, t: (key: TranslationKey) => string): string {
+  return error.correlationId ? `${message} (${t("status.correlationId")}: ${error.correlationId})` : message;
+}
+
+// Bounds of `PasswordChange` in core-v1.yaml: both passwords up to 200, the new one from 12. JSON Schema counts characters, not UTF-16 units.
+const NEW_PASSWORD_MIN = 12;
+const PASSWORD_MAX = 200;
+
+/** The first rule of add-web-password-change TD-001 the input breaks, or null when it can be sent. */
+export function passwordRuleBroken(current: string, next: string, confirmation: string): TranslationKey | null {
+  const length = Array.from(next).length;
+  if (length < NEW_PASSWORD_MIN || length > PASSWORD_MAX) {
+    return "auth.password.rule.length";
+  }
+  if (confirmation !== next) {
+    return "auth.password.rule.mismatch";
+  }
+  if (next === current) {
+    return "auth.password.rule.unchanged";
+  }
+  return null;
+}
+
+function passwordChangeError(error: unknown, t: (key: TranslationKey) => string): string {
+  if (!(error instanceof ApiError)) {
+    return t("auth.error.generic");
+  }
+  const keys: Record<string, TranslationKey> = {
+    CURRENT_PASSWORD_INCORRECT: "auth.password.error.incorrect",
+    PASSWORD_UNCHANGED: "auth.password.rule.unchanged",
+    VALIDATION_ERROR: "auth.error.validation",
+  };
+  // No answer, core down, or nginx's 502/504 for a core that crashed or did not answer: the change may have
+  // committed (TD-002).
+  const key = isUnavailable(error)
+    ? "auth.password.error.unknown"
+    : Object.hasOwn(keys, error.code)
+      ? keys[error.code]
+      : "auth.error.generic";
+  return withCorrelation(t(key), error, t);
+}
+
+/**
+ * Change password section of the signed-in Account screen (add-web-password-change). Sent once, never retried,
+ * and every answer clears the three fields so no password stays on screen (TD-002).
+ */
+function ChangePasswordSection() {
+  const { t } = useI18n();
+  const { changePassword } = useAuth();
+  const [current, setCurrent] = useState("");
+  const [next, setNext] = useState("");
+  const [confirmation, setConfirmation] = useState("");
+  const [sending, setSending] = useState(false);
+  const [okMsg, setOkMsg] = useState<string | null>(null);
+  const [errMsg, setErrMsg] = useState<string | null>(null);
+
+  const clearFields = () => {
+    setCurrent("");
+    setNext("");
+    setConfirmation("");
+  };
+
+  const handleSubmit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (sending) {
+      return;
+    }
+    setOkMsg(null);
+    setErrMsg(null);
+    const broken = passwordRuleBroken(current, next, confirmation);
+    if (broken) {
+      // Nothing was sent, so the fields stay for the person to fix the one that is wrong.
+      setErrMsg(t(broken));
+      return;
+    }
+    setSending(true);
+    try {
+      await changePassword({ current_password: current, new_password: next });
+      setOkMsg(t("auth.password.success"));
+    } catch (error) {
+      setErrMsg(passwordChangeError(error, t));
+    } finally {
+      clearFields();
+      setSending(false);
+    }
+  };
+
+  return (
+    <section aria-labelledby="password-heading">
+      <h3 id="password-heading">{t("auth.password.title")}</h3>
+      {okMsg && (
+        <div className="feedback-ok" role="status">
+          {okMsg}
+        </div>
+      )}
+      {errMsg && (
+        <div className="feedback-error" role="alert">
+          {errMsg}
+        </div>
+      )}
+      <form className="form-stack" onSubmit={(e) => void handleSubmit(e)}>
+        <label className="form-field">
+          <span>{t("auth.password.current")}</span>
+          <input
+            className="form-input"
+            type="password"
+            autoComplete="current-password"
+            required
+            value={current}
+            onChange={(e) => setCurrent(e.target.value)}
+          />
+        </label>
+        <label className="form-field">
+          <span>{t("auth.password.new")}</span>
+          <input
+            className="form-input"
+            type="password"
+            autoComplete="new-password"
+            required
+            minLength={NEW_PASSWORD_MIN}
+            value={next}
+            onChange={(e) => setNext(e.target.value)}
+          />
+          <span className="form-hint">{t("auth.passwordHint")}</span>
+        </label>
+        <label className="form-field">
+          <span>{t("auth.password.confirm")}</span>
+          <input
+            className="form-input"
+            type="password"
+            autoComplete="new-password"
+            required
+            value={confirmation}
+            onChange={(e) => setConfirmation(e.target.value)}
+          />
+        </label>
+        <div className="btn-row">
+          <button type="submit" className="btn-primary" disabled={sending}>
+            {t("auth.password.submit")}
+          </button>
+        </div>
+      </form>
+    </section>
+  );
 }
 
 // Instants arrive in UTC; the UI shows them in Europe/Lisbon (config.yaml, Values).
@@ -195,6 +342,9 @@ export function AccountPage() {
                 </button>
               </div>
             </form>
+
+            <hr className="divider" />
+            <ChangePasswordSection />
 
             {/* FR-ACC-05 covers passengers; staff accounts are not self-deleted here. */}
             {account.role === "passenger" && (
