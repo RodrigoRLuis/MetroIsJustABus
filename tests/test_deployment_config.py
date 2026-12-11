@@ -209,18 +209,55 @@ def test_nfr_obs_04_production_deploy_removes_renamed_services():
     workflow = REPO_ROOT / ".github" / "workflows" / "ci-cd.yml"
     job = yaml.safe_load(workflow.read_text(encoding="utf-8"))["jobs"]["deploy-production"]
     script = "\n".join(step.get("run", "") for step in job["steps"])
-    # Join continued lines and split `a || b`, so each command reads as one.
+    # Join continued lines and split `a || b` and `a && b`, so each command reads as one.
     commands = [
         command.strip()
         for line in script.replace("\\\n", " ").splitlines()
-        for command in line.split("||")
+        for command in re.split(r"\|\||&&", line)
         # The rollback runs Compose through an array that adds its hostname override.
         if " up " in command and ("docker compose" in command or "${rollback[@]}" in command)
     ]
 
-    assert len(commands) == 3
+    # The production `up`, the two rollback `up`s, and the Alertmanager recreate after each
+    # (link-alert-emails-to-grafana TD-005).
+    assert len(commands) == 5
     for command in commands:
         assert "--remove-orphans" in command, command
+
+
+def test_nfr_obs_05_ci_checks_alertmanager_config():
+    """link-alert-emails-to-grafana TD-004: the rendered Alertmanager configuration and its
+    templates are parsed by amtool, right after the Prometheus checks."""
+    workflow = REPO_ROOT / ".github" / "workflows" / "ci-cd.yml"
+    job = yaml.safe_load(workflow.read_text(encoding="utf-8"))["jobs"]["backend-quality-and-tests"]
+    names = [step.get("name") for step in job["steps"]]
+    promtool = names.index("Check Prometheus config and test alert rules (promtool)")
+    step = job["steps"][promtool + 1]
+    assert step["name"] == "Check Alertmanager config and templates (amtool)"
+    script = step["run"]
+    assert "docker compose --env-file .env.example config --format json" in script
+    assert "configs['alertmanager-config']['content']" in script
+    assert "configs['alertmanager-grafana-url']['content']" in script
+    assert "cp infra/observability/alertmanager/email.tmpl" in script
+    assert "['services']['alertmanager']['image']" in script
+    assert "check-config /etc/alertmanager/alertmanager.yml" in script
+
+
+def test_nfr_dep_06_deploy_recreates_alertmanager():
+    """TD-005: `up` keeps a running Alertmanager on its old rendered configuration, so the deploy
+    recreates it after `up` and before the probes, and the rollback does so without failing."""
+    workflow = REPO_ROOT / ".github" / "workflows" / "ci-cd.yml"
+    job = yaml.safe_load(workflow.read_text(encoding="utf-8"))["jobs"]["deploy-production"]
+    script = job["steps"][0]["run"].replace("\\\n", " ")
+    recreate = "up -d --no-deps --force-recreate --remove-orphans alertmanager"
+    release = re.search(r"if (docker compose .*?); then", script).group(1)
+    parts = [part.strip() for part in release.split("&&")]
+    assert parts[0] == "docker compose --env-file .env up --build -d --remove-orphans"
+    assert parts[1] == f"docker compose --env-file .env {recreate}"
+    assert parts[2] == 'probe "$commit"'
+    rollback_up = script.index('"${rollback[@]}" up -d --no-build --remove-orphans')
+    rollback_recreate = script.index(f'"${{rollback[@]}}" {recreate} || true')
+    assert rollback_up < rollback_recreate < script.index('if probe "$previous_short"')
 
 
 def test_nfr_dep_06_production_probe_checks_broker_and_workers():

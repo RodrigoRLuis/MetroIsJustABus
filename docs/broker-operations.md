@@ -233,13 +233,21 @@ Send a test alert and check that the email arrives:
 ```sh
 dc exec alertmanager amtool alert add DeliveryTest severity=warning \
   --annotation='summary="Test of alert email delivery"' --alertmanager.url=http://localhost:9093
-dc logs --tail 20 alertmanager    # "Notify success" or the SMTP error
+dc logs --tail 20 alertmanager    # the SMTP error, if any; a sent email logs nothing at the default level
 ```
+
+The email's links open Grafana, signed in: the button "Open the alert list in Grafana" shows the alerts of the
+`Alertmanager` data source (the test alert among them), and each alert links to its dashboard (Services for
+`ServiceErrorRate`, Broker for the others). They use `GRAFANA_URL`, Grafana's address as the team reaches it over
+the VPN, in the VM's `.env`; without it they point at `http://localhost:3000`. If a link opens a page with no
+alerts or the wrong host, check `GRAFANA_URL`.
 
 The SMTP values are `ALERT_SMTP_HOST` (host:port), `ALERT_SMTP_USER`, `ALERT_SMTP_PASSWORD`, `ALERT_EMAIL_FROM`
 and `ALERT_EMAIL_TO` in the VM's `.env`. For a relay without login, set `ALERT_SMTP_USER=` and
 `ALERT_SMTP_PASSWORD=` empty, but keep both lines: without an `ALERT_SMTP_PASSWORD` line, Compose does not
-start Alertmanager and the deploy fails. After changing them, run `dc up -d --force-recreate alertmanager`: a plain `up -d` does not notice a change in the rendered configuration.
+start Alertmanager and the deploy fails. After changing them or `GRAFANA_URL`, the next deploy recreates
+Alertmanager; to apply them at once, run `dc up -d --no-deps --force-recreate alertmanager`: a plain `up -d` does
+not notice a change in the rendered configuration. Silences and the notification log survive the recreate.
 
 ### Production: DEI's relay
 

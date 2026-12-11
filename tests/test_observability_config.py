@@ -79,8 +79,10 @@ def test_nfr_sec_02_observability_variables_listed_with_dummy_values():
         "ALERT_SMTP_USER",
         "ALERT_SMTP_PASSWORD",
         "ALERT_SMTP_REQUIRE_TLS",
+        "GRAFANA_URL",
     ):
         assert name in env, name
+    assert env["GRAFANA_URL"] == "http://grafana.example.org:3000"
     assert env["GRAFANA_ADMIN_PASSWORD"].startswith("replace-with-")
     assert env["ALERT_SMTP_PASSWORD"].startswith("replace-with-")
     for name in ("ALERT_EMAIL_TO", "ALERT_EMAIL_FROM", "ALERT_SMTP_USER"):
@@ -180,6 +182,64 @@ def test_nfr_obs_05_empty_smtp_user_sends_without_login():
     committed = "\n".join(path.read_text(encoding="utf-8") for path in files)
     for secret in ("smtp_auth_password:", "GF_SECURITY_ADMIN_PASSWORD", "replace-with-"):
         assert secret not in committed, secret
+
+
+TEMPLATES_DIR = "/etc/alertmanager/templates"
+EMAIL_TEMPLATE = OBSERVABILITY / "alertmanager" / "email.tmpl"
+GRAFANA_URL_TEMPLATE = '{{ template "metro.grafanaURL" . }}'
+
+
+def test_nfr_obs_05_alert_email_loads_project_template():
+    """link-alert-emails-to-grafana TD-002, TD-003: the receiver renders the project's body, and
+    Alertmanager loads it together with the rendered Grafana address."""
+    document = compose()
+    content = document["configs"]["alertmanager-config"]["content"]
+    assert f"templates: ['{TEMPLATES_DIR}/*.tmpl']" in content
+    assert "html: '{{ template \"email.metro.html\" . }}'" in content
+    alertmanager = document["services"]["alertmanager"]
+    url_file = {"source": "alertmanager-grafana-url", "target": f"{TEMPLATES_DIR}/grafana-url.tmpl"}
+    assert url_file in alertmanager["configs"]
+    mount = f"./infra/observability/alertmanager/email.tmpl:{TEMPLATES_DIR}/email.tmpl:ro"
+    assert mount in alertmanager["volumes"]
+
+
+def test_nfr_obs_05_alert_email_links_open_grafana():
+    """TD-002: every link goes through the rendered Grafana address; none to Alertmanager or
+    Prometheus, whose ports are not published (ADR-014)."""
+    template = EMAIL_TEMPLATE.read_text(encoding="utf-8")
+    # A link starts with a template call, whose own quotes are part of the href.
+    hrefs = re.findall(r'href="((?:\{\{[^}]*\}\})?[^"]*)"', template)
+    assert hrefs
+    for href in hrefs:
+        assert href.startswith(GRAFANA_URL_TEMPLATE), href
+    alert_list = f"{GRAFANA_URL_TEMPLATE}/alerting/groups?alertmanager=Alertmanager"
+    assert f'href="{alert_list}"' in template
+    assert f"{GRAFANA_URL_TEMPLATE}/d/broker" in template
+    assert f"{GRAFANA_URL_TEMPLATE}/d/services" in template
+    assert '{{ define "email.metro.html" }}' in template
+    assert '{{ define "__alertmanagerURL" }}' + alert_list + "{{ end }}" in template
+    for internal in ("GeneratorURL", "ExternalURL"):
+        assert internal not in template, internal
+
+
+def test_nfr_obs_05_alert_list_link_names_the_provisioned_data_source():
+    """TD-002: Grafana picks the Alertmanager of its alert list by data source name, not uid; an
+    unknown name silently shows Grafana's own, empty Alertmanager. Renaming the data source must
+    change the link too."""
+    provisioning = OBSERVABILITY / "grafana" / "provisioning" / "datasources" / "datasources.yml"
+    sources = read_yaml(provisioning)["datasources"]
+    name = next(source["name"] for source in sources if source["uid"] == "alertmanager")
+    template = EMAIL_TEMPLATE.read_text(encoding="utf-8")
+    links = re.findall(r"/alerting/groups\?alertmanager=([^\"{]+)", template)
+    assert links == [name, name]
+
+
+def test_nfr_dep_05_grafana_url_rendered_with_local_default():
+    """TD-001: a missing GRAFANA_URL gives local links, never a failed deploy (Invariant 7)."""
+    content = compose()["configs"]["alertmanager-grafana-url"]["content"]
+    assert content.strip() == (
+        '{{ define "metro.grafanaURL" }}${GRAFANA_URL:-http://localhost:3000}{{ end }}'
+    )
 
 
 def test_nfr_obs_01_broker_logs_json_configured():
