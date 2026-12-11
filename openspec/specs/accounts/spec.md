@@ -483,7 +483,7 @@ Implements: FR-ACC-04, NFR-SEC-01, NFR-SEC-06
 
 ### Requirement: Accounts change their password in the web application
 
-The web application SHALL let a signed-in passenger or staff member change their password on the Account screen, SHALL check the new password's rules before sending, SHALL send the change once, and SHALL clear the password fields after every answer.
+The web application SHALL let a signed-in passenger or staff member change their password on the Account screen, SHALL check the new password's rules before sending, SHALL send the change once, and SHALL clear the password fields after every answer, except that a wrong current password clears only the current password field.
 Implements: FR-ACC-03, FR-ACC-02, NFR-SEC-01, NFR-SEC-08, NFR-COM-05, NFR-COM-06, NFR-USA-03, NFR-USA-04
 
 #### Scenario: Passenger changes their password
@@ -501,7 +501,8 @@ Implements: FR-ACC-03, FR-ACC-02, NFR-SEC-01, NFR-SEC-08, NFR-COM-05, NFR-COM-06
 
 #### Scenario: Wrong current password or unchanged password
 - **WHEN** core answers `422 CURRENT_PASSWORD_INCORRECT` or `422 PASSWORD_UNCHANGED`
-- **THEN** the screen says which one, with the correlation id, the session stays, and the three fields are empty
+- **THEN** the screen says which one, with the correlation id, and the session stays
+- **AND** after `CURRENT_PASSWORD_INCORRECT` only the current password field is empty and the new password and its confirmation are kept, and after `PASSWORD_UNCHANGED` the three fields are empty
 
 #### Scenario: Core unavailable or no answer
 - **WHEN** core answers `503`, the proxy answers `502` or `504` because core crashed or did not answer, or the request times out after 1 s or fails on the network

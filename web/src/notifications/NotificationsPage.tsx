@@ -3,12 +3,13 @@ import { type ApiError, toApiError } from "../api/client";
 import type { Line } from "../api/coreNetwork";
 import type { Notification } from "../api/notification";
 import { useResource } from "../api/useResource";
-import { ClockTimeText, disruptionTypeLabel, Link, Loading, useConsultation } from "../consultation/shared";
+import { ClockTimeText, Link, Loading, useConsultation } from "../consultation/shared";
 import { formatLisbonDateTime, scheduleClockTime } from "../format/time";
 import { useI18n } from "../i18n";
 import type { TranslationKey } from "../i18n/en";
 import { EVENT_TYPE_KEY, PassengerOnly } from "./SubscriptionsPage";
 import { NotificationError, useSubscriptions } from "./SubscriptionsContext";
+import { useUnreadNotifications } from "./UnreadContext";
 
 /**
  * One sentence per core event type in the contract's ChangeType (TD-003). `core.trip.updated` is no
@@ -84,12 +85,10 @@ function Details({ notification, lines }: { notification: Notification; lines: L
     const startsAt = instantText(snapshot.starts_at);
     if ((type === "delay" || type === "cancellation" || type === "diversion") && description && startsAt) {
       const endsAt = instantText(snapshot.ends_at);
+      // The title row already carries the type as a tag, so the details start with the description.
       parts.push(
-        <span key="type" className="notification__tag">
-          {disruptionTypeLabel(type, t)}
-        </span>,
         <span key="description">{description}</span>,
-        <span key="window">
+        <span key="window" className="notification__window">
           {t("disruption.from")} {formatLisbonDateTime(startsAt, locale)}
           {endsAt ? ` ${t("disruption.until")} ${formatLisbonDateTime(endsAt, locale)}` : ""}
         </span>
@@ -138,14 +137,17 @@ function NotificationItem({ notification, lines }: { notification: Notification;
   const { t, locale } = useI18n();
   const sentence = sentenceKey(notification);
   const eventKey = EVENT_TYPE_KEY[notification.event_type];
+  // Unread as the page was read: the highlight stays for the visit, so the passenger sees what was new (TD-004).
+  const unread = notification.read_at === null;
   return (
-    <li data-testid="notification">
-      <p>
+    <li data-testid="notification" className={unread ? "notification--unread" : undefined}>
+      <p className="notification__title">
+        {unread && <span className="notification__tag notification__unread">{t("notify.unreadTag")}</span>}{" "}
         {eventKey && <span className="notification__tag">{t(eventKey)}</span>}{" "}
         <strong>{t(sentence ?? "notify.change.generic")}</strong>
       </p>
       {sentence && <Details notification={notification} lines={lines} />}
-      <dl className="profile-list">
+      <dl className="profile-list notification__times">
         <dt>{t("notify.occurredAt")}</dt>
         <dd>
           <time dateTime={notification.occurred_at}>
@@ -180,7 +182,8 @@ interface HistoryState {
 export function NotificationsPage() {
   const { t } = useI18n();
   const { network } = useConsultation();
-  const { client, token } = useSubscriptions();
+  const { client, token, expire } = useSubscriptions();
+  const { setUnread } = useUnreadNotifications();
   const [state, setState] = useState<HistoryState>({
     items: [],
     next: null,
@@ -192,6 +195,26 @@ export function NotificationsPage() {
   );
   // Answers that arrive after the screen is left, or after a newer read, are dropped.
   const generation = useRef(0);
+
+  /**
+   * Marks read everything up to the newest notification shown and gives the badge the count left (TD-004). Sent
+   * once with the write timeout; a failure leaves the list as it is and the next visit or Refresh sends it again.
+   */
+  const markRead = useCallback(
+    async (upTo: string) => {
+      if (!token) {
+        return;
+      }
+      try {
+        setUnread(await client.markReadUpTo(token, upTo));
+      } catch (reason) {
+        if (toApiError(reason).status === 401) {
+          expire();
+        }
+      }
+    },
+    [client, token, setUnread, expire]
+  );
 
   const load = useCallback(
     async (cursor?: string) => {
@@ -209,6 +232,10 @@ export function NotificationsPage() {
             loading: false,
             error: null,
           }));
+          // The first page is newest first, so its first item bounds everything shown.
+          if (!cursor && page.items.length > 0) {
+            void markRead(page.items[0].delivered_at);
+          }
         }
       } catch (reason) {
         // A `401` to a read keeps the session and is shown as a Notification failure (TD-002).
@@ -218,7 +245,7 @@ export function NotificationsPage() {
         }
       }
     },
-    [client, token]
+    [client, token, markRead]
   );
 
   useEffect(() => {
@@ -240,15 +267,18 @@ export function NotificationsPage() {
   return (
     <section className="card" aria-labelledby="page-heading">
       <h2 id="page-heading">{t("notify.title")}</h2>
-      <p>{t("notify.description")}</p>
-      <button
-        type="button"
-        className="btn-secondary"
-        disabled={state.loading}
-        onClick={() => void load()}
-      >
-        {t("notify.refresh")}
-      </button>
+      {/* Refresh to the right of the description, under it on a narrow screen (redesign-web-shell TD-015). */}
+      <div className="split-row">
+        <p>{t("notify.description")}</p>
+        <button
+          type="button"
+          className="btn-secondary"
+          disabled={state.loading}
+          onClick={() => void load()}
+        >
+          {t("notify.refresh")}
+        </button>
+      </div>
       {state.items.length > 0 && (
         <ul className="item-list notification-list">
           {state.items.map((notification) => (

@@ -226,7 +226,8 @@ export function TimeWindowsSection() {
             </ol>
           )}
           <p className="form-hint">{t("windows.midnightHint")}</p>
-          <div className="btn-row">
+          {/* Add window under the list, in the middle; Save windows on the right (redesign-web-shell TD-015). */}
+          <div className="btn-row btn-row--center">
             <button
               type="button"
               className="btn-secondary"
@@ -237,6 +238,8 @@ export function TimeWindowsSection() {
             >
               {t("windows.add")}
             </button>
+          </div>
+          <div className="btn-row btn-row--end">
             <button type="submit" className="btn-primary" disabled={saving}>
               {t("windows.save")}
             </button>

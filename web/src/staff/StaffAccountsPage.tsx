@@ -4,8 +4,19 @@ import { Loading } from "../consultation/shared";
 import { formatLisbonDateTime } from "../format/time";
 import { useI18n } from "../i18n";
 import type { TranslationKey } from "../i18n/en";
+import { useListSearch } from "../shell/ListSearch";
+import { PasswordInput } from "../shell/PasswordInput";
+import { useShowMore } from "../shell/ShowMore";
 import { staffAccountBody, type StaffAccountDraft } from "./rules";
-import { StaffReadError, useStaff, useStaffResource, useStaffWrite, WriteFeedback } from "./shared";
+import {
+  StaffReadError,
+  StaffTitle,
+  TableScroll,
+  useStaff,
+  useStaffResource,
+  useStaffWrite,
+  WriteFeedback,
+} from "./shared";
 
 const EMPTY: StaffAccountDraft = { email: "", displayName: "", password: "", repeatPassword: "" };
 
@@ -55,9 +66,8 @@ function StaffAccountForm({ busy, onSubmit }: { busy: boolean; onSubmit: (body: 
       </label>
       <label className="form-field">
         <span>{t("staff.accounts.password")}</span>
-        <input
+        <PasswordInput
           className="form-input"
-          type="password"
           autoComplete="new-password"
           aria-describedby={passwordHint}
           value={draft.password}
@@ -82,9 +92,11 @@ function StaffAccountForm({ busy, onSubmit }: { busy: boolean; onSubmit: (body: 
           {t(rule)}
         </p>
       )}
-      <button type="submit" className="btn-primary" disabled={busy}>
-        {busy ? t("staff.sending") : t("staff.accounts.createSubmit")}
-      </button>
+      <div className="btn-row btn-row--end">
+        <button type="submit" className="btn-primary" disabled={busy}>
+          {busy ? t("staff.sending") : t("staff.accounts.createSubmit")}
+        </button>
+      </div>
     </form>
   );
 }
@@ -97,6 +109,16 @@ export function StaffAccountsPage() {
   const { busy, feedback, run } = useStaffWrite();
   const [formKey, setFormKey] = useState(0);
   const [created, setCreated] = useState<string | null>(null);
+  // Searched in the browser, by name or email (redesign-web-shell TD-014, TD-017).
+  const accountSearch = useListSearch(
+    list.data,
+    (account) => `${account.display_name} ${account.email}`,
+    t("staff.accounts.search")
+  );
+  const { visible: shownAccounts, more: shownAccountsMore, listRef: shownAccountsRef } = useShowMore(
+    accountSearch.results,
+    accountSearch.query
+  );
 
   const create = (body: RegisterAccountInput) => {
     setCreated(null);
@@ -114,10 +136,10 @@ export function StaffAccountsPage() {
 
   return (
     <>
-      <section className="card" aria-labelledby="page-heading">
-        <h2 id="page-heading">{t("staff.accounts.title")}</h2>
-        <h3>{t("staff.accounts.create")}</h3>
-        <p className="form-hint">{t("staff.accounts.createHint")}</p>
+      <StaffTitle>{t("staff.accounts.title")}</StaffTitle>
+      <section className="card" aria-labelledby="staff-account-create-heading">
+        <h3 id="staff-account-create-heading">{t("staff.accounts.create")}</h3>
+        <p className="form-hint staff-form-lead">{t("staff.accounts.createHint")}</p>
         <StaffAccountForm key={formKey} busy={busy} onSubmit={create} />
         {feedback?.kind === "done" && created ? (
           <div className="feedback-ok" role="status">
@@ -131,25 +153,48 @@ export function StaffAccountsPage() {
         )}
       </section>
       <section className="card" aria-labelledby="staff-account-list-heading">
-        <h2 id="staff-account-list-heading">{t("staff.accounts.listTitle")}</h2>
+        <h3 id="staff-account-list-heading">{t("staff.accounts.listTitle")}</h3>
+        {accountSearch.form}
         {list.error ? (
           <StaffReadError error={list.error} onRetry={list.reload} />
         ) : list.loading || !list.data ? (
           <Loading />
         ) : list.data.length === 0 ? (
           <p>{t("staff.accounts.none")}</p>
+        ) : shownAccounts.length === 0 ? (
+          accountSearch.noMatch
         ) : (
-          <ul className="item-list staff-list">
-            {list.data.map((account) => (
-              <li key={account.account_id} data-testid="staff-account">
-                <h3>{account.display_name}</h3>
-                <p>{account.email}</p>
-                <p className="form-hint">
-                  {t("staff.accounts.createdAt")}: {formatLisbonDateTime(account.created_at, locale)}
-                </p>
-              </li>
-            ))}
-          </ul>
+          <>
+            <TableScroll>
+              <table className="data-table staff-table">
+                <thead>
+                  <tr>
+                    <th scope="col">{t("staff.accounts.displayName")}</th>
+                    <th scope="col">{t("staff.accounts.email")}</th>
+                    <th scope="col">{t("staff.accounts.createdAt")}</th>
+                  </tr>
+                </thead>
+                <tbody ref={shownAccountsRef}>
+                  {shownAccounts.map((account) => (
+                    <tr key={account.account_id} data-testid="staff-account">
+                      <th scope="row">
+                        <span className="staff-table__text">
+                          {account.display_name}
+                        </span>
+                      </th>
+                      <td>
+                        <span className="staff-table__text">
+                          {account.email}
+                        </span>
+                      </td>
+                      <td className="staff-table__nowrap">{formatLisbonDateTime(account.created_at, locale)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </TableScroll>
+            {shownAccountsMore}
+          </>
         )}
       </section>
     </>

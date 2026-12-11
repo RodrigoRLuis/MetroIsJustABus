@@ -1,16 +1,70 @@
+/*
+ * Colour tokens (redesign-web-shell TD-005). Every colour of the app is defined here, once per theme; no rule
+ * below names a colour. Brand yellow #FCBD1B and near-black #141513 come from the Metro Mondego logo's colours
+ * only. src/theme/palette.test.ts checks the pairs the app uses against WCAG 2.1 AA in both themes.
+ */
+/* The scrollbar's space is kept even when a page is shorter than the window, so a screen that is briefly short while
+   it loads does not shift sideways as the scrollbar goes and comes back. */
+html {
+  scrollbar-gutter: stable;
+}
+
 :root {
-  --bg: #f6f8fa;
-  --surface: #ffffff;
-  --text: #111827;
-  --muted: #4b5563;
-  --primary: #0f4c81;
-  --primary-contrast: #ffffff;
-  --border: #d1d5db;
+  color-scheme: light;
+  --brand: #fcbd1b;
+  --on-brand: #141513;
+  --brand-text: #8a6100;
+  --bg: #ffffff;
+  --surface: #f4f4f5;
+  --border: #d4d4d8;
+  --input-border: #71717a;
+  --text: #18181b;
+  --text-muted: #52525b;
+  --focus: #141513;
+  --danger: #b3261e;
+  --danger-solid: #b3261e;
+  --on-danger: #ffffff;
+  --badge: #d93025;
+  --on-badge: #ffffff;
   --ok-bg: #ecfdf5;
   --ok-text: #065f46;
+  --ok-border: #a7f3d0;
   --warn-bg: #fef2f2;
   --warn-text: #991b1b;
   --warn-border: #fca5a5;
+  --planned-bg: #fffbeb;
+  --planned-text: #92400e;
+  --planned-border: #fcd34d;
+  --shadow: 0 0.5rem 1.5rem rgb(20 21 19 / 0.15);
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --brand: #fcbd1b;
+  --on-brand: #141513;
+  --brand-text: #fcbd1b;
+  --bg: #141513;
+  --surface: #1e1f22;
+  --border: #3f3f46;
+  --input-border: #8a8a93;
+  --text: #f4f4f5;
+  --text-muted: #a1a1aa;
+  --focus: #fcbd1b;
+  --danger: #f28b82;
+  --danger-solid: #b3261e;
+  --on-danger: #ffffff;
+  --badge: #d93025;
+  --on-badge: #ffffff;
+  --ok-bg: #10291f;
+  --ok-text: #6ee7b7;
+  --ok-border: #2f6b55;
+  --warn-bg: #3b1517;
+  --warn-text: #fca5a5;
+  --warn-border: #7f2a2e;
+  --planned-bg: #2e2410;
+  --planned-text: #fcd34d;
+  --planned-border: #7a5a12;
+  --shadow: 0 0.5rem 1.5rem rgb(0 0 0 / 0.5);
 }
 
 * {
@@ -25,93 +79,361 @@ body {
   line-height: 1.5;
 }
 
+h2 {
+  margin-top: 0;
+  line-height: 1.25;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* ---- Shell: top bar, primary navigation, menu (TD-001, TD-002, TD-008) ---- */
+
 .app-shell {
   min-height: 100vh;
   display: flex;
   flex-direction: column;
 }
 
-.app-header {
-  background: var(--primary);
-  color: var(--primary-contrast);
-  padding: 0.75rem 1rem;
-  display: flex;
-  flex-direction: column;
+.top-bar {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  background: var(--surface);
+  border-bottom: 0.25rem solid var(--brand);
+}
+
+/* Phones: three columns, the logo centred between the bell or Sign in and the menu (TD-013). The navigation is the
+   bottom bar there, out of this row. */
+.top-bar__inner {
+  max-width: 72rem;
+  margin: 0 auto;
+  padding: 0.375rem 1rem;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
   gap: 0.5rem;
 }
 
-.app-header__top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.5rem;
+.top-bar__inner .app-brand {
+  grid-column: 2;
+  grid-row: 1;
 }
 
 .app-brand {
   margin: 0;
   font-size: 1.125rem;
-  font-weight: 700;
+  font-weight: 800;
+  letter-spacing: -0.01em;
 }
 
-.area-badge {
-  font-size: 0.75rem;
-  padding: 0.125rem 0.5rem;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.2);
-}
-
-.lang-switcher {
+.app-brand a {
+  color: var(--text);
+  text-decoration: none;
   display: inline-flex;
-  gap: 0.25rem;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 2.75rem;
 }
 
-.lang-btn {
+/* 64 px on phones and 72 px on wide screens, 44 and 48 px once the page is scrolled down (TD-013). */
+.app-brand__logo {
+  display: block;
+  height: 4rem;
+  width: auto;
+  transition: height 0.2s ease;
+}
+
+.top-bar--compact .app-brand__logo {
+  height: 2.75rem;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .app-brand__logo {
+    transition: none;
+  }
+}
+
+.account-area {
+  display: contents;
+}
+
+.account-area__lead {
+  grid-column: 1;
+  grid-row: 1;
+  justify-self: start;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.account-area .account-menu {
+  grid-column: 3;
+  grid-row: 1;
+  justify-self: end;
+}
+
+/* Phone first: the primary navigation is a bottom bar of equal targets, three or, for staff, four (TD-017). */
+.app-nav {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 20;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  background: var(--surface);
+  border-top: 1px solid var(--border);
+}
+
+.app-nav .nav-link {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.125rem;
+  min-height: 3.5rem;
+  padding: 0.375rem 0.25rem;
+  color: var(--text);
+  text-decoration: none;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  text-align: center;
+}
+
+.app-nav .nav-link--active {
+  background: var(--brand);
+  color: var(--on-brand);
+  /* The fill alone is 1.6:1 against the light bar; the underline marks the state at 10.8:1 (WCAG 1.4.11). */
+  box-shadow: inset 0 -0.1875rem 0 var(--on-brand);
+}
+
+.icon {
+  width: 1.25rem;
+  height: 1.25rem;
+  flex: none;
+}
+
+.icon-button {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  width: 2.75rem;
+  height: 2.75rem;
+  border-radius: 999px;
+  color: var(--text);
   background: transparent;
-  color: var(--primary-contrast);
-  border: 1px solid rgba(255, 255, 255, 0.5);
-  border-radius: 0.25rem;
-  padding: 0.25rem 0.5rem;
-  font-size: 0.75rem;
+  border: 1px solid transparent;
   cursor: pointer;
 }
 
-.lang-btn[aria-pressed="true"] {
-  background: var(--primary-contrast);
-  color: var(--primary);
+.icon-button:hover {
+  border-color: var(--input-border);
+}
+
+.icon-button.nav-link--active {
+  background: var(--brand);
+  color: var(--on-brand);
+}
+
+.badge {
+  position: absolute;
+  top: 0.125rem;
+  right: 0.125rem;
+  min-width: 1.25rem;
+  height: 1.25rem;
+  padding: 0 0.25rem;
+  border-radius: 999px;
+  background: var(--badge);
+  color: var(--on-badge);
+  font-size: 0.75rem;
+  font-weight: 700;
+  line-height: 1.25rem;
+  text-align: center;
+}
+
+.avatar {
+  display: inline-grid;
+  place-items: center;
+  width: 2.75rem;
+  height: 2.75rem;
+  border-radius: 999px;
+  background: var(--brand);
+  color: var(--on-brand);
+  border: 2px solid var(--brand);
+  font-weight: 800;
+  cursor: pointer;
+}
+
+/* The visitors' gear: the same round button, quieter than the brand-coloured avatar. */
+.avatar--gear {
+  background: var(--surface);
+  color: var(--text);
+  border-color: var(--border);
+}
+
+/* The picture is a block inside a centred grid, so the gear sits in the middle of the circle rather than on the
+   text baseline, which put it 2 px high. */
+.avatar > span[aria-hidden="true"] {
+  display: grid;
+  place-items: center;
+}
+
+.avatar .icon {
+  display: block;
+}
+
+.avatar[aria-expanded="true"] {
+  border-color: var(--text);
+}
+
+.account-menu {
+  position: relative;
+}
+
+.account-menu__choices {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.account-menu__panel {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 0.5rem);
+  z-index: 30;
+  width: min(18rem, calc(100vw - 2rem));
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 0.75rem;
+  box-shadow: var(--shadow);
+  padding: 0.5rem;
+}
+
+.account-menu__who {
+  padding: 0.5rem 0.75rem;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 0.25rem;
+}
+
+.account-menu__who strong,
+.account-menu__who span {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
+.account-menu__who span {
+  color: var(--text-muted);
+  font-size: 0.875rem;
+}
+
+.account-menu__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.account-menu__item {
+  display: flex;
+  width: 100%;
+  min-height: 2.75rem;
+  align-items: center;
+  padding: 0.5rem 0.75rem;
+  border-radius: 0.5rem;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.account-menu__item:hover {
+  background: var(--surface);
+}
+
+.account-menu__section {
+  padding: 0.25rem 0 0;
+  border-top: 1px solid var(--border);
+  margin-top: 0.25rem;
+}
+
+/* The visitor's menu starts with the language and theme: no rule above its first section. */
+.account-menu__panel > .account-menu__section:first-child {
+  border-top: 0;
+  margin-top: 0;
+}
+
+/* The theme choice is not an item, so it carries the items' inner padding itself. */
+.account-menu__section--padded {
+  padding: 0.5rem 0.75rem;
+}
+
+.segmented {
+  display: inline-flex;
+  border: 1px solid var(--input-border);
+  border-radius: 0.5rem;
+  overflow: hidden;
+}
+
+.segmented button {
+  min-height: 2.25rem;
+  padding: 0.25rem 0.625rem;
+  border: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.875rem;
+  cursor: pointer;
+}
+
+.segmented button + button {
+  border-left: 1px solid var(--input-border);
+}
+
+.segmented button[aria-pressed="true"] {
+  background: var(--brand);
+  color: var(--on-brand);
   font-weight: 700;
 }
 
-.app-nav {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.375rem;
-}
-
-.nav-link {
-  color: var(--primary-contrast);
-  text-decoration: none;
-  padding: 0.375rem 0.625rem;
-  border-radius: 0.375rem;
-  font-size: 0.875rem;
-  background: rgba(255, 255, 255, 0.1);
-}
-
-.nav-link--active {
-  background: var(--primary-contrast);
-  color: var(--primary);
+.segmented-label {
+  display: block;
+  font-size: 0.8125rem;
   font-weight: 600;
+  color: var(--text-muted);
+  margin-bottom: 0.25rem;
 }
 
-.nav-link:focus-visible,
-button:focus-visible {
-  outline: 2px solid #fbbf24;
-  outline-offset: 2px;
+.btn-sign-in {
+  min-height: 2.75rem;
+  padding: 0.5rem 1rem;
+  border-radius: 999px;
+  border: 1px solid var(--brand);
+  background: var(--brand);
+  color: var(--on-brand);
+  font-weight: 700;
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
 }
 
 .app-main {
   flex: 1;
   width: 100%;
-  max-width: 960px;
+  max-width: 60rem;
   margin: 0 auto;
   padding: 1rem;
   display: flex;
@@ -119,54 +441,196 @@ button:focus-visible {
   gap: 1rem;
 }
 
+/* The page footer, holding only the logo's notice (TD-013): after the content, at the bottom of a short page. On
+   phones it keeps room for the bottom bar. */
+.app-footer {
+  width: 100%;
+  max-width: 60rem;
+  margin: 0 auto;
+  padding: 0.5rem 1rem 5rem;
+}
+
 .card {
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 0.5rem;
+  border-radius: 0.75rem;
   padding: 1rem;
 }
 
-.degraded-banner {
-  background: var(--warn-bg);
-  color: var(--warn-text);
-  border: 1px solid var(--warn-border);
-  border-radius: 0.5rem;
-  padding: 0.75rem 1rem;
-  display: flex;
-  flex-direction: column;
+/* A box's first heading or text starts at its padding: its own top margin doubled the space above it. */
+.card > :first-child {
+  margin-top: 0;
+}
+
+a:focus-visible,
+button:focus-visible,
+select:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+@media (min-width: 48rem) {
+  .top-bar__inner {
+    padding: 0.5rem 1.5rem;
+  }
+
+  .top-bar__inner {
+    display: flex;
+    gap: 1rem;
+  }
+
+  .app-brand__logo {
+    height: 4.5rem;
+  }
+
+  .top-bar--compact .app-brand__logo {
+    height: 3rem;
+  }
+
+  .account-area,
+  .account-area__lead {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+  }
+
+  /* Wide screens: the same navigation sits in the top bar, centred between the name and the account area. */
+  .app-nav {
+    position: static;
+    display: flex;
+    justify-content: center;
+    gap: 0.25rem;
+    flex: 1;
+    background: transparent;
+    border-top: 0;
+  }
+
+  .app-nav .nav-link {
+    flex-direction: row;
+    min-height: 2.75rem;
+    padding: 0.375rem 0.875rem;
+    border-radius: 999px;
+    font-size: 0.9375rem;
+  }
+
+  .app-main {
+    padding: 1.5rem;
+  }
+
+  .app-footer {
+    padding: 0.5rem 1.5rem 1.5rem;
+  }
+}
+
+/* ---- Home page (TD-006) ---- */
+
+.hero {
+  background: var(--brand);
+  color: var(--on-brand);
+  border-radius: 0.75rem;
+  padding: 1.5rem 1rem;
+}
+
+.hero h2 {
+  font-size: 1.5rem;
+  margin: 0 0 0.5rem;
+}
+
+.hero p {
+  margin: 0 0 1rem;
+}
+
+/* Every quick action is as tall as the tallest, in one row or stacked: a longer label, as in Portuguese, wraps
+   without making its button stand out. */
+.quick-actions {
+  display: grid;
+  grid-template-columns: 1fr;
+  grid-auto-rows: 1fr;
   gap: 0.5rem;
-}
-
-.degraded-banner__list {
+  list-style: none;
   margin: 0;
-  padding-left: 1.25rem;
-  font-size: 0.875rem;
+  padding: 0;
 }
 
-.btn-secondary {
-  align-self: flex-start;
-  background: var(--surface);
-  color: var(--text);
-  border: 1px solid var(--border);
-  border-radius: 0.375rem;
-  padding: 0.375rem 0.75rem;
-  cursor: pointer;
+.quick-actions li {
+  display: flex;
 }
+
+.quick-actions a {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 0.5rem;
+  min-height: 3rem;
+  padding: 0.5rem 0.875rem;
+  border-radius: 0.5rem;
+  background: var(--bg);
+  color: var(--text);
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.home-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 1rem;
+}
+
+.home-grid .card h3 {
+  margin: 0 0 0.5rem;
+  font-size: 1.0625rem;
+}
+
+@media (min-width: 48rem) {
+  .hero {
+    padding: 2rem;
+  }
+
+  .quick-actions {
+    grid-template-columns: repeat(3, 1fr);
+  }
+
+  .home-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+
+  /* A block alone on the last row, as with an odd number of blocks, fills the row rather than half of it:
+     a visitor's disruptions, or a passenger's followed lines under the two blocks above. */
+  .home-grid > :last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+  }
+}
+
+/* ---- System status (TD-007) ---- */
 
 .status-grid {
   display: grid;
   grid-template-columns: 1fr;
   gap: 0.5rem;
+  list-style: none;
+  margin: 0 0 1rem;
+  padding: 0;
 }
 
 .status-item {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
+  gap: 0.25rem 0.5rem;
   padding: 0.5rem 0.75rem;
-  border-radius: 0.375rem;
+  border-radius: 0.5rem;
   border: 1px solid var(--border);
+  background: var(--bg);
   font-size: 0.875rem;
+}
+
+.status-item__detail {
+  flex-basis: 100%;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
 }
 
 .status-pill--ready {
@@ -183,14 +647,53 @@ button:focus-visible {
   border-radius: 999px;
 }
 
-@media (min-width: 768px) {
-  .app-header {
-    padding: 1rem 1.5rem;
-  }
+/* ---- Notifications read state (TD-004) ---- */
 
-  .status-grid {
-    grid-template-columns: repeat(3, 1fr);
+/* Each notification is a stack: its title, its details, then when it happened. The unread bar sits beside the
+   whole item with room on both sides, and the list starts below the screen's description. */
+.item-list.notification-list {
+  margin-top: 0.75rem;
+}
+
+.item-list.notification-list li {
+  display: block;
+  padding: 0.75rem 0;
+}
+
+.item-list.notification-list li.notification--unread {
+  border-left: 0.25rem solid var(--brand);
+  padding-left: 0.875rem;
+}
+
+.notification__title {
+  margin: 0;
+  line-height: 1.6;
+}
+
+/* On phones the tags sit on their own line above the sentence, which then wraps from the left edge. */
+@media (max-width: 47.99rem) {
+  .notification__title strong {
+    display: block;
+    margin-top: 0.375rem;
   }
+}
+
+.notification__unread {
+  background: var(--brand);
+  color: var(--on-brand);
+  border-color: var(--brand);
+}
+
+/* ---- Shared controls and screens ---- */
+
+.btn-secondary {
+  align-self: flex-start;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--input-border);
+  border-radius: 0.375rem;
+  padding: 0.375rem 0.75rem;
+  cursor: pointer;
 }
 
 .tab-group {
@@ -217,24 +720,63 @@ button:focus-visible {
 .form-input {
   width: 100%;
   padding: 0.5rem 0.625rem;
-  border: 1px solid var(--border);
+  border: 1px solid var(--input-border);
   border-radius: 0.375rem;
   font-size: 1rem;
-  background: var(--surface);
+  background: var(--bg);
   color: var(--text);
+}
+
+/* A password field with its show button inside the box, on the right (redesign-web-shell TD-018). The input keeps
+   room for it, so typed text never runs under the button. */
+.password-field {
+  position: relative;
+  display: block;
+}
+
+.password-field .form-input {
+  padding-right: 2.75rem;
+}
+
+.password-field__toggle {
+  position: absolute;
+  top: 50%;
+  right: 0.25rem;
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  padding: 0;
+  border: 0;
+  border-radius: 0.25rem;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.password-field__toggle:hover,
+.password-field__toggle[aria-pressed="true"] {
+  color: var(--text);
+}
+
+.password-field__toggle:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 0;
 }
 
 .form-hint {
   font-size: 0.75rem;
-  color: var(--muted);
+  color: var(--text-muted);
   font-weight: 400;
 }
 
 .btn-primary {
   align-self: flex-start;
-  background: var(--primary);
-  color: var(--primary-contrast);
-  border: 1px solid var(--primary);
+  background: var(--brand);
+  color: var(--on-brand);
+  border: 1px solid var(--brand);
   border-radius: 0.375rem;
   padding: 0.5rem 1rem;
   font-weight: 600;
@@ -243,9 +785,9 @@ button:focus-visible {
 
 .btn-danger {
   align-self: flex-start;
-  background: #b91c1c;
-  color: #ffffff;
-  border: 1px solid #991b1b;
+  background: var(--danger-solid);
+  color: var(--on-danger);
+  border: 1px solid var(--danger-solid);
   border-radius: 0.375rem;
   padding: 0.5rem 1rem;
   font-weight: 600;
@@ -262,7 +804,7 @@ button:focus-visible {
 .feedback-ok {
   background: var(--ok-bg);
   color: var(--ok-text);
-  border: 1px solid #a7f3d0;
+  border: 1px solid var(--ok-border);
   border-radius: 0.375rem;
   padding: 0.5rem 0.75rem;
   margin-bottom: 0.75rem;
@@ -277,6 +819,53 @@ button:focus-visible {
   margin-bottom: 0.75rem;
 }
 
+/*
+ * Every message box keeps a space from what comes before it as well as after it, so one that appears under a form
+ * or a link never touches it; in a stack the gap already does that (redesign-web-shell TD-021). Its own paragraphs
+ * keep no outer margin, so the box has the same padding above and below its text.
+ */
+.feedback-ok,
+.feedback-error,
+.feedback-warning {
+  margin-top: 0.75rem;
+}
+
+:is(.form-stack, .btn-row, .board-none) > :is(.feedback-ok, .feedback-error, .feedback-warning),
+.card > :is(.feedback-ok, .feedback-error, .feedback-warning):first-child,
+.staff-table__feedback :is(.feedback-ok, .feedback-error) {
+  margin-top: 0;
+}
+
+.staff-table__feedback :is(.feedback-ok, .feedback-error) {
+  margin-bottom: 0;
+}
+
+:is(.feedback-ok, .feedback-error, .feedback-warning, .purchase-confirm) > :first-child {
+  margin-top: 0;
+}
+
+:is(.feedback-ok, .feedback-error, .feedback-warning, .purchase-confirm) > :last-child {
+  margin-bottom: 0;
+}
+
+.feedback-list {
+  margin: 0.25rem 0 0;
+  padding-left: 1.25rem;
+}
+
+/* While no trip runs, the message and Check again share one line, the button on the right. */
+.board-none {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.board-none > p {
+  margin: 0;
+}
+
 .profile-list {
   display: grid;
   grid-template-columns: auto 1fr;
@@ -285,9 +874,15 @@ button:focus-visible {
   font-size: 0.875rem;
 }
 
+/* The account's details, in the same centred column as the forms under them, sharing their left edge. */
+.profile-list--centred {
+  max-width: 28rem;
+  margin-inline: auto;
+}
+
 .profile-list dt {
   font-weight: 600;
-  color: var(--muted);
+  color: var(--text-muted);
 }
 
 .profile-list dd {
@@ -302,11 +897,6 @@ button:focus-visible {
 
 /* ---- Network and disruption consultation (FR-INF, NFR-USA-02) ---- */
 
-:root {
-  --planned-bg: #fffbeb;
-  --planned-text: #92400e;
-  --planned-border: #fcd34d;
-}
 
 .item-list {
   list-style: none;
@@ -335,9 +925,8 @@ button:focus-visible {
   display: list-item;
 }
 
-.item-list a,
-.timetable a {
-  color: var(--primary);
+a {
+  color: var(--brand-text);
 }
 
 .line-code {
@@ -345,8 +934,8 @@ button:focus-visible {
   min-width: 2rem;
   padding: 0 0.375rem;
   border-radius: 0.25rem;
-  background: var(--primary);
-  color: var(--primary-contrast);
+  background: var(--brand);
+  color: var(--on-brand);
   text-align: center;
   font-weight: 700;
 }
@@ -426,7 +1015,7 @@ button:focus-visible {
 
 .next-day {
   font-size: 0.8125rem;
-  color: var(--muted);
+  color: var(--text-muted);
 }
 
 .time--late {
@@ -438,8 +1027,10 @@ button:focus-visible {
   text-decoration: line-through;
 }
 
-/* Wide timetables scroll inside the card on phone screens; tabindex makes the region keyboard-scrollable. */
+/* Wide timetables scroll inside the card on phone screens; tabindex makes the region keyboard-scrollable. Positioned,
+   so a visually hidden column heading (absolute) is clipped with the table instead of widening the page on a phone. */
 .table-scroll {
+  position: relative;
   overflow-x: auto;
   margin: 0.5rem 0;
 }
@@ -471,13 +1062,293 @@ button:focus-visible {
   margin-bottom: 0.75rem;
 }
 
-.filter-row .form-field {
+.filter-row .form-field,
+.search-form .form-field {
   flex: 1 1 12rem;
+}
+
+/* The button sits on the input's baseline, at the input's height: .btn-primary's own align-self: flex-start lifted
+   it to the label's line (TD-012). */
+.search-form > button,
+.filter-row > button {
+  align-self: flex-end;
+}
+
+.search-form .form-input,
+.search-form > button {
+  min-height: 2.75rem;
+}
+
+/* A link that looks like a button, such as "Sign in to buy". */
+.btn-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.75rem;
+  text-decoration: none;
+}
+
+/* Tabs of one screen (Lines | Stops, Buy tickets | My tickets): equal halves spanning the content column, joined
+   in the middle (TD-010). The open tab is filled; the underline marks it at 10.8:1, as the fill alone is 1.6:1 on
+   the light surface (WCAG 1.4.11). */
+.sub-tabs {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  border: 1px solid var(--input-border);
+  border-radius: 0.5rem;
+  overflow: hidden;
+  background: var(--surface);
+}
+
+.sub-tab {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 3rem;
+  padding: 0.5rem 1rem;
+  color: var(--text);
+  font-weight: 700;
+  text-align: center;
+  text-decoration: none;
+}
+
+.sub-tab + .sub-tab {
+  border-left: 1px solid var(--input-border);
+}
+
+.sub-tab.nav-link--active {
+  background: var(--brand);
+  color: var(--on-brand);
+  box-shadow: inset 0 -0.1875rem 0 var(--on-brand);
+}
+
+/* Inside the edge, which the rounded corners would otherwise clip. */
+.sub-tab:focus-visible {
+  outline-offset: -3px;
+}
+
+/* The logo's notice, in the page footer (TD-013). */
+.disclaimer {
+  margin: 0;
+  font-size: 0.75rem;
+  color: var(--text-muted);
+}
+
+/* The disruptions' search: words, then the period's days and times, then Search, one form applied together
+   (TD-016). It stays under the top bar on wide screens only: on a phone its rows would cover half the window. */
+/* A day is wider than its time, so each day sits beside its time and a tap lands on the day's first part even on
+   a phone; at 154 px a tap in the middle reached the month. */
+.disruption-search .disruption-search__day {
+  flex: 2 1 12rem;
+}
+
+.disruption-search .disruption-search__time {
+  flex: 1 1 7rem;
+}
+
+.disruption-search .disruption-search__words,
+.disruption-search__hint {
+  flex-basis: 100%;
+}
+
+.disruption-search__hint {
+  margin: 0;
+}
+
+.disruption-search > button {
+  margin-left: auto;
+}
+
+@media (min-width: 48rem) {
+  .disruption-search {
+    position: sticky;
+    top: var(--top-bar-h, 0);
+    z-index: 10;
+    background: var(--surface);
+    padding: 0.5rem 0;
+    border-bottom: 1px solid var(--border);
+  }
+}
+
+.show-more {
+  margin: 0.75rem 0 0;
+  text-align: center;
+}
+
+/* A list's search form stays under the top bar while the list scrolls by (TD-014). --top-bar-h is the bar's height,
+   kept by the shell; the card's colour hides the items passing under the form. */
+.search-form--sticky {
+  position: sticky;
+  top: var(--top-bar-h, 0);
+  z-index: 10;
+  background: var(--surface);
+  padding: 0.5rem 0;
+  border-bottom: 1px solid var(--border);
+}
+
+/* Button rows placed to the right or in the middle of the card (TD-015). */
+.btn-row--end {
+  justify-content: flex-end;
+}
+
+.btn-row--center {
+  justify-content: center;
+}
+
+/* A field with its button to the right, on the field's baseline; under it on a narrow screen (TD-015). */
+/* A form centred in its card, as the staff forms are, its buttons under the fields on the right (TD-015). */
+.form-stack--centred {
+  width: 100%;
+  margin-inline: auto;
+}
+
+.inline-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.5rem;
+}
+
+.inline-form .form-field {
+  flex: 1 1 8rem;
+}
+
+.inline-form .form-input,
+.inline-form > button {
+  min-height: 2.75rem;
+}
+
+.inline-form > button {
+  align-self: flex-end;
+}
+
+/* Text with its action to the right, such as Delete account (TD-015). */
+.split-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.split-row > p {
+  flex: 1 1 9rem;
+  margin: 0;
+}
+
+.split-row > button {
+  align-self: center;
+}
+
+/* The lines table: codes, links and disruption notes in columns (TD-014). */
+.line-table th,
+.line-table td {
+  padding: 0.5rem;
+  vertical-align: middle;
+}
+
+/* The code keeps to one line; the code and disruption columns are only as wide as their content, and the line's
+   name takes the rest. */
+.line-table tbody th {
+  white-space: nowrap;
+}
+
+.line-table th:first-child,
+.line-table td:last-child,
+.line-table thead th:last-child {
+  width: 1%;
+}
+
+/* The stops table: the name is the first column and takes the width, as the line's name does. */
+.stop-table th:first-child {
+  width: auto;
+}
+
+.stop-table tbody th {
+  white-space: normal;
+  font-weight: 400;
+}
+
+/* Every row the same height (TD-010): a name keeps to two lines, ending in "…" past them (its link's name stays
+   whole), and a disruption note to one line. */
+.line-table tbody tr {
+  height: 3.75rem;
+}
+
+.line-table__name {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+}
+
+.line-table .disruption-badge {
+  white-space: nowrap;
+}
+
+.line-table tbody tr:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
+/* The home block's disruptions in effect: as tall as the first three, the rest scroll inside (TD-006). The list is
+   the items' offset parent, so the shell can measure where the third one ends. */
+.home-disruptions {
+  position: relative;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.home-disruptions--scroll {
+  max-height: 24rem;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-right: 0.25rem;
+}
+
+.home-disruptions--scroll:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+/* The first item a "Show more" press revealed takes the focus (TD-011). */
+.item-list li:focus-visible,
+.notice-list li:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
 }
 
 .form-field--inline {
   max-width: 14rem;
   margin-bottom: 0.5rem;
+}
+
+/* A choice in a list of choices, such as a disruption's lines, takes the list's width: at 14rem a line's name wrapped
+   long before the end of its box. */
+.choice-list .form-field--inline {
+  display: flex;
+  align-items: baseline;
+  gap: 0.375rem;
+  max-width: none;
+  margin-bottom: 0;
+}
+
+/* An audit entry reads top to bottom: what changed, the item, who, the IDs, then the saved result under them, rather
+   than flowing as one line that put "Saved result" after the IDs (redesign-web-shell TD-017). */
+.item-list li.audit-entry {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.25rem;
+}
+
+.audit-entry p {
+  margin: 0;
+}
+
+.audit-entry details {
+  margin-top: 0.25rem;
 }
 
 /* An audit entry's snapshot: raw JSON that scrolls inside the card on phone screens (#145). */
@@ -495,18 +1366,50 @@ button:focus-visible {
 .table-scroll:focus-visible,
 .form-input:focus-visible,
 a:focus-visible {
-  outline: 2px solid #fbbf24;
+  outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
 
 /* Ticket screens: each type or ticket is a block; the ID wraps on phone screens. */
+/* A ticket card is two columns: the title and details on the left, its one button (Buy, Board) on the right,
+   centred on the card's height. A panel that replaces the button, such as the price confirmation or the boarding
+   form, takes the card's full width below. The row layout of .item-list had put the button or the title beside
+   the details only when they fitted (TD-012). */
+.ticket-list li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 1rem;
+}
+
+.ticket-list li > * {
+  grid-column: 1 / -1;
+}
+
+.ticket-list li > h3,
+.ticket-list li > .profile-list {
+  grid-column: 1;
+}
+
+.ticket-list li > .btn-primary,
+.ticket-list li > .btn-secondary {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  align-self: center;
+}
+
 .ticket-list h3 {
   margin: 0 0 0.5rem;
   font-size: 1rem;
 }
 
+/* No margin under the details, so the button is centred on the text; a panel below brings its own space. */
 .ticket-list .profile-list {
-  margin-bottom: 0.75rem;
+  margin-bottom: 0;
+}
+
+.ticket-list li > :not(h3):not(.profile-list):not(.btn-primary):not(.btn-secondary) {
+  margin-top: 0.75rem;
 }
 
 .ticket-id {
@@ -563,34 +1466,496 @@ a:focus-visible {
 .notification__details {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.25rem 0.75rem;
-  margin: 0.25rem 0;
+  align-items: center;
+  gap: 0.25rem 0.5rem;
+  margin: 0.5rem 0 0;
 }
 
-/* Staff network and schedule screens (add-web-network-administration) */
-.staff-nav {
+/* The disruption's period always starts its own line, in the smaller text the times use. */
+.notification__window {
+  flex-basis: 100%;
+  font-size: 0.875rem;
+  color: var(--text-muted);
+}
+
+.notification__times {
+  margin: 0.5rem 0 0;
+}
+
+/* ---- Staff area (redesign-web-shell TD-017) ---- */
+
+/* A staff screen: the sections, the title, then its blocks. */
+.staff-area {
   display: flex;
-  flex-wrap: wrap;
-  gap: 0.375rem;
-  margin-bottom: 1rem;
+  flex-direction: column;
+  gap: 1rem;
 }
 
-.staff-nav .nav-link {
-  color: var(--primary);
-  border: 1px solid var(--primary);
+.page-title {
+  margin: 0;
+  font-size: 1.5rem;
+}
+
+/* The twelve sections as a grid of equal buttons joined by hairlines, as the screen tabs are: 3, 4 or 6 to a row, so
+   every row is full. The open one is filled; its underline marks it at 10.8:1, the fill alone being 1.6:1. */
+.staff-nav {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  grid-auto-rows: 1fr;
+  gap: 1px;
+  background: var(--input-border);
+  border: 1px solid var(--input-border);
+  border-radius: 0.5rem;
+  overflow: hidden;
+}
+
+.staff-nav__item {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 2.75rem;
+  padding: 0.375rem 0.5rem;
   background: var(--surface);
+  color: var(--text);
+  font-size: 0.875rem;
+  font-weight: 700;
+  line-height: 1.2;
+  text-align: center;
+  text-decoration: none;
 }
 
-.staff-nav .nav-link--active {
-  color: var(--primary-contrast);
-  background: var(--primary);
+.staff-nav__item:hover {
+  background: var(--bg);
 }
 
-.staff-menu .form-hint {
-  margin: 0.25rem 0 0;
+.staff-nav__item.nav-link--active {
+  background: var(--brand);
+  color: var(--on-brand);
+  box-shadow: inset 0 -0.1875rem 0 var(--on-brand);
 }
 
-.staff-list h3 {
+/* Inside the edge, which the rounded corners would otherwise clip. */
+.staff-nav__item:focus-visible {
+  outline-offset: -3px;
+}
+
+@media (min-width: 36rem) {
+  .staff-nav {
+    grid-template-columns: repeat(4, 1fr);
+  }
+}
+
+/* The grid stays under the top bar, with a band of the page's colour above it so the content scrolling by does not
+   show between the two, and the lists' search forms stick under it rather than under the top bar. */
+.staff-nav {
+  position: sticky;
+  top: calc(var(--top-bar-h, 0px) + 0.5rem);
+  z-index: 15;
+  box-shadow: 0 -0.5rem 0 0.0625rem var(--bg);
+}
+
+.staff-area .search-form--sticky {
+  top: calc(var(--top-bar-h, 0px) + var(--staff-nav-h, 0px) + 0.5rem);
+}
+
+/* Phones: its four rows would take a third of the window, so it slides up behind the top bar while the user scrolls
+   down and comes back when they scroll up; the search forms move up with it. Keyboard focus on a hidden tile brings the
+   grid back, so the keyboard never lands on something out of view; a tapped tile keeps focus without showing it
+   (:focus-visible), so it does not pin the grid. */
+@media (max-width: 47.99rem) {
+  .staff-nav,
+  .staff-area .search-form--sticky {
+    transition:
+      transform 0.2s ease,
+      top 0.2s ease;
+  }
+
+  .staff-area--nav-hidden .staff-nav:not(:has(:focus-visible)) {
+    transform: translateY(calc(-100% - 1rem));
+  }
+
+  .staff-area--nav-hidden:not(:has(.staff-nav :focus-visible)) .search-form--sticky {
+    top: var(--top-bar-h, 0px);
+  }
+}
+
+@media (max-width: 47.99rem) and (prefers-reduced-motion: reduce) {
+  .staff-nav,
+  .staff-area .search-form--sticky {
+    transition: none;
+  }
+}
+
+@media (min-width: 60rem) {
+  .staff-nav {
+    grid-template-columns: repeat(6, 1fr);
+  }
+}
+
+.staff-intro {
+  margin: 0;
+}
+
+/* Counts as a row of joined cells, each heading above its value, as the sections grid is drawn. */
+.stat-grid {
+  display: grid;
+  grid-template-columns: repeat(var(--stat-count, 4), minmax(0, 1fr));
+  gap: 1px;
+  margin: 0;
+  background: var(--border);
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  overflow: hidden;
+}
+
+/* Totals that follow a filter form, as the validations' under Apply filters, keep apart from it and from the list. */
+.stat-grid-region {
+  margin-block: 1.25rem 1rem;
+}
+
+.stat-grid > div {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.5rem;
+  background: var(--bg);
+  text-align: center;
+}
+
+.stat-grid dt {
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.stat-grid dd {
+  margin: 0;
+  font-size: 1.25rem;
+  font-weight: 700;
+}
+
+/* Forms sit in the middle of their block, their submit on the right of the fields (TD-015, TD-017). */
+.staff-area .form-stack {
+  width: 100%;
+  margin-inline: auto;
+}
+
+/* A period: From and To, each a day and an optional time, the day wider (redesign-web-shell TD-016, TD-017). On a
+   phone each day shares a row with its own time; a period of days alone keeps its two days side by side. */
+.period-fields {
+  display: grid;
+  grid-template-columns: 2fr 1fr 2fr 1fr;
+  gap: 0.5rem 0.75rem;
+  align-items: end;
+}
+
+.period-fields--days {
+  grid-template-columns: 1fr 1fr;
+}
+
+.period-fields__hint {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+
+@media (max-width: 40rem) {
+  .period-fields {
+    grid-template-columns: 2fr 1fr;
+  }
+
+  .period-fields--days {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+/* A hint paragraph belongs to the field above it: without this its default
+   margins add to the stack's gap and leave it floating between two fields. */
+.staff-area .form-stack > p.form-hint {
+  margin: -0.5rem 0 0;
+}
+
+/* A hint about the whole form sits above it, as wide as the centred form. */
+.staff-area .staff-form-lead {
+  max-width: 28rem;
+  margin-inline: auto;
+}
+
+.staff-area .staff-lookup {
+  max-width: 40rem;
+  margin-inline: auto;
+}
+
+.form-field--filter {
+  max-width: 28rem;
+  margin-bottom: 0.5rem;
+}
+
+/* Staff lists as tables: every row as tall as the others, names cut to two lines with "…" (their full text in the
+   title), and the row's buttons on the right. An item's edit form or confirmation opens in a row of its own below,
+   the one row that grows. */
+.staff-table th,
+.staff-table td {
+  padding: 0.5rem;
+  vertical-align: middle;
+}
+
+.staff-table tbody tr:not(.staff-table__panel) {
+  height: 3.75rem;
+}
+
+.staff-table tbody th {
+  font-weight: 600;
+}
+
+/* Names, codes, emails and the like are shown whole: they wrap, and the row grows past its 60 px only when one needs
+   it. A name column keeps a minimum width so it does not wrap a word to a line. */
+.staff-table__text {
+  display: block;
+  overflow-wrap: break-word;
+}
+
+.staff-table tbody th {
+  min-width: 9rem;
+}
+
+/* Free text that can run to paragraphs, a disruption's description or a ticket type's conditions, keeps to two lines
+   (or one, under a name), with the whole text as its title. */
+.staff-table__clamp,
+.staff-table__note {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+.staff-table__clamp--one,
+.staff-table__note {
+  -webkit-line-clamp: 1;
+  line-clamp: 1;
+}
+
+/* A note that is a fact, such as a ticket's purchase time, is shown whole: on one line, the column widening for it. */
+.staff-table__note--whole {
+  display: block;
+  overflow: visible;
+  white-space: nowrap;
+  -webkit-line-clamp: unset;
+  line-clamp: none;
+}
+
+.staff-table__note {
+  font-size: 0.75rem;
+  font-weight: 400;
+  color: var(--text-muted);
+}
+
+.staff-table__muted {
+  color: var(--text-muted);
+  font-size: 0.8125rem;
+}
+
+.staff-table__nowrap {
+  white-space: nowrap;
+}
+
+.staff-table__fit,
+.staff-table__actions {
+  width: 1%;
+  white-space: nowrap;
+}
+
+.staff-table__actions {
+  text-align: right;
+}
+
+.staff-table__actions .btn-row {
+  flex-wrap: nowrap;
+  justify-content: flex-end;
+}
+
+.staff-table__actions form {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.staff-table__window {
+  min-width: 12rem;
+  font-size: 0.8125rem;
+}
+
+.staff-table__id {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.75rem;
+  white-space: nowrap;
+}
+
+/* An ID that must stay whole and copyable in a narrow column: two lines of the monospace font. */
+.staff-table .staff-table__id--wrap {
+  min-width: 8.5rem;
+  max-width: 10rem;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.staff-table .staff-table__number {
+  width: 6rem;
+}
+
+.staff-table__panel > td {
+  background: var(--bg);
+  padding: 0.75rem;
+}
+
+.staff-panel-hint {
+  text-align: center;
+}
+
+/* A status badge reads as one token: never split "In effect now" over two lines. */
+.staff-table .status-tag {
+  white-space: nowrap;
+}
+
+/* Below 48rem a row of five to seven columns does not fit: the first column was squeezed until
+   names broke mid-word, and the buttons slid out of view. Each row becomes a block instead: the
+   item on its own line, then its values, the buttons on the right. A value that means nothing
+   without its column (a bare count, an ID) shows the column name from data-label. */
+@media (max-width: 47.99rem) {
+  .staff-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .staff-table,
+  .staff-table tbody {
+    display: block;
+  }
+
+  .staff-table tbody tr {
+    display: block;
+  }
+
+  .staff-table tbody tr:not(.staff-table__panel) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.25rem 0.75rem;
+    height: auto;
+    min-height: 3.75rem;
+    padding: 0.5rem;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .staff-table tbody tr:not(.staff-table__panel) > * {
+    display: block;
+    padding: 0;
+    border-bottom: 0;
+  }
+
+  /* Line one: the item and its buttons; line two: its values. A zero-height break between them
+     keeps every row the same shape however long its values are. */
+  .staff-table tbody tr:not(.staff-table__panel) > * {
+    order: 3;
+  }
+
+  /* Every row has one shape: the item's name on the left of line one and its state at the right edge, so the states
+     form a column; then its values; then its buttons, at the right of the last line (redesign-web-shell TD-017). */
+  .staff-table tbody tr:not(.staff-table__panel) > :first-child {
+    order: 0;
+    flex: 1 1 0;
+    min-width: 0;
+  }
+
+  /* At the top, level with the name's first line when the name wraps. */
+  .staff-table tbody tr:not(.staff-table__panel) > :first-child,
+  .staff-table tbody tr:not(.staff-table__panel) > .staff-table__status {
+    align-self: flex-start;
+  }
+
+  .staff-table tbody tr:not(.staff-table__panel) > .staff-table__status {
+    order: 0;
+    flex: none;
+    margin-left: auto;
+  }
+
+  .staff-table tbody tr:not(.staff-table__panel) > .staff-table__actions {
+    order: 4;
+    flex-basis: 100%;
+    width: auto;
+  }
+
+  .staff-table tbody tr:not(.staff-table__panel) > .staff-table__actions .btn-row {
+    justify-content: flex-end;
+  }
+
+  .staff-table tbody tr:not(.staff-table__panel) > .staff-table__actions:empty {
+    display: none;
+  }
+
+  .staff-table tbody tr:not(.staff-table__panel)::after {
+    content: "";
+    order: 2;
+    flex-basis: 100%;
+    height: 0;
+  }
+
+  .staff-table tbody .staff-table__window {
+    min-width: 0;
+  }
+
+  .staff-table tbody .staff-table__id {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .staff-table tbody .staff-table__blank {
+    display: none;
+  }
+
+  /* An ID takes its own line here: the column's width limit would wrap it a few characters at a time. */
+  .staff-table tbody .staff-table__id--wrap {
+    flex-basis: 100%;
+    min-width: 0;
+    max-width: none;
+  }
+
+  /* The column name and its value share one line; a clamped value keeps to one line here. */
+  .staff-table tbody td {
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .staff-table tbody td[data-label] {
+    display: flex;
+    align-items: baseline;
+    gap: 0.25rem;
+  }
+
+  .staff-table tbody td .staff-table__clamp {
+    -webkit-line-clamp: 1;
+    line-clamp: 1;
+  }
+
+  .staff-table td[data-label]::before {
+    content: attr(data-label) ":";
+    flex: none;
+    font-size: 0.75rem;
+    color: var(--text-muted);
+  }
+
+  .staff-table__panel > td {
+    display: block;
+  }
+}
+
+.staff-list h3,
+.staff-list h4 {
   margin: 0 0 0.25rem;
   font-size: 1rem;
 }
@@ -608,7 +1973,7 @@ a:focus-visible {
   border: 1px solid var(--border);
   font-size: 0.75rem;
   font-weight: 600;
-  color: var(--muted);
+  color: var(--text-muted);
 }
 
 .status-tag--active,
@@ -618,7 +1983,7 @@ a:focus-visible {
 .status-tag--accepted {
   color: var(--ok-text);
   background: var(--ok-bg);
-  border-color: #a7f3d0;
+  border-color: var(--ok-border);
 }
 
 .status-tag--draft,
@@ -717,6 +2082,13 @@ a:focus-visible {
   gap: 0.375rem;
 }
 
+/* The choices under a list's search, in steps of 15 (redesign-web-shell TD-011). */
+.choice-list__items {
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+}
+
 .detail-list {
   display: grid;
   grid-template-columns: max-content 1fr;
@@ -726,7 +2098,7 @@ a:focus-visible {
 
 .detail-list dt {
   font-weight: 600;
-  color: var(--muted);
+  color: var(--text-muted);
 }
 
 .detail-list dd {

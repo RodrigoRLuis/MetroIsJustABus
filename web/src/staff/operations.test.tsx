@@ -19,7 +19,7 @@ import {
   UNPUBLISHED_TYPE,
 } from "../test/opsFixtures";
 import { PASSENGER_ID, RETIRED_TYPE, SINGLE, tokenFor } from "../test/ticketFixtures";
-import type { StaffHandler } from "../test/adminFixtures";
+import { DAY_TRIPS, type StaffHandler } from "../test/adminFixtures";
 
 function renderStaff(path: string, fetchMock: OpsFetch = opsFetch(), token: string | null = STAFF_TOKEN) {
   if (token) {
@@ -68,6 +68,20 @@ const item = (testId: string, text: string) =>
   });
 
 const region = (name: string) => screen.getByRole("region", { name });
+/** A count grid's figures as "name: value", in order (redesign-web-shell TD-017). */
+const stats = (grid: HTMLElement) => {
+  const values = within(grid).getAllByRole("definition");
+  return within(grid)
+    .getAllByRole("term")
+    .map((term, i) => `${term.textContent}: ${values[i].textContent}`);
+};
+
+/** The row under an item's row, holding its edit form or its confirmation once opened (TD-017). */
+const panelOf = (row: HTMLElement) => {
+  const panel = row.nextElementSibling as HTMLElement | null;
+  expect(panel).toHaveAttribute("data-row-panel");
+  return panel!;
+};
 const type = (label: HTMLElement, value: string) => fireEvent.change(label, { target: { value } });
 /** Picks `value` in a select whose options load from a read. A slow run can show the select before its
  * options, and jsdom drops a value that has no option, so wait for the option first. */
@@ -110,7 +124,8 @@ describe("Staff operation screens", () => {
     cleanup();
     window.sessionStorage.clear();
     renderStaff("/staff");
-    const menu = (await screen.findByRole("heading", { level: 2, name: "Staff Operations" })).closest("section")!;
+    await screen.findByRole("heading", { level: 2, name: "Staff Operations" });
+    const menu = screen.getByRole("navigation", { name: "Staff sections" });
     for (const name of ["Disruptions", "Ticket types", "Tickets", "Validations", "Occupancy", "Past activity"]) {
       expect(within(menu).getByRole("link", { name })).toBeInTheDocument();
     }
@@ -176,7 +191,7 @@ describe("Staff operation screens", () => {
 
   it("test_fr_dis_01_staff_register_line_cancellation_after_preview", async () => {
     const fetchMock = renderStaff("/staff/disruptions");
-    const form = region("Disruptions");
+    const form = region("Register a disruption");
     const lines = await within(form).findByRole("group", { name: "Lines" });
     // Only active lines can be named; line 7 is deactivated.
     expect(within(lines).queryByLabelText(/Praça do Comércio - Belém/)).not.toBeInTheDocument();
@@ -201,14 +216,15 @@ describe("Staff operation screens", () => {
     const [register] = callsTo(fetchMock, "core", DISRUPTIONS_PATH, "POST");
     expect(register.body).toEqual(expected);
     expect(register.headers["Idempotency-Key"]).toMatch(/^[0-9a-f-]{36}$/);
-    // The list reloads, and the form is empty for the next registration.
-    expect(callsTo(fetchMock, "core", DISRUPTIONS_PATH, "GET").length).toBeGreaterThanOrEqual(2);
-    expect(within(region("Disruptions")).getByLabelText("Description for passengers")).toHaveValue("");
+    // The list reloads, and the form is empty for the next registration. The reload's read starts after the render
+    // that shows the confirmation, so it is awaited rather than counted at once.
+    await waitFor(() => expect(callsTo(fetchMock, "core", DISRUPTIONS_PATH, "GET").length).toBeGreaterThanOrEqual(2));
+    expect(within(region("Register a disruption")).getByLabelText("Description for passengers")).toHaveValue("");
   });
 
   it("test_fr_dis_01_form_asks_for_type_scope", async () => {
     const fetchMock = renderStaff("/staff/disruptions");
-    const form = region("Disruptions");
+    const form = region("Register a disruption");
     await within(form).findByRole("group", { name: "Lines" });
     type(within(form).getByLabelText("Description for passengers"), "Delayed by traffic.");
     type(within(form).getByLabelText("Starts (Lisbon time)"), "2026-12-07T07:00");
@@ -234,7 +250,7 @@ describe("Staff operation screens", () => {
     });
 
     // A diversion: lines, the stops not served from those lines, and an optional alternative.
-    const next = region("Disruptions");
+    const next = region("Register a disruption");
     type(within(next).getByLabelText("Type"), "diversion");
     expect(within(next).getByText("Choose the lines first to pick the stops not served.")).toBeInTheDocument();
     fireEvent.click(within(within(next).getByRole("group", { name: "Lines" })).getByLabelText(/3 Praça/));
@@ -255,14 +271,65 @@ describe("Staff operation screens", () => {
     });
   });
 
+  it("test_fr_dis_01_trip_picker_searched_and_shown_in_steps", async () => {
+    // A busy day: 20 trips, one every half hour from 06:00 (Lisbon is UTC+0 in December).
+    const many = Array.from({ length: 20 }, (_, i) => {
+      const at = new Date(Date.UTC(2026, 11, 7, 6, 30 * i)).toISOString().replace(".000Z", "Z");
+      return {
+        ...DAY_TRIPS[0],
+        trip_id: `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`,
+        stops: [{ ...DAY_TRIPS[0].stops[0], scheduled_at: at, expected_at: at }],
+      };
+    });
+    const fetchMock = renderStaff(
+      "/staff/disruptions",
+      opsFetch((url) =>
+        url.host === "core" && url.pathname === "/api/v1/trips" ? json({ items: many, next_cursor: null }) : undefined
+      )
+    );
+    const form = region("Register a disruption");
+    await within(form).findByRole("group", { name: "Lines" });
+    type(within(form).getByLabelText("Type"), "delay");
+    const trip = within(form).getByRole("group", { name: "Trip" });
+    await choose(within(trip).getByLabelText("Line"), LINE_3);
+
+    // Fifteen first, then Show more adds the rest (redesign-web-shell TD-011).
+    await within(trip).findByLabelText("Trip at 06:00");
+    expect(within(trip).getAllByRole("radio")).toHaveLength(15);
+    fireEvent.click(within(trip).getByRole("button", { name: "Show more (5 left)" }));
+    expect(within(trip).getAllByRole("radio")).toHaveLength(20);
+    expect(within(trip).queryByRole("button", { name: /Show more/ })).not.toBeInTheDocument();
+
+    // Searched by departure time; Enter searches without registering the disruption.
+    const search = within(trip).getByRole("search");
+    type(within(search).getByLabelText("Search trips by departure time"), "15:");
+    fireEvent.keyDown(within(search).getByLabelText("Search trips by departure time"), { key: "Enter" });
+    expect(within(trip).getAllByRole("radio").map((r) => r.closest("label")?.textContent?.trim())).toEqual([
+      "Trip at 15:00",
+      "Trip at 15:30",
+    ]);
+    expect(callsTo(fetchMock, "core", DISRUPTIONS_PATH, "POST")).toHaveLength(0);
+    type(within(search).getByLabelText("Search trips by departure time"), "23:");
+    fireEvent.click(within(search).getByRole("button", { name: "Search" }));
+    expect(within(trip).getByRole("status")).toHaveTextContent("Nothing matches your search.");
+    expect(callsTo(fetchMock, "core", DISRUPTIONS_PATH, "POST")).toHaveLength(0);
+  });
+
   it("test_fr_dis_01_disruption_rules_checked_before_sending", async () => {
     const fetchMock = renderStaff("/staff/disruptions");
-    const form = region("Disruptions");
+    const form = region("Register a disruption");
     await within(form).findByRole("group", { name: "Lines" });
     const submit = () => fireEvent.click(within(form).getByRole("button", { name: "Register disruption" }));
 
     submit();
-    expect(await within(form).findByRole("alert")).toHaveTextContent("passenger-facing description");
+    // An empty form lists everything missing at once, in the form's order (TD-021).
+    const all = await within(form).findByRole("alert");
+    expect(all).toHaveTextContent("Fix these before sending:");
+    expect(within(all).getAllByRole("listitem").map((li) => li.textContent)).toEqual([
+      "Enter a passenger-facing description of up to 2000 characters.",
+      "Enter when the disruption starts.",
+      "Choose at least one line.",
+    ]);
     type(within(form).getByLabelText("Description for passengers"), "Road works.");
     submit();
     expect(within(form).getByRole("alert")).toHaveTextContent("Enter when the disruption starts.");
@@ -280,7 +347,7 @@ describe("Staff operation screens", () => {
 
   it("test_nfr_dat_03_disruption_window_on_dst_day", async () => {
     const fetchMock = renderStaff("/staff/disruptions");
-    const form = region("Disruptions");
+    const form = region("Register a disruption");
     fireEvent.click(within(await within(form).findByRole("group", { name: "Lines" })).getByLabelText(/3 Praça/));
     type(within(form).getByLabelText("Description for passengers"), "Night works.");
     // 2027-03-28: Lisbon moves its clocks from 01:00 to 02:00, so 01:30 never happens.
@@ -303,13 +370,13 @@ describe("Staff operation screens", () => {
     const down = () => errorResponse("DEPENDENCY_UNAVAILABLE", 503);
     const fetchMock = renderStaff("/staff/disruptions", opsFetch(answers("core", "POST", DISRUPTIONS_PATH, down, down)));
     const fill = async (description: string) => {
-      const form = region("Disruptions");
+      const form = region("Register a disruption");
       fireEvent.click(within(await within(form).findByRole("group", { name: "Lines" })).getByLabelText(/3 Praça/));
       type(within(form).getByLabelText("Description for passengers"), description);
       type(within(form).getByLabelText("Starts (Lisbon time)"), "2026-12-08T06:00");
     };
     const register = () =>
-      fireEvent.click(within(region("Disruptions")).getByRole("button", { name: "Register disruption" }));
+      fireEvent.click(within(region("Register a disruption")).getByRole("button", { name: "Register disruption" }));
     await fill("Line 3 cancelled.");
     const listReads = callsTo(fetchMock, "core", DISRUPTIONS_PATH, "GET").length;
     register();
@@ -345,7 +412,7 @@ describe("Staff operation screens", () => {
         answers("core", "POST", DISRUPTIONS_PATH, () => errorResponse("INVALID_DISRUPTION_SCOPE", 422, "cid-scope"))
       )
     );
-    const form = region("Disruptions");
+    const form = region("Register a disruption");
     fireEvent.click(within(await within(form).findByRole("group", { name: "Lines" })).getByLabelText(/3 Praça/));
     type(within(form).getByLabelText("Description for passengers"), "Line 3 cancelled.");
     type(within(form).getByLabelText("Starts (Lisbon time)"), "2026-12-08T06:00");
@@ -353,7 +420,7 @@ describe("Staff operation screens", () => {
 
     expect(await screen.findByText(/The scope does not fit this type.*cid-scope/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Send again" })).not.toBeInTheDocument();
-    expect(within(region("Disruptions")).getByLabelText("Description for passengers")).toHaveValue(
+    expect(within(region("Register a disruption")).getByLabelText("Description for passengers")).toHaveValue(
       "Line 3 cancelled."
     );
   });
@@ -439,7 +506,7 @@ describe("Staff operation screens", () => {
       "/staff/disruptions",
       opsFetch(answers("core", "POST", DISRUPTIONS_PATH, () => errorResponse("FORBIDDEN", 403)))
     );
-    const form = region("Disruptions");
+    const form = region("Register a disruption");
     fireEvent.click(within(await within(form).findByRole("group", { name: "Lines" })).getByLabelText(/3 Praça/));
     type(within(form).getByLabelText("Description for passengers"), "Line 3 cancelled.");
     type(within(form).getByLabelText("Starts (Lisbon time)"), "2026-12-08T06:00");
@@ -449,10 +516,22 @@ describe("Staff operation screens", () => {
 
   // ---- Ticket types ----
 
+  it("test_fr_tkt_01_staff_ticket_types_searched_by_name", async () => {
+    renderStaff("/staff/ticket-types");
+    await item("staff-ticket-type", "Single journey");
+    const box = screen.getByRole("searchbox", { name: "Search ticket types" });
+    expect(box.closest("form")).toHaveClass("search-form--sticky");
+    fireEvent.change(box, { target: { value: "single" } });
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    expect(screen.getAllByTestId("staff-ticket-type").map((li) => li.textContent)).toEqual([
+      expect.stringContaining("Single journey"),
+    ]);
+  });
+
   it("test_fr_tkt_01_staff_create_ticket_type_in_cents_with_key", async () => {
     const fetchMock = renderStaff("/staff/ticket-types");
     await item("staff-ticket-type", "Single journey");
-    const form = region("Ticket types");
+    const form = region("New ticket type");
     type(within(form).getByLabelText("Name"), " Weekly pass ");
     type(within(form).getByLabelText("Price (EUR)"), "1,60");
     type(within(form).getByLabelText("Validity in minutes"), "10080");
@@ -477,10 +556,11 @@ describe("Staff operation screens", () => {
   it("test_fr_tkt_09_new_revision_keeps_issued_tickets", async () => {
     const fetchMock = renderStaff("/staff/ticket-types");
     const single = await item("staff-ticket-type", "Single journey");
-    fireEvent.click(within(single).getByRole("button", { name: "Edit: Single journey" }));
-    expect(within(single).getByText(/Tickets already issued keep the terms they were bought with/)).toBeInTheDocument();
-    type(within(single).getByLabelText("Price (EUR)"), "1.80");
-    fireEvent.click(within(single).getByRole("button", { name: "Publish new terms" }));
+    fireEvent.click(within(single).getByRole("button", { name: "Edit Single journey" }));
+    const edit = panelOf(single);
+    expect(within(edit).getByText(/Tickets already issued keep the terms they were bought with/)).toBeInTheDocument();
+    type(within(edit).getByLabelText("Price (EUR)"), "1.80");
+    fireEvent.click(within(edit).getByRole("button", { name: "Publish new terms" }));
 
     expect(await screen.findByText("New terms published. Tickets already issued keep theirs.")).toBeInTheDocument();
     expect(callsTo(fetchMock, "ticketing", `/api/v1/admin/ticket-types/${SINGLE}`, "PUT")[0].body).toEqual({
@@ -498,7 +578,7 @@ describe("Staff operation screens", () => {
     const retired = await item("staff-ticket-type", "Old weekly pass");
     expect(retired).toHaveTextContent("Inactive");
     expect(await item("staff-ticket-type", UNPUBLISHED_TYPE)).toHaveTextContent("no published terms");
-    fireEvent.click(within(retired).getByRole("button", { name: "Reactivate: Old weekly pass" }));
+    fireEvent.click(within(retired).getByRole("button", { name: "Reactivate Old weekly pass" }));
 
     expect(await screen.findByText("Ticket type reactivated.")).toBeInTheDocument();
     expect(callsTo(fetchMock, "ticketing", `/api/v1/admin/ticket-types/${RETIRED_TYPE}`, "PUT")[0].body).toEqual({
@@ -511,8 +591,8 @@ describe("Staff operation screens", () => {
     });
 
     const single = await item("staff-ticket-type", "Single journey");
-    fireEvent.click(within(single).getByRole("button", { name: "Deactivate: Single journey" }));
-    fireEvent.click(within(single).getByRole("button", { name: "Deactivate" }));
+    fireEvent.click(within(single).getByRole("button", { name: "Deactivate Single journey" }));
+    fireEvent.click(within(panelOf(single)).getByRole("button", { name: "Deactivate" }));
     expect(await screen.findByText("Ticket type deactivated.")).toBeInTheDocument();
     expect(callsTo(fetchMock, "ticketing", `/api/v1/admin/ticket-types/${SINGLE}`, "PUT")[0].body).toMatchObject({
       active: false,
@@ -522,7 +602,7 @@ describe("Staff operation screens", () => {
   it("test_fr_tkt_01_ticket_type_rules_checked_before_sending", async () => {
     const fetchMock = renderStaff("/staff/ticket-types");
     await item("staff-ticket-type", "Single journey");
-    const form = region("Ticket types");
+    const form = region("New ticket type");
     // Submitting the form itself: jsdom would stop a click at the inputs' native min rules first.
     const submit = () => fireEvent.submit(form.querySelector("form")!);
 
@@ -556,7 +636,7 @@ describe("Staff operation screens", () => {
       opsFetch(answers("ticketing", "POST", "/api/v1/admin/ticket-types", () => errorResponse("DEPENDENCY_UNAVAILABLE", 503)))
     );
     await item("staff-ticket-type", "Single journey");
-    const form = region("Ticket types");
+    const form = region("New ticket type");
     type(within(form).getByLabelText("Name"), "Weekly pass");
     type(within(form).getByLabelText("Price (EUR)"), "12");
     type(within(form).getByLabelText("Validity in minutes"), "10080");
@@ -584,7 +664,7 @@ describe("Staff operation screens", () => {
     expect(await item("staff-ticket-type", "Day pass")).toBeInTheDocument();
     expect(screen.queryByText("Old weekly pass")).not.toBeInTheDocument();
     // Creation is served, so the form stays.
-    expect(within(region("Ticket types")).getByRole("button", { name: "Create ticket type" })).toBeInTheDocument();
+    expect(within(region("New ticket type")).getByRole("button", { name: "Create ticket type" })).toBeInTheDocument();
   });
 
   // ---- Tickets ----
@@ -592,7 +672,7 @@ describe("Staff operation screens", () => {
   it("test_fr_tkt_10_staff_search_tickets_in_period", async () => {
     const fetchMock = renderStaff("/staff/tickets");
     expect(await item("staff-ticket", STAFF_TICKET.ticket_id)).toHaveTextContent(PASSENGER_ID);
-    const search = region("Tickets");
+    const search = region("Search tickets");
     await choose(within(search).getByLabelText("Ticket type"), SINGLE);
     type(within(search).getByLabelText("Purchased from"), "2026-12-01");
     type(within(search).getByLabelText("Purchased until"), "2026-12-07");
@@ -607,11 +687,49 @@ describe("Staff operation screens", () => {
     const found = await item("staff-ticket", STAFF_TICKET.ticket_id);
     expect(found).toHaveTextContent("Single journey");
     expect(found).toHaveTextContent("Issued");
+    // A table like every staff list, one ticket per row (redesign-web-shell TD-017).
+    const table = found.closest("table")!;
+    expect(within(table).getAllByRole("columnheader").map((th) => th.textContent)).toEqual([
+      "Ticket type",
+      "State",
+      "Journeys left",
+      "Valid",
+      "Ticket ID",
+      "Owner account ID",
+    ]);
+    expect(within(found).getByRole("rowheader")).toHaveTextContent("Single journey");
+    expect(within(found).getByRole("rowheader")).toHaveTextContent(/Purchased: /);
+  });
+
+  it("test_fr_tkt_10_staff_ticket_period_from_one_end", async () => {
+    // A day alone is enough, as on the disruptions search: either end can stay open (redesign-web-shell TD-016).
+    const fetchMock = renderStaff("/staff/tickets");
+    await item("staff-ticket", STAFF_TICKET.ticket_id);
+    const search = region("Search tickets");
+    const reads = () => callsTo(fetchMock, "ticketing", "/api/v1/admin/tickets").map((c) => c.url.searchParams);
+
+    type(within(search).getByLabelText("Purchased from"), "2026-12-01");
+    fireEvent.click(within(search).getByRole("button", { name: "Search" }));
+    await waitFor(() => expect(reads()).toHaveLength(2));
+    expect(reads()[1].get("from")).toBe("2026-12-01T00:00:00Z");
+    expect(reads()[1].has("until")).toBe(false);
+
+    // To alone, with a time: up to the end of that minute.
+    type(within(search).getByLabelText("Purchased from"), "");
+    type(within(search).getByLabelText("Purchased until"), "2026-12-07");
+    type(within(search).getByLabelText("To time (optional)"), "18:30");
+    fireEvent.click(within(search).getByRole("button", { name: "Search" }));
+    await waitFor(() => expect(reads()).toHaveLength(3));
+    expect(reads()[2].has("from")).toBe(false);
+    expect(reads()[2].get("until")).toBe("2026-12-07T18:31:00Z");
+
+    // A time waits for its day: without From, its time field is disabled.
+    expect(within(search).getByLabelText("From time (optional)")).toBeDisabled();
   });
 
   it("test_fr_tkt_10_staff_look_up_ticket", async () => {
     renderStaff("/staff/tickets");
-    const lookup = await screen.findByRole("region", { name: "Look up a ticket" });
+    const lookup = await screen.findByRole("region", { name: "Look a ticket up" });
     type(within(lookup).getByLabelText("Ticket ID"), STAFF_TICKET.ticket_id.toUpperCase());
     fireEvent.click(within(lookup).getByRole("button", { name: "Look up" }));
     expect(await within(lookup).findByTestId("staff-ticket-found")).toHaveTextContent(PASSENGER_ID);
@@ -631,7 +749,7 @@ describe("Staff operation screens", () => {
       opsFetch(answers("ticketing", "GET", "/api/v1/admin/tickets", notServed, notServed))
     );
     expect(await screen.findByText(/Ticket consultation is not available yet/)).toBeInTheDocument();
-    expect(screen.queryByRole("region", { name: "Look up a ticket" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Look a ticket up" })).not.toBeInTheDocument();
     expect(callsTo(fetchMock, "ticketing").filter((c) => c.url.pathname.startsWith("/api/v1/admin/tickets/"))).toHaveLength(0);
   });
 
@@ -647,15 +765,19 @@ describe("Staff operation screens", () => {
 
   it("test_fr_val_09_staff_filter_validations_with_totals", async () => {
     const fetchMock = renderStaff("/staff/validations");
-    expect(await screen.findByTestId("validation-totals")).toHaveTextContent("Accepted: 41 · Rejected: 3");
+    // The totals as a grid of counts, each name above its value, announced as they change (TD-017).
+    const totals = await screen.findByTestId("validation-totals");
+    expect(totals).toHaveAttribute("role", "status");
+    expect(stats(totals)).toEqual(["Total: 44", "Accepted: 41", "Rejected: 3"]);
     const rejected = await item("staff-validation", "TICKET_EXHAUSTED");
     expect(rejected).toHaveTextContent("Rejected");
     // The stop shows by id until the stop list arrives, then by name.
     expect(await item("staff-validation", "Santos")).toHaveTextContent("TICKET_EXHAUSTED");
-    // The first read covers today in Lisbon.
+    // The first read runs from today in Lisbon, the end left open (redesign-web-shell TD-016).
     const first = callsTo(fetchMock, "ticketing", "/api/v1/admin/validations")[0];
     expect(first.url.searchParams.get("from")).toBe("2026-12-07T00:00:00Z");
-    expect(first.url.searchParams.get("until")).toBe("2026-12-08T00:00:00Z");
+    expect(first.url.searchParams.get("until")).toBeNull();
+    expect(screen.getByLabelText("To")).toHaveValue("");
     expect(first.headers.Authorization).toBe(`Bearer ${STAFF_TOKEN}`);
 
     await choose(screen.getByLabelText("Line"), LINE_3);
@@ -689,7 +811,7 @@ describe("Staff operation screens", () => {
     fireEvent.click(screen.getByRole("button", { name: "Load more" }));
     expect(await item("staff-validation", "TICKET_EXHAUSTED")).toBeInTheDocument();
     expect(screen.getAllByTestId("staff-validation")).toHaveLength(2);
-    expect(screen.getByTestId("validation-totals")).toHaveTextContent("Accepted: 41 · Rejected: 3");
+    expect(stats(screen.getByTestId("validation-totals"))).toEqual(["Total: 44", "Accepted: 41", "Rejected: 3"]);
     const [first, more] = callsTo(fetchMock, "ticketing", "/api/v1/admin/validations");
     expect(more.url.searchParams.get("cursor")).toBe("v2");
     more.url.searchParams.delete("cursor");
@@ -727,13 +849,18 @@ describe("Staff operation screens", () => {
 
   it("test_fr_occ_04_staff_consult_trip_occupancy", async () => {
     const fetchMock = renderStaff("/staff/occupancy");
+    // What the box is for comes first, before its fields (redesign-web-shell TD-017).
+    const box = (await screen.findByLabelText("Line")).closest("section")!;
+    expect(box.firstElementChild).toHaveTextContent("Choose a line, a day and one of its trips");
     await choose(await screen.findByLabelText("Line"), LINE_3);
     type(await screen.findByLabelText("Trip"), TRIP_TO_COME);
 
     const trip = await screen.findByRole("region", { name: "Trip at 18:30" });
-    expect(await within(trip).findByTestId("current-occupancy")).toHaveTextContent(
-      "Current occupancy: 12 / 80 · Available: 68"
-    );
+    expect(stats(await within(trip).findByTestId("current-occupancy"))).toEqual([
+      "Current occupancy: 12",
+      "Capacity: 80",
+      "Available: 68",
+    ]);
     const rows = await within(trip).findAllByTestId("occupancy-observation");
     expect(rows).toHaveLength(2);
     expect(rows[1]).toHaveTextContent("12");
@@ -781,14 +908,27 @@ describe("Staff operation screens", () => {
   it("test_fr_his_02_staff_consult_week_of_activity", async () => {
     const fetchMock = renderStaff("/staff/activity");
     await screen.findByRole("option", { name: /3 Praça do Comércio - Alcântara/ });
+    // To is today and From empty at first: the 31 days ending today (redesign-web-shell TD-016).
+    expect(screen.getByLabelText("From")).toHaveValue("");
+    expect(screen.getByLabelText("To")).toHaveValue("2026-12-07");
     showActivity("2026-12-01", "2026-12-07", LINE_3);
 
+    // Four counts, each heading above its value (redesign-web-shell TD-017).
     const trips = await screen.findByTestId("activity-trips");
-    expect(trips).toHaveTextContent("Total: 3");
-    expect(trips).toHaveTextContent("Scheduled: 2");
-    expect(trips).toHaveTextContent("Cancelled: 1");
+    expect(within(trips).getAllByRole("term").map((dt) => dt.textContent)).toEqual([
+      "Total",
+      "Scheduled",
+      "Cancelled",
+      "Withdrawn",
+    ]);
+    expect(within(trips).getAllByRole("definition").map((dd) => dd.textContent)).toEqual(["3", "2", "1", "0"]);
     expect(await item("activity-disruption", "Resolved")).toBeInTheDocument();
-    expect(await screen.findByTestId("activity-validations")).toHaveTextContent("Accepted: 41 · Rejected: 3");
+    // The validations as the trips are, a grid of counts (TD-017).
+    expect(stats(await screen.findByTestId("activity-validations"))).toEqual([
+      "Total: 44",
+      "Accepted: 41",
+      "Rejected: 3",
+    ]);
 
     const tripRead = callsTo(fetchMock, "core", "/api/v1/trips").at(-1)!.url.searchParams;
     expect(tripRead.get("service_day_from")).toBe("2026-12-01");
@@ -814,7 +954,7 @@ describe("Staff operation screens", () => {
     showActivity("2026-12-01", "2026-12-07");
     const validations = await screen.findByRole("region", { name: "Validations" });
     expect(await within(validations).findByText(/temporarily unavailable/)).toBeInTheDocument();
-    expect(await screen.findByTestId("activity-trips")).toHaveTextContent("Total: 3");
+    expect(within(await screen.findByTestId("activity-trips")).getAllByRole("definition")[0]).toHaveTextContent("3");
     expect(await item("activity-disruption", "Resolved")).toBeInTheDocument();
   });
 
@@ -841,7 +981,7 @@ describe("Staff operation screens", () => {
     const fetchMock = renderStaff("/staff/activity");
     await screen.findByRole("button", { name: "Show activity" });
     showActivity("2026-12-07", "2026-12-01");
-    expect(screen.getByRole("alert")).toHaveTextContent("The last day cannot be before the first day.");
+    expect(screen.getByRole("alert")).toHaveTextContent("The end of the period cannot be before its start.");
     showActivity("2026-11-01", "2026-12-07");
     expect(screen.getByRole("alert")).toHaveTextContent("The period spans at most 31 days.");
     expect(callsTo(fetchMock, "core", "/api/v1/trips")).toHaveLength(0);

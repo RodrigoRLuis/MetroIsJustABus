@@ -17,6 +17,7 @@ import {
   SCHEDULE_ID,
 } from "../test/opsFixtures";
 import { PASSENGER_ID, STAFF_ID, tokenFor } from "../test/ticketFixtures";
+import { switchToPortuguese } from "../test/appMenu";
 
 // The staff audit trail screen (FR-HIS-03, #145). NOW is 2026-12-07T10:00:00Z, in Lisbon too (UTC+0 in December).
 
@@ -62,10 +63,11 @@ describe("Staff audit trail screen", () => {
     const fetchMock = renderStaff("/staff/audit");
     await waitFor(() => expect(entries()).toHaveLength(2));
 
-    // The last seven Lisbon days, today included, as UTC bounds; one page of 50.
+    // From a week ago in Lisbon, as UTC, the end left open (redesign-web-shell TD-016); one page of 50.
     const [first] = auditReads(fetchMock);
     expect(first.get("from")).toBe("2026-12-01T00:00:00Z");
-    expect(first.get("until")).toBe("2026-12-08T00:00:00Z");
+    expect(first.get("until")).toBeNull();
+    expect(screen.getByLabelText("To")).toHaveValue("");
     expect(first.get("limit")).toBe("50");
     expect(first.get("cursor")).toBeNull();
 
@@ -91,7 +93,7 @@ describe("Staff audit trail screen", () => {
     const second = auditReads(fetchMock).at(-1)!;
     expect(second.get("cursor")).toBe("page-2");
     expect(second.get("from")).toBe("2026-12-01T00:00:00Z");
-    expect(second.get("until")).toBe("2026-12-08T00:00:00Z");
+    expect(second.get("until")).toBeNull();
     expect(entries()[2]).toHaveTextContent("Schedule published");
     expect(within(entries()[2]).getByRole("link", { name: "Line 3 weekdays, December" })).toHaveAttribute(
       "href",
@@ -187,11 +189,16 @@ describe("Staff audit trail screen", () => {
     type(screen.getByLabelText("From"), "2026-12-07");
     type(screen.getByLabelText("To"), "2026-12-01");
     apply();
-    expect(screen.getByRole("alert")).toHaveTextContent("The last day cannot be before the first day.");
+    expect(screen.getByRole("alert")).toHaveTextContent("The end of the period cannot be before its start.");
+    expect(auditReads(fetchMock)).toHaveLength(1);
+
+    // A day alone is enough: From alone leaves the end open (redesign-web-shell TD-016).
     type(screen.getByLabelText("To"), "");
     apply();
-    expect(screen.getByRole("alert")).toHaveTextContent("Enter the first and last day of the period.");
-    expect(auditReads(fetchMock)).toHaveLength(1);
+    await waitFor(() => expect(auditReads(fetchMock)).toHaveLength(2));
+    expect(auditReads(fetchMock)[1].get("from")).toBe("2026-12-07T00:00:00Z");
+    expect(auditReads(fetchMock)[1].has("until")).toBe(false);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
   it("test_fr_acc_04_audit_trail_needs_staff_role", async () => {
@@ -206,7 +213,8 @@ describe("Staff audit trail screen", () => {
     cleanup();
     window.sessionStorage.clear();
     renderStaff("/staff");
-    const menu = (await screen.findByRole("heading", { level: 2, name: "Staff Operations" })).closest("section")!;
+    await screen.findByRole("heading", { level: 2, name: "Staff Operations" });
+    const menu = screen.getByRole("navigation", { name: "Staff sections" });
     expect(within(menu).getByRole("link", { name: "Audit trail" })).toHaveAttribute("href", "/staff/audit");
   });
 
@@ -277,10 +285,10 @@ describe("Staff audit trail screen", () => {
   it("test_nfr_usa_04_audit_trail_in_portuguese", async () => {
     renderStaff("/staff/audit");
     await waitFor(() => expect(entries()).toHaveLength(2));
-    fireEvent.click(screen.getByRole("button", { name: "PT" }));
+    switchToPortuguese();
     expect(await screen.findByRole("heading", { level: 2, name: "Registo de alterações" })).toBeInTheDocument();
     expect(entries()[0]).toHaveTextContent("Perturbação registada");
-    expect(entries()[0]).toHaveTextContent("(você)");
+    expect(entries()[0]).toHaveTextContent("(si)");
     expect(entries()[1]).toHaveTextContent("Linha alterada");
     fireEvent.click(screen.getByRole("button", { name: "Carregar mais" }));
     await waitFor(() => expect(entries()).toHaveLength(4));
