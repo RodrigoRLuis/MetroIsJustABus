@@ -9,6 +9,7 @@ import { en } from "../i18n/en";
 import { pt } from "../i18n/pt";
 import { adminCalls, STAFF_TOKEN, staffFetch, type StaffFetch } from "../test/adminFixtures";
 import { clock, errorResponse, json } from "../test/networkFixtures";
+import { switchToPortuguese } from "../test/appMenu";
 import { PASSENGER_ID, STAFF_ID, tokenFor } from "../test/ticketFixtures";
 
 // Staff accounts of `GET /api/v1/admin/accounts?role=staff` in core-v1.yaml, oldest first.
@@ -72,7 +73,7 @@ function renderAt(path: string, fetchMock: StaffFetch, token: string | null = ST
   );
 }
 
-const form = () => screen.getByRole("region", { name: "Staff accounts" });
+const form = () => screen.getByRole("region", { name: "New staff account" });
 
 function fill(values: Partial<Record<"email" | "name" | "password" | "repeat", string>>) {
   const f = within(form());
@@ -96,7 +97,7 @@ const submit = () => fireEvent.click(within(form()).getByRole("button", { name: 
 const posts = (fetchMock: StaffFetch) => adminCalls(fetchMock, PATH, "POST");
 
 const listed = async () =>
-  (await screen.findAllByTestId("staff-account")).map((li) => li.querySelector("p")?.textContent);
+  (await screen.findAllByTestId("staff-account")).map((row) => row.querySelector("td")?.textContent);
 
 const inputs = () => ({
   email: (within(form()).getByLabelText("Email") as HTMLInputElement).value,
@@ -114,14 +115,22 @@ describe("Staff accounts screen", () => {
     accounts.push(RUI);
     renderAt("/staff", fetchMock);
 
-    const menu = (await screen.findByRole("heading", { level: 2, name: "Staff Operations" })).closest("section")!;
+    const menu = await screen.findByRole("navigation", { name: "Staff sections" });
     fireEvent.click(within(menu).getByRole("link", { name: "Staff accounts" }));
+    // The title sits above the blocks, which are named after what they do (redesign-web-shell TD-017).
+    expect(await screen.findByRole("heading", { level: 2, name: "Staff accounts" })).toBeInTheDocument();
 
     expect(await listed()).toEqual(["ops@example.org", "rui@example.org"]);
     const rui = screen.getAllByTestId("staff-account")[1];
-    expect(within(rui).getByRole("heading", { name: "Rui" })).toBeInTheDocument();
+    expect(within(rui).getByRole("rowheader", { name: "Rui" })).toBeInTheDocument();
     // 10:00 UTC on 7 December is 10:00 in Lisbon (winter time).
-    expect(rui).toHaveTextContent(/Created: 7 Dec 2026.*10:00/);
+    expect(within(rui).getAllByRole("cell")[1]).toHaveTextContent(/7 Dec 2026.*10:00/);
+    const table = within(screen.getByRole("region", { name: "Who has staff access" })).getByRole("table");
+    expect(within(table).getAllByRole("columnheader").map((th) => th.textContent)).toEqual([
+      "Display name",
+      "Email",
+      "Created",
+    ]);
     const [read] = adminCalls(fetchMock, PATH);
     expect(read.url.search).toBe("?role=staff");
     expect(read.headers.Authorization).toBe(`Bearer ${STAFF_TOKEN}`);
@@ -305,12 +314,27 @@ describe("Staff accounts screen", () => {
     expect(window.sessionStorage.getItem(SESSION_STORAGE_KEY)).toBeNull();
   });
 
+  it("test_nfr_usa_01_staff_account_password_show_button", async () => {
+    const { fetchMock } = accountsCore();
+    renderAt("/staff/accounts", fetchMock);
+    await listed();
+    // The initial password can be shown to check it; its repeat cannot (redesign-web-shell TD-018).
+    const toggle = within(form()).getByRole("button", { name: "Show password" });
+    const password = within(form()).getByLabelText("Initial password");
+    expect(password.parentElement).toContainElement(toggle);
+    expect(within(form()).getAllByRole("button", { name: "Show password" })).toHaveLength(1);
+    fireEvent.change(password, { target: { value: PASSWORD } });
+    fireEvent.click(toggle);
+    expect(password).toHaveAttribute("type", "text");
+    expect(within(form()).getByLabelText("Repeat the initial password")).toHaveAttribute("type", "password");
+  });
+
   it("test_nfr_usa_04_staff_accounts_in_portuguese", async () => {
     const { fetchMock } = accountsCore();
     renderAt("/staff/accounts", fetchMock);
     await listed();
 
-    fireEvent.click(screen.getByRole("button", { name: en["lang.pt"] }));
+    switchToPortuguese();
 
     expect(screen.getByRole("heading", { level: 2, name: pt["staff.accounts.title"] })).toBeInTheDocument();
     expect(screen.getByLabelText(pt["staff.accounts.password"])).toBeInTheDocument();

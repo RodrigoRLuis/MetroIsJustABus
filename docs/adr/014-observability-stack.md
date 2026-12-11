@@ -67,6 +67,12 @@ limits application paths (`openspec/config.yaml`, Architecture) is unchanged:
   values. Without the Grafana password, Compose refuses to start and the deploy rolls back (ADR-006).
   `GRAFANA_URL` should be set too; without it the alert emails' links point at `localhost` and do not open from
   the team's machines, but nothing fails.
+- **Alert email in production (2026-12-11):** Alertmanager sends through DEI's mail server without a login,
+  because the DEI helpdesk allows relaying from its internal network, and without TLS. The server's STARTTLS
+  offers only DHE and RSA key exchange, which Go's TLS library no longer supports, so every TLS send fails in the
+  handshake. Alerts therefore cross DEI's internal network unencrypted. They carry no credentials, and no
+  password is stored on the VM. If DEI enables ECDHE ciphers, TLS can be required again with
+  `ALERT_SMTP_REQUIRE_TLS=true`. The details are in the broker operations runbook.
 
 ## Alternatives
 

@@ -28,6 +28,7 @@ import {
   tokenFor,
 } from "../test/ticketFixtures";
 import { boardingServiceDays, boardingStops, nextStop, pendingBoardingKey, runningTrips } from "./boarding";
+import { switchToPortuguese } from "../test/appMenu";
 
 // Boarding with a ticket at the simulated validator (#152). NOW is 2026-12-07T10:00:00Z, 10:00 in Lisbon.
 
@@ -120,7 +121,8 @@ function renderTickets(fetchMock: BoardingFetch, token: string | null = PASSENGE
   if (token) {
     window.sessionStorage.setItem(SESSION_STORAGE_KEY, token);
   }
-  window.history.pushState({}, "", "/tickets");
+  // Boarding is on the My tickets tab (redesign-web-shell TD-010).
+  window.history.pushState({}, "", "/tickets/mine");
   const clients = createServiceClients({
     coreBaseUrl: "http://core",
     ticketingBaseUrl: "http://ticketing",
@@ -330,12 +332,20 @@ describe("Boarding with a ticket", () => {
   });
 
   it("test_fr_val_01_no_running_trip_message", async () => {
-    renderTickets(boardingFetch());
+    const fetchMock = renderTickets(boardingFetch());
     fireEvent.click(await screen.findByRole("button", { name: "Board Day pass" }));
     const panel = screen.getByRole("group", { name: "Board with Day pass" });
     await choose(within(panel).getByLabelText("Line"), LINE_3);
-    expect(await within(panel).findByText("No trip of this line is running now.")).toBeInTheDocument();
+    expect(await within(panel).findByText(/^No trip of this line is running now\./)).toBeInTheDocument();
     expect(within(panel).getByRole("button", { name: "Validate" })).toBeDisabled();
+
+    // Check again reads the line's trips once more, keeping the message in place meanwhile.
+    const tripReads = () =>
+      fetchMock.mock.calls.filter(([input]) => new URL(String(input)).pathname === "/api/v1/trips").length;
+    const before = tripReads();
+    fireEvent.click(within(panel).getByRole("button", { name: "Check again" }));
+    await waitFor(() => expect(tripReads()).toBe(before + 1));
+    expect(within(panel).getByText(/^No trip of this line is running now\./)).toBeInTheDocument();
   });
 
   it("test_nfr_dat_03_boarding_reads_yesterday_and_today", async () => {
@@ -396,7 +406,7 @@ describe("Boarding with a ticket", () => {
       cleanup();
       window.sessionStorage.clear();
       renderTickets(boardingFetch(), token);
-      await screen.findByRole("heading", { level: 2, name: "Ticket types" });
+      await screen.findByRole("heading", { level: 2, name: "My tickets" });
       expect(screen.queryByRole("button", { name: /^Board/ })).not.toBeInTheDocument();
     }
   });
@@ -414,7 +424,7 @@ describe("Boarding with a ticket", () => {
   it("test_nfr_usa_04_boarding_in_portuguese", async () => {
     renderTickets(boardingFetch(decision("rejected", "TRIP_CANCELLED")));
     const panel = await prepare();
-    fireEvent.click(screen.getByRole("button", { name: "PT" }));
+    switchToPortuguese();
     fireEvent.click(within(panel).getByRole("button", { name: "Validar" }));
     expect(
       await screen.findByText("Entrada recusada: esta viagem foi cancelada. Não foi usada nenhuma viagem.")

@@ -81,23 +81,37 @@ export function disruptionTypeLabel(type: Disruption["type"], t: (key: Translati
   return t(TYPE_KEY[type]);
 }
 
+/** What a disruption does to a line or stop ("Cancelled"), for the tables' Disruptions column. */
+const EFFECT_KEY: Record<Disruption["type"], TranslationKey> = {
+  delay: "disruption.effect.delay",
+  cancellation: "disruption.effect.cancellation",
+  diversion: "disruption.effect.diversion",
+};
+
 /**
  * Marks an affected line, stop or trip. The text says what is wrong, so the highlight does not rely
- * on colour alone (WCAG 2.1 AA, 1.4.1).
+ * on colour alone (WCAG 2.1 AA, 1.4.1). In a table under a Disruptions heading, `compact` drops the word
+ * "Disruption" and says what happens to the line or stop, "Cancelled" rather than "Cancellation"; a planned one
+ * keeps "Planned:" (redesign-web-shell TD-010).
  */
-export function DisruptionBadge({ disruptions }: { disruptions: Disruption[] }) {
+export function DisruptionBadge({ disruptions, compact = false }: { disruptions: Disruption[]; compact?: boolean }) {
   const { t } = useI18n();
   if (disruptions.length === 0) {
     return null;
   }
   const active = disruptions.some((d) => d.status === "active");
-  const types = [...new Set(disruptions.map((d) => disruptionTypeLabel(d.type, t)))].join(", ");
+  const label = (d: Disruption) => (compact ? t(EFFECT_KEY[d.type]) : disruptionTypeLabel(d.type, t));
+  const types = [...new Set(disruptions.map(label))].join(", ");
   return (
     <span
       className={`disruption-badge ${active ? "disruption-badge--active" : "disruption-badge--planned"}`}
       data-testid="disruption-badge"
     >
-      {active ? t("disruption.badge.active") : t("disruption.badge.planned")}: {types}
+      {compact
+        ? active
+          ? types
+          : `${t("disruption.badge.plannedShort")}: ${types}`
+        : `${active ? t("disruption.badge.active") : t("disruption.badge.planned")}: ${types}`}
     </span>
   );
 }

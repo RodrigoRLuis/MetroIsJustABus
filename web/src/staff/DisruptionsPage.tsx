@@ -1,7 +1,7 @@
 import { useCallback, useId, useMemo, useState, type FormEvent } from "react";
 import { toApiError, type ApiError } from "../api/client";
 import type { AdminLine, AdminStop, DisruptionInput, DisruptionPreview } from "../api/coreAdmin";
-import type { Disruption, DisruptionStatus } from "../api/coreNetwork";
+import type { Disruption, DisruptionStatus, Trip } from "../api/coreNetwork";
 import { useResource } from "../api/useResource";
 import {
   disruptionTypeLabel,
@@ -13,10 +13,14 @@ import {
 import { formatLisbonDateTime, lisbonClockTime, lisbonDate, lisbonLocalToUtc } from "../format/time";
 import { useI18n } from "../i18n";
 import type { TranslationKey } from "../i18n/en";
+import { useListSearch } from "../shell/ListSearch";
+import { useShowMore } from "../shell/ShowMore";
 import { disruptionBody, type DisruptionDraft, MAX_DESCRIPTION } from "./rules";
 import {
   LoadMore,
   StaffReadError,
+  StaffTitle,
+  TableScroll,
   useAuthorityOf,
   useDraftKey,
   useStaff,
@@ -52,6 +56,64 @@ export function DisruptionWindow({ disruption }: { disruption: Disruption }) {
         ? `${t("disruption.until")} ${formatLisbonDateTime(disruption.ends_at, locale)}`
         : t("staff.disruptions.openEnded")}
     </>
+  );
+}
+
+/**
+ * Disruptions as a table, each row as tall as the others: its type links to its page (redesign-web-shell TD-017).
+ * The staff list shows the lines and the description; Past activity shows only the type, status and window.
+ */
+export function DisruptionTable({
+  disruptions,
+  lineCode,
+  testId,
+  withDescription = false,
+}: {
+  disruptions: Disruption[];
+  lineCode?: (lineId: string) => string;
+  testId: string;
+  withDescription?: boolean;
+}) {
+  const { t } = useI18n();
+  return (
+    <table className="data-table staff-table">
+      <thead>
+        <tr>
+          <th scope="col">{t("staff.disruptions.type")}</th>
+          {lineCode && <th scope="col">{t("staff.disruptions.lines")}</th>}
+          {withDescription && <th scope="col">{t("staff.col.description")}</th>}
+          <th scope="col">{t("staff.disruptions.window")}</th>
+          <th scope="col">{t("staff.col.status")}</th>
+        </tr>
+      </thead>
+      <tbody>
+        {disruptions.map((d) => (
+          <tr key={d.disruption_id} data-testid={testId}>
+            <th scope="row" className="staff-table__nowrap">
+              <Link to={`/staff/disruptions/${d.disruption_id}`}>{disruptionTypeLabel(d.type, t)}</Link>
+            </th>
+            {lineCode && (
+              <td data-label={t("staff.disruptions.lines")}>
+                <span className="staff-table__text">{d.line_ids.map(lineCode).join(", ") || "—"}</span>
+              </td>
+            )}
+            {withDescription && (
+              <td>
+                <span className="staff-table__clamp" title={d.description}>
+                  {d.description}
+                </span>
+              </td>
+            )}
+            <td className="staff-table__window">
+              <DisruptionWindow disruption={d} />
+            </td>
+            <td className="staff-table__status">
+              <DisruptionStatusLabel status={d.status} />
+            </td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
   );
 }
 
@@ -114,6 +176,13 @@ function TripPicker({
       [network, lineId, day]
     )
   );
+  const departure = (trip: Trip) =>
+    trip.stops[0] ? lisbonClockTime(trip.stops[0].scheduled_at, trip.service_day).time : "";
+  // A day of a busy line has tens of trips: searched by departure time, and shown in steps (redesign-web-shell TD-011).
+  const search = useListSearch(trips.data, (trip) => departure(trip) || trip.trip_id, t("staff.trips.search"), {
+    nested: true,
+  });
+  const { visible, more, listRef } = useShowMore(search.results, `${lineId} ${day} ${search.query}`);
   const toggle = (tripId: string) => {
     if (single) {
       onChange([tripId]);
@@ -151,21 +220,24 @@ function TripPicker({
       ) : trips.data.length === 0 ? (
         <p>{t("staff.trips.none")}</p>
       ) : (
-        trips.data.map((trip) => {
-          const first = trip.stops[0];
-          const departure = first ? lisbonClockTime(first.scheduled_at, trip.service_day).time : "";
-          return (
-            <label key={trip.trip_id} className="form-field--inline">
-              <input
-                type={single ? "radio" : "checkbox"}
-                name={single ? "delay-trip" : undefined}
-                checked={selected.includes(trip.trip_id)}
-                onChange={() => toggle(trip.trip_id)}
-              />{" "}
-              {t("staff.trips.trip")} {departure}
-            </label>
-          );
-        })
+        <>
+          {search.form}
+          {search.noMatch}
+          <div className="choice-list__items" ref={listRef}>
+            {visible.map((trip) => (
+              <label key={trip.trip_id} className="form-field--inline">
+                <input
+                  type={single ? "radio" : "checkbox"}
+                  name={single ? "delay-trip" : undefined}
+                  checked={selected.includes(trip.trip_id)}
+                  onChange={() => toggle(trip.trip_id)}
+                />{" "}
+                {t("staff.trips.trip")} {departure(trip)}
+              </label>
+            ))}
+          </div>
+          {more}
+        </>
       )}
     </fieldset>
   );
@@ -279,7 +351,7 @@ function DisruptionForm({
   const active = lines.filter((line) => line.status === "active");
   const [draft, setDraft] = useState<DisruptionDraft>(emptyDraft);
   const [tripStops, setTripStops] = useState<Array<{ sequence: number; stop_id: string }>>([]);
-  const [rule, setRule] = useState<TranslationKey | null>(null);
+  const [rules, setRules] = useState<TranslationKey[]>([]);
   const [preview, setPreview] = useState<DisruptionPreview | null>(null);
   const [previewError, setPreviewError] = useState<ApiError | null>(null);
   const [previewing, setPreviewing] = useState(false);
@@ -292,7 +364,7 @@ function DisruptionForm({
   };
   const checked = () => {
     const result = disruptionBody(draft, lisbonLocalToUtc);
-    setRule("rule" in result ? result.rule : null);
+    setRules("rules" in result ? result.rules : []);
     return "body" in result ? result.body : null;
   };
   const nameOf = (stopId: string) => stops.find((s) => s.stop_id === stopId)?.name ?? stopId;
@@ -447,10 +519,20 @@ function DisruptionForm({
         </>
       )}
 
-      {rule && (
+      {rules.length === 1 && (
         <p className="feedback-error" role="alert">
-          {t(rule)}
+          {t(rules[0])}
         </p>
+      )}
+      {rules.length > 1 && (
+        <div className="feedback-error" role="alert">
+          <p>{t("staff.rule.several")}</p>
+          <ul className="feedback-list">
+            {rules.map((key) => (
+              <li key={key}>{t(key)}</li>
+            ))}
+          </ul>
+        </div>
       )}
       {previewError && <StaffReadError error={previewError} onRetry={() => void runPreview()} />}
       {preview && (
@@ -460,7 +542,7 @@ function DisruptionForm({
           {t("staff.disruptions.tripsCount")}
         </p>
       )}
-      <div className="btn-row">
+      <div className="btn-row btn-row--end">
         <button
           type="button"
           className="btn-secondary"
@@ -518,9 +600,9 @@ export function DisruptionsPage() {
 
   return (
     <>
-      <section className="card" aria-labelledby="page-heading">
-        <h2 id="page-heading">{t("staff.disruptions.title")}</h2>
-        <h3>{t("staff.disruptions.register")}</h3>
+      <StaffTitle>{t("staff.disruptions.title")}</StaffTitle>
+      <section className="card" aria-labelledby="disruption-create-heading">
+        <h3 id="disruption-create-heading">{t("staff.disruptions.register")}</h3>
         {lines.error ? (
           <StaffReadError error={lines.error} onRetry={lines.reload} />
         ) : stops.error ? (
@@ -540,7 +622,7 @@ export function DisruptionsPage() {
       </section>
 
       <section className="card" aria-labelledby="disruption-list-heading">
-        <h2 id="disruption-list-heading">{t("staff.disruptions.listTitle")}</h2>
+        <h3 id="disruption-list-heading">{t("staff.disruptions.listTitle")}</h3>
         <div className="filter-row">
           <label className="form-field">
             <span>{t("staff.disruptions.status")}</span>
@@ -576,22 +658,9 @@ export function DisruptionsPage() {
         ) : list.items.length === 0 ? (
           <p>{t("staff.disruptions.none")}</p>
         ) : (
-          <ul className="item-list staff-list">
-            {list.items.map((d) => (
-              <li key={d.disruption_id} data-testid="staff-disruption">
-                <h3>
-                  <Link to={`/staff/disruptions/${d.disruption_id}`}>
-                    {disruptionTypeLabel(d.type, t)}: {d.line_ids.map(lineCode).join(", ") || "—"}
-                  </Link>{" "}
-                  <DisruptionStatusLabel status={d.status} />
-                </h3>
-                <p>{d.description}</p>
-                <p className="form-hint">
-                  <DisruptionWindow disruption={d} />
-                </p>
-              </li>
-            ))}
-          </ul>
+          <TableScroll>
+            <DisruptionTable disruptions={list.items} lineCode={lineCode} testId="staff-disruption" withDescription />
+          </TableScroll>
         )}
         <LoadMore
           next={list.next}

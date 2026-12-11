@@ -28,11 +28,12 @@ const OTHER_PENDING = pendingPurchaseKey(OTHER_PASSENGER_ID);
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
-function renderTickets(fetchMock: TicketingFetch = ticketingFetch(), token?: string) {
+/** Opens the Buy tickets tab, or the My tickets tab at "/tickets/mine" (redesign-web-shell TD-010). */
+function renderTickets(fetchMock: TicketingFetch = ticketingFetch(), token?: string, path = "/tickets") {
   if (token) {
     window.sessionStorage.setItem(SESSION_STORAGE_KEY, token);
   }
-  window.history.pushState({}, "", "/tickets");
+  window.history.pushState({}, "", path);
   const clients = createServiceClients({
     coreBaseUrl: "http://core",
     ticketingBaseUrl: "http://ticketing",
@@ -83,12 +84,49 @@ describe("Ticket screens", () => {
     expect(dayPass).toHaveTextContent("Price€6.50");
     expect(dayPass).toHaveTextContent("Validity1 day");
 
-    // A visitor sees the catalogue, is asked to sign in and cannot start a purchase.
-    expect(screen.getByRole("link", { name: "Go to sign-in" })).toHaveAttribute("href", "/account");
+    // A visitor sees the catalogue and a Buy on each type that leads to the sign-in, not to a purchase (TD-012).
+    expect(screen.getByText(/Sign in with a passenger account to buy tickets/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /^Buy/ })).not.toBeInTheDocument();
+    const buySingle = within(single).getByRole("link", { name: "Buy Single journey (sign in first)" });
+    expect(buySingle).toHaveTextContent(/^Buy$/);
+    expect(buySingle).toHaveAttribute("href", "/account");
+    expect(within(dayPass).getByRole("link", { name: "Buy Day pass (sign in first)" })).toHaveAttribute(
+      "href",
+      "/account"
+    );
     const [typesCall] = ticketingCalls(fetchMock, "/api/v1/ticket-types");
     expect(typesCall.headers.Authorization).toBeUndefined();
     expect(ticketingCalls(fetchMock, "/api/v1/tickets")).toHaveLength(0);
+
+    fireEvent.click(buySingle);
+    expect(screen.getByRole("heading", { level: 2, name: "Account" })).toBeInTheDocument();
+    expect(ticketingCalls(fetchMock, "/api/v1/tickets")).toHaveLength(0);
+  });
+
+  it("test_fr_tkt_06_ticket_types_and_my_tickets_searched", async () => {
+    renderTickets(ticketingFetch(), tokenFor(PASSENGER_ID));
+    await screen.findByRole("heading", { name: "Single journey" });
+    // The types, by name or conditions, from a form that stays in view (TD-014).
+    const types = screen.getByRole("searchbox", { name: "Search ticket types" });
+    expect(types.closest("form")).toHaveClass("search-form--sticky");
+    fireEvent.change(types, { target: { value: "DAY" } });
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    expect(screen.getByRole("heading", { name: "Day pass" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Single journey" })).not.toBeInTheDocument();
+    cleanup();
+
+    // The passenger's tickets, by type name or state.
+    renderTickets(ticketingFetch(), tokenFor(PASSENGER_ID), "/tickets/mine");
+    await waitFor(() => expect(screen.getAllByTestId("ticket")).toHaveLength(3));
+    const mine = screen.getByRole("searchbox", { name: "Search your tickets" });
+    fireEvent.change(mine, { target: { value: "day pass" } });
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    expect(screen.getAllByTestId("ticket")).toHaveLength(1);
+    expect(screen.getByTestId("ticket")).toHaveTextContent("Day pass");
+    fireEvent.change(mine, { target: { value: "nothing like it" } });
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    expect(screen.queryAllByTestId("ticket")).toHaveLength(0);
+    expect(screen.getByText("Nothing matches your search.")).toBeInTheDocument();
   });
 
   it("test_fr_tkt_02_ticket_types_unavailable_shows_retry", async () => {
@@ -328,7 +366,7 @@ describe("Ticket screens", () => {
     const fetchMock = renderTickets(ticketingFetch(), tokenFor(STAFF_ID, "staff"));
 
     expect(await screen.findByRole("heading", { name: "Single journey" })).toBeInTheDocument();
-    expect(screen.getByRole("note")).toHaveTextContent("Buying tickets needs a passenger account.");
+    expect(screen.getByRole("note")).toHaveTextContent("Buying tickets is only possible using a passenger account.");
     expect(screen.queryByRole("button", { name: /^Buy/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "My tickets" })).not.toBeInTheDocument();
     expect(ticketingCalls(fetchMock, "/api/v1/tickets")).toHaveLength(0);
@@ -349,11 +387,11 @@ describe("Ticket screens", () => {
       ticketTypeId: SINGLE,
     });
     expect(screen.queryByText("Processing payment...")).not.toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Go to sign-in" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Buy Single journey (sign in first)" })).toHaveAttribute("href", "/account");
   });
 
   it("test_fr_tkt_06_own_tickets_listed_with_state_journeys_validity_and_id", async () => {
-    const fetchMock = renderTickets(ticketingFetch(), tokenFor(PASSENGER_ID));
+    const fetchMock = renderTickets(ticketingFetch(), tokenFor(PASSENGER_ID), "/tickets/mine");
 
     const section = (await screen.findByRole("heading", { name: "My tickets" })).closest("section")!;
     const items = await within(section).findAllByTestId("ticket");
@@ -385,7 +423,8 @@ describe("Ticket screens", () => {
     ];
     renderTickets(
       ticketingFetch((url) => (url.pathname === "/api/v1/tickets" ? json(listed) : undefined)),
-      tokenFor(PASSENGER_ID)
+      tokenFor(PASSENGER_ID),
+      "/tickets/mine"
     );
 
     // Listed newest validity first: TICKETS[1], TICKETS[0], TICKETS[2].
@@ -406,7 +445,8 @@ describe("Ticket screens", () => {
     };
     renderTickets(
       ticketingFetch((url) => (url.pathname === "/api/v1/tickets" ? json([ticket]) : undefined)),
-      tokenFor(PASSENGER_ID)
+      tokenFor(PASSENGER_ID),
+      "/tickets/mine"
     );
 
     const item = await screen.findByTestId("ticket");
@@ -422,18 +462,23 @@ describe("Ticket screens", () => {
           ? errorResponse("DEPENDENCY_UNAVAILABLE", 503, "cid-tickets")
           : undefined
       ),
-      tokenFor(PASSENGER_ID)
+      tokenFor(PASSENGER_ID),
+      "/tickets/mine"
     );
 
     const section = (await screen.findByRole("heading", { name: "My tickets" })).closest("section")!;
     const alert = await within(section).findByRole("alert");
     expect(alert).toHaveTextContent("Ticketing is temporarily unavailable.");
     expect(alert).toHaveTextContent("cid-tickets");
-    expect(screen.getByRole("button", { name: "Buy Single journey" })).toBeEnabled();
+    // The Buy tickets tab still sells.
+    fireEvent.click(screen.getByRole("link", { name: "Buy tickets" }));
+    expect(await screen.findByRole("button", { name: "Buy Single journey" })).toBeEnabled();
 
+    fireEvent.click(screen.getByRole("link", { name: "My tickets" }));
     down = false;
-    fireEvent.click(within(alert).getByRole("button", { name: "Retry" }));
-    expect(await within(section).findAllByTestId("ticket")).toHaveLength(3);
+    const mine = (await screen.findByRole("heading", { name: "My tickets" })).closest("section")!;
+    fireEvent.click(within(await within(mine).findByRole("alert")).getByRole("button", { name: "Retry" }));
+    expect(await within(mine).findAllByTestId("ticket")).toHaveLength(3);
   });
 
   it("test_nfr_sec_01_ticket_read_401_expires_session", async () => {
@@ -441,11 +486,68 @@ describe("Ticket screens", () => {
       ticketingFetch((url) =>
         url.pathname === "/api/v1/tickets" ? errorResponse("AUTHENTICATION_REQUIRED", 401) : undefined
       ),
-      tokenFor(PASSENGER_ID)
+      tokenFor(PASSENGER_ID),
+      "/tickets/mine"
     );
 
     expect(await screen.findByText(/Your session has expired/)).toBeInTheDocument();
     expect(window.sessionStorage.getItem(SESSION_STORAGE_KEY)).toBeNull();
+    // The tab now asks to sign in and lists no ticket.
+    expect(screen.getByRole("region", { name: "My tickets" })).toHaveTextContent(
+      "Sign in with a passenger account to see your tickets."
+    );
+    expect(screen.queryAllByTestId("ticket")).toHaveLength(0);
+  });
+
+  it("test_fr_tkt_06_buy_and_my_tickets_tabs", async () => {
+    renderTickets(ticketingFetch(), tokenFor(PASSENGER_ID));
+
+    // Buy tickets is /tickets; My tickets is /tickets/mine, each with its own list (TD-010).
+    const tabs = screen.getByRole("navigation", { name: "Buy or see tickets" });
+    expect(within(tabs).getAllByRole("link").map((link) => [link.textContent, link.getAttribute("href")])).toEqual([
+      ["Buy tickets", "/tickets"],
+      ["My tickets", "/tickets/mine"],
+    ]);
+    expect(within(tabs).getByRole("link", { name: "Buy tickets" })).toHaveAttribute("aria-current", "page");
+    expect(await screen.findByRole("button", { name: "Buy Single journey" })).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "My tickets" })).not.toBeInTheDocument();
+
+    fireEvent.click(within(tabs).getByRole("link", { name: "My tickets" }));
+    expect(window.location.pathname).toBe("/tickets/mine");
+    const mineTabs = screen.getByRole("navigation", { name: "Buy or see tickets" });
+    expect(within(mineTabs).getByRole("link", { name: "My tickets" })).toHaveAttribute("aria-current", "page");
+    // Only the open tab is marked, though "/tickets/mine" begins with "/tickets".
+    const buyTab = within(mineTabs).getByRole("link", { name: "Buy tickets" });
+    expect(buyTab).not.toHaveAttribute("aria-current");
+    expect(buyTab).not.toHaveClass("nav-link--active");
+    expect(await screen.findAllByTestId("ticket")).toHaveLength(3);
+    expect(screen.queryByRole("heading", { name: "Ticket types" })).not.toBeInTheDocument();
+    // The primary navigation keeps Tickets highlighted on the My tickets tab.
+    expect(
+      within(screen.getByRole("navigation", { name: "Primary navigation" })).getByRole("link", { name: "Tickets" })
+    ).toHaveAttribute("aria-current", "true");
+  });
+
+  it("test_fr_tkt_06_my_tickets_tab_for_visitor_and_staff", async () => {
+    const fetchMock = renderTickets(ticketingFetch(), undefined, "/tickets/mine");
+    expect(screen.getByRole("heading", { level: 2, name: "My tickets" })).toBeInTheDocument();
+    // "Sign in" in the sentence is the link to the sign-in, and the sentence has no other link (TD-012).
+    const mine = screen.getByRole("region", { name: "My tickets" });
+    const sentence = within(mine).getByText((_, element) =>
+      element?.tagName === "P" && element.textContent === "Sign in with a passenger account to see your tickets."
+    );
+    expect(within(sentence).getAllByRole("link")).toHaveLength(1);
+    expect(within(sentence).getByRole("link", { name: "Sign in" })).toHaveAttribute("href", "/account");
+    expect(within(mine).queryByRole("link", { name: "Go to sign-in" })).not.toBeInTheDocument();
+    // A visitor has no tickets to search.
+    expect(within(mine).queryByRole("search")).not.toBeInTheDocument();
+    expect(ticketingCalls(fetchMock, "/api/v1/tickets")).toHaveLength(0);
+  });
+
+  it("test_nfr_sec_01_staff_my_tickets_tab_reads_nothing", async () => {
+    const fetchMock = renderTickets(ticketingFetch(), tokenFor(STAFF_ID, "staff"), "/tickets/mine");
+    expect(screen.getByRole("note")).toHaveTextContent("Only passenger accounts have tickets.");
+    expect(screen.queryAllByTestId("ticket")).toHaveLength(0);
+    expect(ticketingCalls(fetchMock, "/api/v1/tickets")).toHaveLength(0);
   });
 });

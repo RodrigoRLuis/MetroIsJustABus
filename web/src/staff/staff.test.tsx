@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it } from "vitest";
 import { App } from "../App";
 import { createServiceClients } from "../api/services";
@@ -67,6 +67,13 @@ const item = async (testId: string, text: string) =>
 
 const region = (name: string) => screen.getByRole("region", { name });
 
+/** The row under an item's row, holding its edit form or its confirmation once opened (TD-017). */
+const panelOf = (row: HTMLElement) => {
+  const panel = row.nextElementSibling as HTMLElement | null;
+  expect(panel).toHaveAttribute("data-row-panel");
+  return panel!;
+};
+
 const SCHEDULE_PATH = `/api/v1/admin/schedules/${DRAFT_ID}`;
 
 describe("Staff network and schedule screens", () => {
@@ -78,12 +85,14 @@ describe("Staff network and schedule screens", () => {
 
   it("test_fr_acc_04_staff_screens_need_staff_role", async () => {
     let fetchMock = renderStaff("/staff");
-    const menu = await screen.findByRole("heading", { level: 2, name: "Staff Operations" });
-    const section = menu.closest("section")!;
+    await screen.findByRole("heading", { level: 2, name: "Staff Operations" });
+    // The landing screen only describes the sections: they are the grid above it (TD-017).
+    const sections = screen.getByRole("navigation", { name: "Staff sections" });
     for (const name of ["Stops", "Lines", "Schedules", "Trips"]) {
-      expect(within(section).getByRole("link", { name })).toBeInTheDocument();
+      expect(within(sections).getByRole("link", { name })).toBeInTheDocument();
     }
-    fireEvent.click(within(section).getByRole("link", { name: "Stops" }));
+    expect(within(screen.getByRole("main")).getAllByRole("link", { name: "Stops" })).toHaveLength(1);
+    fireEvent.click(within(sections).getByRole("link", { name: "Stops" }));
     expect(await item("staff-stop", "Santos")).toBeInTheDocument();
     expect(adminCalls(fetchMock, "/api/v1/admin/stops")[0].headers.Authorization).toBe(
       `Bearer ${STAFF_TOKEN}`
@@ -134,7 +143,7 @@ describe("Staff network and schedule screens", () => {
     const fetchMock = renderStaff("/staff/stops");
     await item("staff-stop", "Santos");
 
-    const create = region("Stops");
+    const create = region("New stop");
     fireEvent.change(within(create).getByLabelText("Name"), { target: { value: "  Belém Novo " } });
     fireEvent.change(within(create).getByLabelText("Latitude"), { target: { value: "38.69" } });
     fireEvent.change(within(create).getByLabelText("Longitude"), { target: { value: "-9.2" } });
@@ -148,14 +157,134 @@ describe("Staff network and schedule screens", () => {
 
     const santos = await item("staff-stop", "Santos");
     fireEvent.click(within(santos).getByRole("button", { name: "Edit Santos" }));
-    fireEvent.change(within(santos).getByLabelText("Name"), { target: { value: "Santos-o-Velho" } });
-    fireEvent.click(within(santos).getByRole("button", { name: "Save" }));
+    // The form opens in its own row under the stop's, which keeps the height every row shares (TD-017).
+    const edit = panelOf(santos);
+    fireEvent.change(within(edit).getByLabelText("Name"), { target: { value: "Santos-o-Velho" } });
+    fireEvent.click(within(edit).getByRole("button", { name: "Save" }));
 
     expect(await screen.findByText("Stop updated.")).toBeInTheDocument();
     // Only the changed field is sent.
     expect(adminCalls(fetchMock, `/api/v1/admin/stops/${SANTOS}`, "PATCH").map((c) => c.body)).toEqual([
       { name: "Santos-o-Velho" },
     ]);
+  });
+
+  it("test_nfr_usa_01_staff_grid_hides_on_scroll_down_and_returns_on_scroll_up", async () => {
+    // On a phone the grid slides away while scrolling down and comes back on scrolling up; the CSS acts on the frame's
+    // class below 48rem only (redesign-web-shell TD-017).
+    renderStaff("/staff/stops");
+    await item("staff-stop", "Santos");
+    const frame = screen.getByRole("navigation", { name: "Staff sections" }).parentElement!;
+    const hidden = () => frame.classList.contains("staff-area--nav-hidden");
+    const scrollTo = (y: number) =>
+      act(() => {
+        Object.defineProperty(window, "scrollY", { value: y, configurable: true, writable: true });
+        window.dispatchEvent(new Event("scroll"));
+      });
+
+    expect(hidden()).toBe(false);
+    scrollTo(200);
+    expect(hidden()).toBe(true);
+    scrollTo(150);
+    expect(hidden()).toBe(false);
+    scrollTo(400);
+    expect(hidden()).toBe(true);
+    scrollTo(0);
+    expect(hidden()).toBe(false);
+  });
+
+  it("test_fr_net_01_staff_screen_title_above_its_blocks", async () => {
+    // The section is marked in the grid, its title sits above the first block, and that block is named for what it
+    // does; the create button is on the right of the centred form (redesign-web-shell TD-017).
+    renderStaff("/staff/stops");
+    await item("staff-stop", "Santos");
+    const title = screen.getByRole("heading", { level: 2, name: "Stops" });
+    expect(title).toHaveClass("page-title");
+    expect(title.closest(".card")).toBeNull();
+    const sections = screen.getByRole("navigation", { name: "Staff sections" });
+    expect(within(sections).getByRole("link", { name: "Stops" })).toHaveAttribute("aria-current", "page");
+    expect(within(sections).getAllByRole("link")).toHaveLength(12);
+    const create = region("New stop");
+    expect(within(create).getByRole("heading", { level: 3, name: "New stop" })).toBeInTheDocument();
+    expect(within(create).getByRole("button", { name: "Create stop" }).parentElement).toHaveClass("btn-row--end");
+    expect(
+      within(region("All stops"))
+        .getAllByRole("columnheader")
+        .map((header) => header.textContent)
+    ).toEqual(["Name", "Position", "Status", "Actions"]);
+  });
+
+  it("test_fr_net_01_one_row_panel_at_a_time", async () => {
+    // Edit and Deactivate open the stop's panel row and say so; opening one closes the other (TD-017).
+    renderStaff("/staff/stops");
+    const santos = await item("staff-stop", "Santos");
+    const edit = within(santos).getByRole("button", { name: "Edit Santos" });
+    const deactivate = within(santos).getByRole("button", { name: "Deactivate Santos" });
+    expect(edit).toHaveAttribute("aria-expanded", "false");
+    expect(edit).not.toHaveAttribute("aria-controls");
+
+    fireEvent.click(edit);
+    const panel = panelOf(santos);
+    expect(edit).toHaveAttribute("aria-expanded", "true");
+    expect(edit).toHaveAttribute("aria-controls", panel.id);
+    expect(within(panel).getByLabelText("Name")).toHaveValue("Santos");
+    expect(within(panel).getByRole("cell")).toHaveAttribute("colspan", "4");
+
+    fireEvent.click(deactivate);
+    expect(edit).toHaveAttribute("aria-expanded", "false");
+    expect(deactivate).toHaveAttribute("aria-expanded", "true");
+    expect(within(panelOf(santos)).queryByLabelText("Name")).not.toBeInTheDocument();
+    expect(within(panelOf(santos)).getByRole("group", { name: "Deactivate Santos" })).toBeInTheDocument();
+    expect(document.querySelectorAll("[data-row-panel]")).toHaveLength(1);
+
+    // The open panel's own button closes it again.
+    fireEvent.click(deactivate);
+    expect(deactivate).toHaveAttribute("aria-expanded", "false");
+    expect(document.querySelectorAll("[data-row-panel]")).toHaveLength(0);
+
+    // Another stop's button moves the panel there; Cancel closes it.
+    const sodre = await item("staff-stop", "Cais do Sodré");
+    fireEvent.click(within(sodre).getByRole("button", { name: "Edit Cais do Sodré" }));
+    expect(document.querySelectorAll("[data-row-panel]")).toHaveLength(1);
+    expect(deactivate).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(within(panelOf(sodre)).getByRole("button", { name: "Cancel" }));
+    expect(document.querySelectorAll("[data-row-panel]")).toHaveLength(0);
+  });
+
+  it("test_fr_net_02_line_row_shows_its_ends_and_stop_count", async () => {
+    renderStaff("/staff/lines");
+    const line3 = await item("staff-line", "Praça do Comércio - Alcântara");
+    expect(line3).toHaveTextContent("Praça do Comércio → Santos (3 stops)");
+    expect(within(line3).getByRole("rowheader")).toHaveTextContent("3");
+  });
+
+  it("test_fr_net_01_staff_lists_have_a_sticky_search", async () => {
+    // Each staff list is searched in the browser, from a form that stays under the top bar (TD-014).
+    renderStaff("/staff/stops");
+    await item("staff-stop", "Santos");
+    const stops = screen.getByRole("searchbox", { name: "Search stops" });
+    expect(stops.closest("form")).toHaveClass("search-form--sticky");
+    fireEvent.change(stops, { target: { value: "SODRE" } });
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    expect(screen.getAllByTestId("staff-stop").map((row) => row.querySelector("th")?.textContent)).toEqual([
+      expect.stringContaining("Cais do Sodré"),
+    ]);
+    cleanup();
+
+    renderStaff("/staff/lines");
+    await item("staff-line", "Alcântara");
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search lines" }), { target: { value: "belem" } });
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    expect(screen.getAllByTestId("staff-line")).toHaveLength(1);
+    expect(screen.getByTestId("staff-line")).toHaveTextContent("Belém");
+    cleanup();
+
+    renderStaff("/staff/schedules");
+    await screen.findAllByTestId("staff-schedule");
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search schedules" }), { target: { value: "no such" } });
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    expect(screen.queryAllByTestId("staff-schedule")).toHaveLength(0);
+    expect(screen.getByText("Nothing matches your search.")).toBeInTheDocument();
   });
 
   it("test_fr_net_01_stop_in_use_stays_active", async () => {
@@ -169,14 +298,19 @@ describe("Staff network and schedule screens", () => {
     );
     const santos = await item("staff-stop", "Santos");
     fireEvent.click(within(santos).getByRole("button", { name: "Deactivate Santos" }));
-    const confirm = within(santos).getByRole("group", { name: "Deactivate Santos" });
+    const confirm = within(panelOf(santos)).getByRole("group", { name: "Deactivate Santos" });
     expect(confirm).toHaveTextContent("It cannot be reactivated");
     fireEvent.click(within(confirm).getByRole("button", { name: "Deactivate" }));
 
     const alert = await screen.findByText(/This stop is still in use/);
     expect(alert).toHaveTextContent("cid-error");
     expect(adminCalls(fetchMock, `/api/v1/admin/stops/${SANTOS}/deactivation`)).toHaveLength(1);
-    expect(await item("staff-stop", "Santos")).toHaveTextContent("Active");
+    const row = await item("staff-stop", "Santos");
+    expect(row).toHaveTextContent("Active");
+    // The answer shows right under the stop's row, where staff pressed Deactivate, not above the list (TD-021).
+    expect(alert.closest("tr")).toBe(row.nextElementSibling);
+    expect(alert.closest("tr")).toHaveClass("staff-table__feedback");
+    expect(screen.getAllByRole("alert")).toHaveLength(1);
     expect(screen.queryByRole("button", { name: "Send again" })).not.toBeInTheDocument();
   });
 
@@ -207,7 +341,7 @@ describe("Staff network and schedule screens", () => {
 
   async function lineForm() {
     await screen.findByLabelText("Code");
-    return region("Lines");
+    return region("New line");
   }
 
   it("test_fr_net_02_staff_create_line_with_stops", async () => {
@@ -345,11 +479,12 @@ describe("Staff network and schedule screens", () => {
     fireEvent.click(
       within(line3).getByRole("button", { name: "Edit 3 Praça do Comércio - Alcântara" })
     );
-    expect(within(line3).queryByLabelText("Code")).not.toBeInTheDocument();
-    expect(line3).toHaveTextContent("(fixed at creation)");
-    expect(within(line3).getByLabelText("Position 3: stop")).toHaveValue(SANTOS);
-    fireEvent.change(within(line3).getByLabelText("Name"), { target: { value: "Comércio - Santos" } });
-    fireEvent.click(within(line3).getByRole("button", { name: "Save" }));
+    const edit = panelOf(line3);
+    expect(within(edit).queryByLabelText("Code")).not.toBeInTheDocument();
+    expect(edit).toHaveTextContent("(fixed at creation)");
+    expect(within(edit).getByLabelText("Position 3: stop")).toHaveValue(SANTOS);
+    fireEvent.change(within(edit).getByLabelText("Name"), { target: { value: "Comércio - Santos" } });
+    fireEvent.click(within(edit).getByRole("button", { name: "Save" }));
 
     expect(await screen.findByText("Line updated.")).toBeInTheDocument();
     expect(adminCalls(fetchMock, `/api/v1/admin/lines/${LINE_3}`, "PATCH")[0].body).toEqual({
@@ -375,7 +510,7 @@ describe("Staff network and schedule screens", () => {
     const label = "Deactivate 3 Praça do Comércio - Alcântara";
     fireEvent.click(within(line3).getByRole("button", { name: label }));
     fireEvent.click(
-      within(within(line3).getByRole("group", { name: label })).getByRole("button", {
+      within(within(panelOf(line3)).getByRole("group", { name: label })).getByRole("button", {
         name: "Deactivate",
       })
     );
@@ -388,7 +523,7 @@ describe("Staff network and schedule screens", () => {
 
   async function scheduleForm() {
     await screen.findAllByRole("option", { name: "3 Praça do Comércio - Alcântara" });
-    return region("Schedules");
+    return region("New draft schedule");
   }
 
   function fillSchedule(form: HTMLElement, trips: Array<[string, string]>) {
@@ -553,7 +688,8 @@ describe("Staff network and schedule screens", () => {
     // ADR-017: publication stores the next 7 days; later days follow day by day.
     expect(screen.getByRole("group", { name: "Publish" })).toHaveTextContent(
       "Publish this schedule? Trips are generated for the next 7 days, then day by day as each day " +
-        "comes within 7 days, and passengers see them. Later days show as planned trips."
+        "comes within 7 days, and passengers see them. Later days show as planned trips. " +
+        "Departures already past at publishing get no trip."
     );
     expect(screen.getByRole("group", { name: "Publish" })).not.toHaveTextContent("last day");
   });
@@ -619,12 +755,29 @@ describe("Staff network and schedule screens", () => {
     await waitFor(() => expect(tripsRead(fetchMock)).toBe(2));
   });
 
+  it("test_fr_occ_01_trips_searched_by_departure_time", async () => {
+    // No line chosen, no list and no search; then the trips are found by their departure time (TD-014).
+    renderStaff("/staff/trips");
+    expect(screen.queryByRole("searchbox", { name: "Search trips by departure time" })).not.toBeInTheDocument();
+    cleanup();
+    await openTrips();
+    await item("staff-trip", "18:30");
+    const before = screen.getAllByTestId("staff-trip").length;
+    expect(before).toBeGreaterThan(1);
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search trips by departure time" }), {
+      target: { value: "18:30" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    expect(screen.getAllByTestId("staff-trip").every((trip) => trip.textContent?.includes("18:30"))).toBe(true);
+    expect(screen.getAllByTestId("staff-trip").length).toBeLessThan(before);
+  });
+
   it("test_fr_occ_01_started_or_cancelled_trip_read_only", async () => {
     await openTrips();
     // 07:15 started before NOW (10:00); the 19:30 trip is cancelled.
     for (const time of ["07:15", "19:30"]) {
       const trip = await item("staff-trip", time);
-      expect(trip).toHaveTextContent("Its capacity can no longer be changed.");
+      expect(trip).toHaveTextContent("No longer editable");
       expect(within(trip).queryByRole("spinbutton")).not.toBeInTheDocument();
     }
     expect(await item("staff-trip", "19:30")).toHaveTextContent("Cancelled");
@@ -652,10 +805,8 @@ describe("Staff network and schedule screens", () => {
     await openTrips(undefined, "2027-03-28");
     // 00:30Z is 00:30 WET; 09:00Z is 10:00 WEST, after the clocks change at 01:00Z.
     const trips = await screen.findAllByTestId("staff-trip");
-    expect(trips.map((trip) => trip.querySelector("h3")?.textContent)).toEqual([
-      "00:30 Scheduled",
-      "10:00 Scheduled",
-    ]);
+    expect(trips.map((trip) => trip.querySelector("th")?.textContent)).toEqual(["00:30", "10:00"]);
+    expect(trips.map((trip) => trip.querySelector(".status-tag")?.textContent)).toEqual(["Scheduled", "Scheduled"]);
   });
 
   // ---- Unconfirmed writes and conflicts (TD-002) ----
@@ -669,7 +820,7 @@ describe("Staff network and schedule screens", () => {
     const santos = await item("staff-stop", "Santos");
     fireEvent.click(within(santos).getByRole("button", { name: "Deactivate Santos" }));
     fireEvent.click(
-      within(within(santos).getByRole("group")).getByRole("button", { name: "Deactivate" })
+      within(within(panelOf(santos)).getByRole("group")).getByRole("button", { name: "Deactivate" })
     );
 
     const alert = await screen.findByText(/The change was not confirmed/);
@@ -693,8 +844,8 @@ describe("Staff network and schedule screens", () => {
     fireEvent.click(
       within(line3).getByRole("button", { name: "Edit 3 Praça do Comércio - Alcântara" })
     );
-    fireEvent.change(within(line3).getByLabelText("Name"), { target: { value: "Renamed" } });
-    fireEvent.click(within(line3).getByRole("button", { name: "Save" }));
+    fireEvent.change(within(panelOf(line3)).getByLabelText("Name"), { target: { value: "Renamed" } });
+    fireEvent.click(within(panelOf(line3)).getByRole("button", { name: "Save" }));
 
     expect(await screen.findByText(/Nothing was changed; send it again/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Send again" }));
@@ -716,7 +867,7 @@ describe("Staff network and schedule screens", () => {
       })
     );
     await item("staff-stop", "Santos");
-    const create = region("Stops");
+    const create = region("New stop");
     fireEvent.change(within(create).getByLabelText("Name"), { target: { value: "Belém Novo" } });
     fireEvent.change(within(create).getByLabelText("Latitude"), { target: { value: "38.69" } });
     fireEvent.change(within(create).getByLabelText("Longitude"), { target: { value: "-9.2" } });

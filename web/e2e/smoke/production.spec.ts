@@ -14,6 +14,16 @@ test("test_nfr_tst_03_smoke_every_backend_answers_through_the_web_proxy", async 
 test("test_nfr_tst_03_smoke_public_screens_load_their_data", async ({ page }) => {
   await page.goto("/");
   await expect(page.getByRole("heading", { level: 2, name: "Welcome to MetroIsJustABus" })).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "Quick actions" }).getByRole("link")).toHaveCount(3);
+  // The home page's disruption block reaches core: its summaries or its empty message show, and no error notice.
+  const homeDisruptions = page.getByRole("region", { name: "Disruptions in effect" });
+  await expect(
+    homeDisruptions
+      .getByTestId("disruption-summary")
+      .first()
+      .or(homeDisruptions.getByText("No disruptions right now. All lines run as scheduled."))
+  ).toBeVisible();
+  await expect(page.getByRole("alert")).toHaveCount(0);
 
   // Each screen reaches its backend: its list or its empty message shows, and no error notice does.
   await page.goto("/lines");

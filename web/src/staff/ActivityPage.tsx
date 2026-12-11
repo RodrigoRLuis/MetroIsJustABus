@@ -1,13 +1,14 @@
 import { useCallback, useMemo, useState, type FormEvent } from "react";
 import type { Trip } from "../api/coreNetwork";
 import { useResource } from "../api/useResource";
-import { disruptionTypeLabel, ErrorNotice, Link, Loading, useConsultation } from "../consultation/shared";
+import { ErrorNotice, Loading, useConsultation } from "../consultation/shared";
 import { lisbonDate, lisbonDayRange } from "../format/time";
 import { useI18n } from "../i18n";
 import type { TranslationKey } from "../i18n/en";
-import { DisruptionStatusLabel, DisruptionWindow } from "./DisruptionsPage";
-import { MAX_ACTIVITY_DAYS, periodRule } from "./rules";
-import { StaffReadError, useStaff, useStaffResource } from "./shared";
+import { DisruptionTable } from "./DisruptionsPage";
+import { activityDays, MAX_ACTIVITY_DAYS, periodRule } from "./rules";
+import { PeriodFields, type PeriodDraft } from "../shell/Period";
+import { StaffReadError, StaffTitle, StatGrid, TableScroll, useStaff, useStaffResource } from "./shared";
 
 interface Period {
   first: string;
@@ -45,16 +46,16 @@ function TripSection({ period }: { period: Period }) {
         <Loading />
       ) : (
         <>
-          <ul className="item-list" data-testid="activity-trips">
-            <li>
-              {t("staff.activity.total")}: {trips.data.trips.length}
-            </li>
-            {TRIP_STATUSES.map((status) => (
-              <li key={status}>
-                {t(TRIP_STATUS_KEY[status])}: {trips.data!.trips.filter((x) => x.status === status).length}
-              </li>
-            ))}
-          </ul>
+          {/* Four counts side by side, each heading above its value (redesign-web-shell TD-017). */}
+          <StatGrid
+            testId="activity-trips"
+            items={[
+              [t("staff.activity.total"), trips.data.trips.length],
+              ...TRIP_STATUSES.map(
+                (status) => [t(TRIP_STATUS_KEY[status]), trips.data!.trips.filter((x) => x.status === status).length] as const
+              ),
+            ]}
+          />
           {trips.data.truncated && (
             <p className="feedback-warning" role="status">
               {t("staff.activity.tripsTruncated")}
@@ -92,14 +93,9 @@ function DisruptionSection({ period }: { period: Period }) {
         <p>{t("staff.disruptions.none")}</p>
       ) : (
         <>
-          <ul className="item-list staff-list">
-            {disruptions.data.items.map((d) => (
-              <li key={d.disruption_id} data-testid="activity-disruption">
-                <Link to={`/staff/disruptions/${d.disruption_id}`}>{disruptionTypeLabel(d.type, t)}</Link>{" "}
-                <DisruptionStatusLabel status={d.status} /> <DisruptionWindow disruption={d} />
-              </li>
-            ))}
-          </ul>
+          <TableScroll>
+            <DisruptionTable disruptions={disruptions.data.items} testId="activity-disruption" />
+          </TableScroll>
           {disruptions.data.next_cursor && (
             <p className="form-hint">{t("staff.activity.moreDisruptions")}</p>
           )}
@@ -133,10 +129,14 @@ function ValidationSection({ period }: { period: Period }) {
       ) : totals.loading || !totals.data ? (
         <Loading />
       ) : (
-        <p data-testid="activity-validations">
-          {t("staff.validations.accepted")}: {totals.data.accepted_count} · {t("staff.validations.rejected")}:{" "}
-          {totals.data.rejected_count}
-        </p>
+        <StatGrid
+          testId="activity-validations"
+          items={[
+            [t("staff.activity.total"), totals.data.accepted_count + totals.data.rejected_count],
+            [t("staff.validations.accepted"), totals.data.accepted_count],
+            [t("staff.validations.rejected"), totals.data.rejected_count],
+          ]}
+        />
       )}
     </section>
   );
@@ -151,17 +151,17 @@ export function ActivityPage() {
   const { admin } = useStaff();
   const { nowSeconds } = useConsultation();
   const today = lisbonDate(new Date(nowSeconds() * 1000));
-  // The last seven days, today included.
-  const weekAgo = new Date(Date.parse(`${today}T00:00:00Z`) - 6 * 86_400_000).toISOString().slice(0, 10);
   const lines = useStaffResource(useCallback((tk: string) => admin.listLines(tk), [admin]));
-  const [first, setFirst] = useState(weekAgo);
-  const [last, setLast] = useState(today);
+  // To today by default, From empty: the 31 days ending today. A day alone is enough: From alone runs to today, To
+  // alone covers the 31 days ending on it (redesign-web-shell TD-016). Days only: the trips are counted by service day.
+  const [draft, setDraft] = useState<PeriodDraft>({ fromDay: "", fromTime: "", toDay: today, toTime: "" });
   const [lineId, setLineId] = useState("");
   const [rule, setRule] = useState<TranslationKey | null>(null);
   const [period, setPeriod] = useState<Period | null>(null);
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
+    const { first, last } = activityDays(draft.fromDay, draft.toDay, today);
     const broken = periodRule(first, last, MAX_ACTIVITY_DAYS);
     const range = broken ? null : lisbonDayRange(first, last);
     setRule(broken);
@@ -172,19 +172,12 @@ export function ActivityPage() {
 
   return (
     <>
+      <StaffTitle>{t("staff.activity.title")}</StaffTitle>
       <section className="card" aria-labelledby="page-heading">
-        <h2 id="page-heading">{t("staff.activity.title")}</h2>
         <p>{t("staff.activity.description")}</p>
         <form className="form-stack form-stack--wide" onSubmit={submit}>
+          <PeriodFields value={draft} onChange={setDraft} withTimes={false} hint="staff.activity.periodHint" />
           <div className="filter-row">
-            <label className="form-field">
-              <span>{t("staff.validations.from")}</span>
-              <input className="form-input" type="date" value={first} onChange={(e) => setFirst(e.target.value)} />
-            </label>
-            <label className="form-field">
-              <span>{t("staff.validations.to")}</span>
-              <input className="form-input" type="date" value={last} onChange={(e) => setLast(e.target.value)} />
-            </label>
             <label className="form-field">
               <span>{t("staff.schedules.line")}</span>
               <select className="form-input" value={lineId} onChange={(e) => setLineId(e.target.value)}>
@@ -202,9 +195,11 @@ export function ActivityPage() {
               {t(rule)}
             </p>
           )}
-          <button type="submit" className="btn-primary">
-            {t("staff.activity.show")}
-          </button>
+          <div className="btn-row btn-row--end">
+            <button type="submit" className="btn-primary">
+              {t("staff.activity.show")}
+            </button>
+          </div>
         </form>
       </section>
       {period && (

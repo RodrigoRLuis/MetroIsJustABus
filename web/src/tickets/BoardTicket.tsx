@@ -1,9 +1,11 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import type { Trip } from "../api/coreNetwork";
 import { useResource } from "../api/useResource";
 import { ErrorNotice, Loading, useConsultation } from "../consultation/shared";
 import { useI18n } from "../i18n";
 import { boardingServiceDays, boardingStops, nextStop, runningTrips } from "./boarding";
+
+const NONE_RUNNING_RECHECK_MS = 30_000;
 
 export interface BoardingChoice {
   tripId: string;
@@ -47,6 +49,22 @@ export function BoardTicket({
     }, [network, lineId, nowSeconds])
   );
 
+  // While no trip of the line runs, it is read again every 30 s, so the first one to leave appears by itself;
+  // never while the tab is hidden (redesign-web-shell TD-021).
+  const noneRunning = Boolean(lineId) && trips.data?.length === 0;
+  const reloadTrips = trips.reload;
+  useEffect(() => {
+    if (!noneRunning) {
+      return;
+    }
+    const timer = window.setInterval(() => {
+      if (document.visibilityState !== "hidden") {
+        reloadTrips();
+      }
+    }, NONE_RUNNING_RECHECK_MS);
+    return () => window.clearInterval(timer);
+  }, [noneRunning, reloadTrips]);
+
   const stopName = (id: string) => stops.data?.find((stop) => stop.stop_id === id)?.name ?? id;
   const trip: Trip | undefined = trips.data?.find((candidate) => candidate.trip_id === tripId);
   const choices = trip ? boardingStops(trip) : [];
@@ -88,10 +106,15 @@ export function BoardTicket({
         {lineId &&
           (trips.error ? (
             <ErrorNotice error={trips.error} onRetry={trips.reload} />
-          ) : trips.loading || !trips.data ? (
+          ) : !trips.data || (trips.loading && !noneRunning) ? (
             <Loading />
           ) : trips.data.length === 0 ? (
-            <p role="status">{t("board.noTrips")}</p>
+            <div className="board-none">
+              <p role="status">{t("board.noTrips")}</p>
+              <button type="button" className="btn-secondary" disabled={trips.loading} onClick={trips.reload}>
+                {t("board.checkAgain")}
+              </button>
+            </div>
           ) : (
             <label className="form-field">
               <span>{t("board.trip")}</span>

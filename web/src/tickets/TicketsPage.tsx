@@ -7,6 +7,9 @@ import { instant } from "../api/coreNetwork";
 import { isUnavailable, Link, Loading, useConsultation } from "../consultation/shared";
 import { formatLisbonDateTime, localeTag } from "../format/time";
 import { fill, useI18n } from "../i18n";
+import { NavLink } from "../router";
+import { useListSearch } from "../shell/ListSearch";
+import { useShowMore } from "../shell/ShowMore";
 import type { TranslationKey } from "../i18n/en";
 import {
   clearIntent,
@@ -24,6 +27,7 @@ import {
   type BoardingIntent,
 } from "./boarding";
 import { BoardTicket, type BoardingChoice } from "./BoardTicket";
+import { SubTabs } from "../shell/SubTabs";
 
 type Translate = (key: TranslationKey) => string;
 
@@ -97,7 +101,7 @@ type Boarding =
   | { kind: "failed"; ticketId: string; failure: keyof typeof FAILURE_KEY; error: ApiError };
 
 /** A ticket that can still board: issued with a journey left. Ticketing still checks its validity window. */
-const canBoard = (ticket: Ticket) => ticket.state === "issued" && ticket.remaining_journeys > 0;
+export const canBoard = (ticket: Ticket) => ticket.state === "issued" && ticket.remaining_journeys > 0;
 
 type Phase =
   | { kind: "idle" }
@@ -111,7 +115,12 @@ type Phase =
   | { kind: "failed"; error: ApiError };
 
 /** Ticket types, buying a ticket and the passenger's own tickets (FR-TKT-02 to FR-TKT-06). */
-export function TicketsPage({ ticketing }: { ticketing: TicketingClient }) {
+/**
+ * Tickets as two tabs: Buy tickets at /tickets, the catalogue anyone can read, and My tickets at /tickets/mine
+ * (redesign-web-shell TD-010). The purchase and boarding state lives here, above both tabs, so switching tabs keeps
+ * a purchase's outcome.
+ */
+export function TicketsPage({ ticketing, tab }: { ticketing: TicketingClient; tab: "buy" | "mine" }) {
   const { t, locale } = useI18n();
   const { token, claims, sessionExpired, expireSession } = useAuth();
   const passengerToken = claims?.role === "passenger" ? token : null;
@@ -142,7 +151,7 @@ export function TicketsPage({ ticketing }: { ticketing: TicketingClient }) {
     const saved = accountId ? loadBoarding(accountId) : null;
     return saved ? { kind: "unconfirmed", intent: saved, error: null } : { kind: "idle" };
   });
-  const { nowSeconds } = useConsultation();
+  const { nowSeconds, navigate } = useConsultation();
 
   useEffect(() => {
     if (tickets.error?.status === 401) {
@@ -432,7 +441,45 @@ export function TicketsPage({ ticketing }: { ticketing: TicketingClient }) {
     }
   };
 
+  // Both lists are searched in the browser (redesign-web-shell TD-014).
+  const typeSearch = useListSearch(types.data, (type) => `${type.name} ${type.conditions}`, t("tickets.typeSearch"));
+  const { visible: shownTypes, more: moreTypes, listRef: typesRef } = useShowMore(
+    typeSearch.results,
+    typeSearch.query
+  );
+  const newestFirst = useMemo(
+    () => (tickets.data ? [...tickets.data].sort((a, b) => instant(b.valid_from) - instant(a.valid_from)) : null),
+    [tickets.data]
+  );
+  const ticketSearch = useListSearch(
+    newestFirst,
+    (ticket) => {
+      const stateKey = STATE_KEY[ticket.state];
+      return `${typeName(ticket.ticket_type_id)} ${stateKey ? t(stateKey) : ticket.state}`;
+    },
+    t("tickets.ticketSearch")
+  );
+  const { visible: shownTickets, more: moreTickets, listRef: ticketsRef } = useShowMore(
+    ticketSearch.results,
+    ticketSearch.query
+  );
+
   const buyArea = (type: TicketType) => {
+    // A visitor's Buy is a link to the sign-in (redesign-web-shell TD-012); its name says so, and the visible
+    // "Buy" starts it (WCAG 2.5.3). A staff account, which cannot buy, gets nothing.
+    if (!token) {
+      return (
+        <NavLink
+          to="/account"
+          currentPath=""
+          onNavigate={navigate}
+          className="btn-primary btn-link"
+          ariaLabel={fill(t("tickets.buySignInFirst"), { name: type.name })}
+        >
+          {t("tickets.buy")}
+        </NavLink>
+      );
+    }
     if (!accountId) {
       return null;
     }
@@ -485,71 +532,106 @@ export function TicketsPage({ ticketing }: { ticketing: TicketingClient }) {
     );
   };
 
+  const expired = sessionExpired && (
+    <div className="feedback-error" role="alert">
+      {t("auth.sessionExpired")}
+    </div>
+  );
+
   return (
     <>
-      <section className="card" aria-labelledby="page-heading">
-        <h2 id="page-heading">{t("tickets.typesTitle")}</h2>
-        <p>{t("tickets.typesDescription")}</p>
-        {sessionExpired && (
-          <div className="feedback-error" role="alert">
-            {t("auth.sessionExpired")}
-          </div>
-        )}
-        {!token && (
-          <p>
-            {t("tickets.signInToBuy")} <Link to="/account">{t("tickets.signIn")}</Link>
-          </p>
-        )}
-        {claims?.role === "staff" && <p role="note">{t("tickets.passengerOnly")}</p>}
-        {feedback()}
+      <SubTabs
+        label={t("tickets.tabs")}
+        tabs={[
+          { to: "/tickets", label: t("tickets.tab.buy") },
+          { to: "/tickets/mine", label: t("tickets.mineTitle") },
+        ]}
+        path={tab === "buy" ? "/tickets" : "/tickets/mine"}
+        navigate={navigate}
+      />
+      {tab === "buy" ? (
+        <section className="card" aria-labelledby="page-heading">
+          <h2 id="page-heading">{t("tickets.typesTitle")}</h2>
+          <p>{t("tickets.typesDescription")}</p>
+          {expired}
+          {!token && <p>{t("tickets.signInToBuy")}</p>}
+          {claims?.role === "staff" && <p role="note">{t("tickets.passengerOnly")}</p>}
+          {feedback()}
 
-        {types.error ? (
-          <TicketingError error={types.error} onRetry={types.reload} />
-        ) : types.loading || !types.data ? (
-          <Loading />
-        ) : types.data.length === 0 ? (
-          <p>{t("tickets.noTypes")}</p>
-        ) : (
-          <ul className="item-list ticket-list">
-            {types.data.map((type) => (
-              <li key={type.ticket_type_id}>
-                <h3>{type.name}</h3>
-                <dl className="profile-list">
-                  <dt>{t("tickets.price")}</dt>
-                  <dd>{formatMoney(type.price, locale)}</dd>
-                  <dt>{t("tickets.validity")}</dt>
-                  <dd>{formatValidity(type.validity_minutes, t)}</dd>
-                  <dt>{t("tickets.journeys")}</dt>
-                  <dd>{type.permitted_journeys}</dd>
-                  <dt>{t("tickets.conditions")}</dt>
-                  <dd>{type.conditions}</dd>
-                </dl>
-                {buyArea(type)}
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
-
-      {passengerToken && (
+          {typeSearch.form}
+          {types.error ? (
+            <TicketingError error={types.error} onRetry={types.reload} />
+          ) : types.loading || !types.data ? (
+            <Loading />
+          ) : types.data.length === 0 ? (
+            <p>{t("tickets.noTypes")}</p>
+          ) : shownTypes.length === 0 ? (
+            typeSearch.noMatch
+          ) : (
+            <>
+              <ul ref={typesRef} className="item-list ticket-list">
+                {shownTypes.map((type) => (
+                  <li key={type.ticket_type_id}>
+                    <h3>{type.name}</h3>
+                    <dl className="profile-list">
+                      <dt>{t("tickets.price")}</dt>
+                      <dd>{formatMoney(type.price, locale)}</dd>
+                      <dt>{t("tickets.validity")}</dt>
+                      <dd>{formatValidity(type.validity_minutes, t)}</dd>
+                      <dt>{t("tickets.journeys")}</dt>
+                      <dd>{type.permitted_journeys}</dd>
+                      <dt>{t("tickets.conditions")}</dt>
+                      <dd>{type.conditions}</dd>
+                    </dl>
+                    {buyArea(type)}
+                  </li>
+                ))}
+              </ul>
+              {moreTypes}
+            </>
+          )}
+        </section>
+      ) : (
         <section className="card" aria-labelledby="my-tickets-heading">
           <h2 id="my-tickets-heading">{t("tickets.mineTitle")}</h2>
-          {tickets.error ? (
+          {expired}
+          {!token && (
+            <p>
+              {/* "Sign in" is the link itself, inside the sentence (redesign-web-shell TD-012). */}
+              {t("tickets.signInToSee")
+                .split(/(\{signIn\})/)
+                .map((part, index) =>
+                  part === "{signIn}" ? (
+                    <Link key={index} to="/account">
+                      <strong>{t("tickets.signInLink")}</strong>
+                    </Link>
+                  ) : (
+                    part
+                  )
+                )}
+            </p>
+          )}
+          {claims?.role === "staff" && <p role="note">{t("tickets.minePassengerOnly")}</p>}
+          {passengerToken && ticketSearch.form}
+          {!passengerToken ? null : tickets.error ? (
             <TicketingError error={tickets.error} onRetry={tickets.reload} />
           ) : tickets.loading || !tickets.data ? (
             <Loading />
           ) : tickets.data.length === 0 ? (
             <p>{t("tickets.noTickets")}</p>
+          ) : shownTickets.length === 0 ? (
+            ticketSearch.noMatch
           ) : (
-            <ul className="item-list ticket-list">
-              {[...tickets.data]
-                .sort((a, b) => instant(b.valid_from) - instant(a.valid_from))
-                .map((ticket) => (
+            <>
+              <ul ref={ticketsRef} className="item-list ticket-list">
+                {shownTickets.map((ticket) => (
                   <TicketItem key={ticket.ticket_id} ticket={ticket} name={typeName(ticket.ticket_type_id)}>
                     {boardingArea(ticket, typeName(ticket.ticket_type_id))}
                   </TicketItem>
                 ))}
-            </ul>
+              </ul>
+              {moreTickets}
+            </>
           )}
         </section>
       )}

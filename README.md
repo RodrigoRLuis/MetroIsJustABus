@@ -1,256 +1,638 @@
+<div align="center">
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="web/public/brand/logo-dark.svg">
+  <img src="web/public/brand/logo-light.svg" alt="MetroIsJustABus logo: “m is just a bus”" width="260">
+</picture>
+
 # MetroIsJustABus
 
-Automated Software Engineering Course Project 2026/2027.
+**A bus network platform for passengers and staff: lines, timetables, live disruptions, digital tickets,
+boarding, occupancy and notifications, built as four services around an event broker.**
 
-## Platform foundation
+[![CI/CD](https://github.com/RodrigoRLuis/MetroIsJustABus/actions/workflows/ci-cd.yml/badge.svg?branch=main)](https://github.com/RodrigoRLuis/MetroIsJustABus/actions/workflows/ci-cd.yml)
+[![AI PR review](https://github.com/RodrigoRLuis/MetroIsJustABus/actions/workflows/ai-pr-review.yml/badge.svg)](https://github.com/RodrigoRLuis/MetroIsJustABus/actions/workflows/ai-pr-review.yml)
+![Python 3.12](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)
+![Flask 3.1](https://img.shields.io/badge/Flask-3.1-000000?logo=flask&logoColor=white)
+![React 19](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)
+![TypeScript 5.7](https://img.shields.io/badge/TypeScript-5.7-3178C6?logo=typescript&logoColor=white)
+![PostgreSQL 17](https://img.shields.io/badge/PostgreSQL-17-4169E1?logo=postgresql&logoColor=white)
+![RabbitMQ 4](https://img.shields.io/badge/RabbitMQ-4-FF6600?logo=rabbitmq&logoColor=white)
+![Docker Compose](https://img.shields.io/badge/Docker_Compose-2496ED?logo=docker&logoColor=white)
+![Spec-driven with OpenSpec](https://img.shields.io/badge/spec--driven-OpenSpec-FCBD1B)
+![WCAG 2.1 AA](https://img.shields.io/badge/WCAG_2.1-AA-1B7F3B)
 
-The foundation contains four independently buildable application components:
+Automated Software Development · University of Coimbra · 2026/2027
 
-- `web`: React/TypeScript passenger and staff application shell.
-- `core`: Flask service for core-owned network and account data.
-- `ticketing`: Flask service for ticketing-owned data and the core trip read model.
-- `notification`: Flask API/worker boundary for notification-owned data.
+</div>
 
-Core, ticketing, and notification each own a separate PostgreSQL database. Core publishes durable
-events through RabbitMQ; ticketing and notification consume their own queues. The only synchronous
-backend-to-backend path is ticketing's bounded trip backfill request to core.
+> [!NOTE]
+> MetroIsJustABus is an academic project, not a real transport service. Its logo was generated with AI tools, and
+> its look is a parody that is not affiliated with, endorsed by or connected to Metro Mondego or any transit
+> authority. All people, emails and places in the screenshots and demo data are fictional.
 
-## Local development
+## Contents
 
-The checked-in `.env.example` contains development-only values and placeholders, and must not be
-used for production secrets. Core refuses to start with its placeholder signing key, and the broker
-refuses its placeholder passwords, so create a git-ignored `.env` with a local RS256 key pair and
-broker passwords first (ADR-005, ADR-016):
+1. [Overview](#1-overview)
+2. [Features](#2-features)
+3. [Architecture](#3-architecture)
+4. [Tech stack and repository layout](#4-tech-stack-and-repository-layout)
+5. [Getting started](#5-getting-started)
+6. [Testing and quality](#6-testing-and-quality)
+7. [CI/CD and deployment](#7-cicd-and-deployment)
+8. [Operations](#8-operations)
+9. [API guide](#9-api-guide)
+10. [How we work](#10-how-we-work)
+11. [Team and ownership](#11-team-and-ownership)
+12. [Documentation map](#12-documentation-map)
+13. [Known limitations](#13-known-limitations)
 
-```text
-make dev-keys
+---
+
+## 1. Overview
+
+MetroIsJustABus runs a bus network end to end:
+
+- **Passengers** browse lines, stops and timetables without an account, and see delays, cancellations and
+  diversions as soon as staff register them. With an account they buy and board digital tickets, follow the lines,
+  stops and trips they use, and get in-app notifications when one of them changes.
+- **Staff** build the network, publish schedules that generate trips, register disruptions, manage ticket types,
+  look up tickets and validations, follow trip occupancy and past activity, and read an audit trail of every staff
+  change.
+
+It is four independently deployable components, `web`, `core`, `ticketing` and `notification`, each owning its
+own PostgreSQL database. They exchange domain events through RabbitMQ with a transactional outbox, so one service
+can fail without taking the others down. The whole platform runs from one `docker compose` file, locally, in a
+throwaway development deployment on every pull request, and on the production VM after every merge to `main`.
+
+The project is spec-driven. Each change starts as an [OpenSpec](https://github.com/Fission-AI/OpenSpec) proposal
+tied to the requirement IDs in [`requirements.md`](requirements.md). AI agents draft the specs, code and tests,
+CI and an AI reviewer check them, and a teammate approves every merge (see [How we work](#10-how-we-work)).
+
+| At a glance | |
+|---|---|
+| Requirements | 150 functional and non-functional requirements, each with a MoSCoW priority ([`requirements.md`](requirements.md)) |
+| Specifications | 14 capability specs in [`openspec/specs/`](openspec/specs), built up by more than 50 archived changes |
+| Decisions | 17 architecture decision records ([`docs/adr/`](docs/adr)), plus a `TD-` design log in every change |
+| Contracts | 4 OpenAPI documents and 29 versioned event schemas ([`contracts/`](contracts)) |
+| Languages | English and Portuguese (Portugal), light and dark themes, phone-first, WCAG 2.1 AA |
+
+## 2. Features
+
+Each screenshot cycles through **dark desktop → dark phone → light desktop → light phone**.
+
+### Passengers
+
+#### Home
+
+<img src="docs/images/screens/home.webp" alt="Home page: quick actions, disruptions in effect, my tickets and followed lines" width="100%">
+
+The home page has quick actions (find a line or stop, see disruptions, buy a ticket) and every disruption now in
+effect. For a signed-in passenger it also shows their usable tickets and the lines they follow. Each block
+reads its own backend, so if one backend is down only its block fails. The top bar holds the bell, with the
+unread count, and the account menu: language, theme (light, dark or follow the system), System status, Settings,
+Subscriptions and Sign out. On phones, the sections move to a bottom bar.
+
+#### Lines, stops and timetables
+
+<img src="docs/images/screens/lines.webp" alt="Lines tab: searchable table of lines with their disruption notes" width="100%">
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/images/screens/line.webp" alt="A line: its stops in order, follow buttons and its timetable"></td>
+    <td width="50%"><img src="docs/images/screens/stop.webp" alt="A stop: the lines serving it and its next departures"></td>
+  </tr>
+</table>
+
+- **Lines and Stops tabs**: searchable tables that ignore case, accents and word order, with a short note
+  (Delayed, Cancelled, Diverted) on whatever a disruption affects. Long lists show 15 items at a time.
+- **A line** shows its stops in order and the timetable for any date, with that date's disruption notices. A
+  signed-in passenger can follow it, or pause notifications for it.
+- **A stop** shows the lines serving it and its next departures across all lines, live. Each departure shows its
+  delay, a cancellation, or that the stop is not served and the alternative stop to use instead.
+- **A trip** shows every stop with its scheduled and expected times.
+
+#### Disruptions
+
+<img src="docs/images/screens/disruptions.webp" alt="Disruptions: active and upcoming delays, cancellations and diversions with filters" width="100%">
+
+Active and upcoming delays, cancellations and diversions. They can be filtered by line, stop, words, and a From
+and To period where a day alone is enough and the times are optional.
+
+#### Tickets and boarding
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/images/screens/tickets.webp" alt="Buy tickets: the ticket catalogue with prices and conditions"></td>
+    <td width="50%"><img src="docs/images/screens/my-tickets.webp" alt="My tickets: state, journeys left, validity and a Board button"></td>
+  </tr>
+</table>
+
+- **Buy tickets.** Anyone can browse the catalogue (single journey, multi-journey, day passes). A passenger
+  buys a ticket with a simulated payment ([ADR-009](docs/adr/009-simulated-ticket-payment.md)). Each purchase
+  carries an idempotency key, so a timeout or a lost response can be retried and never charges twice.
+- **My tickets** shows each ticket's state (issued, expired, exhausted), the journeys left and the validity
+  window.
+- **Board.** The passenger picks their line, the running trip and their stop. Ticketing accepts or rejects the
+  validation, uses a journey, and counts the passenger in the trip's occupancy. If no trip is running yet, the
+  screen checks again on its own.
+
+#### Subscriptions and notifications
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/images/screens/subscriptions.webp" alt="Subscriptions: followed lines and stops in a table, and notification preferences"></td>
+    <td width="50%"><img src="docs/images/screens/notifications.webp" alt="Notifications: in-app history with unread ones highlighted"></td>
+  </tr>
+</table>
+
+- Passengers **follow lines, stops and trips**, and can pause or remove each subscription.
+- **Preferences** choose the kinds of change to hear about (delay, cancellation, diversion, schedule change).
+  **Time windows** limit when notifications arrive.
+- **Notifications are in-app** ([ADR-007](docs/adr/007-in-app-notifications-only.md)). They form a permanent
+  history, and unread ones are highlighted. The read state lives on the server, so the bell's badge is right on
+  every device.
+
+#### Account and system status
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/images/screens/account.webp" alt="Account: profile, name and password changes, and account deletion"></td>
+    <td width="50%"><img src="docs/images/screens/status.webp" alt="System status: health of each backend"></td>
+  </tr>
+</table>
+
+- **Account:** sign up (the password is typed twice), sign in, change the display name or password, and delete
+  the account together with its personal data (GDPR, NFR-SEC-06).
+- **Resilience:** each screen shows its own notice with a retry when the backend it needs is down (per-backend
+  graceful degradation). The **System status** screen shows each backend's health.
+
+### Staff
+
+Staff get an **Operations** section with a grid of twelve screens. Lists are tables whose edit rows open under
+the item. Every write answers in place, and failed writes offer a retry.
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/images/screens/staff-lines.webp" alt="Staff lines: table of lines with their ends, stop count and actions"></td>
+    <td width="50%"><img src="docs/images/screens/staff-schedules.webp" alt="Staff schedules: published schedules per line with days and priority"></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/images/screens/staff-trips.webp" alt="Staff trips: one line's trips of a day with their capacity"></td>
+    <td width="50%"><img src="docs/images/screens/staff-disruptions.webp" alt="Staff disruptions: every disruption with its lines, window and status"></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/images/screens/staff-validations.webp" alt="Staff validations: filters, totals and the validation list"></td>
+    <td width="50%"><img src="docs/images/screens/staff-activity.webp" alt="Past activity: trip counts and disruptions over a period"></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/images/screens/staff-audit.webp" alt="Audit trail: every staff change, newest first, with its saved result"></td>
+    <td width="50%"><img src="docs/images/screens/staff-accounts.webp" alt="Staff accounts: create an account and see who has staff access"></td>
+  </tr>
+</table>
+
+| Screen | What staff do there |
+|---|---|
+| **Stops, Lines** | Create, edit and retire stops (name and coordinates) and lines (code, name, ordered stops with travel times). Retiring something that is still in use is refused, with the reason. |
+| **Schedules** | Draft a schedule (days of the week, a window, a priority, departures with their capacity), then publish it to generate trips or withdraw it. Overrides such as holidays win by priority. |
+| **Trips** | See a line's trips for a day and change the capacity of one that has not started. |
+| **Disruptions** | Register a delay, a cancellation (whole lines or chosen trips) or a diversion (stops not served, and the alternative to use). Preview the trips it covers, then update, resolve or withdraw it. |
+| **Ticket types** | Create types and change their price, validity and journeys. Each change is a new revision, so past purchases keep their terms. |
+| **Tickets, Validations** | Look up any ticket, and search validations by period, line, stop and type, with accepted and rejected totals. |
+| **Occupancy, Past activity** | Follow a trip's occupancy over time, and see a period's trips, disruptions and validations. |
+| **Audit trail** | Every staff change, newest first, with who made it, when, and the saved result. |
+| **Staff accounts** | Create colleagues' staff accounts and see who has staff access. |
+
+## 3. Architecture
+
+```mermaid
+flowchart LR
+    browser(["Browser<br/>passenger · staff · visitor"])
+    subgraph app ["Compose network: app"]
+        web["web<br/>React SPA + nginx :8080"]
+        core["core API :8000<br/>accounts · network · schedules<br/>trips · disruptions · audit"]
+        coreworker["core-worker<br/>outbox relay · trip window<br/>purges · anonymisation"]
+        ticketing["ticketing :8001<br/>catalogue · purchases · validation<br/>occupancy · trip read model"]
+        notification["notification API :8002<br/>subscriptions · preferences<br/>notifications · read state"]
+        notifworker["notification-worker<br/>matching · delivery"]
+        coredb[("core_db")]
+        ticketingdb[("ticketing_db")]
+        notificationdb[("notification_db")]
+    end
+    subgraph broker ["Compose network: broker (internal)"]
+        mq{{"RabbitMQ<br/>exchange core.events.v1"}}
+    end
+    browser --> web
+    web -- "/api/core" --> core
+    web -- "/api/ticketing" --> ticketing
+    web -- "/api/notification" --> notification
+    core --- coredb
+    coreworker --- coredb
+    ticketing --- ticketingdb
+    notification --- notificationdb
+    notifworker --- notificationdb
+    coreworker -- "publish with confirms" --> mq
+    mq -- "ticketing.core-events.v1" --> ticketing
+    mq -- "notification.core-events.v1" --> notifworker
+    ticketing -. "bounded trip backfill" .-> core
 ```
 
-`make dev-keys` creates `.env` from `.env.example` only when it is missing. It replaces the key pair
-on every run, and writes each broker password (`RABBITMQ_PASSWORD` and the four
-`RABBITMQ_*_PASSWORD` client passwords) only when it is missing, empty or still a placeholder, so run
-it again after pulling this change and an existing `.env` gains the new broker lines without changing
-the others. When `.env.example` gains another variable, copy the new line into your `.env`; docker
-compose names any variable that is still missing.
+### Components
 
-Start the complete local topology:
+| Component | Owns | Talks to |
+|---|---|---|
+| **web** | The single-page app, served by nginx, which also proxies `/api/<service>` to each backend ([ADR-003](docs/adr/003-web-nginx-proxy-and-frontend-testing.md)). | Every backend over HTTP, with per-attempt timeouts and bounded retries on reads. |
+| **core** | Accounts and sign-in, stops, lines, schedules, trips, disruptions and the audit trail. Issues RS256 access tokens. | Writes events to its outbox. `core-worker` publishes them. |
+| **ticketing** | Ticket types and their revisions, purchases, tickets, validations, occupancy, and a read model of core's trips. | Consumes trip events. Calls core only for a bounded backfill of an unknown trip. |
+| **notification** | Subscriptions, preferences, time windows, notifications and their read state. | Consumes core events. Keeps no copy of the network ([ADR-011](docs/adr/011-matching-from-event-relations.md)). |
+| **rabbitmq** | The `core.events.v1` topic exchange, one durable queue per consumer, and dead-letter queues. | Sits on an internal network that publishes no port. Each client has its own least-privilege user ([ADR-016](docs/adr/016-broker-access-control.md)). |
+| **observability** | Prometheus, Alertmanager, Grafana, Loki and Alloy ([ADR-014](docs/adr/014-observability-stack.md)). | Scrapes metrics and collects logs. Never in the request or event path. |
 
-```text
-docker compose --env-file .env up --build
+### Rules the design keeps
+
+- **Database per service.** No service reads another's database. Each one has a migration user that changes the
+  schema and an application user that can only read and write data.
+- **Events, not calls.** Core publishes, the others react. The only synchronous backend-to-backend call is
+  ticketing's bounded trip backfill (three 250 ms attempts).
+- **Transactional outbox.** Core writes each event in the same transaction as the change. `core-worker` publishes
+  in order with publisher confirms and keeps a failed event in place until it goes out.
+- **Idempotent consumers.** Ticketing and notification record each `event_id` in the same transaction as its
+  effect, so a redelivery is harmless. Failed messages are retried with backoff and then dead-lettered.
+  Operators replay them with the `dlq-replay` tool.
+- **Safe retries at the edge.** Purchases, validations, disruption registrations and ticket type creations take
+  an `Idempotency-Key`. A retry with the same key answers with the first result.
+- **Versioned contracts first.** Every API and event has a contract in [`contracts/`](contracts) before its
+  producer or consumer is written. Event schemas carry a version (`core.stop.created-v2`), and contract tests
+  check producers and consumers against them.
+- **Traceability.** Every request and event carries a `correlation_id` that appears in each service's logs, and
+  error responses return it (NFR-OBS-03).
+
+### How a disruption reaches a passenger
+
+```mermaid
+sequenceDiagram
+    actor Staff
+    participant Core as core API
+    participant Outbox as core_db outbox
+    participant Worker as core-worker
+    participant MQ as RabbitMQ
+    participant NW as notification-worker
+    participant T as ticketing
+    actor Passenger
+    Staff->>Core: POST /admin/disruptions (Idempotency-Key)
+    Core->>Outbox: disruption + affected trips + events, one transaction
+    Core-->>Staff: 201 Created
+    Worker->>Outbox: lock oldest pending event
+    Worker->>MQ: publish, wait for confirm
+    Worker->>Outbox: mark published
+    MQ->>NW: core.disruption.registered
+    NW->>NW: match subscribers by line, stop, trip, preferences, time windows
+    MQ->>T: core.trip.delayed / cancelled (trip snapshot)
+    T->>T: update read model, dedupe by event_id
+    Passenger->>NW: GET /notifications/unread-count (every 60 s)
+    NW-->>Passenger: badge shows the new notification
 ```
 
-Check `http://localhost:8000/health`, `http://localhost:8001/health`, and
-`http://localhost:8002/health`. Each service also exposes `/version`.
+### Security
 
-Run the foundation tests and checks:
+- **Tokens.** Core signs RS256 access tokens that live 30 minutes. Ticketing and notification verify them with the
+  public key, and every protected endpoint checks the role (`passenger` or `staff`)
+  ([ADR-005](docs/adr/005-token-signing.md)).
+- **Secrets per environment.** `make dev-keys` creates them locally, CI generates throwaway ones for each run, and
+  production keeps them only in the VM's `.env` ([ADR-008](docs/adr/008-deployment-secrets.md)). Core refuses
+  to start with a placeholder key, and the broker refuses placeholder passwords.
+- **Staff accounts are never self-registered.** The first one comes from a bootstrap command. Further ones are
+  created by staff, and each creation is audited. A passenger is never promoted to staff.
+- **Personal data.** Deleting an account removes the account's personal data from core and publishes
+  `core.account.deleted`. Notification then deletes the account's subscriptions, preferences, time windows and
+  notifications. Ticketing never held a name or email: its purchases and validations refer to an opaque account
+  ID and stay as history. Audit entries keep only an account ID, which is anonymised after two years
+  ([data retention](docs/data-retention.md)).
+
+## 4. Tech stack and repository layout
+
+| Layer | Technology |
+|---|---|
+| Web | React 19, TypeScript 5.7, Vite 6, nginx. Tested with Vitest, Testing Library, Playwright 1.65 and axe-core |
+| Backends | Python 3.12, Flask 3.1, psycopg 3, pika (RabbitMQ), yoyo-migrations |
+| Data | PostgreSQL 17, one database per service |
+| Messaging | RabbitMQ 4, declarative topology in [`infra/rabbitmq/definitions.json`](infra/rabbitmq/definitions.json) |
+| Observability | Prometheus, Alertmanager, Grafana, Loki, Alloy |
+| Delivery | Docker Compose, GitHub Actions, a self-hosted runner on the production VM |
+| Process | OpenSpec, AI agents (Claude Code, Codex, Gemini CLI, GitHub Copilot), Ruff, pytest |
 
 ```text
-EVENT_CONTRACT_BASE_REF=$(git merge-base origin/main HEAD) python -m pytest
-python -m ruff check shared core ticketing notification tests
-docker compose --env-file .env.example config
+.
+├── core/                  Core service: accounts, network, schedules, trips, disruptions, audit, worker
+├── ticketing/             Ticketing service: catalogue, purchases, validation, occupancy, trip read model
+├── notification/          Notification service: subscriptions, preferences, matching, delivery, read state
+├── web/                   React app, nginx config, unit tests (src/) and Playwright journeys (e2e/)
+├── shared/platform_common Auth, database, logging, metrics and event helpers shared by the backends
+├── contracts/             OpenAPI documents, event and payload JSON Schemas, the access-token schema
+├── infra/                 Broker definitions, deploy checks, observability config, demo seed, dev keys
+├── tests/                 Cross-component, contract, deployment-config, performance and system tests
+├── testsupport/           Test fixtures and helpers
+├── openspec/              Capability specs (specs/) and changes, active and archived (changes/)
+├── docs/                  ADRs, service guides and runbooks, screenshots
+├── requirements.md        The requirement catalogue (FR-*, NFR-*)
+├── features.md            Features mapped to component issues and requirements
+├── docker-compose.yml     The whole platform: services, migrations, broker, observability
+└── Makefile               Test, lint, compose, key and seed shortcuts
 ```
 
-Note: Plain `python -m pytest` also works locally without setting `EVENT_CONTRACT_BASE_REF`, as it automatically defaults to the `git merge-base` with `origin/main` (or `main`). In CI (`CI=true`), `EVENT_CONTRACT_BASE_REF` is required.
+## 5. Getting started
 
-To discard local database and broker state, stop the topology and remove its named volumes:
+**You need** Docker with Compose v2, Python 3.12 with `openssl` (for the keys), `make`, and Node 22 or later for
+work on the web app.
 
-```text
-docker compose --env-file .env down -v
+### Quick start
+
+```sh
+make dev-keys                                       # creates a git-ignored .env with a key pair and broker passwords
+docker compose --env-file .env up --build -d        # the whole platform
 ```
 
-Migrations in each backend's `migrations/` directory are additive and must not be edited after
-they reach `main`. Feature changes must add their contracts under `contracts/` before implementing
-the corresponding producer or consumer.
+Then create the first staff account, and seed the demo network if you want one. Set `STAFF_BOOTSTRAP_PASSWORD`
+and the `DEMO_*` variables in `.env` first; the bootstrap reads them from the environment, so they never reach
+your shell history.
 
-## Running migrations
-
-Each backend's migrations are plain SQL files in `<component>/migrations/`, applied by
-[yoyo-migrations](https://ollycope.com/software/yoyo/latest/) (ADR-004). Every `NNN_name.sql` has a
-`NNN_name.rollback.sql`. The topology runs them in one-off services before the backends start:
-`core-migrate`, `ticketing-migrate` and `notification-migrate` connect with the migration user
-(`<COMPONENT>_MIGRATION_DATABASE_URL`), apply what is missing and exit. A backend starts only after its
-migrate service exited with code 0, and then connects with its application user
-(`<COMPONENT>_DATABASE_URL`), which can read and write data but cannot change the schema.
-
-The database containers create the application users on the first start of an empty volume. After
-pulling this change, reset your development volumes once:
-
-```text
-docker compose --env-file .env down -v
-docker compose --env-file .env up --build -d
-```
-
-Check that every migrate service exited with code 0:
-
-```text
-docker compose --env-file .env ps -a core-migrate ticketing-migrate notification-migrate
-docker compose --env-file .env logs core-migrate
-```
-
-Re-run the migrations of one backend, for example after adding a migration file:
-
-```text
-docker compose --env-file .env run --rm core-migrate
-```
-
-A new migration gets the next number and a rollback file, and must stay compatible with the previous
-release (add first, remove in a later release). Do not use `IF NOT EXISTS` in new migrations.
-
-Run the integration tests, which start throwaway PostgreSQL 17 and RabbitMQ 4 containers and remove
-them afterwards:
-
-```text
-make test-integration
-```
-
-`make test` runs everything except the integration tests. Integration tests are skipped when
-`TEST_POSTGRES_URL` or `TEST_RABBITMQ_URL` is missing, and fail instead when `CI=true`.
-
-System tests stop and restart the containers of a running stack to check that the event path
-recovers from broker and consumer failures and that consultation, purchase and validation work while
-the broker is down. They are skipped unless `SYSTEM_TEST_COMPOSE` names a disposable stack, so
-`make test` reports them as skipped. CI runs them on every development deployment. Locally, with
-ports 8080, 8000-8002 and 3000 free, `make test-system` starts a throwaway stack, runs them and
-removes it (`docs/broker-topology.md`, "Run failure and recovery tests").
-
-```text
-make test-system
-```
-
-## Accounts and access tokens
-
-Core registers passengers, logs them in and issues RS256 access tokens that live 30 minutes
-(ADR-005). Core signs with `JWT_PRIVATE_KEY`; ticketing and notification verify with
-`JWT_PUBLIC_KEY` through `platform_common.auth`. Core checks its key at startup and exits with an
-error naming `JWT_PRIVATE_KEY`, without printing the value, when it is missing or not an RSA private
-key of at least 2048 bits. Both a multi-line PEM and the one-line `\n`-escaped form that
-`make dev-keys` writes are accepted.
-
-### First staff account
-
-Registration only creates passengers. Create the first staff account once per environment with the
-email and password in `STAFF_BOOTSTRAP_EMAIL` and `STAFF_BOOTSTRAP_PASSWORD` (set them in `.env`;
-never pass them as arguments, which end up in shell history):
-
-```text
+```sh
 set -a; . ./.env; set +a
 docker compose --env-file .env run --rm -e STAFF_BOOTSTRAP_EMAIL -e STAFF_BOOTSTRAP_PASSWORD \
   core python -m core.accounts.bootstrap_staff
+make demo-seed ARGS=--dry-run                       # prints the plan, writes nothing
+make demo-seed                                      # 4 lines, 22 stops, ~9,000 trips, 3 ticket types, a demo passenger
 ```
 
-Running it again changes nothing. It fails without changes when the email belongs to a passenger,
-because it never promotes an account, and when a variable is missing.
+| Address | What |
+|---|---|
+| <http://localhost:8080> | The web app |
+| <http://localhost:8000>, `:8001`, `:8002` | core, ticketing and notification APIs. Each has `/health`, `/version` and `/metrics` |
+| <http://localhost:3000> | Grafana (user `admin`, password from `GRAFANA_ADMIN_PASSWORD`). In production, <http://10.17.0.237:3000>, over the DEI VPN |
 
-### Further staff accounts
+`make dev-keys` replaces the key pair on every run but only fills broker passwords that are missing, so rerun it
+after a pull that adds variables. When `.env.example` gains a line, copy it into your `.env`; Compose names any
+variable that is still missing. `docker compose --env-file .env down -v` throws away every database, broker and
+observability volume.
 
-The bootstrap command is only for the first staff account. A signed-in staff member creates every
-further one through core's API (the web screen is
-[issue #157](https://github.com/RodrigoRLuis/MetroIsJustABus/issues/157)):
+### Makefile targets
 
-```text
-POST /api/v1/admin/accounts
-Authorization: Bearer <staff access token>
+| Target | Does |
+|---|---|
+| `make test` | Unit and contract tests (integration tests skip without their containers) |
+| `make test-integration` | Starts throwaway PostgreSQL 17 and RabbitMQ 4, loads the broker definitions, runs the integration tests |
+| `make test-system` | Starts a disposable stack, stops and restarts its broker and workers, checks the platform recovers, removes it |
+| `make test-performance` | Seeds the nominal volume into the local stack and measures the consultation reads' p95 |
+| `make lint` · `make validate` | Ruff on the Python code · `openspec validate --all --strict` |
+| `make compose-up` · `make compose-down` | Start or stop the local stack |
+| `make dev-keys` · `make demo-seed` | Local secrets · demo data through the public APIs |
 
-{"email": "rui@example.org", "password": "<initial password, 12 to 200 characters>", "display_name": "Rui"}
+For the web app on its own: `cd web && npm ci && npm run dev`. `npm test`, `npm run lint` and `npm run build`
+are what CI runs.
+
+### Migrations
+
+Each backend's migrations are plain SQL files in `<component>/migrations/`, applied by
+[yoyo](https://ollycope.com/software/yoyo/latest/) ([ADR-004](docs/adr/004-database-migrations.md)). They run in
+one-off services (`core-migrate`, `ticketing-migrate`, `notification-migrate`) before each backend starts.
+
+- **Numbering.** Every `NNN_name.sql` has a `NNN_name.rollback.sql`.
+- **Compatibility.** A migration is additive and stays compatible with the previous release: add first, remove
+  in a later release.
+- **Immutable once merged.** A migration is never edited after it reaches `main`. Don't use `IF NOT EXISTS`.
+
+```sh
+docker compose --env-file .env ps -a core-migrate ticketing-migrate notification-migrate   # all exited 0?
+docker compose --env-file .env run --rm core-migrate                                       # re-run one backend's
 ```
 
-It answers `201` with the new account, role `staff`, and never returns the password. An email that any
-account already has, passenger or staff, answers `409 EMAIL_ALREADY_REGISTERED` and changes nothing: a
-passenger is never promoted. A retry after a lost response also answers `409`; check the result with
-`GET /api/v1/admin/accounts?role=staff`, which lists every active staff account, oldest first. Each
-creation is in the [audit trail](#audit-trail) with the acting staff account.
+## 6. Testing and quality
 
-Share the initial password with the new colleague out of band, never in a ticket or chat channel that
-others read. They change it once self-service password change lands
-([issue #158](https://github.com/RodrigoRLuis/MetroIsJustABus/issues/158)).
+Each test name carries the requirement it proves (`test_fr_val_06_duplicate_validation_counted_once`), so
+`grep` goes from a requirement to its evidence. Tests inject time and never sleep.
 
-### Signing keys per environment (ADR-008)
+| Level | What it covers | Where | Run |
+|---|---|---|---|
+| Unit | Services, rules, repositories with fakes | `*/tests/` | `make test` |
+| Contract | Every API answer and event against its schema; event schema changes checked against `main` | `tests/`, `*/tests/` | `make test` |
+| Integration | Real PostgreSQL and RabbitMQ: migrations, locking, outbox relay, routing, redelivery, DLQ replay | `*/tests/integration/`, `tests/integration/` | `make test-integration` |
+| Web | Components and screens in jsdom, including failure states, retries and both languages | `web/src/**/*.test.tsx` | `npm test` |
+| Accessibility | WCAG 2.1 AA contrast of every colour pair in both themes; axe on every screen | `web/src/theme/palette.test.ts`, `web/e2e/` | `npm test`, Playwright |
+| End-to-end | Passenger, staff and accessibility journeys against a deployed stack; a smoke test on production | `web/e2e/` ([ADR-015](docs/adr/015-web-end-to-end-and-accessibility-testing.md)) | CI |
+| System | Broker and consumer failure and recovery on a real Compose stack | `tests/system/` | `make test-system`, CI |
+| Performance | Query plans of the consultation reads in CI; p95 timing on demand (NFR-PRF-01) | `core/tests/integration/`, `tests/performance/` | CI, `make test-performance` |
+| Alert rules | Prometheus rules unit-tested | `infra/observability/` | `promtool test rules`, CI |
 
-- Local: `make dev-keys` writes a pair into your git-ignored `.env`.
-- CI development deployment: the deploy job of `.github/workflows/ci-cd.yml` generates a fresh pair
-  in its first step and passes it to docker compose as shell variables, which override the
-  placeholders of `.env.example`. The stack and the key are thrown away at the end of the job, so
-  there is nothing to set up in GitHub, and pull requests from forks deploy the same way.
-- Production (the university VM, deployed by `deploy-production` on pushes to `main`, ADR-006): the
-  keys live only in the git-ignored `/opt/metroisjustabus/.env` on the VM. Before this change reaches
-  `main`, a VM administrator adds a fresh pair there with
-  `python infra/dev_keys.py /opt/metroisjustabus/.env`, which changes the two key lines and adds only
-  broker passwords that are missing, and then runs the staff bootstrap command once. To rotate, run the same command and redeploy; tokens signed
-  with the old key stop verifying and users log in again.
+**Mutation runs.** Each change breaks its new logic on purpose and checks that a test fails. The mutations and
+their results are recorded in the change's `review.md` (NFR-TST-09).
 
-A missing or invalid key makes core exit at startup with an error naming `JWT_PRIVATE_KEY`, without
-printing the value, so the deployment fails its health checks.
+**Measuring consultation performance.** NFR-PRF-01 asks each consultation read to answer within 500 ms at p95,
+with 20 lines of 25 stops, about 100k trips and 10 concurrent clients. `make test-performance` seeds that volume
+into an empty local stack and fails if any p95 is above 200 ms (the web app's per-attempt timeout). Run it after
+changing these reads, their SQL or core's indexes, and reset with `down -v` afterwards. Never point it at a
+deployed environment.
 
-### Broker credentials per environment (ADR-016)
+**System tests** stop and restart the containers of a running stack. They check that queued events survive a
+broker restart, that workers catch up after downtime, and that consultation, purchase and validation keep working
+while the broker is down. They are skipped unless `SYSTEM_TEST_COMPOSE` names a disposable stack.
+`make test-system` needs ports 8080, 8000-8002 and 3000 free; see
+[broker-topology.md](docs/broker-topology.md#run-failure-and-recovery-tests).
 
-Each broker client connects as its own user with only the rights it needs: `core` (core-worker),
-`ticketing`, `notification` (notification-worker) and `dlq-replay` (the operator tool). Their passwords
-are `RABBITMQ_CORE_PASSWORD`, `RABBITMQ_TICKETING_PASSWORD`, `RABBITMQ_NOTIFICATION_PASSWORD` and
-`RABBITMQ_DLQ_REPLAY_PASSWORD`; `RABBITMQ_PASSWORD` is the administrator's, used only to load the
-definitions. The values come from the environment as for the key pair: `make dev-keys` locally,
-generated per run in the CI development deployment, and the VM's `.env` in production. The broker sits
-on an internal Compose network and publishes no port. See [broker-topology.md](docs/broker-topology.md#users-and-permissions).
+## 7. CI/CD and deployment
 
-## Managing the network as staff
+```mermaid
+flowchart LR
+    pr(["Pull request<br/>or push to main"]) --> changes["Detect changed areas"]
+    changes --> backend["Backend quality and tests<br/>Ruff · pytest · real PostgreSQL and RabbitMQ"]
+    changes --> frontend["Frontend build and lint<br/>tsc · Vitest · Vite build"]
+    changes --> openspec["OpenSpec governance<br/>validate --all --strict"]
+    backend --> deploy["Container build and dev deployment<br/>compose up · health and version probes<br/>broker isolation · e2e journeys · system tests"]
+    frontend --> deploy
+    openspec --> deploy
+    deploy -- "main only" --> prod["Deploy to production VM<br/>self-hosted runner · probes · smoke test<br/>automatic rollback"]
+    pr -. "reviewer requested" .-> ai["AI PR review<br/>(reviewer's own agent)"]
+```
 
-Staff build the network in core: stops, and lines with their ordered stop sequence and the travel time
-to each stop. Every endpoint needs a staff token (`401 AUTHENTICATION_REQUIRED` without one,
-`403 FORBIDDEN` for a passenger).
+- **Every pull request** builds every image, starts the whole stack on a clean runner with throwaway secrets,
+  and probes it:
+  - every `/health` and `/version`;
+  - the broker's isolation and per-user permissions;
+  - the Playwright journeys with axe;
+  - the failure-and-recovery system tests.
 
-| Method and path                                  | Does                                                    |
-|--------------------------------------------------|---------------------------------------------------------|
-| `GET /api/v1/admin/stops?status=`                | every stop by name, deactivated ones included           |
-| `POST /api/v1/admin/stops`                       | create a stop from `name`, `latitude`, `longitude`      |
-| `PATCH /api/v1/admin/stops/{stop_id}`            | change name or coordinates                              |
-| `POST /api/v1/admin/stops/{stop_id}/deactivation` | retire a stop                                          |
-| `GET /api/v1/admin/lines?status=`                | every line by code, with its stop sequence              |
-| `POST /api/v1/admin/lines`                       | create a line from `code`, `name`, `stops` (2 or more)  |
-| `PATCH /api/v1/admin/lines/{line_id}`            | change name or stops with their travel times            |
-| `POST /api/v1/admin/lines/{line_id}/deactivation` | retire a line                                          |
+  Any failure blocks the merge ([ADR-002](docs/adr/002-ci-cd-pipeline-and-deployment-strategy.md)).
+- **Every push to `main`** is deployed to production automatically, with no manual step, by a self-hosted runner
+  on the VM. The runner connects out to GitHub, so the VM needs no inbound access
+  ([ADR-006](docs/adr/006-production-deployment.md)).
+  - Images are tagged with the commit's short SHA.
+  - The job waits for every service, worker and the broker definitions, checks that `/version` reports the
+    deployed commit, and runs the production smoke test.
+  - If a probe fails, it restores the last healthy commit and fails the run, so a broken commit is never left
+    live. Deploys never overlap.
+- **Production** is an Ubuntu 22.04 LTS VM with 4 CPUs, 8 GB of RAM and a 25 GB disk, hosted by the University
+  of Coimbra's Department of Informatics Engineering (DEI), at `10.17.0.237`. That address is private: it is
+  reachable only through DEI's VPN, with DEI credentials. The web app is at <http://10.17.0.237:8080> and Grafana
+  at <http://10.17.0.237:3000>. The VM keeps the secrets only in `/opt/metroisjustabus/.env`.
+- **A public address** could come later. The deploy would not change, since the runner only connects out, but the
+  VM would first need HTTPS, and its backend and Grafana ports closed: they are open now because only the VPN
+  reaches them.
 
-`status` is optional: `active` or `deactivated`. The rules (`contracts/openapi/core-v1.yaml`):
+## 8. Operations
 
-- Names and codes are trimmed; blank ones are `400 VALIDATION_ERROR`. Every stop needs a latitude and a
-  longitude.
-- Line codes are stored as entered but unique regardless of case: `15e` next to `15E` is
-  `409 LINE_CODE_TAKEN`, deactivated lines included.
-- A line's code is fixed at creation, so past trips, tickets and validations keep showing the code
-  they ran under; a `PATCH` naming `code` is `400 VALIDATION_ERROR`. To give a line another code,
-  create a new line with it, move the schedules to it (FEAT-CORE-04), then deactivate the old line.
-  Names and stop coordinates stay editable and show their current values everywhere.
-- A line's `stops` are `{"stop_id": ..., "travel_minutes": ...}` in order. A sequence may not name the
-  same stop twice in a row (`400`), but circular (`A, B, C, A`) and out-and-back (`A, B, C, B, D`)
-  lines are fine. Every stop in it must exist and be active (`422 STOP_NOT_ACTIVE`).
-- `travel_minutes` is the whole number of minutes from the line's first stop: `0` for the first stop,
-  and for each later stop at least the previous stop's value (two stops in the same minute are fine),
-  and at most `1440` (24 hours), so that a departure plus travel time never passes `47:59`.
-  Anything else is `400 VALIDATION_ERROR`. Changing only travel times is an update like any other.
-  A trip's stop times are its departure plus these travel times, so a change of stops or travel
-  times recomputes, in the same request, every trip of the line that has not started yet (see
-  [Schedules and trips as staff](#schedules-and-trips-as-staff)). A rename recomputes nothing.
-- Deactivation is permanent: there is no reactivation, and a deactivated stop or line can no longer be
-  changed (`422 STOP_NOT_ACTIVE`, `422 LINE_NOT_ACTIVE`). Repeating a deactivation answers `200` with
-  the current state. For a temporary closure, register a diversion instead and keep the stop active.
-- `422 STOP_IN_USE`: an active line's sequence holds the stop, a scheduled trip still has to serve it
-  or use it as alternative stop, or an open diversion names it as alternative stop. Remove it from the
-  lines first, and wait until those trips have run or the diversion is over.
-- `422 LINE_IN_USE`: a scheduled trip of the line has not finished running. Withdraw the line's
-  schedules first, which withdraws their trips.
-- `409 CONCURRENT_CHANGE`: another staff member's change held the same stop or line for longer than
-  the lock timeout (100 ms). Nothing was changed; send the request again. `503
-  DEPENDENCY_UNAVAILABLE` instead means core's database is down or too slow.
+### Observability
 
-Every change writes one `core.stop.*` or `core.line.*` event to core's outbox; requests that change
-nothing write none.
+| Signal | Where | Notes |
+|---|---|---|
+| Request metrics | `GET /metrics` on each backend → Prometheus → Grafana *Services* dashboard | Requests and latency per route template, method and status ([service-operations.md](docs/service-operations.md)) |
+| Broker metrics | `rabbitmq_prometheus` → Grafana *Broker* dashboard | Queue depth, consumers, dead letters, resource alarms |
+| Alerts | Prometheus rules → Alertmanager → team email, through DEI's relay in production ([runbook](docs/broker-operations.md#production-deis-relay)) | `ServiceErrorRate`, `BrokerDown`, `BrokerResourceAlarm`, `QueueGrowing`, `ConsumerMissing`, `DeadLetteredMessages`. Each has a runbook entry |
+| Logs | Alloy → Loki → Grafana, kept 7 days | Structured, with the `correlation_id` that joins one request across services and events |
+| Health | `/health` (ready or not, with dependency checks), `/version` (version and commit) | Used by Compose healthchecks, deploy probes and the System status screen |
 
-With the topology running and the first staff account created, log in and build a small line (the
-password is read from `.env`, so it stays out of shell history):
+### Runbooks
 
-```text
+- [Broker operations](docs/broker-operations.md): the dashboard, each alert, and inspecting, replaying or purging
+  dead-lettered events with `dlq-replay`.
+- [Broker topology](docs/broker-topology.md): users and permissions, the outbox relay, delivery guarantees, and
+  running the real-broker tests.
+- [Service operations](docs/service-operations.md): request metrics and the error-rate alert.
+- [Ticketing](docs/ticketing.md): the data model, timeouts, and **reconciling an incomplete purchase** with
+  `python -m ticketing.reconcile_purchase`.
+- [Notification](docs/notification.md): matching, delivery, read state, configuration and retention.
+- [Data retention](docs/data-retention.md): outbox purge and audit anonymisation.
+
+### Background work
+
+`core-worker` runs four tasks:
+- **Outbox relay:** publishes pending events in order, retries with backoff, and warns after 60 s of lag.
+- **`trip-window`:** generates each day's trips as it enters the rolling 7-day window
+  ([ADR-017](docs/adr/017-rolling-trip-window.md)).
+- **`outbox-purge`:** hourly, removes events published more than 7 days ago.
+- **`audit-anonymise`:** daily.
+
+`notification-worker` matches and delivers notifications. Ticketing's in-process workers keep its trip read
+model and occupancy projection current. Further detail is in [ADR-013](docs/adr/013-core-background-worker.md).
+
+### Demo data in any environment
+
+`make demo-seed` creates the same fictional network in any environment, through the public APIs behind the web
+proxy and never through a database:
+
+- 22 stops and 4 lines, with interchanges and nearby stops that work as diversion alternatives;
+- 30 days of weekday and weekend schedules, with one line running all night;
+- three ticket types;
+- a demo passenger who follows a line and a stop.
+
+| Variable | Use |
+|---|---|
+| `DEMO_BASE_URL` | The web address, `http://localhost:8080` locally and on the VM |
+| `STAFF_BOOTSTRAP_EMAIL`, `STAFF_BOOTSTRAP_PASSWORD` | The staff sign-in |
+| `DEMO_PASSENGER_EMAIL`, `DEMO_PASSENGER_PASSWORD` | The demo passenger, registered by the seed |
+
+<details>
+<summary>How the seed behaves, and running it in production</summary>
+
+- **Always dry-run first.** `ARGS=--dry-run` signs in, looks everything up and prints what it would create,
+  publish or replace.
+- **Safe to run again.** It finds what exists by name or code and creates nothing twice. A failed run stops at
+  the first error and is simply run again; it never retries on its own.
+- **One seed at a time.** Stop names are not unique, so two concurrent runs could duplicate stops.
+- **Schedules end 30 days after the run.** Later runs warn about it, and staff publish successor schedules.
+- **Output and exit codes.** The first line is the run's correlation ID. It exits 0 on success, 1 when a request
+  fails (naming its method, path, status, `error.code` and `correlation_id`) and 2 when a variable is missing or
+  still a `replace-with-` placeholder.
+- **Removing seeded data.** Nothing is hard-deleted. Staff withdraw the schedules, deactivate the lines, stops and
+  ticket types, and the demo passenger deletes their account.
+
+In production, a team member with VM access runs it from the deploy checkout once the merge is deployed. First
+they add `DEMO_BASE_URL` and the `DEMO_PASSENGER_*` variables to `/opt/metroisjustabus/.env`. During the run
+they watch the broker dashboard, because publishing sends one `core.trip.scheduled` per trip.
+
+```sh
+cd /opt/metroisjustabus
+git log -1 --format=%h                            # must be the deployed commit...
+curl -s http://localhost:8080/api/core/version    # ...and match production's
+make demo-seed ARGS=--dry-run
+make demo-seed
+```
+
+</details>
+
+## 9. API guide
+
+The contracts are the reference: [core](contracts/openapi/core-v1.yaml),
+[ticketing](contracts/openapi/ticketing-v1.yaml) and [notification](contracts/openapi/notification-v1.yaml), plus
+the [event schemas](contracts/events). This chapter covers what the contracts don't: the rules behind the
+answers, and worked examples.
+
+The examples call core directly on `localhost:8000`. Through the web proxy, the same paths sit under
+`localhost:8080/api/core`. Every error has the same envelope: `{"error": {"code", "message", "correlation_id"}}`.
+`503 DEPENDENCY_UNAVAILABLE` always means the service's database (or broker) is down or too slow, and nothing
+was changed.
+
+### 9.1 Accounts and access tokens
+
+| Method and path | Who | Does |
+|---|---|---|
+| `POST /api/v1/accounts` | anyone | Register a passenger |
+| `POST /api/v1/sessions` | anyone | Sign in and receive an access token (30 min) |
+| `GET`, `PATCH`, `DELETE /api/v1/accounts/me` | signed in | Read or rename the profile, or delete the account and its personal data |
+| `POST /api/v1/accounts/me/password` | signed in | Change the password, giving the current one |
+| `POST /api/v1/admin/accounts` | staff | Create a staff account |
+| `GET /api/v1/admin/accounts?role=staff` | staff | List active staff accounts, oldest first |
+
+- **The first staff account** comes from `core.accounts.bootstrap_staff` (see [Quick start](#quick-start)).
+  Running it again changes nothing. It refuses an email that belongs to a passenger, because it never promotes
+  an account.
+- **Further staff accounts** are created by staff, on the Staff accounts screen or through the API. An email that
+  any account already has answers `409 EMAIL_ALREADY_REGISTERED`. A retry after a lost response does too, so check
+  the list. Share the initial password out of band; the new colleague then changes it under Settings.
+- **Key checks.** Core checks its signing key at startup. A missing key, or one that is not RSA of at least 2048
+  bits, makes it exit with an error naming `JWT_PRIVATE_KEY` without printing the value.
+- **Key rotation.** To rotate the key in production, run `python infra/dev_keys.py /opt/metroisjustabus/.env` on
+  the VM and redeploy. Existing tokens stop verifying and users sign in again.
+
+### 9.2 Network: stops and lines
+
+Every endpoint needs a staff token: without one it answers `401 AUTHENTICATION_REQUIRED`, and for a passenger
+`403 FORBIDDEN`.
+
+| Method and path | Does |
+|---|---|
+| `GET /api/v1/admin/stops?status=` | Every stop by name, deactivated ones included |
+| `POST /api/v1/admin/stops` | Create a stop from `name`, `latitude`, `longitude` |
+| `PATCH /api/v1/admin/stops/{stop_id}` | Change the name or coordinates |
+| `POST /api/v1/admin/stops/{stop_id}/deactivation` | Retire a stop |
+| `GET /api/v1/admin/lines?status=` | Every line by code, with its stop sequence |
+| `POST /api/v1/admin/lines` | Create a line from `code`, `name` and `stops` (2 or more) |
+| `PATCH /api/v1/admin/lines/{line_id}` | Change the name, or the stops with their travel times |
+| `POST /api/v1/admin/lines/{line_id}/deactivation` | Retire a line |
+
+- **Codes.** A line code is unique regardless of case (`409 LINE_CODE_TAKEN`) and fixed at creation, so past
+  trips and tickets keep the code they ran under. To renumber, create a new line, move its schedules, and retire
+  the old one.
+- **Stop sequences.** A line's `stops` are `{"stop_id", "travel_minutes"}` in order, where `travel_minutes`
+  counts from the first stop: `0` for it, never decreasing, at most `1440`.
+  - Circular and out-and-back lines are fine, but the same stop may not appear twice in a row.
+  - Every stop must be active (`422 STOP_NOT_ACTIVE`).
+  - Changing the stops or travel times recomputes every trip of the line that has not started, in the same
+    request. A rename recomputes nothing.
+- **Retiring is permanent**, and a retired stop or line can't be changed. For a temporary closure, register a
+  diversion instead.
+  - `422 STOP_IN_USE`: a line, a scheduled trip or an open diversion still uses the stop.
+  - `422 LINE_IN_USE`: a trip of the line has not finished. Withdraw its schedules first.
+- **`409 CONCURRENT_CHANGE`.** Another staff member held the same item for longer than the 100 ms lock timeout.
+  Nothing changed; send the request again.
+- **Events.** Every change writes one `core.stop.*` or `core.line.*` event. A request that changes nothing
+  writes none.
+
+<details>
+<summary>Worked example: build, edit and retire a line</summary>
+
+```sh
 set -a; . ./.env; set +a
 TOKEN=$(curl -s localhost:8000/api/v1/sessions -H 'Content-Type: application/json' \
-  -d "{\"email\": \"$STAFF_BOOTSTRAP_EMAIL\", \"password\": \"$STAFF_BOOTSTRAP_PASSWORD\"}" \
-  | jq -r .access_token)
+  -d "{\"email\": \"$STAFF_BOOTSTRAP_EMAIL\", \"password\": \"$STAFF_BOOTSTRAP_PASSWORD\"}" | jq -r .access_token)
 AUTH="Authorization: Bearer $TOKEN"
 stop() {
   curl -s localhost:8000/api/v1/admin/stops -H "$AUTH" -H 'Content-Type: application/json' \
@@ -263,521 +645,339 @@ LINE=$(curl -s localhost:8000/api/v1/admin/lines -H "$AUTH" -H 'Content-Type: ap
   -d "{\"code\": \"15E\", \"name\": \"Praça do Comércio - Algés\", \"stops\": [
         {\"stop_id\": \"$A\", \"travel_minutes\": 0},
         {\"stop_id\": \"$B\", \"travel_minutes\": 4},
-        {\"stop_id\": \"$C\", \"travel_minutes\": 15}]}" \
-  | jq -r .line_id)
-```
+        {\"stop_id\": \"$C\", \"travel_minutes\": 15}]}" | jq -r .line_id)
 
-Rename a stop, shorten the line with a slower travel time, and retire what is no longer used:
-
-```text
 curl -s -X PATCH localhost:8000/api/v1/admin/stops/$B -H "$AUTH" \
   -H 'Content-Type: application/json' -d '{"name": "Cais do Sodré (Terminal)"}'
-curl -s -X PATCH localhost:8000/api/v1/admin/lines/$LINE -H "$AUTH" \
-  -H 'Content-Type: application/json' \
+curl -s -X PATCH localhost:8000/api/v1/admin/lines/$LINE -H "$AUTH" -H 'Content-Type: application/json' \
   -d "{\"stops\": [{\"stop_id\": \"$A\", \"travel_minutes\": 0}, {\"stop_id\": \"$B\", \"travel_minutes\": 6}]}"
 curl -s -X POST localhost:8000/api/v1/admin/stops/$C/deactivation -H "$AUTH"
-curl -s -X POST localhost:8000/api/v1/admin/stops/$A/deactivation -H "$AUTH"   # STOP_IN_USE
+curl -s -X POST localhost:8000/api/v1/admin/stops/$A/deactivation -H "$AUTH"    # STOP_IN_USE
 curl -s -X POST localhost:8000/api/v1/admin/lines/$LINE/deactivation -H "$AUTH"
-curl -s "localhost:8000/api/v1/admin/stops?status=deactivated" -H "$AUTH"
-curl -s localhost:8000/api/v1/admin/lines -H "$AUTH"
 ```
 
-## Schedules and trips as staff
+</details>
 
-Schedules say when a line runs, and core generates the trips from them. A schedule belongs to one line
-and has a name, the ISO days of the week it applies on (`1` Monday to `7` Sunday), a window of at most
-90 service days (`valid_from` to `valid_to`), a `priority` (`0` for the base schedule) and its template
-trips. A template trip is only a `departure`, from `00:00` to `23:59`, and a `capacity`. Two template
-trips may depart at the same minute: that is a second bus for a busy run. Stop times are never typed
-in: each stop's time is the departure plus the stop's `travel_minutes` on the line, as a local time
-of the service day that may pass midnight (a `23:30` run reaches a stop 40 minutes on at `24:10`).
+### 9.3 Schedules and trips
 
-| Method and path                                        | Does                                                  |
-|--------------------------------------------------------|-------------------------------------------------------|
-| `GET /api/v1/admin/schedules?line_id=`                 | every schedule, of every status, optionally one line's |
-| `POST /api/v1/admin/schedules`                         | create a draft schedule with its template trips       |
-| `GET /api/v1/admin/schedules/{schedule_id}`            | a schedule and its template trips with stop times     |
-| `POST /api/v1/admin/schedules/{schedule_id}/publication` | publish a draft and generate its trips              |
-| `POST /api/v1/admin/schedules/{schedule_id}/withdrawal` | withdraw a schedule                                  |
-| `PUT /api/v1/admin/trips/{trip_id}/capacity`           | set the capacity of one trip                          |
+A schedule belongs to one line. It has:
+- a name;
+- the ISO days of the week it applies on (`1` Monday to `7` Sunday);
+- a window from `valid_from` to `valid_to`;
+- a `priority` (`0` for the base schedule);
+- template trips, each a `departure` (`00:00` to `23:59`) and a `capacity`.
 
-A schedule goes `draft` -> `published` -> `withdrawn`:
+Stop times are never typed in: each one is the departure plus the stop's `travel_minutes`. Times may pass
+midnight, so a `23:30` run reaches a stop 40 minutes on at `24:10`.
 
-- **Drafts** generate nothing and are not edited: to change one, withdraw it (it is discarded, with no
-  trip and no event) and create a new one. Its stop times always follow the line as it is now.
-- **Publishing** generates one trip, with a random `trip_id` and the template's capacity, for each
-  template trip on each day of the window from today on. Days already past and runs of today that
-  have already departed are skipped, so a window that started in the past is fine. Publishing again
-  answers `200` and changes nothing.
-- **Priorities.** On each day, the published schedule of the line with the highest priority covering
-  that day wins, so overrides stack: base `0`, a holiday `1`, a special event `2`. Publishing an
-  override withdraws the other schedules' trips of its days that have not started; withdrawing it
-  brings back, with their own `trip_id`s, the trips of the schedule that wins next.
-- **Withdrawing** a published schedule withdraws its trips that have not started and reconciles its
-  days as above. A withdrawn schedule is never published again. Withdrawing again answers `200`.
-- **Started trips keep their times.** A trip has started once its first stop's expected time has
-  passed. From then on nothing changes it: not an override, a withdrawal, a line edit or a capacity
-  change. Before that, a change of the line's stops or travel times recomputes it in place, keeping
-  its `trip_id` and capacity, and a withdrawn trip is recomputed when it comes back.
-- **Capacity.** A trip starts with its template's capacity. Staff may set another one for a single
-  `scheduled` trip that has not started; later recomputes keep it, and sending the same capacity again
-  changes nothing.
+| Method and path | Does |
+|---|---|
+| `GET /api/v1/admin/schedules?line_id=` | Every schedule, of every status |
+| `POST /api/v1/admin/schedules` | Create a draft with its template trips |
+| `GET /api/v1/admin/schedules/{schedule_id}` | A schedule and its template trips with stop times |
+| `POST /api/v1/admin/schedules/{schedule_id}/publication` | Publish a draft and generate its trips |
+| `POST /api/v1/admin/schedules/{schedule_id}/withdrawal` | Withdraw a schedule and its trips that have not started |
+| `PUT /api/v1/admin/trips/{trip_id}/capacity` | Set the capacity of one trip that has not started |
 
-The errors to expect:
+- **Lifecycle:** `draft` → `published` → `withdrawn`. Drafts are not edited; to change one, withdraw it and create
+  another.
+- **Publishing generates trips over a rolling 7-day window.** Days and runs already past are skipped, and
+  `core-worker` adds each later day as it enters the window ([ADR-017](docs/adr/017-rolling-trip-window.md)).
+  `GET /api/v1/trips?include_projected=true` also lists the trips not stored yet.
+- **Overrides stack by priority.**
+  - On each day, the published schedule with the highest priority wins, for example base `0`, holiday `1`,
+    special event `2`.
+  - Publishing an override withdraws the other schedules' trips on its days. Withdrawing it brings them back.
+  - The same priority on a shared day is `409 SCHEDULE_CONFLICT`.
+- **Started trips never change.** Once its first stop's time has passed, a trip is unaffected by overrides, line
+  edits or capacity changes (`422 TRIP_STATE_INVALID`).
+- **Other errors.**
+  - `422 INVALID_SCHEDULE`: the window is backwards, longer than 366 days, or wholly in the past at publication.
+  - `422 SCHEDULE_STATE_INVALID`: the schedule is withdrawn.
+  - `422 LINE_NOT_ACTIVE`: the line is retired.
 
-- `409 SCHEDULE_CONFLICT`: a published schedule of the line with the same priority shares a day. Give
-  the override a higher priority.
-- `422 SCHEDULE_STATE_INVALID`: the schedule is withdrawn. Create a new one.
-- `422 INVALID_SCHEDULE`: `valid_to` is before `valid_from`, the window is longer than 366 days, or (at
-  publication) the whole window is in the past.
-- `422 LINE_NOT_ACTIVE`: the line is deactivated.
-- `422 TRIP_STATE_INVALID`: the trip is withdrawn or cancelled, or has started.
+<details>
+<summary>Worked example: a base schedule, a holiday override, and a slower stop</summary>
 
-Publishing and withdrawing write one `core.schedule.published` or `core.schedule.withdrawn` event, and
-each trip they change writes `core.trip.scheduled`, `core.trip.withdrawn` or `core.trip.reinstated`.
-A line edit writes one `core.line.updated` plus `core.trip.scheduled` for each recomputed trip, and a
-capacity override writes `core.trip.updated`. Publication and a line edit touch only the rolling 7-day
-window (ADR-017): a line with 60 runs a day writes at most 420 trips in one request, whatever the schedule's
-length. The `trip-window` task of `core-worker` stores each later day as it enters the window, and
-`GET /api/v1/trips?include_projected=true` lists the trips not stored yet as projected.
+In the same shell as the network example (it uses `AUTH` and `stop`):
 
-In the same shell as the network example above (it uses `AUTH` and `stop`), build line 728 and
-publish a base schedule for the next two weeks. The dates come from `jq`, so the commands run as they
-are on any day:
-
-```text
-X=$(stop "Restauradores" 38.715 -9.1415)
-Y=$(stop "Marquês de Pombal" 38.7253 -9.1500)
+```sh
+X=$(stop "Restauradores" 38.715 -9.1415); Y=$(stop "Marquês de Pombal" 38.7253 -9.1500)
 Z=$(stop "Colégio Militar" 38.7531 -9.1888)
 LINE728=$(curl -s localhost:8000/api/v1/admin/lines -H "$AUTH" -H 'Content-Type: application/json' \
   -d "{\"code\": \"728\", \"name\": \"Restauradores - Colégio Militar\", \"stops\": [
-        {\"stop_id\": \"$X\", \"travel_minutes\": 0},
-        {\"stop_id\": \"$Y\", \"travel_minutes\": 40},
-        {\"stop_id\": \"$Z\", \"travel_minutes\": 75}]}" \
-  | jq -r .line_id)
-TODAY=$(jq -nr 'now | strftime("%Y-%m-%d")')
+        {\"stop_id\": \"$X\", \"travel_minutes\": 0}, {\"stop_id\": \"$Y\", \"travel_minutes\": 40},
+        {\"stop_id\": \"$Z\", \"travel_minutes\": 75}]}" | jq -r .line_id)
+TODAY=$(jq -nr 'now | strftime("%Y-%m-%d")'); TOMORROW=$(jq -nr 'now + 86400 | strftime("%Y-%m-%d")')
 LAST=$(jq -nr 'now + 13 * 86400 | strftime("%Y-%m-%d")')
-TOMORROW=$(jq -nr 'now + 86400 | strftime("%Y-%m-%d")')
 schedule() {  # name, priority, from, to, trips
   curl -s localhost:8000/api/v1/admin/schedules -H "$AUTH" -H 'Content-Type: application/json' \
     -d "{\"line_id\": \"$LINE728\", \"name\": \"$1\", \"days_of_week\": [1, 2, 3, 4, 5, 6, 7],
-         \"priority\": $2, \"valid_from\": \"$3\", \"valid_to\": \"$4\", \"trips\": $5}" \
-    | jq -r .schedule_id
+         \"priority\": $2, \"valid_from\": \"$3\", \"valid_to\": \"$4\", \"trips\": $5}" | jq -r .schedule_id
 }
 BASE=$(schedule "Line 728 every day" 0 "$TODAY" "$LAST" \
   '[{"departure": "07:15", "capacity": 80}, {"departure": "23:30", "capacity": 40}]')
-curl -s localhost:8000/api/v1/admin/schedules/$BASE -H "$AUTH" \
-  | jq '.trips[] | [.departure, [.stop_times[].local_time]]'   # 07:55 and 08:30, 24:10 and 24:45
 curl -s -X POST localhost:8000/api/v1/admin/schedules/$BASE/publication -H "$AUTH"
-curl -s "localhost:8000/api/v1/trips?line_id=$LINE728&limit=500" | jq '.items | length'   # 28, less today's runs that have already left
-```
 
-Override tomorrow with a holiday schedule, see a second override of the same priority refused, then
-withdraw the holiday so the base trips come back:
-
-```text
-HOLIDAY=$(schedule "Holiday" 1 "$TOMORROW" "$TOMORROW" '[{"departure": "09:00", "capacity": 60}]')
-curl -s -X POST localhost:8000/api/v1/admin/schedules/$HOLIDAY/publication -H "$AUTH"
 tomorrow() {
   curl -s "localhost:8000/api/v1/trips?line_id=$LINE728&service_day_from=$TOMORROW&service_day_to=$TOMORROW" \
     | jq -c '[.items[] | [.stops[0].local_time, .status]] | sort'
 }
+HOLIDAY=$(schedule "Holiday" 1 "$TOMORROW" "$TOMORROW" '[{"departure": "09:00", "capacity": 60}]')
+curl -s -X POST localhost:8000/api/v1/admin/schedules/$HOLIDAY/publication -H "$AUTH"
 tomorrow   # [["07:15","withdrawn"],["09:00","scheduled"],["23:30","withdrawn"]]
-SAME=$(schedule "Also a holiday" 1 "$TOMORROW" "$TOMORROW" '[{"departure": "10:00", "capacity": 60}]')
-curl -s -X POST localhost:8000/api/v1/admin/schedules/$SAME/publication -H "$AUTH"   # SCHEDULE_CONFLICT
 curl -s -X POST localhost:8000/api/v1/admin/schedules/$HOLIDAY/withdrawal -H "$AUTH"
 tomorrow   # [["07:15","scheduled"],["09:00","withdrawn"],["23:30","scheduled"]]
-```
 
-Make the second stop slower, see every trip that has not started follow it, and raise the capacity of
-the last trip:
-
-```text
-curl -s -X PATCH localhost:8000/api/v1/admin/lines/$LINE728 -H "$AUTH" \
-  -H 'Content-Type: application/json' \
+curl -s -X PATCH localhost:8000/api/v1/admin/lines/$LINE728 -H "$AUTH" -H 'Content-Type: application/json' \
   -d "{\"stops\": [{\"stop_id\": \"$X\", \"travel_minutes\": 0},
         {\"stop_id\": \"$Y\", \"travel_minutes\": 45}, {\"stop_id\": \"$Z\", \"travel_minutes\": 75}]}"
-curl -s "localhost:8000/api/v1/trips?line_id=$LINE728&limit=500" \
-  | jq -c '[.items[] | select(.status == "scheduled") | .stops[1].local_time] | unique'
-# ["08:00","24:15"]; a run already under way keeps its 07:55 or 24:10
-TRIP=$(curl -s "localhost:8000/api/v1/trips?line_id=$LINE728&limit=500" \
-  | jq -r '.items | max_by(.service_day + .stops[0].local_time) | .trip_id')
-curl -s -X PUT localhost:8000/api/v1/admin/trips/$TRIP/capacity -H "$AUTH" \
-  -H 'Content-Type: application/json' -d '{"capacity": 100}' | jq .capacity   # 100
+# every trip that has not started now reaches Marquês de Pombal at 08:00 or 24:15
 ```
 
-## Disruptions as staff
+</details>
 
-Staff tell passengers about delays, cancellations and diversions, and core applies each one to the
-trips it covers, so departures, trip reads, the timetable and trip events all show the change. Every
-endpoint needs a staff token (`401 AUTHENTICATION_REQUIRED` without one, `403 FORBIDDEN` for a
-passenger); the public read `GET /api/v1/disruptions` is described under passenger consultation.
+### 9.4 Disruptions
 
-| Method and path                                             | Does                                               |
-|-------------------------------------------------------------|----------------------------------------------------|
-| `POST /api/v1/admin/disruptions`                            | register a disruption and apply it to its trips    |
-| `POST /api/v1/admin/disruptions/preview`                    | the lines, stops and trips it would cover, unsaved |
-| `PATCH /api/v1/admin/disruptions/{disruption_id}`           | change `description`, `ends_at` or `delay_minutes` |
-| `POST /api/v1/admin/disruptions/{disruption_id}/resolution` | end it now and keep it as history                  |
-| `POST /api/v1/admin/disruptions/{disruption_id}/withdrawal` | take it back, as if it had never applied           |
-| `GET /api/v1/admin/disruptions`                             | list disruptions in any status, newest first       |
-| `GET /api/v1/admin/disruptions/{disruption_id}`             | read one disruption in any status                  |
+| Method and path | Does |
+|---|---|
+| `POST /api/v1/admin/disruptions` | Register a disruption and apply it to its trips |
+| `POST /api/v1/admin/disruptions/preview` | The lines, stops and trips it would cover, without saving |
+| `PATCH /api/v1/admin/disruptions/{disruption_id}` | Change `description`, `ends_at` or `delay_minutes` |
+| `POST /api/v1/admin/disruptions/{disruption_id}/resolution` | End it now and keep it as history |
+| `POST /api/v1/admin/disruptions/{disruption_id}/withdrawal` | Take it back, as if it had never applied |
+| `GET /api/v1/admin/disruptions`, `.../{disruption_id}` | Every disruption in any status, newest first, with filters and cursor paging |
+| `GET /api/v1/disruptions?line_id=&stop_id=` | Public: active and planned disruptions |
 
-A disruption has a `type`, a passenger-facing `description`, a `starts_at`, an optional `ends_at` and
-a scope that depends on the type:
+**Types and scopes.**
+- **Delay:** one trip in `trip_ids`, with `delay_minutes` and `delay_from_sequence` (the first late stop).
+- **Cancellation:** either `line_ids` (the lines' trips in the window) or `trip_ids`, never both.
+- **Diversion:** `line_ids` and `stops`. Each stop is `{"stop_id", "alternative_stop_id"}`: a stop that is not
+  served, and optionally the active stop to use instead.
 
-- **Delay:** exactly one trip in `trip_ids`, `delay_minutes`, and `delay_from_sequence`, the first
-  stop of the trip that is late (`1` is the first stop).
-- **Cancellation:** either `line_ids` (the lines' trips in the window) or `trip_ids` (those trips),
-  never both.
-- **Diversion:** `line_ids` and `stops`, each `{"stop_id": ..., "alternative_stop_id": ...}`: a stop
-  of one of the lines that is not served, and optionally an active stop to use instead.
+**How core applies them.**
+- **Window and status.** The window runs from `starts_at` to the earlier of `ends_at` and the resolution. The
+  status is derived from it: `planned`, `active`, `resolved` or `withdrawn`.
+- **Matching.** Trips are matched by their scheduled times, never the delayed ones, so a late bus doesn't drift
+  in or out of a cancellation.
+- **The past is never rewritten.** A passed stop keeps its times, and a finished trip never changes.
+- **Disruptions combine.** Two delays on one trip add up. A cancellation keeps the delay underneath it. When two
+  diversions name the same stop, the latest one wins until it ends.
+- **Later trips are covered too.** Trips generated afterwards get every open disruption that covers them.
+- **A cancelled trip that comes back** takes its line's current stops, unless its schedule no longer wins that
+  day.
 
-How core applies it:
+**Changing one.** `PATCH` replaces the delay minutes or moves `ends_at`. The type and scope are fixed, so
+withdraw and register again to change them. **Resolve** a disruption that ends early; **withdraw** one registered
+by mistake.
 
-- **The window** runs from `starts_at` to the earlier of `ends_at` and the resolution, open-ended
-  when neither is set. A withdrawn disruption has no window. The status is derived from the window and
-  the clock: `planned`, then `active` at `starts_at` without any write, `resolved` once the window has
-  ended, or `withdrawn`.
-- **Trips are matched by `scheduled_at`,** never by the delayed `expected_at`, so a late bus does not
-  drift into or out of a cancellation. A line cancellation covers the trips whose first stop is
-  scheduled inside the window, and a diversion the stops scheduled inside it. Named trips are covered
-  whatever the window's start (staff chose them): a cancellation by trips cancels a trip whose first
-  stop is scheduled before the window's end, and a delay shifts each stop from `delay_from_sequence`
-  scheduled before it.
-- **The past is not rewritten.** A stop whose `expected_at` has passed keeps its times, and a finished
-  trip never changes. A running trip can still be cancelled or delayed for its remaining stops.
-- **Disruptions combine.** Two delays of one trip add up. A cancellation keeps the delay underneath,
-  so withdrawing it brings the trip back still late. When two diversions name one stop, the one
-  registered last applies until it ends, then the earlier one applies again.
-- **Later trips are covered too.** Trips generated afterwards, by publishing a schedule or by a line
-  edit, get every open disruption that covers them. `trip_ids` lists every trip the disruption ever
-  affected and never shrinks.
-- **A cancelled trip that comes back** (the cancellation is shortened, resolved or withdrawn before the
-  trip departs) takes the stops and times its line has now, under the same `trip_id`. If its schedule
-  no longer wins that day, or its line was deactivated, it is withdrawn instead.
+**Retries.** Send a fresh UUID as `Idempotency-Key` with each registration, and the same one when you retry it.
+A reused key with another body is `409 IDEMPOTENCY_CONFLICT`.
 
-To change a disruption:
-
-- **Change a delay by updating it.** `PATCH` with the new `delay_minutes` replaces the minutes; a second
-  delay for the same trip would add to the first.
-- **Change the scope by withdrawing and registering again.** Type, lines, stops and trips are fixed at
-  registration. Moving `ends_at` is fine: a line cancellation or diversion then covers the trips of the
-  new window.
-- **After a line edit, check a delay's `delay_from_sequence`.** It is a stop number, and a stop added
-  before it moves the delay one stop earlier. Withdraw the delay and register it again on the stop you
-  mean.
-- **Resolve** when the disruption is over earlier than planned: later stops go back to their times.
-  **Withdraw** when it was registered by mistake: its effects are removed from everything that has not
-  passed. Either way the disruption is kept and stays a timetable notice over the window it had.
-
-**Retries are safe with an `Idempotency-Key`.** Send a fresh random UUID with each registration you
-mean, and the same one when you retry it, for example after a timeout: the retry answers `201` with
-the first result and changes nothing. The same key with another body answers `409 IDEMPOTENCY_CONFLICT`.
-Without a key, every request registers a new disruption.
-
-The errors to expect:
-
-- `400 VALIDATION_ERROR`: a malformed body, or (at registration) an `ends_at` at or before `starts_at`;
-  a malformed filter, cursor or `limit` of the list, or a `from` not before `until`.
-- `404 DISRUPTION_NOT_FOUND`: no disruption with this id.
-- `409 CONCURRENT_CHANGE`: another write held the same line, stop or trip, for example a publication
-  of the line. Retry (with the same `Idempotency-Key` for a registration).
-- `409 IDEMPOTENCY_CONFLICT`: the key was used for another body.
-- `422 INVALID_DISRUPTION_SCOPE`: the scope does not fit the type, a line is not active, a stop is not
-  on the lines, an alternative stop is not active, a named trip is withdrawn or finished, or
-  `delay_from_sequence` is past the trip's last stop; on update, `delay_minutes` for another type or
-  an `ends_at` at or before `starts_at`.
+**Errors.**
+- `422 INVALID_DISRUPTION_SCOPE`: the scope doesn't fit the type or the network.
 - `422 DISRUPTION_CLOSED`: the disruption is already resolved or withdrawn.
+- `404 DISRUPTION_NOT_FOUND`: no disruption with that ID.
+- `409 CONCURRENT_CHANGE`: another write held the same item; retry with the same key.
 
-Each operation writes one `core.disruption.registered`, `.updated`, `.resolved` or `.withdrawn` event,
-and one event per trip it changes, carrying the disruption's id as `cause_disruption_id`:
-`core.trip.cancelled`, `core.trip.reinstated` when a cancellation is lifted, `core.trip.withdrawn`
-when a lifted trip's schedule lost its day, else `core.trip.delayed` when times changed, else
-`core.trip.diverted`. An update that changes nothing writes nothing. A long cancellation of a busy line
-writes many trips in one request, like publishing a schedule.
+**Events.** Each operation writes a `core.disruption.*` event and one `core.trip.*` event per trip it changes,
+with the disruption as `cause_disruption_id`.
 
-In the same shell as the schedule example above (it uses `AUTH`, `LINE728`, `TOMORROW` and
-`tomorrow`), preview a cancellation of tomorrow morning, register it, retry it, then withdraw it:
+<details>
+<summary>Worked example: preview, register, retry and withdraw a cancellation</summary>
 
-```text
+```sh
 KEY=$(python3 -c 'import uuid; print(uuid.uuid4())')
 CANCEL="{\"type\": \"cancellation\", \"description\": \"Line 728 does not run tomorrow morning.\",
-  \"starts_at\": \"${TOMORROW}T05:00:00Z\", \"ends_at\": \"${TOMORROW}T11:00:00Z\",
-  \"line_ids\": [\"$LINE728\"]}"
-curl -s localhost:8000/api/v1/admin/disruptions/preview -H "$AUTH" \
-  -H 'Content-Type: application/json' -d "$CANCEL" | jq '.trip_ids | length'   # 1, the 07:15 run
+  \"starts_at\": \"${TOMORROW}T05:00:00Z\", \"ends_at\": \"${TOMORROW}T11:00:00Z\", \"line_ids\": [\"$LINE728\"]}"
+curl -s localhost:8000/api/v1/admin/disruptions/preview -H "$AUTH" -H 'Content-Type: application/json' \
+  -d "$CANCEL" | jq '.trip_ids | length'   # 1, the 07:15 run
 register() {
   curl -s localhost:8000/api/v1/admin/disruptions -H "$AUTH" -H "Idempotency-Key: $KEY" \
     -H 'Content-Type: application/json' -d "$CANCEL" | jq -r .disruption_id
 }
 DISRUPTION=$(register)
 register   # the same id: the retry changed nothing
-tomorrow   # [["07:15","cancelled"],["09:00","withdrawn"],["23:30","scheduled"]]
-curl -s -X POST localhost:8000/api/v1/admin/disruptions/$DISRUPTION/withdrawal -H "$AUTH" \
-  | jq -r .status   # withdrawn
-tomorrow   # [["07:15","scheduled"],["09:00","withdrawn"],["23:30","scheduled"]]
+curl -s -X POST localhost:8000/api/v1/admin/disruptions/$DISRUPTION/withdrawal -H "$AUTH" | jq -r .status
 ```
 
-To find a disruption, list them: `GET /api/v1/admin/disruptions` returns every disruption whatever its
-status, so resolved and withdrawn ones stay available as history, and
-`GET /api/v1/admin/disruptions/{disruption_id}` reads one, with every trip it ever affected. The
-list's filters are optional and combine:
+The list's filters are optional and combine:
+- `status`;
+- `line_id` and `stop_id`, where a stop also matches a line-wide disruption of a line serving it;
+- `from` and `until`, UTC instants with `until` excluded.
 
-- `status`: `planned`, `active`, `resolved` or `withdrawn`, derived now as above. A disruption whose
-  window ended without anyone resolving it is `resolved`.
-- `line_id` and `stop_id`: as in the public read. A stop matches a disruption naming it, or one naming
-  no stops whose line, while active, serves it. A line-wide disruption of a line deactivated later is
-  found by its line or its period, not by a stop.
-- `from` and `until`: a period of UTC instants, `until` excluded. A disruption is in the period when
-  its window overlaps it: from `starts_at` to the earliest of `ends_at`, the resolution and the
-  withdrawal, open-ended when none is set. One withdrawn or resolved before it started counts at its
-  `starts_at`, where staff look for what was planned. For a Lisbon calendar day, send that day's UTC
-  bounds; a day when the clocks change simply lasts 23 or 25 hours. `from` must be before `until`.
+Pages hold up to `limit` items (1 to 500, default 100). Pass `next_cursor` back as `cursor` until it is `null`.
 
-Items are newest first: by `starts_at`, then `disruption_id`, both descending. A page holds at most
-`limit` items (1 to 500, default 100); pass `next_cursor` as `cursor` to read the next page, until it
-is `null`. `starts_at` never changes, so a disruption keeps its place while others edit, resolve or
-withdraw it.
+</details>
 
-Continuing the example, find the withdrawn cancellation among tomorrow's disruptions, then read it:
+### 9.5 Audit trail
 
-```text
-curl -s "localhost:8000/api/v1/admin/disruptions?status=withdrawn&from=${TOMORROW}T00:00:00Z" \
-  -H "$AUTH" | jq -r --arg id "$DISRUPTION" '.items[].disruption_id == $id'   # true
-curl -s localhost:8000/api/v1/admin/disruptions/$DISRUPTION -H "$AUTH" \
-  | jq -c '[.status, (.trip_ids | length)]'   # ["withdrawn",1]
-```
+Core records every staff change it commits, in the same transaction as the change. If the entry can't be
+written, nothing is stored (`503`).
 
-## Audit trail
+| Recorded | Not recorded |
+|---|---|
+| Stops and lines: create, update, deactivate. Schedules: create, publish, withdraw. Trips: capacity. Disruptions: register, update, resolve, withdraw. Staff accounts: create. | Requests that change nothing, retries with the same key, rejected requests, previews, reads, sign-ins, passenger actions. |
 
-Core records every staff change it commits, so staff can answer "who changed this, when, and to
-what?". Entries are written in the same transaction as the change: a change is never stored without
-its entry. If the entry cannot be written, the request answers `503 DEPENDENCY_UNAVAILABLE` and
-nothing is stored.
+An entry holds:
+- the staff account ID;
+- the entity type and ID;
+- the action;
+- the request's `correlation_id`, which joins it to the events it wrote;
+- the UTC instant;
+- the answered body as `snapshot`. For staff accounts this is only `account_id`, `role` and `created_at`.
 
-**What is recorded:** one entry for each of these 15 staff operations, when it changes something:
+Entries are append-only: the database refuses `UPDATE` and `DELETE` from core's application user. The actor is
+set to `null` after two years.
 
-- stops and lines: create, update, deactivate;
-- schedules: create (a draft too), publish, withdraw (a discarded draft too);
-- trips: capacity override;
-- disruptions: register, update, resolve, withdraw;
-- staff accounts: create.
+`GET /api/v1/admin/audit-entries` reads the trail newest first, with optional `from`, `until`, `entity_type`,
+`entity_id` and `actor_account_id` filters and cursor paging. Write `+` as `%2B` in an offset.
 
-A command that recomputes thousands of trips still writes one entry. Its `correlation_id` is the one
-on every event the command wrote, trip events included, so the two can be joined.
+### 9.6 Passenger consultation
 
-**What is not recorded:** requests that change nothing (an unchanged update, a repeated deactivation,
-publication or withdrawal, the same capacity again, a retry with the same `Idempotency-Key`), rejected
-requests, previews, reads, logins and passenger actions.
+These reads need no token, and any `Authorization` header sent with them is ignored:
 
-Each entry holds the acting staff account's id, the entity type and id, the action, the request's
-`correlation_id`, the instant in UTC and, as `snapshot`, the body the request answered. The difference
-between two consecutive entries of one entity is what changed. A staff account entry is the exception:
-its snapshot holds only `account_id`, `role` and `created_at`, never the email or display name, because
-entries are never deleted. Entries are never edited or deleted: the database refuses any `UPDATE` or
-`DELETE` from core's application account, except the anonymisation below.
+| Method and path | Answers |
+|---|---|
+| `GET /api/v1/lines`, `/api/v1/lines/{line_id}` | Active lines; a line with its stops and `travel_minutes` |
+| `GET /api/v1/stops?name=`, `/api/v1/stops/{stop_id}` | Active stops, by name substring; a stop with the lines serving it |
+| `GET /api/v1/lines/{line_id}/timetable?date=` | What is planned: the winning schedule's trips that day, and the disruption notices |
+| `GET /api/v1/stops/{stop_id}/departures?from=&limit=` | What is running: the next departures across all lines, with delays, cancellations and stops not served |
+| `GET /api/v1/trips`, `/api/v1/trips/{trip_id}` | Trip snapshots with every stop's scheduled and expected time |
+| `GET /api/v1/disruptions?line_id=&stop_id=` | Active and planned disruptions |
 
-**The actor is an account id only**, never a name or email. To mark your own entries, compare
-`actor_account_id` with the `sub` of your access token.
+- **Retired lines and stops** stay readable by ID, with `status: deactivated`, because history links to them.
+  They are never listed.
+- **Stop search** ignores case, and treats `%` and `_` as ordinary characters, not wildcards.
+- **Times after midnight** read `24:35`. A daylight-saving day shows the same local times as any other.
 
-**Anonymisation after two years.** Two calendar years after an entry, its `actor_account_id` is set to
-`null`; the rest of the entry is kept indefinitely, as history (`docs/data-retention.md`).
+### 9.7 Tickets, validation and occupancy (ticketing)
 
-Staff read the trail with `GET /api/v1/admin/audit-entries`, newest first, in pages linked by
-`next_cursor`. Every filter is optional and they combine:
-
-| Query parameter    | Keeps                                                                |
-|--------------------|----------------------------------------------------------------------|
-| `from`, `until`    | entries at or after `from` and before `until`, instants with a zone  |
-| `entity_type`      | `stop`, `line`, `schedule`, `trip`, `disruption` or `account`        |
-| `entity_id`        | one entity's history                                                 |
-| `actor_account_id` | one staff account's changes (anonymised entries never match)         |
-| `cursor`, `limit`  | the next page; 1 to 500 entries per page, 100 by default             |
-
-A malformed filter, or a `from` that is not before `until`, answers `400 VALIDATION_ERROR`. Write `+`
-in an offset as `%2B` in a URL, or it is read as a space. Past trips at a stop, for the same kind of
-question, come from the public `GET /api/v1/trips?stop_id=`, with its service-day filters.
-
-In the same shell as the disruption example above (it uses `AUTH` and `DISRUPTION`), read that
-disruption's history:
-
-```text
-curl -s "localhost:8000/api/v1/admin/audit-entries?entity_type=disruption&entity_id=$DISRUPTION" \
-  -H "$AUTH" | jq -c '[.items[] | [.action, .snapshot.status]]'
-# [["withdrawn","withdrawn"],["registered","planned"]]: the retry left no entry
-```
-
-## Passenger consultation
-
-Passengers read the network without an account. These seven reads need no token, and an
-`Authorization` header sent with them is ignored, even an expired one:
-
-| Method and path                                   | Answers                                                       |
-|---------------------------------------------------|---------------------------------------------------------------|
-| `GET /api/v1/lines`                               | the active lines, by code                                     |
-| `GET /api/v1/lines/{line_id}`                     | a line with its stops in order and their `travel_minutes`     |
-| `GET /api/v1/stops?name=`                         | the active stops by name, optionally whose name contains `name` |
-| `GET /api/v1/stops/{stop_id}`                     | a stop and the ids of the active lines serving it             |
-| `GET /api/v1/lines/{line_id}/timetable?date=`     | what is planned: the line's template trips on that date, and its disruption notices |
-| `GET /api/v1/stops/{stop_id}/departures?from=&limit=` | what is running: the next departures at the stop across all lines |
-| `GET /api/v1/disruptions?line_id=&stop_id=`       | the active and planned disruptions                            |
-
-- **Deactivated lines and stops** stay readable by id, with `status: deactivated`, because past trips,
-  tickets and notifications link to them. They are never listed, a deactivated stop has no `line_ids`,
-  and their timetable and departures are empty. An unknown id answers `404` (`LINE_NOT_FOUND`,
-  `STOP_NOT_FOUND`), and a malformed id or query value `400 VALIDATION_ERROR`.
-- **Stop search** ignores case and takes `name` literally: `%` and `_` are characters, not wildcards.
-  `name` is 1 to 200 characters.
-- **Timetable.** The published schedule with the highest priority covering the date applies, and its
-  template trips are listed by departure with the local time at every stop of the line as it is now.
-  Times past midnight read `24:35`, and a daylight-saving day shows the same local times as any other.
-  With no published schedule for the date, `schedule_id` is `null` and `trips` is empty. `notices`
-  holds the line's disruptions that touch the date, including resolved ones over the time they were in
-  effect and those naming the date's trips that run past midnight. Withdrawn disruptions are never
-  notices.
-- **Departures** are the stop times at the stop expected at or after `from` (default now), ordered by
-  expected time, at most `limit` (default 10, maximum 50). Cancelled trips are listed so passengers see
-  the cancellation; withdrawn trips are not, and a trip's last stop is never a departure. A stop that a
-  diversion skips shows `not_served: true` and the `alternative_stop_id`.
-- **Disruption filters.** `line_id` keeps the disruptions of that line. `stop_id` keeps those naming the
-  stop, and those naming no stop that cover an active line serving it: a line-wide cancellation reaches
-  every stop of its line, a diversion only the stops it names. With both, both must match. Status is
-  derived: `planned` before `starts_at`, `active` inside the window, `resolved` once staff resolve it or
-  its `ends_at` has passed.
-
-**Limitation.** A diverted trip is not listed in the departures of its alternative stop. Core stores
-no time there, and showing the skipped stop's time would be wrong by the length of the detour. The
-trip appears at its own stop, not served, naming the alternative. Timing at the alternative stop comes
-with disruption management (FEAT-CORE-06, issue #53).
-
-In the same shell as the schedule example above (it uses `LINE728`, `X` and `TODAY`):
-
-```text
-curl -s localhost:8000/api/v1/lines | jq -c '[.items[].code]'
-curl -s localhost:8000/api/v1/lines/$LINE728 | jq -c '[.status, [.stops[].travel_minutes]]'
-curl -s "localhost:8000/api/v1/stops?name=marq" | jq -c '[.items[].name]'   # ["Marquês de Pombal"]
-curl -s localhost:8000/api/v1/stops/$X | jq -c .line_ids
-curl -s "localhost:8000/api/v1/lines/$LINE728/timetable?date=$TODAY" \
-  | jq -c '[.schedule_id != null, [.trips[].departure], (.notices | length)]'
-curl -s "localhost:8000/api/v1/stops/$X/departures?limit=3" | jq -c '[.items[] | [.local_time, .status]]'
-curl -s "localhost:8000/api/v1/disruptions?stop_id=$X" | jq -c '[.items[].status]'
-```
-
-### Measuring consultation performance
-
-NFR-PRF-01 asks each consultation read to answer within 500 ms at the 95th percentile under nominal
-load: about 20 lines of 25 stops, a 90-day schedule of about 100k trips, and 10 concurrent clients. Two
-checks cover it:
-
-- **In CI**, `core/tests/integration/test_consultation_performance.py` seeds that volume once and fails
-  if the departures, timetable notice or disruption queries scan `trips` or `trip_stop_times`
-  sequentially. It checks query plans, not timing, so it does not depend on the runner's speed.
-- **On demand**, `make test-performance` measures timing. On a fresh `make compose-up`, it seeds the
-  nominal volume into the local compose database and sends 300 requests per read with 10 workers. It
-  prints the median and 95th percentile of each read, and fails if any p95 is above 200 ms (the web's
-  per-attempt timeout, stricter than the requirement) or any response is not `200`.
-
-```text
-make compose-up
-make test-performance
-docker compose --env-file .env down -v   # removes the seeded volume and every other compose volume
-```
-
-The seeding refuses to run when the core database already holds lines, so it never doubles the
-volume or mixes with your own data: start from an empty database (`down -v`, then `compose-up`). It
-takes about a minute and a half. The target talks to the local compose project only; never point it at
-a deployed environment. Rerun it after a change to these reads, their SQL or core's indexes, and
-record the p95s in the change's `review.md`.
-
-## Demo data
-
-`make demo-seed` creates the same fictional demo data in any environment, through the public APIs behind
-the web proxy (`/api/core`, `/api/ticketing`, `/api/notification`), never through a database
-(seed-demo-data, issue #148). It needs only `make` and `python3` (3.11 or later, as in CI) with its
-standard library, on any machine that reaches the web address. Where the interpreter has another name,
-pass it as `DEMO_PYTHON`, for example `make demo-seed DEMO_PYTHON=python`. It creates:
-
-- 22 stops and 4 lines. `Central Square` is an interchange of lines 10, 20 and 40, `Riverside Station`
-  of 10 and 30, and `Market Hall` of 20 and 30. Three pairs of stops of different lines stand
-  100-150 m apart, so a diversion can name one as the other's alternative: `Library Corner` (10) and
-  `Library Gardens` (40), `Clock Tower` (10) and `Museum Steps` (20), `Pine Street` (20) and
-  `Chapel Hill` (40).
-- Per line, the schedules `Demo weekdays` (Monday-Friday) and `Demo weekends`, valid for 30 days from the
-  run's service day in Lisbon, and published. They generate about 9,000 trips. Line 10 runs every
-  10-15 min; lines 20 and 40 run past midnight (last arrivals about 24:29 and 24:25); line 30 has a
-  capacity of 10, so occupancy fills quickly; line 40 also runs every 30 min at night, so one of its
-  trips is under way at any hour.
-- The ticket types `Single journey` (1.60 EUR, 90 min), `10 journeys` (14.00 EUR, 30 days) and
-  `24-hour pass` (6.50 EUR, up to 50 journeys).
-- The passenger `Demo Passenger`, who follows line 10 and the stop `Market Hall`, with notifications on
-  for every event type. Line 10 does not serve Market Hall, so a disruption of line 20 or 30 there
-  reaches the passenger through the stop.
-
-It registers no disruption. #149's `disrupt.py` does that on demand, with the shared module
-`infra/demo/client.py`.
-
-The seed reads these variables, and nothing else, from the environment. `make demo-seed` loads them from
-the git-ignored file named by `DEMO_ENV_FILE` (default `.env`) with `set -a`; no secret is ever an
-argument, and none is printed. Passwords that still start with `replace-with-`, the placeholders of
-`.env.example`, are refused.
-
-| Variable | Use | Production value lives in |
+| Method and path | Who | Does |
 |---|---|---|
-| `DEMO_BASE_URL` | the web address, `http://localhost:8080` locally and on the VM | the VM's `/opt/metroisjustabus/.env` |
-| `STAFF_BOOTSTRAP_EMAIL`, `STAFF_BOOTSTRAP_PASSWORD` | the staff sign-in, the account of the staff bootstrap | already in the VM's `.env` |
-| `DEMO_PASSENGER_EMAIL`, `DEMO_PASSENGER_PASSWORD` | the demo passenger, registered by the seed (password at least 12 characters) | the VM's `.env` |
+| `GET /api/v1/ticket-types`, `.../{ticket_type_id}` | anyone | The active catalogue |
+| `GET`, `POST /api/v1/admin/ticket-types`, `PUT .../{ticket_type_id}` | staff | Manage types. Each change of terms adds a revision; `active: false` retires a type |
+| `POST /api/v1/purchases` | passenger | Buy a ticket (`Idempotency-Key`, simulated payment) |
+| `GET /api/v1/tickets`, `.../{ticket_id}` | passenger | Their own tickets with their effective state |
+| `POST /api/v1/validations` | passenger | Board a running trip at a stop; uses one journey |
+| `GET /api/v1/admin/tickets`, `.../{ticket_id}` | staff | Search tickets across accounts |
+| `GET /api/v1/admin/validations` | staff | Validation history with totals |
+| `GET /api/v1/trips/{trip_id}/occupancy` | anyone | Current estimate, capacity and seats available |
+| `GET /api/v1/admin/trips/{trip_id}/occupancy` | staff | Occupancy observations over time |
 
-Always run the dry run first. It signs in and looks everything up, then prints what it would create,
-publish or replace, and writes nothing.
+- **Purchase outcomes.** `TICKETING_PAYMENT_MODE=approve` (the default) or `decline` switches the simulated
+  payment. A decline is `422 PAYMENT_DECLINED`.
+- **Retrying a purchase.**
+  - A retry with the same key replays the first outcome, even after a restart or a price change.
+  - A purchase stuck incomplete answers `503 PURCHASE_RECONCILIATION_REQUIRED` until an operator reconciles it
+    ([runbook](docs/ticketing.md#reconcile-an-incomplete-purchase)).
 
-Locally, on a fresh stack: in `.env`, give `STAFF_BOOTSTRAP_PASSWORD` and the three `DEMO_*` variables
-real values before the staff bootstrap. A staff account already bootstrapped with the placeholder
-password needs a fresh database (`docker compose --env-file .env down -v`).
+Details: [docs/ticketing.md](docs/ticketing.md).
 
-```text
-make dev-keys
-make compose-up
-set -a; . ./.env; set +a
-docker compose --env-file .env run --rm -e STAFF_BOOTSTRAP_EMAIL -e STAFF_BOOTSTRAP_PASSWORD \
-  core python -m core.accounts.bootstrap_staff
-make demo-seed ARGS=--dry-run
-make demo-seed
+### 9.8 Subscriptions and notifications (notification)
+
+Every operation needs a passenger token and acts on the token's own account.
+
+| Method and path | Does |
+|---|---|
+| `GET`, `POST /api/v1/subscriptions`; `PATCH`, `DELETE .../{subscription_id}` | Follow a line, stop or trip; pause, resume or remove it |
+| `GET`, `PUT /api/v1/notification-preferences` | The event types to hear about (all four by default) |
+| `GET`, `PUT /api/v1/notification-preferences/time-windows` | When to receive notifications (any time by default) |
+| `GET /api/v1/notifications`, `.../{notification_id}` | The notification history, newest first |
+| `GET /api/v1/notifications/unread-count` | The badge count |
+| `POST /api/v1/notifications/read`, `.../{notification_id}/read` | Mark everything up to an instant, or one notification, read |
+
+Details: [docs/notification.md](docs/notification.md).
+
+## 10. How we work
+
+```mermaid
+flowchart LR
+    req["requirements.md<br/>FR- / NFR- IDs"] --> issue["Feature issue<br/>(features.md)"]
+    issue --> propose["OpenSpec change<br/>proposal · design · spec deltas · tasks"]
+    propose --> apply["Implement<br/>code · contracts · tests"]
+    apply --> review["review.md<br/>PASS / DEFERRED per claim,<br/>from fresh command output"]
+    review --> pr["Pull request<br/>template + AI usage"]
+    pr --> checks["CI + AI review"]
+    checks --> human["Human approval<br/>(not the author)"]
+    human --> archive["Archive the change<br/>specs updated"]
+    archive --> merge["Squash-merge to main<br/>→ production"]
 ```
 
-In production, the seed runs after its merge has been deployed, from the deploy checkout in
-`/opt/metroisjustabus`, which then holds `infra/demo/`. Running it changes no tracked file there, so it
-never gets in the way of the next deploy; never switch that checkout to another commit to run it. A team
-member with access to the VM first adds `DEMO_BASE_URL=http://localhost:8080` and `DEMO_PASSENGER_*` to
-`/opt/metroisjustabus/.env`. They review the dry run's plan before the real run, and watch the broker
-dashboard while the schedules are published (`docs/broker-operations.md`). Publication sends one
-`core.trip.scheduled` per trip.
+**Spec-driven changes.** Work that adds behaviour, an endpoint, an event or a component starts as an OpenSpec
+change under [`openspec/changes/`](openspec/changes), with four parts:
+- **`proposal.md`**: why, what changes, and the requirement IDs with their priorities.
+- **`design.md`**: the decisions, numbered `TD-001`..., each with its rationale and the alternatives considered.
+- **Spec deltas**: requirements with scenarios.
+- **`tasks.md`**: each task names the test or command that proves it.
 
-```text
-cd /opt/metroisjustabus
-git log -1 --format=%h                           # must be the deployed commit
-curl -s http://localhost:8080/api/core/version   # ... and match production's; record both with the output
-make demo-seed ARGS=--dry-run
-make demo-seed
-```
+Before review, the change gets a `review.md` with a PASS or DEFERRED verdict per claim, taken from fresh command
+output, and a follow-up for every deferral. The change is archived as the PR's last commit, so the specs in
+[`openspec/specs/`](openspec/specs) and the code reach `main` together. The project rules every change follows
+are in [`openspec/config.yaml`](openspec/config.yaml).
 
-The output starts with the run's correlation id, which every request carries, then lists one line per
-entity (`created`, `exists`, `published`, `skipped`, `replaced` or `warning`) and ends with a summary.
-It exits with 0, with or without warnings; 1 when a request fails, after printing its method, path,
-status, `error.code` and `correlation_id`; and 2 when a variable is missing or a placeholder.
+**AI-assisted, human-approved.**
+- **Agents draft.** Claude Code, Codex, Gemini CLI and GitHub Copilot draft the specs, code, tests and evidence.
+  OpenSpec's skills and prompts for them are in [`.github/`](.github).
+- **Every PR records its AI usage.** The [PR template](.github/pull_request_template.md) asks for the agents and
+  models used, the tasks delegated, the human interventions, and the validation failures and rework.
+- **An AI reviewer per teammate.** Requesting a teammate's review starts the
+  [AI PR review](.github/workflows/ai-pr-review.yml) workflow. It runs that teammate's own agent
+  ([`ai-reviewers.json`](.github/ai-reviewers.json)) on the shared [review prompt](.github/review-prompt.md) and
+  posts a draft review. The review checks correctness, the project rules and the OpenSpec documents.
+- **Humans approve.** No agent approves or merges. A PR needs green CI and an approval from someone who is not
+  its author, plus the owner of every component whose interface it changes.
 
-- **Running it again is safe.** It finds what exists by name (stops, schedules within their line,
-  ticket types) or by code (lines), so a second run creates nothing. It publishes a schedule it finds as
-  a draft, and leaves alone a line that staff have edited since, with a warning.
-- **A failed run is simply run again.** The seed does not retry (TD-010): it stops at the first error,
-  and every entity it completed is valid, so the next run continues from there.
-- **Run one seed at a time.** Stop names are not unique, so two seeds at once could create duplicate
-  stops.
-- **The schedules end 30 days after the run.** Later runs warn that their window has passed. Staff then
-  publish successor schedules through the API.
+**Conventions.**
+- **Branches:** `<type>/<change-name>`.
+- **Commits:** `<type>(<scope>): <summary>` with a `Refs:` footer, for example
+  `Refs: FR-VAL-06, add-ticket-validation/2.1`. Types are `feat`, `fix`, `spec`, `test`, `refactor`, `docs`, `ci`
+  and `chore`; scopes are `web`, `core`, `ticketing`, `notification`, `infra` and `spec`.
+- **Merges:** squash-merge to `main`.
+- **Decisions:** project-wide decisions are ADRs in [`docs/adr/`](docs/adr); change-level ones are `TD-` entries
+  in the change's `design.md`.
 
-Recovery: the seeded data is ordinary data of each backend, and nothing can be hard-deleted. Staff
-withdraw the schedules, deactivate the lines and stops, and deactivate the ticket types (`PUT` with
-`active: false`). The demo passenger deletes their own account. A later seed creates new stops and
-ticket types, but stops with an error at a deactivated line, because its code stays taken. No component
-has code to roll back; reverting the change removes only the scripts.
+## 11. Team and ownership
+
+Each component has an owner, who must approve any change to its interfaces.
+
+| Member | GitHub | Owns | Also led |
+|---|---|---|---|
+| Amílcar Miranda | [@amilcarcmiranda](https://github.com/amilcarcmiranda) | **Message broker** ([#25](https://github.com/RodrigoRLuis/MetroIsJustABus/issues/25)) | The observability stack, broker access control (ADR-014, 016), production deployment hardening, and the failure-recovery system tests |
+| Daniel Ferreira | [@dragondann](https://github.com/dragondann) | **Core** ([#21](https://github.com/RodrigoRLuis/MetroIsJustABus/issues/21)) | Migrations, token signing, the decision to deliver notifications in-app only, the AI PR review workflow, the core worker, the rolling trip window (ADR-004, 005, 007, 013, 017), and the demo seed |
+| João Afonso Simões | [@JSimoes04](https://github.com/JSimoes04) | **Notification** ([#22](https://github.com/RodrigoRLuis/MetroIsJustABus/issues/22)) | Matching from event relations (ADR-011), the event contracts, and most of the specs and cross-component tests |
+| Rodrigo Luís | [@RodrigoRLuis](https://github.com/RodrigoRLuis) | **Web app** ([#20](https://github.com/RodrigoRLuis/MetroIsJustABus/issues/20)) | The platform foundation, CI/CD, the web proxy, e2e and accessibility testing (ADR-001, 002, 003, 015), team coordination, the AI PR review workflow, the production VM setup and maintenance and the design and logo |
+| Simão Campanudo | [@simaocampanudo](https://github.com/simaocampanudo) | **Ticketing** ([#24](https://github.com/RodrigoRLuis/MetroIsJustABus/issues/24)) | Simulated payment, staff ticket and validation consultation (ADR-009, 010, 012), and purchase reconciliation |
+
+Contracts, specs, CI and documentation are shared: every member has commits in [`contracts/`](contracts),
+[`openspec/`](openspec), [`.github/`](.github) and [`docs/`](docs). `git log -- <path>` or `git blame` shows who
+wrote what, and every PR's AI usage section shows how.
+
+## 12. Documentation map
+
+| Document | What it holds |
+|---|---|
+| [`requirements.md`](requirements.md) | Every requirement with its ID and MoSCoW priority: the source of truth |
+| [`features.md`](features.md) | Features per component, their issues and requirement IDs |
+| [`openspec/specs/`](openspec/specs) | Current behaviour per capability, as requirements and scenarios |
+| [`openspec/changes/archive/`](openspec/changes/archive) | Every delivered change with its proposal, design, tasks and review evidence |
+| [`docs/adr/`](docs/adr) | Architecture decision records 001-017 |
+| [`contracts/`](contracts) | OpenAPI documents, event schemas, payload schemas, the access token |
+| [`docs/ticketing.md`](docs/ticketing.md), [`docs/notification.md`](docs/notification.md) | Service guides: APIs, data model, timeouts, retention, tests |
+| [`docs/broker-topology.md`](docs/broker-topology.md), [`docs/broker-operations.md`](docs/broker-operations.md) | Broker design, guarantees and runbook |
+| [`docs/service-operations.md`](docs/service-operations.md), [`docs/data-retention.md`](docs/data-retention.md) | Metrics and alerts; retention jobs |
+| [`.github/pull_request_template.md`](.github/pull_request_template.md), [`.github/review-prompt.md`](.github/review-prompt.md) | What a PR must state; what the AI reviewer checks |
+
+## 13. Known limitations
+
+- **Payments are simulated** ([ADR-009](docs/adr/009-simulated-ticket-payment.md)), and **notifications are
+  in-app only** ([ADR-007](docs/adr/007-in-app-notifications-only.md)): no card processor, email or push.
+- **A diverted trip has no time at its alternative stop.** Core stores none, so the trip appears at its own stop,
+  marked not served, and names the alternative.
+- **Lists are sent whole.** The web app pages and searches them in the browser. That is fine for tens or hundreds
+  of items, but there is no server-side paging outside the staff histories.
+- **Trips that had already departed when a schedule was published are never generated**, and the publish dialog
+  says so.
+- **Correlation IDs are shown to everyone** in error messages. They help support, but mean nothing to passengers.
+- **Open follow-ups** are listed in each change's `review.md` and as GitHub issues, for example
+  [#148](https://github.com/RodrigoRLuis/MetroIsJustABus/issues/148) (the production demo seed).
