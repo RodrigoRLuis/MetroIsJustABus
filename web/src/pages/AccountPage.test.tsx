@@ -91,7 +91,11 @@ describe("AccountPage flows", () => {
     fireEvent.click(screen.getByRole("tab", { name: "Create account" }));
     fireEvent.change(screen.getByLabelText(/Email/i), { target: { value: "ana@example.org" } });
     fireEvent.change(screen.getByLabelText(/Display name/i), { target: { value: "Ana" } });
-    fireEvent.change(screen.getByLabelText(/Password/i), {
+    // The sign-up label also holds the length hint; the show button and the repeat field start otherwise.
+    fireEvent.change(screen.getByLabelText(/^Password/), {
+      target: { value: "correct-horse-battery" },
+    });
+    fireEvent.change(screen.getByLabelText("Repeat the password"), {
       target: { value: "correct-horse-battery" },
     });
     fireEvent.click(screen.getByRole("button", { name: "Create account" }));
@@ -100,6 +104,35 @@ describe("AccountPage flows", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Create account" }));
     expect(await screen.findByRole("status")).toHaveTextContent(/Account created/i);
+  });
+
+  it("test_fr_acc_01_signup_password_typed_twice", async () => {
+    const fetchMock = vi.fn(async () => jsonResponse(ACCOUNT, 201));
+    renderAccountPage(fetchMock as unknown as typeof fetch);
+
+    // Sign in: the password field has its show button.
+    expect(screen.getByRole("button", { name: "Show password" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("tab", { name: "Create account" }));
+    fireEvent.change(screen.getByLabelText(/Email/i), { target: { value: "ana@example.org" } });
+    fireEvent.change(screen.getByLabelText(/Display name/i), { target: { value: "Ana" } });
+    fireEvent.change(screen.getByLabelText(/^Password/), { target: { value: "correct-horse-battery" } });
+    fireEvent.change(screen.getByLabelText("Repeat the password"), { target: { value: "correct-horse-batery" } });
+    // One show button, in the password field; the repeat field has none (redesign-web-shell TD-018).
+    const toggle = screen.getByRole("button", { name: "Show password" });
+    expect(screen.getByLabelText(/^Password/).parentElement).toContainElement(toggle);
+    expect(screen.getByLabelText("Repeat the password")).toHaveAttribute("type", "password");
+
+    // Different: nothing is sent, and both fields keep their text.
+    fireEvent.click(screen.getByRole("button", { name: "Create account" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("The two passwords are different.");
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(screen.getByLabelText("Repeat the password")).toHaveValue("correct-horse-batery");
+
+    fireEvent.change(screen.getByLabelText("Repeat the password"), { target: { value: "correct-horse-battery" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create account" }));
+    expect(await screen.findByRole("status")).toHaveTextContent(/Account created/i);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it("test_fr_acc_02_signin_signout_and_invalid_credentials", async () => {
@@ -140,13 +173,13 @@ describe("AccountPage flows", () => {
     renderAccountPage(fetchMock as unknown as typeof fetch);
 
     fireEvent.change(screen.getByLabelText(/Email/i), { target: { value: "ana@example.org" } });
-    fireEvent.change(screen.getByLabelText(/Password/i), { target: { value: "wrong-pass" } });
+    fireEvent.change(screen.getByLabelText("Password"), { target: { value: "wrong-pass" } });
     fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent("cid-bad-1");
     expect(window.sessionStorage.getItem(SESSION_STORAGE_KEY)).toBeNull();
 
-    fireEvent.change(screen.getByLabelText(/Password/i), {
+    fireEvent.change(screen.getByLabelText("Password"), {
       target: { value: "correct-horse-battery" },
     });
     fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
@@ -156,7 +189,7 @@ describe("AccountPage flows", () => {
     expect(await screen.findByText("ana@example.org")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
-    expect(await screen.findByRole("heading", { name: "Passenger Account" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Account" })).toBeInTheDocument();
   });
 
   it("test_fr_acc_03_profile_update", async () => {
@@ -192,7 +225,7 @@ describe("AccountPage flows", () => {
 
     const input = await screen.findByLabelText("Display name");
     fireEvent.change(input, { target: { value: "Ana Sousa" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save profile" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save new name" }));
 
     expect(await screen.findByRole("status")).toHaveTextContent("Profile updated.");
     expect(screen.getByText("Ana Sousa")).toBeInTheDocument();
@@ -220,12 +253,32 @@ describe("AccountPage flows", () => {
 
     renderAccountPage(fetchMock as unknown as typeof fetch);
 
-    fireEvent.click(await screen.findByRole("button", { name: "Delete my account" }));
+    // Each button sits to the right (redesign-web-shell TD-015): Save new name under the centred name field, in its
+    // "Change name" section; Save new password under its fields; Delete my account beside its explanation; Sign out at
+    // the right of the card.
+    const deleteButton = await screen.findByRole("button", { name: "Delete my account" });
+    const save = screen.getByRole("button", { name: "Save new name" });
+    expect(save.parentElement).toHaveClass("btn-row", "btn-row--end");
+    expect(save.parentElement?.previousElementSibling).toContainElement(
+      screen.getByRole("textbox", { name: "Display name" })
+    );
+    expect(save.closest("form")).toHaveClass("form-stack", "form-stack--centred");
+    // The details above sit in the same centred column.
+    expect(screen.getByText("Member since").closest("dl")).toHaveClass("profile-list--centred");
+    expect(screen.getByRole("region", { name: "Change name" })).toContainElement(save);
+    const changePassword = screen.getByRole("button", { name: "Save new password" });
+    expect(changePassword.parentElement).toHaveClass("btn-row", "btn-row--end");
+    expect(changePassword.closest("form")).toHaveClass("form-stack--centred");
+    expect(deleteButton.parentElement).toHaveClass("split-row");
+    expect(deleteButton.previousElementSibling?.tagName).toBe("P");
+    expect(screen.getByRole("button", { name: "Sign out" }).parentElement).toHaveClass("btn-row", "btn-row--end");
+
+    fireEvent.click(deleteButton);
     fireEvent.click(screen.getByRole("button", { name: "Confirm deletion" }));
 
     await waitFor(() => {
       expect(window.sessionStorage.getItem(SESSION_STORAGE_KEY)).toBeNull();
-      expect(screen.getByRole("heading", { name: "Passenger Account" })).toBeInTheDocument();
+      expect(screen.getByRole("heading", { name: "Account" })).toBeInTheDocument();
     });
   });
 
@@ -237,7 +290,7 @@ describe("AccountPage flows", () => {
     renderAccountPage(fetchMock as unknown as typeof fetch);
 
     fireEvent.change(screen.getByLabelText(/Email/i), { target: { value: "ana@example.org" } });
-    fireEvent.change(screen.getByLabelText(/Password/i), {
+    fireEvent.change(screen.getByLabelText("Password"), {
       target: { value: "correct-horse-battery" },
     });
     fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
@@ -258,7 +311,7 @@ describe("AccountPage flows", () => {
     );
     const first = renderAccountPage(getRejected as unknown as typeof fetch);
 
-    expect(await screen.findByRole("heading", { name: "Passenger Account" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Account" })).toBeInTheDocument();
     expect(screen.getByRole("alert")).toHaveTextContent(/session has expired/i);
     expect(window.sessionStorage.getItem(SESSION_STORAGE_KEY)).toBeNull();
     first.unmount();
@@ -274,9 +327,9 @@ describe("AccountPage flows", () => {
 
     const input = await screen.findByLabelText("Display name");
     fireEvent.change(input, { target: { value: "Ana Sousa" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save profile" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save new name" }));
 
-    expect(await screen.findByRole("heading", { name: "Passenger Account" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Account" })).toBeInTheDocument();
     expect(screen.getByText(/session has expired/i)).toBeInTheDocument();
     expect(window.sessionStorage.getItem(SESSION_STORAGE_KEY)).toBeNull();
   });
@@ -332,7 +385,7 @@ describe("AccountPage flows", () => {
     fireEvent.click(screen.getByRole("button", { name: "Delete my account" }));
     fireEvent.click(screen.getByRole("button", { name: "Confirm deletion" }));
 
-    expect(await screen.findByRole("heading", { name: "Passenger Account" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Account" })).toBeInTheDocument();
     expect(screen.getByText(/session has expired/i)).toBeInTheDocument();
     expect(window.sessionStorage.getItem(SESSION_STORAGE_KEY)).toBeNull();
   });
@@ -429,6 +482,27 @@ describe("AccountPage flows", () => {
       expect(screen.getByRole("heading", { name: "Your Profile" })).toBeInTheDocument();
     });
 
+    it("test_nfr_usa_01_show_password_on_current_and_new_only", async () => {
+      renderSignedIn(() => new Response(null, { status: 204 }));
+      await screen.findByLabelText("Current password");
+      // A show button inside the current and new fields, none in the confirmation (redesign-web-shell TD-018).
+      const toggles = within(section()).getAllByRole("button", { name: "Show password" });
+      expect(toggles).toHaveLength(2);
+      expect(field("Current password").parentElement).toContainElement(toggles[0]);
+      expect(field(/^New password/).parentElement).toContainElement(toggles[1]);
+      expect(field("Confirm new password").parentElement).not.toContainElement(toggles[0]);
+
+      fireEvent.change(field("Current password"), { target: { value: CURRENT } });
+      expect(toggles[0]).toHaveAttribute("aria-pressed", "false");
+      fireEvent.click(toggles[0]);
+      expect(field("Current password")).toHaveAttribute("type", "text");
+      expect(field("Current password").value).toBe(CURRENT);
+      expect(toggles[0]).toHaveAttribute("aria-pressed", "true");
+      expect(field(/^New password/)).toHaveAttribute("type", "password");
+      fireEvent.click(toggles[0]);
+      expect(field("Current password")).toHaveAttribute("type", "password");
+    });
+
     it("test_fr_acc_02_staff_changes_password", async () => {
       const { changes } = renderSignedIn(() => new Response(null, { status: 204 }), { role: "staff" });
       await fill(CURRENT, NEXT);
@@ -465,12 +539,12 @@ describe("AccountPage flows", () => {
 
     it("test_fr_acc_03_signed_out_sees_no_password_form", () => {
       renderAccountPage(vi.fn() as unknown as typeof fetch);
-      expect(screen.getByRole("heading", { name: "Passenger Account" })).toBeInTheDocument();
+      expect(screen.getByRole("heading", { name: "Account" })).toBeInTheDocument();
       expect(screen.queryByRole("heading", { name: "Change password" })).not.toBeInTheDocument();
       expect(screen.queryByLabelText("Current password")).not.toBeInTheDocument();
     });
 
-    it("test_fr_acc_03_wrong_or_unchanged_password_clears_fields", async () => {
+    it("test_fr_acc_03_wrong_current_password_keeps_the_new_one", async () => {
       const answers = [
         () => errorResponse(422, "CURRENT_PASSWORD_INCORRECT", "cid-wrong"),
         () => errorResponse(422, "PASSWORD_UNCHANGED", "cid-same"),
@@ -482,7 +556,10 @@ describe("AccountPage flows", () => {
       expect(await within(section()).findByRole("alert")).toHaveTextContent(
         "The current password is wrong. Nothing was changed. (Correlation ID: cid-wrong)"
       );
-      expectFieldsEmpty();
+      // Only the wrong field is cleared: the new password and its confirmation stay to be sent again.
+      await waitFor(() => expect(field("Current password").value).toBe(""));
+      expect(field(/^New password/).value).toBe(NEXT);
+      expect(field("Confirm new password").value).toBe(NEXT);
 
       // A client that skipped the local rule still reads core's answer.
       await fill(CURRENT, NEXT);
@@ -540,7 +617,7 @@ describe("AccountPage flows", () => {
       renderSignedIn(() => errorResponse(401, "AUTHENTICATION_REQUIRED", "cid-401"));
       await fill(CURRENT, NEXT);
 
-      expect(await screen.findByRole("heading", { name: "Passenger Account" })).toBeInTheDocument();
+      expect(await screen.findByRole("heading", { name: "Account" })).toBeInTheDocument();
       expect(screen.getByText(/session has expired/i)).toBeInTheDocument();
       expect(window.sessionStorage.getItem(SESSION_STORAGE_KEY)).toBeNull();
       expect(screen.queryByLabelText("Current password")).not.toBeInTheDocument();
@@ -562,7 +639,7 @@ describe("AccountPage flows", () => {
       fireEvent.click(within(region).getByRole("button", { name: "Guardar nova palavra-passe" }));
       await waitFor(() =>
         expect(within(region).getByRole("alert")).toHaveTextContent(
-          "A palavra-passe atual está errada. Nada foi alterado. (ID de Correlação: cid-pt)"
+          "A palavra-passe atual está errada. Nada foi alterado. (ID de correlação: cid-pt)"
         )
       );
     });

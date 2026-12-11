@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { ApiError } from "../api/client";
 import { useAuth } from "../auth/AuthContext";
 import { isUnavailable } from "../consultation/shared";
+import { PasswordInput } from "../shell/PasswordInput";
 import { useI18n } from "../i18n";
 import type { TranslationKey } from "../i18n/en";
 
@@ -76,8 +77,9 @@ function passwordChangeError(error: unknown, t: (key: TranslationKey) => string)
 }
 
 /**
- * Change password section of the signed-in Account screen (add-web-password-change). Sent once, never retried,
- * and every answer clears the three fields so no password stays on screen (TD-002).
+ * Change password section of the signed-in Account screen (add-web-password-change). Sent once, never retried.
+ * A wrong current password clears that field only, so the new one need not be typed twice again; every other
+ * answer clears the three fields, as the change may have been made (TD-002, redesign-web-shell TD-021).
  */
 function ChangePasswordSection() {
   const { t } = useI18n();
@@ -112,10 +114,15 @@ function ChangePasswordSection() {
     try {
       await changePassword({ current_password: current, new_password: next });
       setOkMsg(t("auth.password.success"));
+      clearFields();
     } catch (error) {
       setErrMsg(passwordChangeError(error, t));
+      if (error instanceof ApiError && error.code === "CURRENT_PASSWORD_INCORRECT") {
+        setCurrent("");
+      } else {
+        clearFields();
+      }
     } finally {
-      clearFields();
       setSending(false);
     }
   };
@@ -133,12 +140,11 @@ function ChangePasswordSection() {
           {errMsg}
         </div>
       )}
-      <form className="form-stack" onSubmit={(e) => void handleSubmit(e)}>
+      <form className="form-stack form-stack--centred" onSubmit={(e) => void handleSubmit(e)}>
         <label className="form-field">
           <span>{t("auth.password.current")}</span>
-          <input
+          <PasswordInput
             className="form-input"
-            type="password"
             autoComplete="current-password"
             required
             value={current}
@@ -147,9 +153,8 @@ function ChangePasswordSection() {
         </label>
         <label className="form-field">
           <span>{t("auth.password.new")}</span>
-          <input
+          <PasswordInput
             className="form-input"
-            type="password"
             autoComplete="new-password"
             required
             minLength={NEW_PASSWORD_MIN}
@@ -169,7 +174,7 @@ function ChangePasswordSection() {
             onChange={(e) => setConfirmation(e.target.value)}
           />
         </label>
-        <div className="btn-row">
+        <div className="btn-row btn-row--end">
           <button type="submit" className="btn-primary" disabled={sending}>
             {t("auth.password.submit")}
           </button>
@@ -209,6 +214,7 @@ export function AccountPage() {
   const [mode, setMode] = useState<"signIn" | "signUp">("signIn");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [passwordRepeat, setPasswordRepeat] = useState("");
   const [displayName, setDisplayName] = useState("");
   const [profileName, setProfileName] = useState("");
   const [confirmingDelete, setConfirmingDelete] = useState(false);
@@ -239,9 +245,14 @@ export function AccountPage() {
 
   const handleSignUp = async (event: FormEvent) => {
     event.preventDefault();
-    setSubmitting(true);
     setErrorMsg(null);
     setSuccessMsg(null);
+    if (password !== passwordRepeat) {
+      // Nothing is sent; both fields stay so the person can see which one to fix.
+      setErrorMsg(t("auth.rule.passwordsDiffer"));
+      return;
+    }
+    setSubmitting(true);
     try {
       await register({
         email: email.trim(),
@@ -249,6 +260,7 @@ export function AccountPage() {
         display_name: displayName.trim(),
       });
       setPassword("");
+      setPasswordRepeat("");
       setMode("signIn");
       setSuccessMsg(t("auth.registerSuccess"));
     } catch (error) {
@@ -305,7 +317,7 @@ export function AccountPage() {
 
         {account ? (
           <>
-            <dl className="profile-list">
+            <dl className="profile-list profile-list--centred">
               <dt>{t("auth.email")}</dt>
               <dd>{account.email}</dd>
               <dt>{t("auth.displayName")}</dt>
@@ -322,26 +334,29 @@ export function AccountPage() {
               </dd>
             </dl>
 
-            <form className="form-stack" onSubmit={(e) => void handleUpdateProfile(e)}>
-              <label className="form-field">
-                <span>{t("auth.displayName")}</span>
-                <input
-                  className="form-input"
-                  type="text"
-                  required
-                  minLength={1}
-                  maxLength={100}
-                  value={profileName}
-                  onChange={(e) => setProfileName(e.target.value)}
-                />
-              </label>
-
-              <div className="btn-row">
-                <button type="submit" className="btn-primary" disabled={submitting}>
-                  {t("auth.updateProfileSubmit")}
-                </button>
-              </div>
-            </form>
+            {/* Under its heading, the field centred and its button under it on the right (redesign-web-shell TD-015). */}
+            <section aria-labelledby="name-heading">
+              <h3 id="name-heading">{t("auth.nameTitle")}</h3>
+              <form className="form-stack form-stack--centred" onSubmit={(e) => void handleUpdateProfile(e)}>
+                <label className="form-field">
+                  <span>{t("auth.displayName")}</span>
+                  <input
+                    className="form-input"
+                    type="text"
+                    required
+                    minLength={1}
+                    maxLength={100}
+                    value={profileName}
+                    onChange={(e) => setProfileName(e.target.value)}
+                  />
+                </label>
+                <div className="btn-row btn-row--end">
+                  <button type="submit" className="btn-primary" disabled={submitting}>
+                    {t("auth.updateProfileSubmit")}
+                  </button>
+                </div>
+              </form>
+            </section>
 
             <hr className="divider" />
             <ChangePasswordSection />
@@ -352,36 +367,39 @@ export function AccountPage() {
                 <hr className="divider" />
 
                 <h3>{t("auth.deleteTitle")}</h3>
-                <p>{t("auth.deleteDescription")}</p>
-                {confirmingDelete ? (
-                  <div className="btn-row" role="group" aria-label={t("auth.deleteTitle")}>
-                    <span>{t("auth.deleteConfirmPrompt")}</span>
+                {/* The button to the right of what it does; under it on a narrow screen (TD-015). */}
+                <div className="split-row">
+                  <p>{t("auth.deleteDescription")}</p>
+                  {confirmingDelete ? (
+                    <div className="btn-row" role="group" aria-label={t("auth.deleteTitle")}>
+                      <span>{t("auth.deleteConfirmPrompt")}</span>
+                      <button
+                        type="button"
+                        className="btn-danger"
+                        disabled={submitting}
+                        onClick={() => void handleDeleteAccount()}
+                      >
+                        {t("auth.deleteConfirmSubmit")}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-secondary"
+                        disabled={submitting}
+                        onClick={() => setConfirmingDelete(false)}
+                      >
+                        {t("auth.deleteCancel")}
+                      </button>
+                    </div>
+                  ) : (
                     <button
                       type="button"
                       className="btn-danger"
-                      disabled={submitting}
-                      onClick={() => void handleDeleteAccount()}
+                      onClick={() => setConfirmingDelete(true)}
                     >
-                      {t("auth.deleteConfirmSubmit")}
+                      {t("auth.deleteButton")}
                     </button>
-                    <button
-                      type="button"
-                      className="btn-secondary"
-                      disabled={submitting}
-                      onClick={() => setConfirmingDelete(false)}
-                    >
-                      {t("auth.deleteCancel")}
-                    </button>
-                  </div>
-                ) : (
-                  <button
-                    type="button"
-                    className="btn-danger"
-                    onClick={() => setConfirmingDelete(true)}
-                  >
-                    {t("auth.deleteButton")}
-                  </button>
-                )}
+                  )}
+                </div>
               </>
             )}
           </>
@@ -398,9 +416,11 @@ export function AccountPage() {
 
         <hr className="divider" />
         {/* Outside the profile branch so sign-out stays reachable when loading fails (TD-004). */}
-        <button type="button" className="btn-secondary" onClick={signOut}>
-          {t("auth.signOut")}
-        </button>
+        <div className="btn-row btn-row--end">
+          <button type="button" className="btn-secondary" onClick={signOut}>
+            {t("auth.signOut")}
+          </button>
+        </div>
       </section>
     );
   }
@@ -468,9 +488,9 @@ export function AccountPage() {
           </label>
           <label className="form-field">
             <span>{t("auth.password")}</span>
-            <input
+            <PasswordInput
               className="form-input"
-              type="password"
+              autoComplete="current-password"
               required
               minLength={1}
               value={password}
@@ -507,15 +527,27 @@ export function AccountPage() {
           </label>
           <label className="form-field">
             <span>{t("auth.password")}</span>
-            <input
+            <PasswordInput
               className="form-input"
-              type="password"
+              autoComplete="new-password"
               required
               minLength={12}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
             />
             <span className="form-hint">{t("auth.passwordHint")}</span>
+          </label>
+          {/* Typed again, without a show button, to catch a typo before the account exists (TD-018). */}
+          <label className="form-field">
+            <span>{t("auth.passwordRepeat")}</span>
+            <input
+              className="form-input"
+              type="password"
+              autoComplete="new-password"
+              required
+              value={passwordRepeat}
+              onChange={(e) => setPasswordRepeat(e.target.value)}
+            />
           </label>
           <button type="submit" className="btn-primary" disabled={submitting}>
             {t("auth.signUpSubmit")}

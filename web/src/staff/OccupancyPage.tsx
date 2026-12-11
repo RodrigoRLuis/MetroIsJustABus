@@ -4,7 +4,7 @@ import { useResource } from "../api/useResource";
 import { ErrorNotice, Loading, useConsultation } from "../consultation/shared";
 import { formatLisbonDateTime, lisbonClockTime, lisbonDate } from "../format/time";
 import { useI18n } from "../i18n";
-import { StaffReadError, useStaff, useStaffResource } from "./shared";
+import { StaffReadError, StaffTitle, StatGrid, useStaff, useStaffResource } from "./shared";
 
 /** Current occupancy and the recorded observations of one trip (FR-OCC-04). */
 function TripOccupancy({ trip, label }: { trip: Trip; label: string }) {
@@ -25,10 +25,14 @@ function TripOccupancy({ trip, label }: { trip: Trip; label: string }) {
       ) : current.loading || !current.data ? (
         <Loading />
       ) : (
-        <p data-testid="current-occupancy">
-          {t("staff.occupancy.current")}: {current.data.occupancy} / {current.data.capacity} ·{" "}
-          {t("staff.occupancy.available")}: {current.data.available_capacity}
-        </p>
+        <StatGrid
+          testId="current-occupancy"
+          items={[
+            [t("staff.occupancy.current"), current.data.occupancy],
+            [t("staff.schedules.capacity"), current.data.capacity],
+            [t("staff.occupancy.available"), current.data.available_capacity],
+          ]}
+        />
       )}
       <h4>{t("staff.occupancy.history")}</h4>
       {history.error ? (
@@ -84,8 +88,10 @@ export function OccupancyPage() {
 
   return (
     <>
+      <StaffTitle>{t("staff.occupancy.title")}</StaffTitle>
       <section className="card" aria-labelledby="page-heading">
-        <h2 id="page-heading">{t("staff.occupancy.title")}</h2>
+        {/* What the box is for, at its top, before its fields (redesign-web-shell TD-017). */}
+        <p>{t("staff.occupancy.description")}</p>
         <div className="filter-row">
           <label className="form-field">
             <span>{t("staff.schedules.line")}</span>
@@ -122,9 +128,7 @@ export function OccupancyPage() {
             />
           </label>
         </div>
-        {!lineId ? (
-          <p>{t("staff.trips.chooseLine")}</p>
-        ) : trips.error ? (
+        {!lineId ? null : trips.error ? (
           <ErrorNotice error={trips.error} onRetry={trips.reload} />
         ) : trips.loading || !trips.data ? (
           <Loading />

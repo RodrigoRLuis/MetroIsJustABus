@@ -1,5 +1,9 @@
 import type { RegisterAccountInput } from "../api/coreAccounts";
-import type { DisruptionInput, LineStopInput, ScheduleInput } from "../api/coreAdmin";
+import type {
+  DisruptionInput,
+  LineStopInput,
+  ScheduleInput,
+} from "../api/coreAdmin";
 import type { TicketTypeInput } from "../api/ticketingAdmin";
 import { daysBetween } from "../format/time";
 import type { TranslationKey } from "../i18n/en";
@@ -8,7 +12,8 @@ import type { TranslationKey } from "../i18n/en";
 // validates and its error code is shown.
 
 /** The contract's `format: uuid`, checked on ids staff type in before a read is sent. */
-export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export const UUID =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** `LineStops` in core-v1.yaml (TD-008 of add-network-management). */
 export const MAX_TRAVEL_MINUTES = 1440;
@@ -21,7 +26,11 @@ export function lineStopsRule(stops: LineStopInput[]): TranslationKey | null {
   if (stops.some((s) => !s.stop_id)) {
     return "staff.rule.chooseStop";
   }
-  if (stops.some((s) => !Number.isInteger(s.travel_minutes) || s.travel_minutes < 0)) {
+  if (
+    stops.some(
+      (s) => !Number.isInteger(s.travel_minutes) || s.travel_minutes < 0,
+    )
+  ) {
     return "staff.rule.wholeMinutes";
   }
   if (stops[0].travel_minutes !== 0) {
@@ -89,7 +98,11 @@ export function scheduleRule(input: ScheduleInput): TranslationKey | null {
   if (input.trips.some((trip) => !DEPARTURE.test(trip.departure))) {
     return "staff.rule.departure";
   }
-  if (input.trips.some((trip) => !Number.isInteger(trip.capacity) || trip.capacity < 1)) {
+  if (
+    input.trips.some(
+      (trip) => !Number.isInteger(trip.capacity) || trip.capacity < 1,
+    )
+  ) {
     return "staff.rule.capacity";
   }
   return null;
@@ -115,43 +128,79 @@ export interface DisruptionDraft {
 /** `description` in `DisruptionInput`. */
 export const MAX_DESCRIPTION = 2000;
 
-const wholeAtLeastOne = (text: string) => /^\d+$/.test(text.trim()) && Number(text) >= 1;
+const wholeAtLeastOne = (text: string) =>
+  /^\d+$/.test(text.trim()) && Number(text) >= 1;
 
 /**
- * The `DisruptionInput` body for a draft, or the first broken rule. Only the scope the type allows is
+ * The `DisruptionInput` body for a draft, or every broken rule. Only the scope the type allows is
  * sent (TD-005); the window is converted from Lisbon time to UTC (TD-004).
  */
 export function disruptionBody(
   draft: DisruptionDraft,
-  toUtc: (local: string) => string | null
-): { body: DisruptionInput } | { rule: TranslationKey } {
+  toUtc: (local: string) => string | null,
+): { body: DisruptionInput } | { rules: TranslationKey[] } {
+  // Every broken rule at once, in the form's order, so one send lists all that is missing (TD-021).
+  const rules: TranslationKey[] = [];
   const description = draft.description.trim();
   if (!description || description.length > MAX_DESCRIPTION) {
-    return { rule: "staff.rule.description" };
+    rules.push("staff.rule.description");
   }
-  if (!draft.startsLocal) {
-    return { rule: "staff.rule.start" };
-  }
-  const startsAt = toUtc(draft.startsLocal);
+  const startsAt = draft.startsLocal ? toUtc(draft.startsLocal) : null;
   const endsAt = draft.endsLocal ? toUtc(draft.endsLocal) : null;
-  if (!startsAt || (draft.endsLocal && !endsAt)) {
-    return { rule: "staff.rule.timeMissingInLisbon" };
+  if (!draft.startsLocal) {
+    rules.push("staff.rule.start");
+  } else if (!startsAt || (draft.endsLocal && !endsAt)) {
+    rules.push("staff.rule.timeMissingInLisbon");
+  } else if (endsAt && Date.parse(endsAt) <= Date.parse(startsAt)) {
+    rules.push("staff.rule.endAfterStart");
   }
-  if (endsAt && Date.parse(endsAt) <= Date.parse(startsAt)) {
-    return { rule: "staff.rule.endAfterStart" };
-  }
-  const base = { type: draft.type, description, starts_at: startsAt, ends_at: endsAt };
   switch (draft.type) {
     case "delay":
       if (draft.tripIds.length !== 1) {
-        return { rule: "staff.rule.delayTrip" };
+        rules.push("staff.rule.delayTrip");
       }
       if (!wholeAtLeastOne(draft.delayFromSequence)) {
-        return { rule: "staff.rule.delayFrom" };
+        rules.push("staff.rule.delayFrom");
       }
       if (!wholeAtLeastOne(draft.delayMinutes)) {
-        return { rule: "staff.rule.delayMinutes" };
+        rules.push("staff.rule.delayMinutes");
       }
+      break;
+    case "cancellation":
+      if (
+        draft.cancelBy === "lines"
+          ? !draft.lineIds.length
+          : !draft.tripIds.length
+      ) {
+        rules.push(
+          draft.cancelBy === "lines"
+            ? "staff.rule.oneLine"
+            : "staff.rule.someTrips",
+        );
+      }
+      break;
+    case "diversion":
+      if (!draft.lineIds.length) {
+        rules.push("staff.rule.oneLine");
+      }
+      if (!draft.stops.length) {
+        rules.push("staff.rule.someStops");
+      } else if (draft.stops.some((s) => s.alternative_stop_id === s.stop_id)) {
+        rules.push("staff.rule.alternativeDiffers");
+      }
+      break;
+  }
+  if (rules.length > 0 || !startsAt) {
+    return { rules };
+  }
+  const base = {
+    type: draft.type,
+    description,
+    starts_at: startsAt,
+    ends_at: endsAt,
+  };
+  switch (draft.type) {
+    case "delay":
       return {
         body: {
           ...base,
@@ -161,24 +210,13 @@ export function disruptionBody(
         },
       };
     case "cancellation":
-      if (draft.cancelBy === "lines") {
-        return draft.lineIds.length
-          ? { body: { ...base, line_ids: draft.lineIds } }
-          : { rule: "staff.rule.oneLine" };
-      }
-      return draft.tripIds.length
-        ? { body: { ...base, trip_ids: draft.tripIds } }
-        : { rule: "staff.rule.someTrips" };
+      return {
+        body:
+          draft.cancelBy === "lines"
+            ? { ...base, line_ids: draft.lineIds }
+            : { ...base, trip_ids: draft.tripIds },
+      };
     case "diversion":
-      if (!draft.lineIds.length) {
-        return { rule: "staff.rule.oneLine" };
-      }
-      if (!draft.stops.length) {
-        return { rule: "staff.rule.someStops" };
-      }
-      if (draft.stops.some((s) => s.alternative_stop_id === s.stop_id)) {
-        return { rule: "staff.rule.alternativeDiffers" };
-      }
       return { body: { ...base, line_ids: draft.lineIds, stops: draft.stops } };
   }
 }
@@ -189,7 +227,8 @@ export function eurosToCents(text: string): number | null {
   if (!match) {
     return null;
   }
-  const cents = Number(match[1]) * 100 + Number((match[2] ?? "0").padEnd(2, "0"));
+  const cents =
+    Number(match[1]) * 100 + Number((match[2] ?? "0").padEnd(2, "0"));
   return cents <= MAX_INT ? cents : null;
 }
 
@@ -205,11 +244,12 @@ export interface TicketTypeDraft {
   active: boolean;
 }
 
-const wholeInRange = (text: string) => wholeAtLeastOne(text) && Number(text) <= MAX_INT;
+const wholeInRange = (text: string) =>
+  wholeAtLeastOne(text) && Number(text) <= MAX_INT;
 
 /** The `TypeInput` body for a draft, or the first broken rule. Prices are euros, sent as cents. */
 export function ticketTypeBody(
-  draft: TicketTypeDraft
+  draft: TicketTypeDraft,
 ): { body: TicketTypeInput } | { rule: TranslationKey } {
   const name = draft.name.trim();
   const conditions = draft.conditions.trim();
@@ -245,7 +285,33 @@ export function ticketTypeBody(
 export const MAX_ACTIVITY_DAYS = 31;
 
 /** The first broken rule of a period of Lisbon dates, both inclusive, or null. */
-export function periodRule(first: string, last: string, maxDays?: number): TranslationKey | null {
+/**
+ * Past activity's days from optional ends (redesign-web-shell TD-016): From alone runs to today, or is that day
+ * alone if it is later; To alone covers the MAX_ACTIVITY_DAYS days ending on it. Both empty stay empty, which
+ * periodRule refuses.
+ */
+export function activityDays(
+  fromDay: string,
+  toDay: string,
+  today: string,
+): { first: string; last: string } {
+  if (fromDay && !toDay) {
+    return { first: fromDay, last: fromDay > today ? fromDay : today };
+  }
+  if (toDay && !fromDay) {
+    const start = new Date(
+      Date.parse(`${toDay}T00:00:00Z`) - (MAX_ACTIVITY_DAYS - 1) * 86_400_000,
+    );
+    return { first: start.toISOString().slice(0, 10), last: toDay };
+  }
+  return { first: fromDay, last: toDay };
+}
+
+export function periodRule(
+  first: string,
+  last: string,
+  maxDays?: number,
+): TranslationKey | null {
   if (!first || !last) {
     return "staff.rule.periodDates";
   }
@@ -280,7 +346,7 @@ export interface StaffAccountDraft {
 
 /** The body of a staff account creation, or the first broken rule. The password is sent as typed. */
 export function staffAccountBody(
-  draft: StaffAccountDraft
+  draft: StaffAccountDraft,
 ): { body: RegisterAccountInput } | { rule: TranslationKey } {
   const email = draft.email.trim();
   const displayName = draft.displayName.trim();
@@ -297,5 +363,7 @@ export function staffAccountBody(
   if (draft.password !== draft.repeatPassword) {
     return { rule: "staff.rule.passwordsDiffer" };
   }
-  return { body: { email, password: draft.password, display_name: displayName } };
+  return {
+    body: { email, password: draft.password, display_name: displayName },
+  };
 }

@@ -262,7 +262,7 @@ Implements: FR-TKT-03, FR-TKT-04, FR-TKT-05, NFR-SEC-01, NFR-COM-05, NFR-COM-06
 #### Scenario: Not signed in or not a passenger
 
 - **WHEN** a visitor or a staff member opens the tickets screen
-- **THEN** no purchase can start: the visitor is asked to sign in and staff are told that buying needs a passenger account
+- **THEN** no purchase can start: each type offers the visitor a Buy link, named "Buy" with the type and "(sign in first)", that opens the sign-in screen, and staff see no Buy and are told that buying needs a passenger account
 
 #### Scenario: Session rejected during a purchase
 
@@ -477,3 +477,18 @@ Implements: FR-TKT-05, NFR-COM-06
 #### Scenario: Temporary failure while waiting
 - **WHEN** a retry gets a generic dependency error or times out
 - **THEN** the intent stays saved and no automatic retry or new purchase occurs.
+
+### Requirement: Buy tickets and My tickets tabs
+
+The web application SHALL show the tickets screen as two tabs, Buy tickets at `/tickets` with the ticket types and My tickets at `/tickets/mine` with the passenger's own tickets and boarding, marking the open tab as the current page.
+Implements: FR-TKT-02, FR-TKT-06, NFR-USA-01
+
+#### Scenario: Passenger switches to My tickets
+
+- **WHEN** a signed-in passenger on Buy tickets selects My tickets
+- **THEN** the address becomes `/tickets/mine`, My tickets is marked as the current page, and their tickets are listed without the ticket types
+
+#### Scenario: Visitor or staff opens My tickets
+
+- **WHEN** a visitor or a staff member opens `/tickets/mine`
+- **THEN** the visitor reads "Sign in with a passenger account to see your tickets.", whose "Sign in" is the link to the sign-in screen and the sentence's only link, staff are told only passenger accounts have tickets, and no ticket list is read

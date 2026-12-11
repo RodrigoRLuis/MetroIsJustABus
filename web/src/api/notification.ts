@@ -47,6 +47,8 @@ export interface Notification {
   event_version: number;
   occurred_at: string;
   delivered_at: string;
+  /** When the passenger marked it read; null while unread (add-notification-read-state). */
+  read_at: string | null;
   /** The core event's data. Its fields are read defensively, since the schema depends on the version. */
   snapshot: Record<string, unknown>;
 }
@@ -136,5 +138,25 @@ export class NotificationClient {
     return this.client.get<NotificationPage>(`/api/v1/notifications?${params.toString()}`, {
       token,
     });
+  }
+
+  /** The passenger's unread count for the bell, read with the consultation profile (redesign-web-shell TD-003). */
+  async getUnreadCount(token: string): Promise<number> {
+    return (await this.client.get<{ unread: number }>("/api/v1/notifications/unread-count", { token }))
+      .unread;
+  }
+
+  /**
+   * Marks read every notification delivered at or before `upTo` and answers the unread count left (TD-004).
+   * Idempotent by contract, but sent once like every write: the next visit sends it again.
+   */
+  async markReadUpTo(token: string, upTo: string): Promise<number> {
+    return (
+      await this.client.post<{ unread: number }>(
+        "/api/v1/notifications/read",
+        { up_to: upTo },
+        { token, timeoutMs: NOTIFICATION_WRITE_TIMEOUT_MS }
+      )
+    ).unread;
   }
 }

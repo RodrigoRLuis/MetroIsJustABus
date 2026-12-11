@@ -3,6 +3,7 @@ WORKDIR /app
 COPY web/package.json web/package-lock.json web/tsconfig.json web/vite.config.ts /app/
 COPY web/src /app/src
 COPY web/index.html /app/index.html
+COPY web/public /app/public
 RUN npm ci && npm run build
 
 FROM nginx:1.27-alpine
