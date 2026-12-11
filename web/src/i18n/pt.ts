@@ -677,6 +677,7 @@ export const pt: TranslationDictionary = {
   "staff.accounts.none": "Não há contas de staff na lista.",
   "staff.accounts.createdAt": "Criada",
   "staff.error.emailTaken": "Este email já tem uma conta, de um passageiro ou de staff. Use outro email.",
+  "staff.error.emailTakenAfterResend": "Este email já está registado. A lista de contas de staff foi recarregada: se o email lá estiver, foi a tentativa anterior que criou a conta. Partilhe a palavra-passe inicial em vez de a criar de novo com outro email.",
   "staff.error.unconfirmedUniqueCreate": "A criação não foi confirmada: o serviço não respondeu. A lista foi recarregada: se a conta aparecer, foi criada. Pode enviá-la de novo em segurança: um email nunca é registado duas vezes.",
   "staff.rule.email": "Introduza um email válido, como nome@example.org.",
   "staff.rule.displayName": "Introduza um nome a mostrar com até 100 caracteres.",

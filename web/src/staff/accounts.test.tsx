@@ -218,6 +218,8 @@ describe("Staff accounts screen", () => {
         accounts.push({ ...RUI, email: body.email });
         return errorResponse("DEPENDENCY_UNAVAILABLE", 503, "cid-down");
       },
+      // Core keeps the email unique, so the repeat is refused.
+      () => errorResponse("EMAIL_ALREADY_REGISTERED", 409, "cid-repeat"),
     ]);
     renderAt("/staff/accounts", fetchMock);
     await listed();
@@ -231,9 +233,21 @@ describe("Staff accounts screen", () => {
     expect(inputs()).toEqual({ email: "rui@example.org", name: " Rui ", password: PASSWORD });
 
     // Sending again reaches core with the same body; core keeps the email unique.
+    const readsBefore = adminCalls(fetchMock, PATH, "GET").length;
     fireEvent.click(within(alert).getByRole("button", { name: "Send again" }));
     await waitFor(() => expect(posts(fetchMock)).toHaveLength(2));
     expect(posts(fetchMock)[1].body).toEqual(posts(fetchMock)[0].body);
+
+    // The refusal points at the account the earlier attempt made, not at another email (TD-003), and the list is
+    // read again so the person can see it there.
+    const repeat = await screen.findByText(en["staff.error.emailTakenAfterResend"], { exact: false });
+    const refusal = repeat.closest("[role=alert]") as HTMLElement;
+    expect(refusal).toHaveTextContent("cid-repeat");
+    expect(refusal).not.toHaveTextContent(en["staff.error.emailTaken"]);
+    expect(within(refusal).queryByRole("button", { name: "Send again" })).not.toBeInTheDocument();
+    await waitFor(() => expect(adminCalls(fetchMock, PATH, "GET").length).toBeGreaterThan(readsBefore));
+    expect(await listed()).toEqual(["ops@example.org", "rui@example.org"]);
+    expect(inputs()).toEqual({ email: "rui@example.org", name: " Rui ", password: PASSWORD });
   });
 
   it("test_nfr_com_05_staff_account_list_unavailable_keeps_form", async () => {

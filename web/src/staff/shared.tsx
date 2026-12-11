@@ -201,7 +201,7 @@ const CODE_KEY: Record<string, TranslationKey> = {
 
 export type Feedback =
   | { kind: "done"; message: TranslationKey }
-  | { kind: "failed"; error: ApiError; write: WriteKind; retry?: () => void };
+  | { kind: "failed"; error: ApiError; write: WriteKind; retry?: () => void; message?: TranslationKey };
 
 interface WriteOptions<T> {
   write: WriteKind;
@@ -225,7 +225,8 @@ export function useStaffWrite() {
   const [feedback, setFeedback] = useState<Feedback | null>(null);
 
   const run = useCallback(
-    async <T,>(send: () => Promise<T>, options: WriteOptions<T>): Promise<boolean> => {
+    // `resent` is set by Send again only: the answer may be about the write an earlier, unconfirmed attempt made.
+    async <T,>(send: () => Promise<T>, options: WriteOptions<T>, resent = false): Promise<boolean> => {
       setBusy(true);
       setFeedback(null);
       try {
@@ -245,7 +246,11 @@ export function useStaffWrite() {
           return false;
         }
         const unconfirmed = isUnconfirmed(error);
-        if (unconfirmed || (options.reloadWhenRejected && error.status === 422)) {
+        // A unique create sent again and refused as taken was most likely made by the attempt whose answer was
+        // lost: the list is reloaded and the message says to look there before trying another email (TD-003).
+        const takenByEarlierAttempt =
+          resent && options.write === "unique-create" && error.code === "EMAIL_ALREADY_REGISTERED";
+        if (unconfirmed || takenByEarlierAttempt || (options.reloadWhenRejected && error.status === 422)) {
           options.reload();
         }
         // A conflict changed nothing, so even a create is safe to send again; an unconfirmed create
@@ -256,7 +261,8 @@ export function useStaffWrite() {
           kind: "failed",
           error,
           write: options.write,
-          retry: resend ? () => void run(send, options) : undefined,
+          retry: resend ? () => void run(send, options, true) : undefined,
+          message: takenByEarlierAttempt ? "staff.error.emailTakenAfterResend" : undefined,
         });
         return false;
       } finally {
@@ -309,11 +315,13 @@ export function WriteFeedback({ feedback }: { feedback: Feedback | null }) {
   }
   const { error, write, retry } = feedback;
   const known = CODE_KEY[error.code];
-  const message = isUnconfirmed(error)
-    ? t(UNCONFIRMED_KEY[write])
-    : known
-      ? t(known)
-      : `${t("staff.error.failed")} (${error.code})`;
+  const message = feedback.message
+    ? t(feedback.message)
+    : isUnconfirmed(error)
+      ? t(UNCONFIRMED_KEY[write])
+      : known
+        ? t(known)
+        : `${t("staff.error.failed")} (${error.code})`;
   return (
     <div className="feedback-error" role="alert">
       <p>

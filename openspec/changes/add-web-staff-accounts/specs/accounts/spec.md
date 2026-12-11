@@ -38,6 +38,13 @@ Implements: FR-ACC-04, FR-ACC-02, NFR-SEC-01, NFR-SEC-06, NFR-COM-05, NFR-COM-06
 - **THEN** the web app says the creation may have happened, reloads the list, keeps the input and offers **Send again**
 - **AND** sending again creates at most one account, because core answers a taken email with `409 EMAIL_ALREADY_REGISTERED`.
 
+#### Scenario: Send again finds the account already created
+
+- **GIVEN** a creation answered `503` after core had committed it
+- **WHEN** staff press **Send again** and core answers `409 EMAIL_ALREADY_REGISTERED`
+- **THEN** the web app reloads the list and says that the earlier attempt created the account if its email is listed, rather than asking for another email
+- **AND** keeps the input and does not offer **Send again**.
+
 #### Scenario: Core down while listing
 
 - **WHEN** the list answers `503`

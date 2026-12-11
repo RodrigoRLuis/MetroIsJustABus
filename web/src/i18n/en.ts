@@ -675,6 +675,7 @@ export const en = {
   "staff.accounts.none": "No staff accounts are listed.",
   "staff.accounts.createdAt": "Created",
   "staff.error.emailTaken": "This email already has an account, either a passenger's or a staff member's. Use another email.",
+  "staff.error.emailTakenAfterResend": "This email is already registered. The list of staff accounts was reloaded: if the email is there, your earlier attempt created the account. Share its initial password rather than creating it again under another email.",
   "staff.error.unconfirmedUniqueCreate": "The creation was not confirmed: the service did not answer. The list was reloaded: if the account is listed, it was created. Sending it again is safe: an email is never registered twice.",
   "staff.rule.email": "Enter a valid email address, such as name@example.org.",
   "staff.rule.displayName": "Enter a display name of up to 100 characters.",

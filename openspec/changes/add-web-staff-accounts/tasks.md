@@ -8,6 +8,7 @@
 
 - [x] 2.1 Add `staffAccountBody` to `web/src/staff/rules.ts`: trimmed email matching core's pattern and at most 320 code points, trimmed display name of 1 to 100 code points, password of 12 to 200 code points sent as typed, and both passwords equal. Verify with `test_fr_acc_02_staff_account_rules_match_core` in `web/src/staff/rules.test.ts`. (Refs: FR-ACC-02, NFR-SEC-06, TD-002)
 - [x] 2.2 Add the `unique-create` write kind to `web/src/staff/shared.tsx`: an unconfirmed answer reloads, offers Send again and shows its own message. Verify with `test_nfr_com_06_unconfirmed_staff_account_creation_offers_send_again`. (Refs: NFR-COM-06, TD-003)
+- [x] 2.3 When **Send again** of a `unique-create` answers `409 EMAIL_ALREADY_REGISTERED`, reload the list and show `staff.error.emailTakenAfterResend` (the earlier attempt created the account if it is listed) instead of "use another email", keeping the input. Verify with `test_nfr_com_06_unconfirmed_staff_account_creation_offers_send_again`. (Refs: NFR-COM-06, TD-003; review of PR #181)
 
 ## 3. Screen
 

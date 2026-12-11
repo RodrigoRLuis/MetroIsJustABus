@@ -56,6 +56,8 @@ The creation is a staff write: 10 s per attempt, never retried by the client (`S
 
 A new write kind, `unique-create`, makes `useStaffWrite` offer **Send again** after an unconfirmed answer (`503`, timeout, network failure) and reload the list. Its message says that if the account is now listed it was created, and that sending again never creates a second one. The plain `create` kind gives no resend, which is right where a resend could duplicate. That isn't the case here.
 
+A `409` on a resend needs its own message. The usual one for a taken email says to use another email, which after a lost `201` would lead staff to create a second account for the same person. So when **Send again** of a `unique-create` answers `409 EMAIL_ALREADY_REGISTERED`, the list is reloaded and the message says that the earlier attempt created the account if its email is listed, and to share its password rather than create it again. A `409` on a first attempt keeps the usual message: no earlier attempt can explain it.
+
 - *Alternative: the plain `create` kind.* Rejected: issue #157 asks for a retry after `503` and timeouts, and the uniqueness makes it safe.
 - *Alternative: send an `Idempotency-Key` anyway.* Rejected: core ignores unknown headers, so it would only look safe.
 
