@@ -71,6 +71,10 @@ test("test_nfr_usa_03_staff_screens_pass_axe", async ({ page }) => {
   });
   await openLoaded(page, "/staff/lines", heading("Lines"));
   await openLoaded(page, "/staff/ticket-types", heading("Ticket types"));
+  // Read only: a created staff account can never be deleted, so the journeys create none.
+  await openLoaded(page, "/staff/accounts", async (p) => {
+    await expect(p.getByTestId("staff-account").first()).toBeVisible();
+  });
 });
 
 test("test_nfr_usa_03_sign_in_with_the_keyboard_alone", async ({ page, request }) => {
