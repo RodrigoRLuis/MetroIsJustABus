@@ -1,0 +1,40 @@
+{{/*
+  Alert email body (link-alert-emails-to-grafana TD-002). Every link goes through Grafana, the only published
+  observability service (ADR-014): the default body links to Alertmanager and Prometheus, whose ports are not
+  published. metro.grafanaURL is rendered by Compose from GRAFANA_URL (TD-003).
+  The alert list's `alertmanager` parameter is the Grafana data source's name, not its uid: with an unknown name
+  Grafana shows its own, empty Alertmanager.
+*/}}
+
+{{/* Default templates that build an Alertmanager link use this one, so they point at Grafana too. */}}
+{{ define "__alertmanagerURL" }}{{ template "metro.grafanaURL" . }}/alerting/groups?alertmanager=Alertmanager{{ end }}
+
+{{ define "email.metro.html" }}
+<!DOCTYPE html>
+<html>
+<body style="font-family: Arial, Helvetica, sans-serif; font-size: 14px; color: #222;">
+  <p><strong>{{ .Alerts.Firing | len }} firing, {{ .Alerts.Resolved | len }} resolved</strong></p>
+  <p>
+    <a href="{{ template "metro.grafanaURL" . }}/alerting/groups?alertmanager=Alertmanager"
+       style="display: inline-block; padding: 8px 16px; background: #1f62e0; color: #fff; text-decoration: none; border-radius: 4px;">Open the alert list in Grafana</a>
+  </p>
+  {{ range .Alerts }}
+  <hr>
+  <p>
+    <strong>{{ if eq .Status "firing" }}FIRING{{ else }}RESOLVED{{ end }}: {{ .Labels.alertname }}</strong>
+    ({{ .Labels.severity }})
+  </p>
+  <p>{{ .Annotations.summary }}</p>
+  {{ if .Annotations.runbook }}<p>Runbook: {{ .Annotations.runbook }}</p>{{ end }}
+  <p>Started: {{ .StartsAt.UTC.Format "2006-01-02 15:04 UTC" }}</p>
+  <p>
+    {{ if eq .Labels.alertname "ServiceErrorRate" }}
+    <a href="{{ template "metro.grafanaURL" . }}/d/services">Open the Services dashboard</a>
+    {{ else }}
+    <a href="{{ template "metro.grafanaURL" . }}/d/broker">Open the Broker dashboard</a>
+    {{ end }}
+  </p>
+  {{ end }}
+</body>
+</html>
+{{ end }}

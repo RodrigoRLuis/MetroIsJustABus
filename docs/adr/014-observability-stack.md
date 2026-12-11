@@ -27,7 +27,9 @@ same stack.
 2. **Metrics:** Prometheus scrapes RabbitMQ's built-in `rabbitmq_prometheus` endpoint every 15 s and keeps 7 days.
 3. **Alerts:** alert rules are Prometheus rules, unit-tested in CI with `promtool test rules`. Alertmanager sends
    them, and their resolution, to the team's email. Its SMTP settings come from the environment, and the password
-   is a Compose secret.
+   is a Compose secret. Every link in an alert email opens Grafana, at `GRAFANA_URL` (Grafana's address as the team
+   reaches it, default `http://localhost:3000`): the alert list of the `Alertmanager` data source and the alert's
+   dashboard, because Alertmanager and Prometheus publish no port (link-alert-emails-to-grafana).
 4. **Logs:** Alloy reads the logs of every container through the Docker socket and ships them to Loki, labelled by
    Compose service, and Loki keeps them for 7 days. Docker's own logs are unchanged, so `docker compose logs` still
    works when Loki is down.
@@ -63,6 +65,8 @@ limits application paths (`openspec/config.yaml`, Architecture) is unchanged:
 - Metrics and logs older than 7 days are lost. They are operational data, not business history.
 - Before the first deploy with this stack, the VM's `.env` needs `GRAFANA_ADMIN_PASSWORD` and the `ALERT_*`
   values. Without the Grafana password, Compose refuses to start and the deploy rolls back (ADR-006).
+  `GRAFANA_URL` should be set too; without it the alert emails' links point at `localhost` and do not open from
+  the team's machines, but nothing fails.
 
 ## Alternatives
 
