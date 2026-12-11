@@ -35,7 +35,7 @@ Requirements: FR-INF-01 (Must), FR-INF-03 (Must), FR-TKT-02 (Must), FR-TKT-03 (M
 - **Logo.** The owner's AI-generated parody logo ("m is just a bus"), in a light and a dark version, replaces the app name in the top bar. It is centred on phones, and smaller once the user scrolls down. A page footer on every screen holds the owner's notice: an academic project at the University of Coimbra, not a real transport service; the logo AI-generated; and the design a parody not affiliated with or endorsed by Metro Mondego.
 - **Tickets screen.** Ticket cards show the title and details on the left and the Buy or Board button on the right, centred. A visitor sees Buy on each type, which opens the sign-in screen; on My tickets the "Sign in" of the sentence is the link. The stop search button sits on the input's line, and the gear is centred in its circle.
 - **Staff area, second review.** Names, stops and emails show whole in the staff tables, wrapping rather than cut off. The staff periods (validations, ticket search, audit trail, past activity) use the Disruptions screen's From and To: a day alone is enough, times are optional, and either end may stay open; only From is filled in at first. The ticket search answers in a table. The audit trail shows the saved result under the IDs, Past activity's trip figures form a grid, and Occupancy's column is "Date". The compact disruption note on lines and stops says Delayed, Cancelled or Diverted.
-- **Passwords.** Sign-up asks for the password twice. The password fields of sign-in, sign-up, the password change and a new staff account have a button inside the box that shows the password; the repeat and confirmation fields do not.
+- **Passwords.** Sign-up asks for the password twice. The password fields of sign-in, sign-up, the password change and a new staff account have a button inside the box that shows the password; the repeat and confirmation fields do not. A wrong current password in the password change clears only that field and keeps the new password and its confirmation.
 - **Portuguese.** Ticket is "bilhete", staff "equipa", search "Procurar", the passenger is addressed as "si", and titles are in sentence case.
 - **Tab icon.** The browser tab shows the logo, in its version for the theme in use, following the menu's choice.
 - **Staff area, third look.** The disruption form's trips are searched and shown in steps; on phones each row has its state at the right of its first line and its buttons last; every "name: count" figure is a grid of counts.
@@ -65,6 +65,7 @@ None.
 - `passenger-information`: adds the Lines and Stops tabs (FR-INF-01, FR-INF-03).
 - `ticketing`: changes "Passenger web purchase with simulated payment and safe retries" so a visitor's Buy opens the sign-in screen (FR-TKT-03).
 - `notifications`: adds the unread badge and the read state on the passenger's notifications screen (FR-NOT-02, FR-NOT-06, NFR-SEC-01, NFR-COM-05).
+- `accounts`: changes "Accounts change their password in the web application" so a wrong current password clears only that field (FR-ACC-03).
 
 ## Impact
 
