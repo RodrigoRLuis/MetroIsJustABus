@@ -368,7 +368,7 @@ make demo-seed                                      # 4 lines, 22 stops, ~9,000 
 |---|---|
 | <http://localhost:8080> | The web app |
 | <http://localhost:8000>, `:8001`, `:8002` | core, ticketing and notification APIs. Each has `/health`, `/version` and `/metrics` |
-| <http://localhost:3000> | Grafana (admin password from `GRAFANA_ADMIN_PASSWORD`) |
+| <http://localhost:3000> | Grafana (user `admin`, password from `GRAFANA_ADMIN_PASSWORD`). In production, the VM's address on port 3000, over the DEI VPN |
 
 `make dev-keys` replaces the key pair on every run but only fills broker passwords that are missing, so rerun it
 after a pull that adds variables. When `.env.example` gains a line, copy it into your `.env`; Compose names any
@@ -479,7 +479,7 @@ flowchart LR
 |---|---|---|
 | Request metrics | `GET /metrics` on each backend → Prometheus → Grafana *Services* dashboard | Requests and latency per route template, method and status ([service-operations.md](docs/service-operations.md)) |
 | Broker metrics | `rabbitmq_prometheus` → Grafana *Broker* dashboard | Queue depth, consumers, dead letters, resource alarms |
-| Alerts | Prometheus rules → Alertmanager → team email | `ServiceErrorRate`, `BrokerDown`, `BrokerResourceAlarm`, `QueueGrowing`, `ConsumerMissing`, `DeadLetteredMessages`. Each has a runbook entry |
+| Alerts | Prometheus rules → Alertmanager → team email, through DEI's relay in production ([runbook](docs/broker-operations.md#production-deis-relay)) | `ServiceErrorRate`, `BrokerDown`, `BrokerResourceAlarm`, `QueueGrowing`, `ConsumerMissing`, `DeadLetteredMessages`. Each has a runbook entry |
 | Logs | Alloy → Loki → Grafana, kept 7 days | Structured, with the `correlation_id` that joins one request across services and events |
 | Health | `/health` (ready or not, with dependency checks), `/version` (version and commit) | Used by Compose healthchecks, deploy probes and the System status screen |
 

@@ -241,6 +241,43 @@ and `ALERT_EMAIL_TO` in the VM's `.env`. For a relay without login, set `ALERT_S
 `ALERT_SMTP_PASSWORD=` empty, but keep both lines: without an `ALERT_SMTP_PASSWORD` line, Compose does not
 start Alertmanager and the deploy fails. After changing them, run `dc up -d --force-recreate alertmanager`: a plain `up -d` does not notice a change in the rendered configuration.
 
+### Production: DEI's relay
+
+Since 2026-12-11, production sends through DEI's mail server without a login. The DEI helpdesk confirmed that
+hosts on DEI's internal network may relay through it, so no account's password is stored on the VM. The VM's `.env`
+has:
+
+```sh
+ALERT_SMTP_HOST=smtp.dei.uc.pt:587
+ALERT_SMTP_USER=
+ALERT_SMTP_PASSWORD=
+ALERT_SMTP_REQUIRE_TLS=false
+ALERT_EMAIL_FROM='MetroIsJustABus alerts <a-real-mailbox@dei.uc.pt>'
+```
+
+- **Why no TLS:** the server's STARTTLS offers only DHE and RSA key exchange. Go's TLS library, which
+  Alertmanager uses, supports neither: it never had DHE, and Go 1.27 removed RSA key exchange along with the
+  `GODEBUG=tlsrsakex=1` switch, which now stops Alertmanager from starting. With TLS required, every send fails
+  with `send STARTTLS command: remote error: tls: handshake failure`. Without TLS, alerts cross DEI's internal
+  network in the clear. They carry alert names, queue names and summaries, and no credentials, because there is
+  no login. If DEI enables ECDHE ciphers, set `ALERT_SMTP_REQUIRE_TLS=true` again.
+- **Sender:** `ALERT_EMAIL_FROM` must be a real DEI mailbox, such as a team member's student address. DEI refuses
+  any other sender (`553 5.3.0 ... User unknown`). A `gmail.com` sender relayed through DEI would also fail Gmail's
+  sender checks and land in spam or be refused. The name before the address is what inboxes show, so the alerts
+  read as "MetroIsJustABus alerts". Keep the single quotes in `.env`, because the value contains spaces.
+- **Checking the relay from the VM**, outside Alertmanager:
+
+  ```sh
+  docker run --rm -i python:3.12-alpine python - <<'EOF'
+  import smtplib
+  s = smtplib.SMTP("smtp.dei.uc.pt", 587, timeout=15); s.ehlo()
+  s.starttls(); print(s.sock.version(), s.sock.cipher()[0]); s.quit()
+  EOF
+  ```
+
+  A cipher name starting with `ECDHE-` means the server now supports a key exchange Go can use, so TLS can be
+  required again.
+
 ## After a broker or VM restart
 
 Nothing is needed by hand. Every service has `restart: unless-stopped`, and queues, messages and the topology are

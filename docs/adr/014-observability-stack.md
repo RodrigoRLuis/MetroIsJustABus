@@ -63,6 +63,12 @@ limits application paths (`openspec/config.yaml`, Architecture) is unchanged:
 - Metrics and logs older than 7 days are lost. They are operational data, not business history.
 - Before the first deploy with this stack, the VM's `.env` needs `GRAFANA_ADMIN_PASSWORD` and the `ALERT_*`
   values. Without the Grafana password, Compose refuses to start and the deploy rolls back (ADR-006).
+- **Alert email in production (2026-12-11):** Alertmanager sends through DEI's mail server without a login,
+  because the DEI helpdesk allows relaying from its internal network, and without TLS. The server's STARTTLS
+  offers only DHE and RSA key exchange, which Go's TLS library no longer supports, so every TLS send fails in the
+  handshake. Alerts therefore cross DEI's internal network unencrypted. They carry no credentials, and no
+  password is stored on the VM. If DEI enables ECDHE ciphers, TLS can be required again with
+  `ALERT_SMTP_REQUIRE_TLS=true`. The details are in the broker operations runbook.
 
 ## Alternatives
 
