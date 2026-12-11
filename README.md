@@ -72,7 +72,7 @@ CI and an AI reviewer check them, and a teammate approves every merge (see [How 
 | At a glance | |
 |---|---|
 | Requirements | 150 functional and non-functional requirements, each with a MoSCoW priority ([`requirements.md`](requirements.md)) |
-| Specifications | 14 capability specs in [`openspec/specs/`](openspec/specs), built up by 60 archived changes |
+| Specifications | 14 capability specs in [`openspec/specs/`](openspec/specs), built up by more than 50 archived changes |
 | Decisions | 17 architecture decision records ([`docs/adr/`](docs/adr)), plus a `TD-` design log in every change |
 | Contracts | 4 OpenAPI documents and 29 versioned event schemas ([`contracts/`](contracts)) |
 | Languages | English and Portuguese (Portugal), light and dark themes, phone-first, WCAG 2.1 AA |
