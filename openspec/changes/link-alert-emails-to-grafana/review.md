@@ -175,6 +175,8 @@
 | Spec "Each alert links to its dashboard" | 4.1, 2.2 (`test_nfr_obs_05_alert_email_links_open_grafana`) | PASS |
 | Spec "Resolution notice" | 4.1 | PASS |
 | Spec "Address not configured" | 4.1, 2.2 (`test_nfr_dep_05_grafana_url_rendered_with_local_default`) | PASS |
+| Spec "Address changed and deployed" | 3.2 (the deploy's commands put the new address in Alertmanager), 4.1 (emails follow the rendered address; a recreate kept the notification log, so the same alert was not emailed again), 1.1 (`nflog` and `silences` kept in the volume) | PASS |
+| Spec "Invalid alert email configuration" | 3.1 (a broken template: `amtool` exit 1, `FAILED: template: email.tmpl:10: unexpected "{" in end`); the step is in `backend-quality-and-tests`, which `container-build-and-deploy-check` needs, and `deploy-production` needs that job; CI run 48835435600 on `a12d02b`: the step and every job `success` | PASS |
 | On the VM, the button opens Grafana over the VPN (issue #190, "Done when") | none yet | DEFERRED |
 
 - **DEFERRED:** the check on the production VM. It needs the merge, the deploy, and `GRAFANA_URL` set in the VM's
@@ -183,4 +185,8 @@
   in it and that the dashboard link opens the Broker dashboard.
 - **Change to the plan, agreed with the team on 2026-12-11:** the alert list's parameter is the data source's name,
   `Alertmanager`, not the uid in the issue (TD-002, 4.1).
+- **Review on PR #191 (2026-12-11):** NFR-DEP-06 was claimed by TD-004, TD-005, tasks 3.1 and 3.2 and the commits,
+  but missing from the proposal's requirements line and from the spec. It was added to both: the requirement's
+  `Implements:` line now cites it, with the scenarios "Address changed and deployed" and "Invalid alert email
+  configuration", whose evidence is above. `openspec validate link-alert-emails-to-grafana --strict`: exit 0.
 - **Requirements delivered:** NFR-OBS-05, NFR-DEP-05, NFR-DEP-06.

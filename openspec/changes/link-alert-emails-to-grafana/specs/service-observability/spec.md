@@ -5,7 +5,7 @@
 Every link in an alert email SHALL open in the dashboard service (Grafana), at the address the team reaches it on,
 configured per environment: its list of alerts and, for each alert, the dashboard that shows its data.
 
-Implements: NFR-OBS-05, NFR-DEP-05
+Implements: NFR-OBS-05, NFR-DEP-05, NFR-DEP-06
 
 #### Scenario: Button opens the alert list
 
@@ -30,3 +30,14 @@ Implements: NFR-OBS-05, NFR-DEP-05
 - **WHEN** the environment does not set the dashboard service's address
 - **THEN** the alerting service starts and the deployment does not fail
 - **AND** alerts are still delivered, with links to the dashboard service on the local host
+
+#### Scenario: Address changed and deployed
+
+- **WHEN** the dashboard service's address changes in the environment and the stack is deployed
+- **THEN** the alerting service sends its next emails with links at the new address, without a manual step
+- **AND** its silences and its record of sent notifications are kept
+
+#### Scenario: Invalid alert email configuration
+
+- **WHEN** a change makes the alerting configuration or its email template invalid
+- **THEN** the pipeline fails before any deployment, naming the error

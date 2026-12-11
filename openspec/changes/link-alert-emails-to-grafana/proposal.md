@@ -7,7 +7,7 @@ reaches it over the DEI VPN. So someone who gets an email cannot get from it to 
 that NFR-OBS-05 asks for. Grafana already reads Alertmanager (data source uid `alertmanager`) and Prometheus, so it
 can show both. Issue #190.
 
-Requirements: NFR-OBS-05 (Should), NFR-DEP-05 (Must)
+Requirements: NFR-OBS-05 (Should), NFR-DEP-05 (Must), NFR-DEP-06 (Must)
 
 ## What Changes
 
@@ -38,7 +38,8 @@ None.
 ### Modified Capabilities
 
 - `service-observability`: adds the requirement that every link in an alert email opens in Grafana, at the
-  address the team reaches, and that a missing address never stops alerting or the deploy.
+  address the team reaches, that a missing address never stops alerting or the deploy, and that a deploy applies
+  a changed address and a pipeline check rejects an invalid alerting configuration.
 
 ## Impact
 
