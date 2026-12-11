@@ -157,7 +157,7 @@ and To period where a day alone is enough and the times are optional.
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/images/screens/account.webp" alt="Account: sign in or create an account"></td>
+    <td width="50%"><img src="docs/images/screens/account.webp" alt="Account: profile, name and password changes, and account deletion"></td>
     <td width="50%"><img src="docs/images/screens/status.webp" alt="System status: health of each backend"></td>
   </tr>
 </table>
