@@ -308,10 +308,15 @@ services:
     configs:
       - source: alertmanager-config
         target: /etc/alertmanager/alertmanager.yml
+      # Grafana's address for the email links, the only value the template needs from the environment
+      # (link-alert-emails-to-grafana TD-003).
+      - source: alertmanager-grafana-url
+        target: /etc/alertmanager/templates/grafana-url.tmpl
     secrets:
       - alert_smtp_password
     volumes:
       - alertmanager-data:/alertmanager
+      - ./infra/observability/alertmanager/email.tmpl:/etc/alertmanager/templates/email.tmpl:ro
     networks: [app]
     restart: unless-stopped
     mem_limit: 128m
@@ -388,6 +393,8 @@ configs:
         smtp_auth_username: "${ALERT_SMTP_USER:-}"
         smtp_auth_password_file: /run/secrets/alert_smtp_password
         smtp_require_tls: ${ALERT_SMTP_REQUIRE_TLS:-true}
+      # The project's email body: every link opens Grafana (link-alert-emails-to-grafana TD-002).
+      templates: ['/etc/alertmanager/templates/*.tmpl']
       route:
         receiver: team-email
         group_by: [alertname, queue]
@@ -399,6 +406,11 @@ configs:
           email_configs:
             - to: "${ALERT_EMAIL_TO:-team@example.invalid}"
               send_resolved: true
+              html: '{{ template "email.metro.html" . }}'
+  # A missing GRAFANA_URL gives links to the local host, never a failed deploy (Invariant 7, TD-001).
+  alertmanager-grafana-url:
+    content: |
+      {{ define "metro.grafanaURL" }}${GRAFANA_URL:-http://localhost:3000}{{ end }}
 
 secrets:
   alert_smtp_password:

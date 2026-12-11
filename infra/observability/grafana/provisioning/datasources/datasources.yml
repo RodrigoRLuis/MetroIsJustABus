@@ -17,6 +17,7 @@ datasources:
     access: proxy
     url: http://loki:3100
 
+  # Alert emails open this data source by its name (link-alert-emails-to-grafana TD-002).
   - name: Alertmanager
     uid: alertmanager
     type: alertmanager

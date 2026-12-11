@@ -127,6 +127,24 @@ jobs:
           run_promtool check config prometheus.yml
           run_promtool test rules alerts.test.yml
 
+      # Alertmanager's configuration and its email templates, as Compose renders them, parse before any
+      # deploy (link-alert-emails-to-grafana TD-004). Same image as docker-compose.yml.
+      - name: Check Alertmanager config and templates (amtool)
+        run: |
+          image=$(python -c "import yaml; print(yaml.safe_load(open('docker-compose.yml'))['services']['alertmanager']['image'])")
+          rendered="$RUNNER_TEMP/alertmanager"
+          mkdir -p "$rendered/templates"
+          docker compose --env-file .env.example config --format json | python -c "
+          import json, sys
+          configs = json.load(sys.stdin)['configs']
+          out = sys.argv[1]
+          open(out + '/alertmanager.yml', 'w').write(configs['alertmanager-config']['content'])
+          open(out + '/templates/grafana-url.tmpl', 'w').write(configs['alertmanager-grafana-url']['content'])
+          " "$rendered"
+          cp infra/observability/alertmanager/email.tmpl "$rendered/templates/"
+          docker run --rm -v "$rendered:/etc/alertmanager:ro" --entrypoint amtool "$image" \
+            check-config /etc/alertmanager/alertmanager.yml
+
       - name: Run tests (pytest)
         run: python -m pytest --cov=shared --cov=core --cov=ticketing --cov=notification
 
@@ -519,7 +537,12 @@ jobs:
           # A failing `up` (a variable missing from .env, such as a new broker password) is a failed
           # release like failed probes: inside the `if`, `set -e` does not end the job before the
           # rollback below (secure-broker-access TD-008).
-          if docker compose --env-file .env up --build -d --remove-orphans && probe "$commit"; then
+          # `up` does not recreate Alertmanager when only its rendered configuration changed (a new
+          # GRAFANA_URL or ALERT_* value), so it is recreated; its silences and notification log stay in
+          # its volume (link-alert-emails-to-grafana TD-005).
+          if docker compose --env-file .env up --build -d --remove-orphans \
+            && docker compose --env-file .env up -d --no-deps --force-recreate --remove-orphans alertmanager \
+            && probe "$commit"; then
             git rev-parse HEAD > .last-healthy-commit
             echo "Production stack healthy at commit $commit"
             show_versions
@@ -548,6 +571,8 @@ jobs:
           rollback=(docker compose --env-file .env -f docker-compose.yml -f "$pin")
           "${rollback[@]}" up -d --no-build --remove-orphans \
             || "${rollback[@]}" up -d --build --remove-orphans
+          # Non-fatal: a commit from before the observability stack has no alertmanager (TD-005).
+          "${rollback[@]}" up -d --no-deps --force-recreate --remove-orphans alertmanager || true
           if probe "$previous_short"; then
             echo "::warning::Rolled back production to the last healthy commit $previous_short."
             show_versions
