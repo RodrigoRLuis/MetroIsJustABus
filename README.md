@@ -106,6 +106,17 @@ make test-integration
 `make test` runs everything except the integration tests. Integration tests are skipped when
 `TEST_POSTGRES_URL` or `TEST_RABBITMQ_URL` is missing, and fail instead when `CI=true`.
 
+System tests stop and restart the containers of a running stack to check that the event path
+recovers from broker and consumer failures and that consultation, purchase and validation work while
+the broker is down. They are skipped unless `SYSTEM_TEST_COMPOSE` names a disposable stack, so
+`make test` reports them as skipped. CI runs them on every development deployment. Locally, with
+ports 8080, 8000-8002 and 3000 free, `make test-system` starts a throwaway stack, runs them and
+removes it (`docs/broker-topology.md`, "Run failure and recovery tests").
+
+```text
+make test-system
+```
+
 ## Accounts and access tokens
 
 Core registers passengers, logs them in and issues RS256 access tokens that live 30 minutes
