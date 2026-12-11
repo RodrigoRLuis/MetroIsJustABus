@@ -328,7 +328,7 @@ The errors to expect:
 - `409 SCHEDULE_CONFLICT`: a published schedule of the line with the same priority shares a day. Give
   the override a higher priority.
 - `422 SCHEDULE_STATE_INVALID`: the schedule is withdrawn. Create a new one.
-- `422 INVALID_SCHEDULE`: `valid_to` is before `valid_from`, the window is longer than 90 days, or (at
+- `422 INVALID_SCHEDULE`: `valid_to` is before `valid_from`, the window is longer than 366 days, or (at
   publication) the whole window is in the past.
 - `422 LINE_NOT_ACTIVE`: the line is deactivated.
 - `422 TRIP_STATE_INVALID`: the trip is withdrawn or cancelled, or has started.
@@ -336,8 +336,10 @@ The errors to expect:
 Publishing and withdrawing write one `core.schedule.published` or `core.schedule.withdrawn` event, and
 each trip they change writes `core.trip.scheduled`, `core.trip.withdrawn` or `core.trip.reinstated`.
 A line edit writes one `core.line.updated` plus `core.trip.scheduled` for each recomputed trip, and a
-capacity override writes `core.trip.updated`. Large windows write many trips in one request: publishing
-90 days of a line with 60 runs a day writes 5,400 trips.
+capacity override writes `core.trip.updated`. Publication and a line edit touch only the rolling 7-day
+window (ADR-017): a line with 60 runs a day writes at most 420 trips in one request, whatever the schedule's
+length. The `trip-window` task of `core-worker` stores each later day as it enters the window, and
+`GET /api/v1/trips?include_projected=true` lists the trips not stored yet as projected.
 
 In the same shell as the network example above (it uses `AUTH` and `stop`), build line 728 and
 publish a base schedule for the next two weeks. The dates come from `jq`, so the commands run as they
