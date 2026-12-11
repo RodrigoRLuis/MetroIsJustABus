@@ -3,7 +3,7 @@ import { type ApiError, toApiError } from "../api/client";
 import type { Line } from "../api/coreNetwork";
 import type { Notification } from "../api/notification";
 import { useResource } from "../api/useResource";
-import { ClockTimeText, disruptionTypeLabel, Link, Loading, useConsultation } from "../consultation/shared";
+import { ClockTimeText, Link, Loading, useConsultation } from "../consultation/shared";
 import { formatLisbonDateTime, scheduleClockTime } from "../format/time";
 import { useI18n } from "../i18n";
 import type { TranslationKey } from "../i18n/en";
@@ -85,12 +85,10 @@ function Details({ notification, lines }: { notification: Notification; lines: L
     const startsAt = instantText(snapshot.starts_at);
     if ((type === "delay" || type === "cancellation" || type === "diversion") && description && startsAt) {
       const endsAt = instantText(snapshot.ends_at);
+      // The title row already carries the type as a tag, so the details start with the description.
       parts.push(
-        <span key="type" className="notification__tag">
-          {disruptionTypeLabel(type, t)}
-        </span>,
         <span key="description">{description}</span>,
-        <span key="window">
+        <span key="window" className="notification__window">
           {t("disruption.from")} {formatLisbonDateTime(startsAt, locale)}
           {endsAt ? ` ${t("disruption.until")} ${formatLisbonDateTime(endsAt, locale)}` : ""}
         </span>
@@ -143,13 +141,13 @@ function NotificationItem({ notification, lines }: { notification: Notification;
   const unread = notification.read_at === null;
   return (
     <li data-testid="notification" className={unread ? "notification--unread" : undefined}>
-      <p>
+      <p className="notification__title">
         {unread && <span className="notification__tag notification__unread">{t("notify.unreadTag")}</span>}{" "}
         {eventKey && <span className="notification__tag">{t(eventKey)}</span>}{" "}
         <strong>{t(sentence ?? "notify.change.generic")}</strong>
       </p>
       {sentence && <Details notification={notification} lines={lines} />}
-      <dl className="profile-list">
+      <dl className="profile-list notification__times">
         <dt>{t("notify.occurredAt")}</dt>
         <dd>
           <time dateTime={notification.occurred_at}>

@@ -48,6 +48,8 @@ describe("Notification history screen", () => {
     expect(disruption).toHaveTextContent("A new disruption affects something you follow.");
     expect(disruption).toHaveTextContent("Santos is not served because of road works");
     expect(disruption).toHaveTextContent("From 8 Dec 2026, 06:00 until 8 Dec 2026, 20:00");
+    // The type is one tag in the title row, not repeated in the details.
+    expect(within(disruption).getAllByText("Diversion")).toHaveLength(1);
     await waitFor(() =>
       expect(schedule).toHaveTextContent("Line 3 · Winter weekdays (2026-12-14 – 2027-03-20)")
     );
