@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { BackendClient } from "../api/client";
 import { CoreAccountsClient } from "../api/coreAccounts";
@@ -40,12 +40,12 @@ function errorResponse(status: number, code: string, correlationId: string): Res
   return jsonResponse({ error: { code, message: code, correlation_id: correlationId } }, status);
 }
 
-function renderAccountPage(fetchImpl: typeof fetch) {
+function renderAccountPage(fetchImpl: typeof fetch, locale: "en" | "pt" = "en") {
   const accountsClient = new CoreAccountsClient(
     new BackendClient({ baseUrl: "http://core.local", fetchImpl })
   );
   return render(
-    <I18nProvider>
+    <I18nProvider initialLocale={locale}>
       <AuthProvider accountsClient={accountsClient} nowSeconds={clock}>
         <AccountPage />
       </AuthProvider>
@@ -373,5 +373,198 @@ describe("AccountPage flows", () => {
     expect(await screen.findByText("staff@example.org")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Delete my account" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Sign out" })).toBeInTheDocument();
+  });
+
+  describe("Change password", () => {
+    const CURRENT = "old-password-1";
+    const NEXT = "new-password-22";
+    const isPasswordChange = (url: RequestInfo | URL, init?: RequestInit) =>
+      String(url).endsWith("/api/v1/accounts/me/password") && init?.method === "POST";
+
+    /** Signs in with a stored token and answers the password change with `answer`, the profile read with `account`. */
+    function renderSignedIn(
+      answer: () => Response | Promise<Response>,
+      { role = "passenger" as "passenger" | "staff", locale = "en" as "en" | "pt" } = {}
+    ) {
+      window.sessionStorage.setItem(SESSION_STORAGE_KEY, makeJwt(role));
+      const fetchMock = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) =>
+        isPasswordChange(url, init) ? answer() : jsonResponse({ ...ACCOUNT, role })
+      );
+      renderAccountPage(fetchMock as unknown as typeof fetch, locale);
+      const changes = () => fetchMock.mock.calls.filter(([url, init]) => isPasswordChange(url, init));
+      return { fetchMock, changes };
+    }
+
+    const field = (name: string | RegExp) => screen.getByLabelText(name) as HTMLInputElement;
+
+    async function fill(current: string, next: string, confirmation = next) {
+      fireEvent.change(await screen.findByLabelText("Current password"), { target: { value: current } });
+      fireEvent.change(field(/^New password/), { target: { value: next } });
+      fireEvent.change(field("Confirm new password"), { target: { value: confirmation } });
+      fireEvent.click(screen.getByRole("button", { name: "Save new password" }));
+    }
+
+    const section = () => screen.getByRole("region", { name: "Change password" });
+
+    function expectFieldsEmpty() {
+      expect(field("Current password").value).toBe("");
+      expect(field(/^New password/).value).toBe("");
+      expect(field("Confirm new password").value).toBe("");
+    }
+
+    it("test_fr_acc_03_passenger_changes_password", async () => {
+      const { changes } = renderSignedIn(() => new Response(null, { status: 204 }));
+      await fill(CURRENT, NEXT);
+
+      expect(await within(section()).findByRole("status")).toHaveTextContent(
+        "Password changed. Use the new password the next time you sign in."
+      );
+      expect(changes()).toHaveLength(1);
+      const [, init] = changes()[0];
+      expect(JSON.parse(String(init?.body))).toEqual({ current_password: CURRENT, new_password: NEXT });
+      expect((init?.headers as Record<string, string>).Authorization).toBe(`Bearer ${makeJwt("passenger")}`);
+      expectFieldsEmpty();
+      // The session stays: core keeps the token valid (ADR-005).
+      expect(window.sessionStorage.getItem(SESSION_STORAGE_KEY)).toBe(makeJwt("passenger"));
+      expect(screen.getByRole("heading", { name: "Your Profile" })).toBeInTheDocument();
+    });
+
+    it("test_fr_acc_02_staff_changes_password", async () => {
+      const { changes } = renderSignedIn(() => new Response(null, { status: 204 }), { role: "staff" });
+      await fill(CURRENT, NEXT);
+
+      expect(await within(section()).findByRole("status")).toHaveTextContent("Password changed.");
+      const [, init] = changes()[0];
+      expect((init?.headers as Record<string, string>).Authorization).toBe(`Bearer ${makeJwt("staff")}`);
+    });
+
+    it("test_nfr_sec_08_password_rules_checked_before_sending", async () => {
+      const { changes } = renderSignedIn(() => new Response(null, { status: 204 }));
+      const cases: Array<[string, string, string, string]> = [
+        ["11 characters", "a".repeat(11), "a".repeat(11), "between 12 and 200 characters"],
+        ["201 characters", "a".repeat(201), "a".repeat(201), "between 12 and 200 characters"],
+        // 6 characters that are 12 UTF-16 units: the contract counts characters.
+        ["6 emoji", "😀".repeat(6), "😀".repeat(6), "between 12 and 200 characters"],
+        ["mismatch", NEXT, `${NEXT}x`, "does not match the new password"],
+        ["same as current", CURRENT, CURRENT, "must be different from the current one"],
+      ];
+      for (const [label, next, confirmation, message] of cases) {
+        await fill(CURRENT, next, confirmation);
+        expect(within(section()).getByRole("alert"), label).toHaveTextContent(message);
+        // Nothing was sent, so the fields stay for the person to fix.
+        expect(field(/^New password/).value, label).toBe(next);
+        expect(field("Current password").value, label).toBe(CURRENT);
+      }
+      expect(changes()).toHaveLength(0);
+
+      // 200 characters is accepted.
+      await fill(CURRENT, "b".repeat(200));
+      expect(await within(section()).findByRole("status")).toHaveTextContent("Password changed.");
+      expect(changes()).toHaveLength(1);
+    });
+
+    it("test_fr_acc_03_signed_out_sees_no_password_form", () => {
+      renderAccountPage(vi.fn() as unknown as typeof fetch);
+      expect(screen.getByRole("heading", { name: "Passenger Account" })).toBeInTheDocument();
+      expect(screen.queryByRole("heading", { name: "Change password" })).not.toBeInTheDocument();
+      expect(screen.queryByLabelText("Current password")).not.toBeInTheDocument();
+    });
+
+    it("test_fr_acc_03_wrong_or_unchanged_password_clears_fields", async () => {
+      const answers = [
+        () => errorResponse(422, "CURRENT_PASSWORD_INCORRECT", "cid-wrong"),
+        () => errorResponse(422, "PASSWORD_UNCHANGED", "cid-same"),
+      ];
+      let call = 0;
+      const { changes } = renderSignedIn(() => answers[call++]());
+
+      await fill("wrong-password", NEXT);
+      expect(await within(section()).findByRole("alert")).toHaveTextContent(
+        "The current password is wrong. Nothing was changed. (Correlation ID: cid-wrong)"
+      );
+      expectFieldsEmpty();
+
+      // A client that skipped the local rule still reads core's answer.
+      await fill(CURRENT, NEXT);
+      await waitFor(() =>
+        expect(within(section()).getByRole("alert")).toHaveTextContent(
+          "must be different from the current one. (Correlation ID: cid-same)"
+        )
+      );
+      expectFieldsEmpty();
+      expect(changes()).toHaveLength(2);
+      // A 422 never ends the session.
+      expect(window.sessionStorage.getItem(SESSION_STORAGE_KEY)).not.toBeNull();
+    });
+
+    it("test_nfr_com_05_password_change_unknown_outcome_not_resent", async () => {
+      const answers = [
+        () => errorResponse(503, "DEPENDENCY_UNAVAILABLE", "cid-down"),
+        () => Promise.reject(new TypeError("Failed to fetch")),
+        // What fetch raises when the client's 1 s timer aborts the request.
+        () => Promise.reject(Object.assign(new Error("The operation was aborted."), { name: "AbortError" })),
+        // nginx's own HTML pages when core crashed mid-request or did not answer in time.
+        () => new Response("<html><body>502 Bad Gateway</body></html>", { status: 502, headers: { "Content-Type": "text/html" } }),
+        () => new Response("<html><body>504 Gateway Time-out</body></html>", { status: 504, headers: { "Content-Type": "text/html" } }),
+      ];
+      let call = 0;
+      const { changes } = renderSignedIn(() => answers[call++]());
+
+      await fill(CURRENT, NEXT);
+      expect(await within(section()).findByRole("alert")).toHaveTextContent(
+        "may have gone through. Try again; if your current password is then refused, the new one is already in use. (Correlation ID: cid-down)"
+      );
+      expectFieldsEmpty();
+      expect(changes()).toHaveLength(1);
+
+      await fill(CURRENT, NEXT);
+      await waitFor(() => expect(changes()).toHaveLength(2));
+      await waitFor(() =>
+        expect(within(section()).getByRole("alert")).toHaveTextContent("may have gone through")
+      );
+      expectFieldsEmpty();
+
+      for (const sent of [3, 4, 5]) {
+        await fill(CURRENT, NEXT);
+        await waitFor(() => expect(changes()).toHaveLength(sent));
+        await waitFor(() =>
+          expect(within(section()).getByRole("alert")).toHaveTextContent("may have gone through")
+        );
+        expectFieldsEmpty();
+      }
+      // One request per submit, never an automatic resend.
+      expect(changes()).toHaveLength(5);
+    });
+
+    it("test_nfr_sec_01_password_change_401_ends_session", async () => {
+      renderSignedIn(() => errorResponse(401, "AUTHENTICATION_REQUIRED", "cid-401"));
+      await fill(CURRENT, NEXT);
+
+      expect(await screen.findByRole("heading", { name: "Passenger Account" })).toBeInTheDocument();
+      expect(screen.getByText(/session has expired/i)).toBeInTheDocument();
+      expect(window.sessionStorage.getItem(SESSION_STORAGE_KEY)).toBeNull();
+      expect(screen.queryByLabelText("Current password")).not.toBeInTheDocument();
+      expect(document.body).not.toHaveTextContent(CURRENT);
+    });
+
+    it("test_nfr_usa_04_password_change_in_portuguese", async () => {
+      renderSignedIn(() => errorResponse(422, "CURRENT_PASSWORD_INCORRECT", "cid-pt"), { locale: "pt" });
+      const pt = screen.findByRole("region", { name: "Alterar palavra-passe" });
+      const region = await pt;
+      fireEvent.change(within(region).getByLabelText("Palavra-passe atual"), { target: { value: CURRENT } });
+      fireEvent.change(within(region).getByLabelText(/^Nova palavra-passe/), { target: { value: "curta" } });
+      fireEvent.change(within(region).getByLabelText("Confirmar nova palavra-passe"), { target: { value: "curta" } });
+      fireEvent.click(within(region).getByRole("button", { name: "Guardar nova palavra-passe" }));
+      expect(within(region).getByRole("alert")).toHaveTextContent("entre 12 e 200 caracteres");
+
+      fireEvent.change(within(region).getByLabelText(/^Nova palavra-passe/), { target: { value: NEXT } });
+      fireEvent.change(within(region).getByLabelText("Confirmar nova palavra-passe"), { target: { value: NEXT } });
+      fireEvent.click(within(region).getByRole("button", { name: "Guardar nova palavra-passe" }));
+      await waitFor(() =>
+        expect(within(region).getByRole("alert")).toHaveTextContent(
+          "A palavra-passe atual está errada. Nada foi alterado. (ID de Correlação: cid-pt)"
+        )
+      );
+    });
   });
 });

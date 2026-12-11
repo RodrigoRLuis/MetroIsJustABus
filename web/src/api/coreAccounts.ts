@@ -31,6 +31,12 @@ export interface UpdateAccountInput {
   display_name: string;
 }
 
+/** `PasswordChange` in core-v1.yaml: current_password follows the sign-in bounds, new_password registration's. */
+export interface ChangePasswordInput {
+  current_password: string;
+  new_password: string;
+}
+
 const MUTATION_TIMEOUT_MS = 1000;
 
 export class CoreAccountsClient {
@@ -54,6 +60,17 @@ export class CoreAccountsClient {
 
   updateOwnAccount(token: string, input: UpdateAccountInput): Promise<Account> {
     return this.client.patch<Account>("/api/v1/accounts/me", input, {
+      token,
+      timeoutMs: MUTATION_TIMEOUT_MS,
+    });
+  }
+
+  /**
+   * Sent once: the request is not idempotent, so a repeat after a committed change is answered
+   * 422 CURRENT_PASSWORD_INCORRECT (add-web-password-change TD-002).
+   */
+  changeOwnPassword(token: string, input: ChangePasswordInput): Promise<void> {
+    return this.client.post<void>("/api/v1/accounts/me/password", input, {
       token,
       timeoutMs: MUTATION_TIMEOUT_MS,
     });

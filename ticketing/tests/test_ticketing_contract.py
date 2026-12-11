@@ -41,7 +41,20 @@ def test_fr_tkt_03_purchase_contract():
     assert {item["value"]["error"]["code"] for item in examples.values()} == {
         "PAYMENT_DECLINED",
         "TICKET_TYPE_UNAVAILABLE",
+        "PURCHASE_CANCELLED",
     }
+
+
+def test_fr_tkt_05_purchase_reconciliation_contract():
+    responses = DOC["paths"][BASE + "purchases"]["post"]["responses"]
+    for status, name, code in (
+        ("422", "cancelled", "PURCHASE_CANCELLED"),
+        ("503", "dependency_unavailable", "DEPENDENCY_UNAVAILABLE"),
+        ("503", "reconciliation_required", "PURCHASE_RECONCILIATION_REQUIRED"),
+    ):
+        _, response = contracts.response_object(DOC, responses[status])
+        value = response["content"]["application/json"]["examples"][name]["value"]
+        assert value["error"]["code"] == code
 
 
 def test_fr_tkt_06_ticket_contract():

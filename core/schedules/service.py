@@ -5,6 +5,8 @@ The lifecycle is draft -> published -> withdrawn (TD-006). Publication and withd
 before the schedule (TD-007), write one schedule event and hand the days to the trip planner, which
 writes the trip events. Repeated requests write nothing; discarded drafts write no event. Each
 command that changes a schedule also writes one audit entry (TD-002 of add-history-and-audit).
+Both reconcile only the days of the rolling window; later days are reconciled by the `trip-window`
+worker task as they enter it (TD-003 of add-rolling-trip-generation).
 """
 
 import uuid
@@ -23,13 +25,16 @@ from core.schedules.model import (
     ScheduleStateInvalid,
     winning_schedule,
 )
+from core.schedules.planner import window_end
 from core.trips.service import local_time
 from core.trips.timing import lisbon_date, stop_times
 from platform_common.auth import Clock
 from platform_common.events import event_envelope
 
-# The window holds at most 90 service days (TD-003 of add-core-schema-and-contracts).
-MAX_WINDOW_DAYS = 90
+# The window holds at most 366 service days, an annual timetable in a leap year (TD-009 of
+# add-rolling-trip-generation). Publication generates only the rolling window, so the length costs
+# nothing; the limit still rejects a mistyped year (FR-NET-05). Migration 013 holds the same rule.
+MAX_WINDOW_DAYS = 366
 # The Schedule summary dropped the required `outdated`, a breaking change to the v1 event schemas,
 # so both schedule events are written as version 2 (TD-012).
 SCHEDULE_EVENT_VERSION = 2
@@ -220,33 +225,32 @@ class ScheduleService:
             raise ScheduleStateInvalid("A withdrawn schedule cannot be published.")
         if line_status != ACTIVE:
             raise LineNotActive()
-        now = self._lock_trips(schedule)
+        now, last = self._lock_trips(schedule)
         # A window that started in the past generates from today; one that ended cannot.
         if schedule.valid_to < lisbon_date(now):
             raise InvalidSchedule("The schedule's window lies entirely in the past.")
         published = self.store.set_status(schedule_id, PUBLISHED, now)
         self._event("core.schedule.published", published, now, correlation_id)
         self._record(published, "published", published.summary(), now, correlation_id)
-        self.planner.reconcile(
-            published.line_id, published.valid_from, published.valid_to, now, correlation_id
-        )
+        self.planner.reconcile(published.line_id, published.valid_from, last, now, correlation_id)
         return published
 
     def withdraw(self, schedule_id: uuid.UUID, correlation_id: str) -> Schedule:
         _, schedule = self._lock(schedule_id)
         if schedule.status == WITHDRAWN:
             return schedule
-        # A draft has no trips, so its withdrawal reconciles nothing and locks none.
-        now = self._lock_trips(schedule) if schedule.status == PUBLISHED else self.clock()
+        if schedule.status == DRAFT:
+            # A draft has no trips, so its withdrawal reconciles nothing and locks none.
+            now, last = self.clock(), schedule.valid_to
+        else:
+            now, last = self._lock_trips(schedule)
         withdrawn = self.store.set_status(schedule_id, WITHDRAWN, now)
         self._record(withdrawn, "withdrawn", withdrawn.summary(), now, correlation_id)
         if schedule.status == DRAFT:
             # Discarded: no passenger ever saw the draft, so there is nothing to tell (TD-006).
             return withdrawn
         self._event("core.schedule.withdrawn", withdrawn, now, correlation_id)
-        self.planner.reconcile(
-            withdrawn.line_id, withdrawn.valid_from, withdrawn.valid_to, now, correlation_id
-        )
+        self.planner.reconcile(withdrawn.line_id, withdrawn.valid_from, last, now, correlation_id)
         return withdrawn
 
     def _record(
@@ -255,14 +259,17 @@ class ScheduleService:
         assert self.audit is not None
         self.audit.record("schedule", schedule.schedule_id, action, snapshot, now, cid)
 
-    def _lock_trips(self, schedule: Schedule) -> datetime:
-        """Lock the trips reconcile may change, then read now (TD-007). The day read before the
-        lock is never later than now's, so every trip reconcile reads is locked."""
-        today = lisbon_date(self.clock())
-        self.planner.lock_trips(
-            schedule.line_id, max(schedule.valid_from, today), schedule.valid_to
-        )
-        return self.clock()
+    def _lock_trips(self, schedule: Schedule) -> tuple[datetime, date]:
+        """Lock the trips reconcile may change, then read now (TD-007). Returns now and the last
+        day to reconcile: valid_to, or the window's end if earlier (TD-003 of
+        add-rolling-trip-generation). Both days come from the reading before the lock, which is
+        never later than now's, so every trip reconcile reads is locked; a window day that a
+        midnight passed in between adds is left to the worker's next run."""
+        before = self.clock()
+        first = max(schedule.valid_from, lisbon_date(before))
+        last = min(schedule.valid_to, window_end(before))
+        self.planner.lock_trips(schedule.line_id, first, last)
+        return self.clock(), last
 
     def _event(self, event_type: str, schedule: Schedule, now: datetime, cid: str) -> None:
         self.outbox.append(

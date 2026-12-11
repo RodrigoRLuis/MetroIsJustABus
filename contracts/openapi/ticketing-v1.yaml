@@ -146,7 +146,7 @@ paths:
       summary: Purchase a ticket for the verified subject
       security: [{bearerAuth: []}]
       x-role: passenger
-      description: Simulated approval issues a ticket at the current revision's price. An identical retry with the same account and key returns the original result, including a payment decline. Reusing the key for another type returns 409. Web must use a 4 s per-attempt timeout and must not retry automatically. After a timeout, lost response or 503, the passenger can retry manually with the same key.
+      description: Simulated approval issues a ticket at the current revision's price. A retry with the same account, key and type returns the original result, including a payment decline, or the recorded cancellation of an incomplete purchase. Reusing the key for another type returns 409. Web must use a 4 s per-attempt timeout and must not retry automatically. After a timeout, lost response or 503, the passenger can retry manually with the same key. PURCHASE_RECONCILIATION_REQUIRED keeps the original intent open. PURCHASE_CANCELLED is definitive and allows a new intent with a fresh key.
       parameters:
         - {$ref: '#/components/parameters/IdempotencyKey'}
       requestBody:
@@ -168,7 +168,7 @@ paths:
         '404': {$ref: '#/components/responses/NOT_FOUND'}
         '409': {$ref: '#/components/responses/IDEMPOTENCY_CONFLICT'}
         '422': {$ref: '#/components/responses/BUSINESS_RULE'}
-        '503': {$ref: '#/components/responses/DEPENDENCY_UNAVAILABLE'}
+        '503': {$ref: '#/components/responses/PURCHASE_UNCONFIRMED'}
   /api/v1/tickets:
     get:
       summary: List tickets owned by the verified subject
@@ -466,7 +466,7 @@ components:
           schema: {$ref: '../schemas/error-v1.schema.json'}
           example: {"error":{"code":"STOP_OUTSIDE_TRIP","message":"The stop is outside the trip","correlation_id":"95b07318-6370-46eb-a53b-e8bd957c5295"}}
     BUSINESS_RULE:
-      description: The selected type is unavailable or simulated payment was declined.
+      description: The selected type is unavailable, simulated payment was declined, or a previous incomplete purchase was cancelled.
       content:
         application/json:
           schema: {$ref: '../schemas/error-v1.schema.json'}
@@ -475,6 +475,18 @@ components:
               value: {"error":{"code":"TICKET_TYPE_UNAVAILABLE","message":"The ticket type is unavailable for purchase","correlation_id":"95b07318-6370-46eb-a53b-e8bd957c5295"}}
             declined:
               value: {"error":{"code":"PAYMENT_DECLINED","message":"Simulated payment declined","correlation_id":"95b07318-6370-46eb-a53b-e8bd957c5295"}}
+            cancelled:
+              value: {"error":{"code":"PURCHASE_CANCELLED","message":"The incomplete purchase was cancelled","correlation_id":"95b07318-6370-46eb-a53b-e8bd957c5295"}}
+    PURCHASE_UNCONFIRMED:
+      description: A dependency is unavailable or an existing purchase requires manual reconciliation. Keep the original key.
+      content:
+        application/json:
+          schema: {$ref: '../schemas/error-v1.schema.json'}
+          examples:
+            dependency_unavailable:
+              value: {"error":{"code":"DEPENDENCY_UNAVAILABLE","message":"Required dependency unavailable","correlation_id":"95b07318-6370-46eb-a53b-e8bd957c5295"}}
+            reconciliation_required:
+              value: {"error":{"code":"PURCHASE_RECONCILIATION_REQUIRED","message":"The purchase requires manual reconciliation","correlation_id":"95b07318-6370-46eb-a53b-e8bd957c5295"}}
     CONFIGURATION_ERROR:
       description: Required service configuration is missing
       content:

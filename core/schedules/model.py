@@ -85,7 +85,7 @@ def days(first: date, last: date) -> list[date]:
 
 
 class InvalidSchedule(Exception):
-    """The window breaks a rule: order, 90 days, or entirely in the past at publication (422)."""
+    """The window breaks a rule: order, 366 days, or entirely in the past at publication (422)."""
 
 
 class ScheduleNotFound(LookupError):

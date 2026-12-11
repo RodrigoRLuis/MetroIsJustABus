@@ -98,7 +98,7 @@ describe("CoreAdminClient", () => {
     const admin = clientWith(fetchMock);
 
     const result = admin.publishSchedule("jwt-staff", SCHEDULE_ID).catch((error: unknown) => error);
-    // TD-002: a publication may write 90 days of trips, so a write waits 10 s.
+    // TD-002: a staff write waits 10 s.
     await vi.advanceTimersByTimeAsync(9999);
     expect(fetchMock.mock.calls[0][1]?.signal?.aborted).toBe(false);
     await vi.advanceTimersByTimeAsync(1);

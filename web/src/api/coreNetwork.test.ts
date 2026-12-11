@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { BackendClient } from "./client";
-import { CoreNetworkClient } from "./coreNetwork";
+import { CoreNetworkClient, isProjected } from "./coreNetwork";
 import {
   json,
   LINE_3,
@@ -91,6 +91,70 @@ describe("CoreNetworkClient", () => {
 
     expect(trips).toHaveLength(1);
     expect(trips[0].status).toBe("cancelled");
+  });
+
+  it("test_fr_inf_05_merges_projected_trips_by_template_trip_and_day", async () => {
+    const [delayed] = TRIPS;
+    const projected = (
+      scheduleTripId: string,
+      serviceDay: string,
+      status: "scheduled" | "cancelled" = "scheduled"
+    ) => ({
+      projected: true as const,
+      line_id: LINE_3,
+      schedule_id: delayed.schedule_id,
+      schedule_trip_id: scheduleTripId,
+      service_day: serviceDay,
+      status,
+      capacity: 80,
+      stops: delayed.stops.map((stop) => ({ ...stop, scheduled_at: `${serviceDay}T07:15:00Z` })),
+    });
+    const morning = "5d0b7a51-3a43-4d59-9a0e-1f0f2a8c1b77";
+    const evening = "6e1c8b62-4b54-4e6a-8f1f-3a9d0c2b1c88";
+    const fetchMock = networkFetch((url) => {
+      if (url.pathname !== "/api/v1/trips") return undefined;
+      // The same template trip on two days is two trips; the same one on the same day is one, and
+      // the later computation wins (a cancellation published while the client pages).
+      return url.searchParams.get("cursor") === "page-2"
+        ? json({
+            items: [projected(morning, "2026-12-15", "cancelled"), projected(evening, "2026-12-15")],
+            next_cursor: null,
+          })
+        : json({
+            items: [delayed, projected(morning, "2026-12-14"), projected(morning, "2026-12-15")],
+            next_cursor: "page-2",
+          });
+    });
+    const network = clientWith(fetchMock);
+
+    const { trips, truncated } = await network.listTripsInRange({
+      lineId: LINE_3,
+      from: "2026-12-07",
+      to: "2026-12-15",
+      includeProjected: true,
+    });
+
+    expect(truncated).toBe(false);
+    expect(
+      trips.map((trip) =>
+        isProjected(trip)
+          ? [trip.schedule_trip_id, trip.service_day, trip.status]
+          : [trip.trip_id, trip.service_day, trip.status]
+      )
+    ).toEqual([
+      [delayed.trip_id, delayed.service_day, delayed.status],
+      [morning, "2026-12-14", "scheduled"],
+      [morning, "2026-12-15", "cancelled"],
+      [evening, "2026-12-15", "scheduled"],
+    ]);
+    const asked = new URL(String(fetchMock.mock.calls[0][0])).searchParams;
+    expect(asked.get("include_projected")).toBe("true");
+
+    // Without the option, as on every staff page, the parameter is not sent.
+    await network.listTripsInRange({ lineId: LINE_3, from: "2026-12-07", to: "2026-12-15" });
+    await network.listTripsForDay(LINE_3, "2026-12-07");
+    const plain = fetchMock.mock.calls.slice(2).map(([url]) => new URL(String(url)).searchParams);
+    expect(plain.map((params) => params.has("include_projected"))).toEqual([false, false, false, false]);
   });
 
   it("test_nfr_com_05_gateway_error_is_retried_once", async () => {
