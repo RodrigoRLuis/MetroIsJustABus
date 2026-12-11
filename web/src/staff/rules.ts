@@ -1,3 +1,4 @@
+import type { RegisterAccountInput } from "../api/coreAccounts";
 import type { DisruptionInput, LineStopInput, ScheduleInput } from "../api/coreAdmin";
 import type { TicketTypeInput } from "../api/ticketingAdmin";
 import { daysBetween } from "../format/time";
@@ -256,4 +257,45 @@ export function periodRule(first: string, last: string, maxDays?: number): Trans
     return "staff.rule.periodLength";
   }
   return null;
+}
+
+// ---- Staff accounts (TD-002 of add-web-staff-accounts) ----
+
+/** Core's email check: one @, no whitespace, a dot in the domain (core/accounts/api.py). */
+const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
+export const EMAIL_MAX = 320;
+export const DISPLAY_NAME_MAX = 100;
+export const PASSWORD_MIN = 12;
+export const PASSWORD_MAX = 200;
+
+/** Core counts characters as Python does, by code point, not by UTF-16 unit. */
+const codePoints = (value: string) => [...value].length;
+
+export interface StaffAccountDraft {
+  email: string;
+  displayName: string;
+  password: string;
+  repeatPassword: string;
+}
+
+/** The body of a staff account creation, or the first broken rule. The password is sent as typed. */
+export function staffAccountBody(
+  draft: StaffAccountDraft
+): { body: RegisterAccountInput } | { rule: TranslationKey } {
+  const email = draft.email.trim();
+  const displayName = draft.displayName.trim();
+  if (!EMAIL.test(email) || codePoints(email) > EMAIL_MAX) {
+    return { rule: "staff.rule.email" };
+  }
+  if (!displayName || codePoints(displayName) > DISPLAY_NAME_MAX) {
+    return { rule: "staff.rule.displayName" };
+  }
+  const length = codePoints(draft.password);
+  if (length < PASSWORD_MIN || length > PASSWORD_MAX) {
+    return { rule: "staff.rule.password" };
+  }
+  if (draft.password !== draft.repeatPassword) {
+    return { rule: "staff.rule.passwordsDiffer" };
+  }
+  return { body: { email, password: draft.password, display_name: displayName } };
 }

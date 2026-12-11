@@ -15,6 +15,7 @@ import { OccupancyPage } from "./OccupancyPage";
 import { SchedulePage } from "./SchedulePage";
 import { SchedulesPage } from "./SchedulesPage";
 import { StaffProvider } from "./shared";
+import { StaffAccountsPage } from "./StaffAccountsPage";
 import { StopsPage } from "./StopsPage";
 import { TicketsPage } from "./TicketsPage";
 import { TicketTypesPage } from "./TicketTypesPage";
@@ -57,6 +58,11 @@ const SECTIONS: Array<{ to: string; label: TranslationKey; description: Translat
     description: "staff.menu.activityDescription",
   },
   { to: "/staff/audit", label: "staff.menu.audit", description: "staff.menu.auditDescription" },
+  {
+    to: "/staff/accounts",
+    label: "staff.menu.accounts",
+    description: "staff.menu.accountsDescription",
+  },
 ];
 
 function AccessNotice({ onSignIn }: { onSignIn?: () => void }) {
@@ -135,6 +141,8 @@ export function StaffArea({
         return <ActivityPage />;
       case "/staff/audit":
         return <AuditPage />;
+      case "/staff/accounts":
+        return <StaffAccountsPage />;
       default:
         return (
           <section className="card" aria-labelledby="page-heading">
