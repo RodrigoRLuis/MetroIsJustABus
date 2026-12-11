@@ -6,7 +6,7 @@ Issue #162 asks for a conventional, polished web app. The app works, but its she
 
 After a first version, the product owner tried it on a local stack: the footer's language and theme were hard to reach under long lists, the theme sat in two places, Lines & Stops showed both long lists on one page, and ticket cards and the stop search were misaligned. This change includes those corrections.
 
-Requirements: FR-INF-01 (Must), FR-INF-03 (Must), FR-TKT-02 (Must), FR-TKT-03 (Must), NFR-USA-01 (Must), NFR-USA-03 (Could), NFR-USA-04 (Could), NFR-AVL-03 (Should), NFR-USA-02 (Should), FR-NOT-02 (Must), FR-NOT-06 (Should), FR-ACC-02 (Must), FR-ACC-03 (Must), FR-INF-07 (Must), FR-TKT-06 (Must), FR-SUB-02 (Must), NFR-SEC-01 (Must), NFR-COM-05 (Must)
+Requirements: FR-INF-01 (Must), FR-INF-03 (Must), FR-TKT-02 (Must), FR-TKT-03 (Must), NFR-USA-01 (Must), NFR-USA-03 (Could), NFR-USA-04 (Could), NFR-AVL-03 (Should), NFR-USA-02 (Should), FR-NOT-02 (Must), FR-NOT-06 (Should), FR-ACC-02 (Must), FR-ACC-03 (Must), FR-INF-07 (Must), FR-TKT-06 (Must), FR-SUB-02 (Must), NFR-SEC-01 (Must), NFR-COM-05 (Must), FR-ACC-01 (Must), FR-VAL-09 (Must), FR-TKT-10 (Should), FR-HIS-02 (Should), FR-HIS-03 (Should), NFR-DAT-03 (Must), FR-DIS-01 (Must), FR-OCC-04 (Must)
 
 ## What Changes
 
@@ -34,6 +34,11 @@ Requirements: FR-INF-01 (Must), FR-INF-03 (Must), FR-TKT-02 (Must), FR-TKT-03 (M
 - **Button placement.** Save profile, Delete my account, Sign out, Save preferences, Save windows and Refresh sit on the right; Add a window and Check again are centred. The links to the disruptions above the lines and to the notifications on Subscriptions go.
 - **Logo.** The owner's AI-generated parody logo ("m is just a bus"), in a light and a dark version, replaces the app name in the top bar. It is centred on phones, and smaller once the user scrolls down. A page footer on every screen holds the owner's notice: an academic project at the University of Coimbra, not a real transport service; the logo AI-generated; and the design a parody not affiliated with or endorsed by Metro Mondego.
 - **Tickets screen.** Ticket cards show the title and details on the left and the Buy or Board button on the right, centred. A visitor sees Buy on each type, which opens the sign-in screen; on My tickets the "Sign in" of the sentence is the link. The stop search button sits on the input's line, and the gear is centred in its circle.
+- **Staff area, second review.** Names, stops and emails show whole in the staff tables, wrapping rather than cut off. The staff periods (validations, ticket search, audit trail, past activity) use the Disruptions screen's From and To: a day alone is enough, times are optional, and either end may stay open; only From is filled in at first. The ticket search answers in a table. The audit trail shows the saved result under the IDs, Past activity's trip figures form a grid, and Occupancy's column is "Date". The compact disruption note on lines and stops says Delayed, Cancelled or Diverted.
+- **Passwords.** Sign-up asks for the password twice. The password fields of sign-in, sign-up, the password change and a new staff account have a button inside the box that shows the password; the repeat and confirmation fields do not.
+- **Portuguese.** Ticket is "bilhete", staff "equipa", search "Procurar", the passenger is addressed as "si", and titles are in sentence case.
+- **Tab icon.** The browser tab shows the logo, in its version for the theme in use, following the menu's choice.
+- **Staff area, third look.** The disruption form's trips are searched and shown in steps; on phones each row has its state at the right of its first line and its buttons last; every "name: count" figure is a grid of counts.
 - **End-to-end tests** from #62 follow the new navigation, press Show more to reach this run's line and ticket type, run axe in both themes, on the System status screen, the Stops tab and the open gear menu, and the production smoke follows the new home page.
 
 ## Out of Scope
@@ -55,7 +60,8 @@ None.
 
 - `web-app-shell`:
   - changes "Mobile-first responsive shell and area navigation" and "Per-backend graceful degradation";
-  - adds the top bar menu, the colour themes, the home page, the System status screen and long lists shown in steps (NFR-USA-01, NFR-USA-03, NFR-AVL-03, FR-ACC-02, FR-ACC-03, FR-INF-07, FR-TKT-06, FR-SUB-02).
+  - adds the top bar menu, the colour themes, the home page, the System status screen and long lists shown in steps (NFR-USA-01, NFR-USA-03, NFR-AVL-03, FR-ACC-02, FR-ACC-03, FR-INF-07, FR-TKT-06, FR-SUB-02);
+  - adds the staff area layout, the staff periods and the password fields (FR-ACC-01, FR-VAL-09, FR-TKT-10, FR-HIS-02, FR-HIS-03, NFR-DAT-03).
 - `passenger-information`: adds the Lines and Stops tabs (FR-INF-01, FR-INF-03).
 - `ticketing`: changes "Passenger web purchase with simulated payment and safe retries" so a visitor's Buy opens the sign-in screen (FR-TKT-03).
 - `notifications`: adds the unread badge and the read state on the passenger's notifications screen (FR-NOT-02, FR-NOT-06, NFR-SEC-01, NFR-COM-05).

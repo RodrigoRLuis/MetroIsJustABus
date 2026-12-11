@@ -164,12 +164,16 @@ Implements: NFR-USA-01, NFR-USA-03, NFR-USA-04
 - **THEN** the search form stays visible directly under the top bar, whatever the top bar's height
 
 ### Requirement: Logo in the top bar and notice in the page footer
-The web application SHALL show the project's logo in the top bar in its version for the theme in use, centred on phone screens, smaller once the user scrolls down and full size again when they scroll up, and SHALL end every screen with a page footer holding only the logo's notice.
+The web application SHALL show the project's logo in the top bar and as the browser tab's icon, in its version for the theme in use, centred on phone screens, smaller once the user scrolls down and full size again when they scroll up, and SHALL end every screen with a page footer holding only the logo's notice.
 Implements: NFR-USA-01, NFR-USA-03, NFR-USA-04
 
 #### Scenario: Logo follows the theme
 - **WHEN** the theme in use changes between light and dark
 - **THEN** the top bar shows the logo's version for that theme, as one image named "MetroIsJustABus" linking home
+
+#### Scenario: Tab icon follows the theme
+- **WHEN** the theme in use changes between light and dark, by a choice in the menu or by the system setting
+- **THEN** the browser tab's icon becomes the logo's version for that theme
 
 #### Scenario: Logo centred on phones
 - **WHEN** a user opens any screen on a phone-sized viewport
@@ -184,7 +188,7 @@ Implements: NFR-USA-01, NFR-USA-03, NFR-USA-04
 - **THEN** the page footer, at the bottom of the page, states in the chosen language that this is an academic project at the University of Coimbra and not a real transport service, that the logo and graphics are AI-generated, and that the design is a parody not affiliated with or endorsed by Metro Mondego
 
 ### Requirement: Staff area layout
-The web application SHALL show staff a grid of the staff screens, the current one highlighted and kept under the top bar on wide screens, and on each screen its title above its blocks, forms centred with their buttons on the right, and lists as tables of rows of one height whose buttons sit on the right and whose edit forms open under their row, one at a time.
+The web application SHALL show staff a grid of the staff screens, the current one highlighted and kept under the top bar, on phones only while scrolling up, and on each screen its title above its blocks, forms centred with their buttons on the right, and lists as tables of rows of one height whose buttons sit on the right and whose edit forms open under their row, one at a time.
 Implements: NFR-USA-01, NFR-USA-03
 
 #### Scenario: Staff opens a screen
@@ -198,3 +202,51 @@ Implements: NFR-USA-01, NFR-USA-03
 #### Scenario: Staff scrolls a list on a wide screen
 - **WHEN** a staff member scrolls a list on a wide screen
 - **THEN** the grid and the list's search form stay under the top bar
+
+#### Scenario: Staff reads a list on a phone
+- **WHEN** a staff member opens a staff list on a phone
+- **THEN** each row shows its name first, its state at the right edge of the same line, its values under them, and its buttons on its last line on the right
+
+#### Scenario: Answer under the row
+- **WHEN** a staff member deactivates a stop that is still in use from its row
+- **THEN** the refusal is shown in a row right under that stop, and not above the list
+
+#### Scenario: Staff picks a trip among many
+- **WHEN** a line has more than 15 trips on the chosen day in the disruption form
+- **THEN** 15 are listed with a Show more button, and a search by departure time narrows them without registering the disruption
+
+#### Scenario: Long names shown whole
+- **WHEN** a staff table lists a stop, line or account whose name is longer than its column
+- **THEN** the whole name is shown, wrapping between words, and its row grows to fit it
+
+#### Scenario: Staff scrolls a list on a phone
+- **WHEN** a staff member scrolls down a list on a phone and then scrolls up
+- **THEN** the grid slides away while scrolling down, leaving the search form under the top bar, and comes back under the top bar on scrolling up
+
+### Requirement: Staff periods with either end open
+The web application SHALL let staff pick the period of the validations, the ticket search, the audit trail and past activity with From and To day fields and optional Lisbon times, a day alone meaning its 00:00 for From and its end for To, and either end left open, with only From filled in when the screen opens.
+Implements: FR-VAL-09, FR-TKT-10, FR-HIS-02, FR-HIS-03, NFR-DAT-03
+
+#### Scenario: From day alone
+- **WHEN** a staff member enters only 10 December in From on Validations and applies the filters
+- **THEN** the validations from 10 December 00:00 Lisbon onwards are listed, with no end to the period
+
+#### Scenario: Screen opens with From only
+- **WHEN** a staff member opens Validations
+- **THEN** From is today and To is empty, and the list shows today's validations onwards
+
+#### Scenario: End before start
+- **WHEN** To is earlier than From and the staff member applies the filters
+- **THEN** a status says the end cannot be before the start, and nothing is read
+
+### Requirement: Password fields that can be shown, typed twice at sign-up
+The web application SHALL put a show button inside the password fields of sign-in, sign-up, the password change and a new staff account, and none in a repeat or confirmation field, and SHALL ask for the password twice at sign-up, sending nothing while they differ.
+Implements: FR-ACC-01, NFR-USA-01, NFR-USA-03
+
+#### Scenario: Password shown
+- **WHEN** a user selects Show password in a password field
+- **THEN** the field shows its text and the button reads as pressed, and selecting it again hides the text
+
+#### Scenario: Passwords differ at sign-up
+- **WHEN** a visitor signs up with a repeat that differs from the password
+- **THEN** no account is requested and the form says the passwords differ

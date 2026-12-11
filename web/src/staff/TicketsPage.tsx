@@ -2,11 +2,20 @@ import { useCallback, useMemo, useState, type FormEvent } from "react";
 import type { Ticket } from "../api/ticketing";
 import { isNotServedYet, type StaffTicket, type TicketFilter } from "../api/ticketingAdmin";
 import { Loading } from "../consultation/shared";
-import { formatLisbonDateTime, lisbonDayRange } from "../format/time";
+import { formatLisbonDateTime } from "../format/time";
 import { useI18n } from "../i18n";
 import type { TranslationKey } from "../i18n/en";
-import { periodRule, UUID } from "./rules";
-import { LoadMore, StaffReadError, StaffTitle, useStaff, useStaffPages, useStaffResource } from "./shared";
+import { UUID } from "./rules";
+import { EMPTY_PERIOD, periodBounds, PeriodFields } from "../shell/Period";
+import {
+  LoadMore,
+  StaffReadError,
+  StaffTitle,
+  TableScroll,
+  useStaff,
+  useStaffPages,
+  useStaffResource,
+} from "./shared";
 
 const STATES: Ticket["state"][] = ["issued", "expired", "exhausted"];
 
@@ -16,29 +25,68 @@ const STATE_KEY: Record<Ticket["state"], TranslationKey> = {
   exhausted: "tickets.state.exhausted",
 };
 
-function TicketDetails({ ticket, typeName }: { ticket: StaffTicket; typeName: string }) {
+/**
+ * Tickets as a table, one row each, like every staff list (redesign-web-shell TD-017). The purchase time is a note
+ * under the type, as a ticket type's conditions are, so six columns fit the card. The IDs wrap on two lines in their
+ * own columns, so they stay whole and can be copied.
+ */
+function TicketTable({
+  tickets,
+  typeName,
+  testId,
+}: {
+  tickets: readonly StaffTicket[];
+  typeName: (id: string) => string;
+  testId?: string;
+}) {
   const { t, locale } = useI18n();
-  const state = STATE_KEY[ticket.state] ? t(STATE_KEY[ticket.state]) : ticket.state;
   return (
-    <>
-      <h4>
-        {typeName} <span className={`status-tag status-tag--${ticket.state}`}>{state}</span>
-      </h4>
-      <dl className="detail-list">
-        <dt>{t("staff.tickets.ticketId")}</dt>
-        <dd>{ticket.ticket_id}</dd>
-        <dt>{t("staff.tickets.owner")}</dt>
-        <dd>{ticket.account_id}</dd>
-        <dt>{t("staff.tickets.journeysLeft")}</dt>
-        <dd>{ticket.remaining_journeys}</dd>
-        <dt>{t("staff.tickets.purchasedAt")}</dt>
-        <dd>{formatLisbonDateTime(ticket.purchased_at, locale)}</dd>
-        <dt>{t("staff.tickets.validity")}</dt>
-        <dd>
-          {formatLisbonDateTime(ticket.valid_from, locale)} – {formatLisbonDateTime(ticket.valid_until, locale)}
-        </dd>
-      </dl>
-    </>
+    <TableScroll>
+      <table className="data-table staff-table">
+        <thead>
+          <tr>
+            <th scope="col">{t("staff.tickets.type")}</th>
+            <th scope="col">{t("staff.tickets.state")}</th>
+            <th scope="col">{t("staff.tickets.journeysLeft")}</th>
+            <th scope="col">{t("staff.tickets.validity")}</th>
+            <th scope="col">{t("staff.tickets.ticketId")}</th>
+            <th scope="col">{t("staff.tickets.owner")}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {tickets.map((ticket) => {
+            const name = typeName(ticket.ticket_type_id);
+            return (
+              <tr key={ticket.ticket_id} data-testid={testId}>
+                <th scope="row">
+                  <span className="staff-table__text">
+                    {name}
+                  </span>
+                  <span className="staff-table__note staff-table__note--whole">
+                    {t("staff.tickets.purchasedAt")}: {formatLisbonDateTime(ticket.purchased_at, locale)}
+                  </span>
+                </th>
+                <td className="staff-table__status">
+                  <span className={`status-tag status-tag--${ticket.state}`}>
+                    {STATE_KEY[ticket.state] ? t(STATE_KEY[ticket.state]) : ticket.state}
+                  </span>
+                </td>
+                <td data-label={t("staff.tickets.journeysLeft")}>{ticket.remaining_journeys}</td>
+                <td className="staff-table__window" data-label={t("staff.tickets.validity")}>
+                  {formatLisbonDateTime(ticket.valid_from, locale)} – {formatLisbonDateTime(ticket.valid_until, locale)}
+                </td>
+                <td className="staff-table__id staff-table__id--wrap" data-label={t("staff.tickets.ticketId")}>
+                  {ticket.ticket_id}
+                </td>
+                <td className="staff-table__id staff-table__id--wrap" data-label={t("staff.tickets.owner")}>
+                  {ticket.account_id}
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </TableScroll>
   );
 }
 
@@ -90,7 +138,7 @@ function TicketLookup({ typeName }: { typeName: (id: string) => string }) {
         <Loading />
       ) : (
         <div data-testid="staff-ticket-found">
-          <TicketDetails ticket={ticket.data} typeName={typeName(ticket.data.ticket_type_id)} />
+          <TicketTable tickets={[ticket.data]} typeName={typeName} />
         </div>
       )}
     </section>
@@ -108,8 +156,7 @@ export function TicketsPage() {
   const [typeId, setTypeId] = useState("");
   const [accountId, setAccountId] = useState("");
   const [state, setState] = useState<Ticket["state"] | "">("");
-  const [first, setFirst] = useState("");
-  const [last, setLast] = useState("");
+  const [period, setPeriod] = useState(EMPTY_PERIOD);
   const [rule, setRule] = useState<TranslationKey | null>(null);
   const [filter, setFilter] = useState<TicketFilter>({});
   const search = useStaffPages<StaffTicket>(
@@ -131,18 +178,19 @@ export function TicketsPage() {
       setRule("staff.rule.accountId");
       return;
     }
-    const periodBroken = first || last ? periodRule(first, last) : null;
-    const range = first && last && !periodBroken ? lisbonDayRange(first, last) : null;
-    setRule(periodBroken);
-    if (periodBroken) {
+    // Either end of the purchase period may be open; a day alone is enough (redesign-web-shell TD-016).
+    const range = periodBounds(period);
+    if ("rule" in range) {
+      setRule(range.rule);
       return;
     }
+    setRule(null);
     setFilter({
       ticketTypeId: typeId || undefined,
       accountId: account ? account.toLowerCase() : undefined,
       state: state || undefined,
-      from: range?.from,
-      until: range?.until,
+      from: range.from,
+      until: range.until,
     });
   };
 
@@ -198,16 +246,12 @@ export function TicketsPage() {
               <input className="form-input" value={accountId} onChange={(e) => setAccountId(e.target.value)} />
             </label>
           </div>
-          <div className="filter-row">
-            <label className="form-field">
-              <span>{t("staff.tickets.purchasedFrom")}</span>
-              <input className="form-input" type="date" value={first} onChange={(e) => setFirst(e.target.value)} />
-            </label>
-            <label className="form-field">
-              <span>{t("staff.tickets.purchasedTo")}</span>
-              <input className="form-input" type="date" value={last} onChange={(e) => setLast(e.target.value)} />
-            </label>
-          </div>
+          <PeriodFields
+            value={period}
+            onChange={setPeriod}
+            fromLabel="staff.tickets.purchasedFrom"
+            toLabel="staff.tickets.purchasedTo"
+          />
           {rule && (
             <p className="feedback-error" role="alert">
               {t(rule)}
@@ -226,13 +270,7 @@ export function TicketsPage() {
         ) : search.items.length === 0 ? (
           <p>{t("staff.tickets.none")}</p>
         ) : (
-          <ul className="item-list staff-list">
-            {search.items.map((ticket) => (
-              <li key={ticket.ticket_id} data-testid="staff-ticket">
-                <TicketDetails ticket={ticket} typeName={typeName(ticket.ticket_type_id)} />
-              </li>
-            ))}
-          </ul>
+          <TicketTable tickets={search.items} typeName={typeName} testId="staff-ticket" />
         )}
         <LoadMore
           next={search.next}

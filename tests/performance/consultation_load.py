@@ -1,5 +1,6 @@
-"""Load measurement of the seven consultation reads (NFR-PRF-01, NFR-PRF-05; TD-009 of
-add-passenger-consultation). Standard library only; run by `make test-performance` against the
+"""Load measurement of the eight consultation reads (NFR-PRF-01, NFR-PRF-05; TD-009 of
+add-passenger-consultation, TD-008 of add-rolling-trip-generation). Standard library only; run
+by `make test-performance` against the
 compose stack seeded with testsupport.consultation_volume, never against a deployed environment.
 
 Ten workers send the reads in an even, shuffled mix, with ids taken from listLines and getLine.
@@ -29,6 +30,10 @@ REQUESTS_PER_READ = 300
 BUDGET_MS = 200.0
 REQUEST_TIMEOUT_SECONDS = 5
 DAYS = 90
+# The projected read (TD-008 of add-rolling-trip-generation): 31 days of one line from the day after
+# the 7-day rolling window, none of them stored, one page of 100.
+PROJECTED_FIRST_DAY = 7
+PROJECTED_DAYS = 31
 
 
 def get_json(base_url: str, path: str) -> dict:
@@ -37,7 +42,7 @@ def get_json(base_url: str, path: str) -> dict:
 
 
 def requests(base_url: str, count: int, rng: random.Random) -> list[tuple[str, str]]:
-    """`count` (read, path) pairs for each of the seven reads, shuffled."""
+    """`count` (read, path) pairs for each of the eight reads, shuffled."""
     line_ids = [line["line_id"] for line in get_json(base_url, "/api/v1/lines")["items"]]
     if not line_ids:
         sys.exit("No lines to read: seed the nominal volume first (make test-performance).")
@@ -61,6 +66,12 @@ def requests(base_url: str, count: int, rng: random.Random) -> list[tuple[str, s
             "getLineTimetable": f"/api/v1/lines/{line_id}/timetable?date={day.isoformat()}",
             "listStopDepartures": f"/api/v1/stops/{stop_id}/departures",
             "listDisruptions": f"/api/v1/disruptions?{flt}",
+            "listTripsProjected": (
+                f"/api/v1/trips?line_id={line_id}&include_projected=true&limit=100"
+                f"&service_day_from={(today + timedelta(days=PROJECTED_FIRST_DAY)).isoformat()}"
+                "&service_day_to="
+                f"{(today + timedelta(days=PROJECTED_FIRST_DAY + PROJECTED_DAYS - 1)).isoformat()}"
+            ),
         }
 
     pairs = [pair for index in range(count) for pair in paths(index).items()]

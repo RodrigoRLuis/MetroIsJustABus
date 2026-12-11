@@ -1,4 +1,4 @@
-.PHONY: test test-integration test-performance lint validate compose-up compose-down dev-keys
+.PHONY: test test-integration test-performance lint validate compose-up compose-down dev-keys demo-seed
 
 PYTHON_SOURCES := shared core ticketing notification tests testsupport conftest.py infra
 
@@ -45,7 +45,7 @@ test-integration:
 
 # NFR-PRF-01 load measurement, on demand (TD-009 of add-passenger-consultation). Needs `make compose-up`
 # on an empty core database: seeds the nominal volume into the local compose project (never a deployed
-# environment), then measures the seven consultation reads. Reset with `docker compose down -v`.
+# environment), then measures the eight consultation reads. Reset with `docker compose down -v`.
 test-performance:
 	python -m testsupport.consultation_volume --start "$$(date +%F)" \
 	  | docker compose --env-file .env exec -T core-db psql -U core -d core_db -q -v ON_ERROR_STOP=1
@@ -71,3 +71,11 @@ compose-down:
 # Writes a local RS256 key pair into the git-ignored .env (created from .env.example if missing).
 dev-keys:
 	python infra/dev_keys.py .env
+
+# Demo data through the public APIs (seed-demo-data). Credentials come only from the git-ignored file
+# DEMO_ENV_FILE, never from arguments (TD-009). Dry run first: `make demo-seed ARGS=--dry-run`.
+# python3, not python: the production VM, like most servers, has no bare `python`.
+DEMO_ENV_FILE ?= .env
+DEMO_PYTHON ?= python3
+demo-seed:
+	set -a; . "$(abspath $(DEMO_ENV_FILE))"; set +a; $(DEMO_PYTHON) -m infra.demo.seed $(ARGS)

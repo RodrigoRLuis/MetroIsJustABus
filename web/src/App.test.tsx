@@ -150,11 +150,11 @@ describe("App shell, routing, role gating, and graceful degradation", () => {
     expect(screen.getByRole("heading", { level: 2, name: "Staff Operations" })).toBeInTheDocument();
     expect(within(nav).getByRole("link", { name: "Operations" })).toHaveAttribute("aria-current", "page");
 
-    // System status keeps the staff sections, with Operations still marked as the section.
-    fireEvent.click(within(screen.getByRole("navigation", { name: "Staff sections" })).getByRole("link", { name: "System status" }));
+    // System status, from the top bar menu, keeps the staff sections, with Operations still marked as the section.
+    chooseInAppMenu("System status", "link");
     expect(screen.getByRole("heading", { level: 2, name: "System status" })).toBeInTheDocument();
-    const status = within(screen.getByRole("navigation", { name: "Staff sections" })).getByRole("link", { name: "System status" });
-    expect(status).toHaveAttribute("aria-current", "page");
+    const sections = screen.getByRole("navigation", { name: "Staff sections" });
+    expect(within(sections).queryByRole("link", { current: "page" })).not.toBeInTheDocument();
     expect(within(nav).getByRole("link", { name: "Operations" })).toHaveAttribute("aria-current", "true");
   });
 

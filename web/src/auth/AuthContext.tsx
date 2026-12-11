@@ -11,6 +11,7 @@ import { ApiError, toApiError } from "../api/client";
 import type {
   Account,
   AccountRole,
+  ChangePasswordInput,
   CoreAccountsClient,
   CreateSessionInput,
   RegisterAccountInput,
@@ -82,6 +83,7 @@ interface AuthContextValue {
   signIn: (input: CreateSessionInput) => Promise<void>;
   register: (input: RegisterAccountInput) => Promise<Account>;
   updateProfile: (input: UpdateAccountInput) => Promise<Account>;
+  changePassword: (input: ChangePasswordInput) => Promise<void>;
   deleteAccount: () => Promise<void>;
   signOut: () => void;
   /** Ends a session another service rejected with 401, showing the "session expired" notice. */
@@ -204,6 +206,23 @@ export function AuthProvider({
     [token, accountsClient, clearSession]
   );
 
+  const changePassword = useCallback(
+    async (input: ChangePasswordInput) => {
+      if (!token) {
+        throw new ApiError("AUTHENTICATION_REQUIRED", "Authentication required", "", 401);
+      }
+      try {
+        await accountsClient.changeOwnPassword(token, input);
+      } catch (error) {
+        if (error instanceof ApiError && error.status === 401) {
+          clearSession(true);
+        }
+        throw error;
+      }
+    },
+    [token, accountsClient, clearSession]
+  );
+
   const deleteAccount = useCallback(async () => {
     if (!token) {
       throw new ApiError("AUTHENTICATION_REQUIRED", "Authentication required", "", 401);
@@ -240,6 +259,7 @@ export function AuthProvider({
         signIn,
         register,
         updateProfile,
+        changePassword,
         deleteAccount,
         signOut,
         expireSession,

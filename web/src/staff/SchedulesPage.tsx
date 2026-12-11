@@ -350,12 +350,12 @@ export function SchedulesPage() {
                   {shownSchedules.map((schedule) => (
                     <tr key={schedule.schedule_id} data-testid="staff-schedule">
                       <th scope="row">
-                        <span className="staff-table__clamp" title={schedule.name}>
+                        <span className="staff-table__text">
                           <Link to={`/staff/schedules/${schedule.schedule_id}`}>{schedule.name}</Link>
                         </span>
                       </th>
                       <td>
-                        <span className="staff-table__clamp" title={lineLabel(schedule.line_id)}>
+                        <span className="staff-table__text">
                           {lineLabel(schedule.line_id)}
                         </span>
                       </td>
@@ -363,10 +363,10 @@ export function SchedulesPage() {
                         {schedule.valid_from} – {schedule.valid_to}
                       </td>
                       <td>
-                        <span className="staff-table__clamp">{scheduleDays(schedule, t)}</span>
+                        <span className="staff-table__text">{scheduleDays(schedule, t)}</span>
                       </td>
                       <td data-label={t("staff.schedules.priority")}>{schedule.priority}</td>
-                      <td>
+                      <td className="staff-table__status">
                         <ScheduleStatusLabel status={schedule.status} />
                       </td>
                     </tr>

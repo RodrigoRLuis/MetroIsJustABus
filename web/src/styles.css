@@ -457,6 +457,11 @@ h2 {
   padding: 1rem;
 }
 
+/* A box's first heading or text starts at its padding: its own top margin doubled the space above it. */
+.card > :first-child {
+  margin-top: 0;
+}
+
 a:focus-visible,
 button:focus-visible,
 select:focus-visible {
@@ -698,6 +703,45 @@ select:focus-visible {
   color: var(--text);
 }
 
+/* A password field with its show button inside the box, on the right (redesign-web-shell TD-018). The input keeps
+   room for it, so typed text never runs under the button. */
+.password-field {
+  position: relative;
+  display: block;
+}
+
+.password-field .form-input {
+  padding-right: 2.75rem;
+}
+
+.password-field__toggle {
+  position: absolute;
+  top: 50%;
+  right: 0.25rem;
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  padding: 0;
+  border: 0;
+  border-radius: 0.25rem;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.password-field__toggle:hover,
+.password-field__toggle[aria-pressed="true"] {
+  color: var(--text);
+}
+
+.password-field__toggle:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 0;
+}
+
 .form-hint {
   font-size: 0.75rem;
   color: var(--text-muted);
@@ -751,12 +795,65 @@ select:focus-visible {
   margin-bottom: 0.75rem;
 }
 
+/*
+ * Every message box keeps a space from what comes before it as well as after it, so one that appears under a form
+ * or a link never touches it; in a stack the gap already does that (redesign-web-shell TD-021). Its own paragraphs
+ * keep no outer margin, so the box has the same padding above and below its text.
+ */
+.feedback-ok,
+.feedback-error,
+.feedback-warning {
+  margin-top: 0.75rem;
+}
+
+:is(.form-stack, .btn-row, .board-none) > :is(.feedback-ok, .feedback-error, .feedback-warning),
+.card > :is(.feedback-ok, .feedback-error, .feedback-warning):first-child,
+.staff-table__feedback :is(.feedback-ok, .feedback-error) {
+  margin-top: 0;
+}
+
+.staff-table__feedback :is(.feedback-ok, .feedback-error) {
+  margin-bottom: 0;
+}
+
+:is(.feedback-ok, .feedback-error, .feedback-warning, .purchase-confirm) > :first-child {
+  margin-top: 0;
+}
+
+:is(.feedback-ok, .feedback-error, .feedback-warning, .purchase-confirm) > :last-child {
+  margin-bottom: 0;
+}
+
+.feedback-list {
+  margin: 0.25rem 0 0;
+  padding-left: 1.25rem;
+}
+
+/* While no trip runs, the message and Check again share one line, the button on the right. */
+.board-none {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.board-none > p {
+  margin: 0;
+}
+
 .profile-list {
   display: grid;
   grid-template-columns: auto 1fr;
   gap: 0.375rem 1rem;
   margin: 0 0 1rem;
   font-size: 0.875rem;
+}
+
+/* The account's details, in the same centred column as the forms under them, sharing their left edge. */
+.profile-list--centred {
+  max-width: 28rem;
+  margin-inline: auto;
 }
 
 .profile-list dt {
@@ -1075,6 +1172,12 @@ a {
 }
 
 /* A field with its button to the right, on the field's baseline; under it on a narrow screen (TD-015). */
+/* A form centred in its card, as the staff forms are, its buttons under the fields on the right (TD-015). */
+.form-stack--centred {
+  width: 100%;
+  margin-inline: auto;
+}
+
 .inline-form {
   display: flex;
   flex-wrap: wrap;
@@ -1206,6 +1309,22 @@ a {
   gap: 0.375rem;
   max-width: none;
   margin-bottom: 0;
+}
+
+/* An audit entry reads top to bottom: what changed, the item, who, the IDs, then the saved result under them, rather
+   than flowing as one line that put "Saved result" after the IDs (redesign-web-shell TD-017). */
+.item-list li.audit-entry {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.25rem;
+}
+
+.audit-entry p {
+  margin: 0;
+}
+
+.audit-entry details {
+  margin-top: 0.25rem;
 }
 
 /* An audit entry's snapshot: raw JSON that scrolls inside the card on phone screens (#145). */
@@ -1390,19 +1509,44 @@ a:focus-visible {
   }
 }
 
-/* Wide screens: two rows, kept under the top bar, with a band of the page's colour above it so the content scrolling
-   by does not show between the two. The lists' search forms stick under it rather than under the top bar. On a
-   phone its four rows would take a third of the window, so it scrolls away there, as the disruption search does. */
-@media (min-width: 48rem) {
-  .staff-nav {
-    position: sticky;
-    top: calc(var(--top-bar-h, 0px) + 0.5rem);
-    z-index: 15;
-    box-shadow: 0 -0.5rem 0 0.0625rem var(--bg);
+/* The grid stays under the top bar, with a band of the page's colour above it so the content scrolling by does not
+   show between the two, and the lists' search forms stick under it rather than under the top bar. */
+.staff-nav {
+  position: sticky;
+  top: calc(var(--top-bar-h, 0px) + 0.5rem);
+  z-index: 15;
+  box-shadow: 0 -0.5rem 0 0.0625rem var(--bg);
+}
+
+.staff-area .search-form--sticky {
+  top: calc(var(--top-bar-h, 0px) + var(--staff-nav-h, 0px) + 0.5rem);
+}
+
+/* Phones: its four rows would take a third of the window, so it slides up behind the top bar while the user scrolls
+   down and comes back when they scroll up; the search forms move up with it. Keyboard focus on a hidden tile brings the
+   grid back, so the keyboard never lands on something out of view; a tapped tile keeps focus without showing it
+   (:focus-visible), so it does not pin the grid. */
+@media (max-width: 47.99rem) {
+  .staff-nav,
+  .staff-area .search-form--sticky {
+    transition:
+      transform 0.2s ease,
+      top 0.2s ease;
   }
 
+  .staff-area--nav-hidden .staff-nav:not(:has(:focus-visible)) {
+    transform: translateY(calc(-100% - 1rem));
+  }
+
+  .staff-area--nav-hidden:not(:has(.staff-nav :focus-visible)) .search-form--sticky {
+    top: var(--top-bar-h, 0px);
+  }
+}
+
+@media (max-width: 47.99rem) and (prefers-reduced-motion: reduce) {
+  .staff-nav,
   .staff-area .search-form--sticky {
-    top: calc(var(--top-bar-h, 0px) + var(--staff-nav-h, 0px) + 0.5rem);
+    transition: none;
   }
 }
 
@@ -1416,16 +1560,89 @@ a:focus-visible {
   margin: 0;
 }
 
+/* Counts as a row of joined cells, each heading above its value, as the sections grid is drawn. */
+.stat-grid {
+  display: grid;
+  grid-template-columns: repeat(var(--stat-count, 4), minmax(0, 1fr));
+  gap: 1px;
+  margin: 0;
+  background: var(--border);
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  overflow: hidden;
+}
+
+/* Totals that follow a filter form, as the validations' under Apply filters, keep apart from it and from the list. */
+.stat-grid-region {
+  margin-block: 1.25rem 1rem;
+}
+
+.stat-grid > div {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.5rem;
+  background: var(--bg);
+  text-align: center;
+}
+
+.stat-grid dt {
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.stat-grid dd {
+  margin: 0;
+  font-size: 1.25rem;
+  font-weight: 700;
+}
+
 /* Forms sit in the middle of their block, their submit on the right of the fields (TD-015, TD-017). */
 .staff-area .form-stack {
   width: 100%;
   margin-inline: auto;
 }
 
+/* A period: From and To, each a day and an optional time, the day wider (redesign-web-shell TD-016, TD-017). On a
+   phone each day shares a row with its own time; a period of days alone keeps its two days side by side. */
+.period-fields {
+  display: grid;
+  grid-template-columns: 2fr 1fr 2fr 1fr;
+  gap: 0.5rem 0.75rem;
+  align-items: end;
+}
+
+.period-fields--days {
+  grid-template-columns: 1fr 1fr;
+}
+
+.period-fields__hint {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+
+@media (max-width: 40rem) {
+  .period-fields {
+    grid-template-columns: 2fr 1fr;
+  }
+
+  .period-fields--days {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
 /* A hint paragraph belongs to the field above it: without this its default
    margins add to the stack's gap and leave it floating between two fields. */
 .staff-area .form-stack > p.form-hint {
   margin: -0.5rem 0 0;
+}
+
+/* A hint about the whole form sits above it, as wide as the centred form. */
+.staff-area .staff-form-lead {
+  max-width: 28rem;
+  margin-inline: auto;
 }
 
 .staff-area .staff-lookup {
@@ -1455,6 +1672,19 @@ a:focus-visible {
   font-weight: 600;
 }
 
+/* Names, codes, emails and the like are shown whole: they wrap, and the row grows past its 60 px only when one needs
+   it. A name column keeps a minimum width so it does not wrap a word to a line. */
+.staff-table__text {
+  display: block;
+  overflow-wrap: break-word;
+}
+
+.staff-table tbody th {
+  min-width: 9rem;
+}
+
+/* Free text that can run to paragraphs, a disruption's description or a ticket type's conditions, keeps to two lines
+   (or one, under a name), with the whole text as its title. */
 .staff-table__clamp,
 .staff-table__note {
   display: -webkit-box;
@@ -1469,6 +1699,15 @@ a:focus-visible {
 .staff-table__note {
   -webkit-line-clamp: 1;
   line-clamp: 1;
+}
+
+/* A note that is a fact, such as a ticket's purchase time, is shown whole: on one line, the column widening for it. */
+.staff-table__note--whole {
+  display: block;
+  overflow: visible;
+  white-space: nowrap;
+  -webkit-line-clamp: unset;
+  line-clamp: none;
 }
 
 .staff-table__note {
@@ -1515,6 +1754,14 @@ a:focus-visible {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 0.75rem;
   white-space: nowrap;
+}
+
+/* An ID that must stay whole and copyable in a narrow column: two lines of the monospace font. */
+.staff-table .staff-table__id--wrap {
+  min-width: 8.5rem;
+  max-width: 10rem;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .staff-table .staff-table__number {
@@ -1581,16 +1828,38 @@ a:focus-visible {
     order: 3;
   }
 
+  /* Every row has one shape: the item's name on the left of line one and its state at the right edge, so the states
+     form a column; then its values; then its buttons, at the right of the last line (redesign-web-shell TD-017). */
   .staff-table tbody tr:not(.staff-table__panel) > :first-child {
     order: 0;
     flex: 1 1 0;
     min-width: 0;
   }
 
-  .staff-table tbody tr:not(.staff-table__panel) > .staff-table__actions {
-    order: 1;
-    width: auto;
+  /* At the top, level with the name's first line when the name wraps. */
+  .staff-table tbody tr:not(.staff-table__panel) > :first-child,
+  .staff-table tbody tr:not(.staff-table__panel) > .staff-table__status {
+    align-self: flex-start;
+  }
+
+  .staff-table tbody tr:not(.staff-table__panel) > .staff-table__status {
+    order: 0;
+    flex: none;
     margin-left: auto;
+  }
+
+  .staff-table tbody tr:not(.staff-table__panel) > .staff-table__actions {
+    order: 4;
+    flex-basis: 100%;
+    width: auto;
+  }
+
+  .staff-table tbody tr:not(.staff-table__panel) > .staff-table__actions .btn-row {
+    justify-content: flex-end;
+  }
+
+  .staff-table tbody tr:not(.staff-table__panel) > .staff-table__actions:empty {
+    display: none;
   }
 
   .staff-table tbody tr:not(.staff-table__panel)::after {
@@ -1611,6 +1880,13 @@ a:focus-visible {
 
   .staff-table tbody .staff-table__blank {
     display: none;
+  }
+
+  /* An ID takes its own line here: the column's width limit would wrap it a few characters at a time. */
+  .staff-table tbody .staff-table__id--wrap {
+    flex-basis: 100%;
+    min-width: 0;
+    max-width: none;
   }
 
   /* The column name and its value share one line; a clamped value keeps to one line here. */
@@ -1765,6 +2041,13 @@ a:focus-visible {
   border: 1px solid var(--border);
   border-radius: 0.375rem;
   padding: 0.5rem 0.75rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+}
+
+/* The choices under a list's search, in steps of 15 (redesign-web-shell TD-011). */
+.choice-list__items {
   display: flex;
   flex-direction: column;
   gap: 0.375rem;

@@ -317,7 +317,7 @@ The errors to expect:
 - `409 SCHEDULE_CONFLICT`: a published schedule of the line with the same priority shares a day. Give
   the override a higher priority.
 - `422 SCHEDULE_STATE_INVALID`: the schedule is withdrawn. Create a new one.
-- `422 INVALID_SCHEDULE`: `valid_to` is before `valid_from`, the window is longer than 90 days, or (at
+- `422 INVALID_SCHEDULE`: `valid_to` is before `valid_from`, the window is longer than 366 days, or (at
   publication) the whole window is in the past.
 - `422 LINE_NOT_ACTIVE`: the line is deactivated.
 - `422 TRIP_STATE_INVALID`: the trip is withdrawn or cancelled, or has started.
@@ -325,8 +325,10 @@ The errors to expect:
 Publishing and withdrawing write one `core.schedule.published` or `core.schedule.withdrawn` event, and
 each trip they change writes `core.trip.scheduled`, `core.trip.withdrawn` or `core.trip.reinstated`.
 A line edit writes one `core.line.updated` plus `core.trip.scheduled` for each recomputed trip, and a
-capacity override writes `core.trip.updated`. Large windows write many trips in one request: publishing
-90 days of a line with 60 runs a day writes 5,400 trips.
+capacity override writes `core.trip.updated`. Publication and a line edit touch only the rolling 7-day
+window (ADR-017): a line with 60 runs a day writes at most 420 trips in one request, whatever the schedule's
+length. The `trip-window` task of `core-worker` stores each later day as it enters the window, and
+`GET /api/v1/trips?include_projected=true` lists the trips not stored yet as projected.
 
 In the same shell as the network example above (it uses `AUTH` and `stop`), build line 728 and
 publish a base schedule for the next two weeks. The dates come from `jq`, so the commands run as they
@@ -676,3 +678,95 @@ volume or mixes with your own data: start from an empty database (`down -v`, the
 takes about a minute and a half. The target talks to the local compose project only; never point it at
 a deployed environment. Rerun it after a change to these reads, their SQL or core's indexes, and
 record the p95s in the change's `review.md`.
+
+## Demo data
+
+`make demo-seed` creates the same fictional demo data in any environment, through the public APIs behind
+the web proxy (`/api/core`, `/api/ticketing`, `/api/notification`), never through a database
+(seed-demo-data, issue #148). It needs only `make` and `python3` (3.11 or later, as in CI) with its
+standard library, on any machine that reaches the web address. Where the interpreter has another name,
+pass it as `DEMO_PYTHON`, for example `make demo-seed DEMO_PYTHON=python`. It creates:
+
+- 22 stops and 4 lines. `Central Square` is an interchange of lines 10, 20 and 40, `Riverside Station`
+  of 10 and 30, and `Market Hall` of 20 and 30. Three pairs of stops of different lines stand
+  100-150 m apart, so a diversion can name one as the other's alternative: `Library Corner` (10) and
+  `Library Gardens` (40), `Clock Tower` (10) and `Museum Steps` (20), `Pine Street` (20) and
+  `Chapel Hill` (40).
+- Per line, the schedules `Demo weekdays` (Monday-Friday) and `Demo weekends`, valid for 30 days from the
+  run's service day in Lisbon, and published. They generate about 9,000 trips. Line 10 runs every
+  10-15 min; lines 20 and 40 run past midnight (last arrivals about 24:29 and 24:25); line 30 has a
+  capacity of 10, so occupancy fills quickly; line 40 also runs every 30 min at night, so one of its
+  trips is under way at any hour.
+- The ticket types `Single journey` (1.60 EUR, 90 min), `10 journeys` (14.00 EUR, 30 days) and
+  `24-hour pass` (6.50 EUR, up to 50 journeys).
+- The passenger `Demo Passenger`, who follows line 10 and the stop `Market Hall`, with notifications on
+  for every event type. Line 10 does not serve Market Hall, so a disruption of line 20 or 30 there
+  reaches the passenger through the stop.
+
+It registers no disruption. #149's `disrupt.py` does that on demand, with the shared module
+`infra/demo/client.py`.
+
+The seed reads these variables, and nothing else, from the environment. `make demo-seed` loads them from
+the git-ignored file named by `DEMO_ENV_FILE` (default `.env`) with `set -a`; no secret is ever an
+argument, and none is printed. Passwords that still start with `replace-with-`, the placeholders of
+`.env.example`, are refused.
+
+| Variable | Use | Production value lives in |
+|---|---|---|
+| `DEMO_BASE_URL` | the web address, `http://localhost:8080` locally and on the VM | the VM's `/opt/metroisjustabus/.env` |
+| `STAFF_BOOTSTRAP_EMAIL`, `STAFF_BOOTSTRAP_PASSWORD` | the staff sign-in, the account of the staff bootstrap | already in the VM's `.env` |
+| `DEMO_PASSENGER_EMAIL`, `DEMO_PASSENGER_PASSWORD` | the demo passenger, registered by the seed (password at least 12 characters) | the VM's `.env` |
+
+Always run the dry run first. It signs in and looks everything up, then prints what it would create,
+publish or replace, and writes nothing.
+
+Locally, on a fresh stack: in `.env`, give `STAFF_BOOTSTRAP_PASSWORD` and the three `DEMO_*` variables
+real values before the staff bootstrap. A staff account already bootstrapped with the placeholder
+password needs a fresh database (`docker compose --env-file .env down -v`).
+
+```text
+make dev-keys
+make compose-up
+set -a; . ./.env; set +a
+docker compose --env-file .env run --rm -e STAFF_BOOTSTRAP_EMAIL -e STAFF_BOOTSTRAP_PASSWORD \
+  core python -m core.accounts.bootstrap_staff
+make demo-seed ARGS=--dry-run
+make demo-seed
+```
+
+In production, the seed runs after its merge has been deployed, from the deploy checkout in
+`/opt/metroisjustabus`, which then holds `infra/demo/`. Running it changes no tracked file there, so it
+never gets in the way of the next deploy; never switch that checkout to another commit to run it. A team
+member with access to the VM first adds `DEMO_BASE_URL=http://localhost:8080` and `DEMO_PASSENGER_*` to
+`/opt/metroisjustabus/.env`. They review the dry run's plan before the real run, and watch the broker
+dashboard while the schedules are published (`docs/broker-operations.md`). Publication sends one
+`core.trip.scheduled` per trip.
+
+```text
+cd /opt/metroisjustabus
+git log -1 --format=%h                           # must be the deployed commit
+curl -s http://localhost:8080/api/core/version   # ... and match production's; record both with the output
+make demo-seed ARGS=--dry-run
+make demo-seed
+```
+
+The output starts with the run's correlation id, which every request carries, then lists one line per
+entity (`created`, `exists`, `published`, `skipped`, `replaced` or `warning`) and ends with a summary.
+It exits with 0, with or without warnings; 1 when a request fails, after printing its method, path,
+status, `error.code` and `correlation_id`; and 2 when a variable is missing or a placeholder.
+
+- **Running it again is safe.** It finds what exists by name (stops, schedules within their line,
+  ticket types) or by code (lines), so a second run creates nothing. It publishes a schedule it finds as
+  a draft, and leaves alone a line that staff have edited since, with a warning.
+- **A failed run is simply run again.** The seed does not retry (TD-010): it stops at the first error,
+  and every entity it completed is valid, so the next run continues from there.
+- **Run one seed at a time.** Stop names are not unique, so two seeds at once could create duplicate
+  stops.
+- **The schedules end 30 days after the run.** Later runs warn that their window has passed. Staff then
+  publish successor schedules through the API.
+
+Recovery: the seeded data is ordinary data of each backend, and nothing can be hard-deleted. Staff
+withdraw the schedules, deactivate the lines and stops, and deactivate the ticket types (`PUT` with
+`active: false`). The demo passenger deletes their own account. A later seed creates new stops and
+ticket types, but stops with an error at a deactivated line, because its code stays taken. No component
+has code to roll back; reverting the change removes only the scripts.

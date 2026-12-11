@@ -8,6 +8,7 @@ import {
   ConfirmBox,
   PanelToggle,
   RowPanel,
+  RowFeedback,
   StaffReadError,
   StaffTitle,
   StatusLabel,
@@ -347,16 +348,16 @@ export function LinesPage() {
                             <span className="line-code">{line.code}</span>
                           </th>
                           <td>
-                            <span className="staff-table__clamp" title={line.name}>
+                            <span className="staff-table__text">
                               {line.name}
                             </span>
                           </td>
                           <td>
-                            <span className="staff-table__clamp staff-table__muted" title={summary}>
+                            <span className="staff-table__text staff-table__muted">
                               {summary}
                             </span>
                           </td>
-                          <td>
+                          <td className="staff-table__status">
                             <StatusLabel status={line.status} />
                           </td>
                           <td className="staff-table__actions">
@@ -397,7 +398,7 @@ export function LinesPage() {
                                       name: input.name,
                                       stops: input.stops,
                                     }),
-                                  { write: "change", done: "staff.lines.updated", reload: lines.reload }
+                                  { write: "change", done: "staff.lines.updated", reload: lines.reload, at: line.line_id }
                                 );
                                 if (ok) {
                                   panel.close();
@@ -422,11 +423,13 @@ export function LinesPage() {
                                   write: "change",
                                   done: "staff.lines.deactivated",
                                   reload: lines.reload,
+                                  at: line.line_id,
                                 });
                               }}
                             />
                           </RowPanel>
                         )}
+                        <RowFeedback feedback={feedback} at={line.line_id} columns={LINE_COLUMNS} />
                       </Fragment>
                     );
                   })}

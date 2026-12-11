@@ -18,7 +18,8 @@ Core now needs more periodic work than publishing:
 
 - the outbox purge, which deletes published events after 7 days (NFR-DAT-01, `add-event-publishing` TD-004);
 - the anonymisation of audit entries, in FEAT-CORE-08 (#55);
-- the rolling generation of trips past a schedule's first window, in #100 (`add-schedules-and-trips` TD-010).
+- the rolling generation of trips, in #100 (`add-schedules-and-trips` TD-010): the `trip-window` task, which keeps
+  each line's trips generated 7 days ahead ([ADR-017](017-rolling-trip-window.md)).
 
 Each job runs for milliseconds to seconds, at intervals from one second to one day. NFR-AVL-02 requires that the
 failure of one function does not stop unrelated ones, and NFR-AVL-04 requires that a component recovers from a

@@ -12,7 +12,8 @@ import { disruptionTypeLabel, Link, Loading, useConsultation } from "../consulta
 import { formatLisbonDateTime, lisbonDate, lisbonDayRange } from "../format/time";
 import { useI18n } from "../i18n";
 import type { TranslationKey } from "../i18n/en";
-import { periodRule, UUID } from "./rules";
+import { UUID } from "./rules";
+import { periodBounds, PeriodFields, type PeriodDraft } from "../shell/Period";
 import { LoadMore, StaffReadError, StaffTitle, useStaff, useStaffPages } from "./shared";
 
 /** Entries per page; the contract allows 1 to 500. */
@@ -92,7 +93,7 @@ function AuditItem({ entry }: { entry: AuditEntry }) {
   const entity = entityKey ? t(entityKey) : entry.entity_type;
   const change = CHANGE_KEY[`${entry.entity_type}.${entry.action}`];
   return (
-    <li data-testid="audit-entry">
+    <li className="audit-entry" data-testid="audit-entry">
       <h3>
         {formatLisbonDateTime(entry.occurred_at, locale)} · {change ? t(change) : `${entity} (${entry.action})`}
       </h3>
@@ -129,10 +130,12 @@ export function AuditPage() {
   const { nowSeconds } = useConsultation();
   const today = lisbonDate(new Date(nowSeconds() * 1000));
   const weekAgo = new Date(Date.parse(`${today}T00:00:00Z`) - 6 * 86_400_000).toISOString().slice(0, 10);
-  const [form, setForm] = useState({ first: weekAgo, last: today, entityType: "", entityId: "", actor: "" });
+  const [form, setForm] = useState({ entityType: "", entityId: "", actor: "" });
+  // From a week ago, the end open, by default; either end may be left open, both for the whole trail (TD-016).
+  const [period, setPeriod] = useState<PeriodDraft>({ fromDay: weekAgo, fromTime: "", toDay: "", toTime: "" });
   const [rule, setRule] = useState<TranslationKey | null>(null);
   const [filter, setFilter] = useState<AuditFilter>(() => ({
-    ...lisbonDayRange(weekAgo, today),
+    from: lisbonDayRange(weekAgo, today)?.from,
     limit: AUDIT_PAGE_SIZE,
   }));
   const trail = useStaffPages<AuditEntry>(
@@ -157,13 +160,12 @@ export function AuditPage() {
       setRule("staff.audit.rule.ids");
       return;
     }
-    const whole = !form.first && !form.last;
-    const broken = whole ? null : periodRule(form.first, form.last);
-    const range = whole || broken ? null : lisbonDayRange(form.first, form.last);
-    setRule(broken);
-    if (!whole && !range) {
+    const range = periodBounds(period);
+    if ("rule" in range) {
+      setRule(range.rule);
       return;
     }
+    setRule(null);
     setFilter({
       ...range,
       entityType: (form.entityType || undefined) as AuditEntityType | undefined,
@@ -179,17 +181,7 @@ export function AuditPage() {
       <section className="card" aria-labelledby="page-heading">
         <p>{t("staff.audit.description")}</p>
         <form className="form-stack form-stack--wide" onSubmit={submit}>
-          <div className="filter-row">
-            <label className="form-field">
-              <span>{t("staff.validations.from")}</span>
-              <input className="form-input" type="date" value={form.first} onChange={set("first")} />
-            </label>
-            <label className="form-field">
-              <span>{t("staff.validations.to")}</span>
-              <input className="form-input" type="date" value={form.last} onChange={set("last")} />
-            </label>
-          </div>
-          <p className="form-hint">{t("staff.audit.periodHint")}</p>
+          <PeriodFields value={period} onChange={setPeriod} hint="staff.audit.periodHint" />
           <div className="filter-row">
             <label className="form-field">
               <span>{t("staff.audit.entityType")}</span>

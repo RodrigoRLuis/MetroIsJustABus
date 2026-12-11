@@ -309,7 +309,7 @@ describe("Network and disruption consultation", () => {
     );
     const santos = (await screen.findByRole("link", { name: "Santos" })).closest("tr") as HTMLElement;
     await waitFor(() =>
-      expect(within(santos).getByTestId("disruption-badge")).toHaveTextContent(/^Planned: Diversion$/)
+      expect(within(santos).getByTestId("disruption-badge")).toHaveTextContent(/^Planned: Diverted$/)
     );
     const alcantara = screen.getByRole("link", { name: "Alcântara" }).closest("tr") as HTMLElement;
     expect(within(alcantara).queryByTestId("disruption-badge")).not.toBeInTheDocument();
@@ -446,10 +446,10 @@ describe("Network and disruption consultation", () => {
 
     const line3 = (await screen.findByRole("link", { name: "Praça do Comércio - Alcântara" }))
       .closest("tr") as HTMLElement;
-    // In the tables the Disruptions heading says what the note is: an active one names its types alone, a planned
-    // one starts with "Planned:" (TD-010).
+    // In the tables the Disruptions heading says what the note is: an active one says what happens to the line,
+    // "Diverted" rather than "Diversion", and a planned one starts with "Planned:" (TD-010).
     await waitFor(() =>
-      expect(within(line3).getByTestId("disruption-badge")).toHaveTextContent(/^Diversion, Delay$/)
+      expect(within(line3).getByTestId("disruption-badge")).toHaveTextContent(/^Diverted, Delayed$/)
     );
     const line7 = screen.getByRole("link", { name: "Praça do Comércio - Santos" }).closest("tr");
     expect(within(line7 as HTMLElement).queryByTestId("disruption-badge")).not.toBeInTheDocument();
@@ -461,9 +461,9 @@ describe("Network and disruption consultation", () => {
     expect(within(santos).getByRole("rowheader")).toContainElement(screen.getByRole("link", { name: "Santos" }));
     // A stop carries its own disruptions and those of the lines serving it: Santos its planned diversion and line 3's
     // active delay, so the note is active; Alcântara, named by no disruption, gets line 3's.
-    expect(within(santos).getByTestId("disruption-badge")).toHaveTextContent(/^Diversion, Delay$/);
+    expect(within(santos).getByTestId("disruption-badge")).toHaveTextContent(/^Diverted, Delayed$/);
     const alcantara = screen.getByRole("link", { name: "Alcântara" }).closest("tr") as HTMLElement;
-    expect(within(alcantara).getByTestId("disruption-badge")).toHaveTextContent(/^Diversion, Delay$/);
+    expect(within(alcantara).getByTestId("disruption-badge")).toHaveTextContent(/^Diverted, Delayed$/);
 
     fireEvent.click(screen.getByRole("link", { name: "Lines" }));
     fireEvent.click(await screen.findByRole("link", { name: "Praça do Comércio - Alcântara" }));
@@ -600,6 +600,69 @@ describe("Network and disruption consultation", () => {
     expect(items[0]).not.toHaveTextContent("Expected");
     expect(within(items[1]).getByRole("link")).toHaveTextContent("07:15");
     expect(items[1]).toHaveTextContent("Expected 07:25");
+  });
+
+  it("test_fr_inf_05_shows_projected_trips_of_a_later_date_without_a_link", async () => {
+    const [delayed] = TRIPS;
+    const projected = {
+      projected: true,
+      line_id: LINE_3,
+      schedule_id: delayed.schedule_id,
+      schedule_trip_id: "5d0b7a51-3a43-4d59-9a0e-1f0f2a8c1b77",
+      service_day: "2026-12-24",
+      status: "scheduled",
+      capacity: 80,
+      stops: [
+        { sequence: 1, stop_id: COMERCIO, local_time: "23:30", scheduled_at: "2026-12-24T23:30:00Z",
+          expected_at: "2026-12-24T23:30:00Z", not_served: false, alternative_stop_id: null },
+        { sequence: 3, stop_id: SANTOS, local_time: "24:10", scheduled_at: "2026-12-25T00:10:00Z",
+          expected_at: "2026-12-25T00:10:00Z", not_served: false, alternative_stop_id: null },
+      ],
+    };
+    renderAt(
+      `/lines/${LINE_3}`,
+      networkFetch((url) =>
+        url.pathname === "/api/v1/trips" && url.searchParams.get("service_day_from") === "2026-12-24"
+          ? json({ items: [projected], next_cursor: null })
+          : undefined
+      )
+    );
+    await screen.findByRole("heading", { name: "Trips on this date" });
+
+    fireEvent.change(screen.getByLabelText("Date"), { target: { value: "2026-12-24" } });
+
+    const item = await waitFor(() => {
+      const found = within(listAfter("Trips on this date")).getAllByRole("listitem");
+      expect(found).toHaveLength(1);
+      expect(found[0]).toHaveTextContent("Planned");
+      return found[0];
+    });
+    expect(item).toHaveTextContent("23:30");
+    expect(within(item).queryByRole("link")).not.toBeInTheDocument();
+    // No disruption names a projected trip: those of its line and stops (Santos' diversion) show.
+    expect(within(item).getByTestId("disruption-badge")).toHaveTextContent("Diversion");
+  });
+
+  it("test_fr_inf_04_asks_for_projected_trips_with_the_picked_date", async () => {
+    const fetchMock = renderAt(`/lines/${LINE_3}`);
+    await waitFor(() => expect(apiCalls(fetchMock, "/api/v1/trips")).not.toHaveLength(0));
+    // The trips are requested at once, but the date field renders only once the line has loaded.
+    const dateField = await screen.findByLabelText("Date");
+
+    fireEvent.change(dateField, { target: { value: "2027-01-15" } });
+
+    await waitFor(() =>
+      expect(apiCalls(fetchMock, "/api/v1/trips").at(-1)?.url.searchParams.get("service_day_to")).toBe(
+        "2027-01-15"
+      )
+    );
+    for (const { url } of apiCalls(fetchMock, "/api/v1/trips")) {
+      expect(url.searchParams.get("include_projected")).toBe("true");
+      expect(url.searchParams.get("service_day_from")).toBe(url.searchParams.get("service_day_to"));
+    }
+    expect(apiCalls(fetchMock, "/api/v1/trips").at(-1)?.url.searchParams.get("service_day_from")).toBe(
+      "2027-01-15"
+    );
   });
 
   it("test_fr_inf_04_schedule_orders_trips_and_shows_only_current_notices", async () => {

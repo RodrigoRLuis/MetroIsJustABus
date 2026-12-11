@@ -6,6 +6,7 @@ import {
   ConfirmBox,
   PanelToggle,
   RowPanel,
+  RowFeedback,
   StaffReadError,
   StaffTitle,
   StatusLabel,
@@ -193,14 +194,14 @@ export function StopsPage() {
                       <Fragment key={stop.stop_id}>
                         <tr data-testid="staff-stop">
                           <th scope="row">
-                            <span className="staff-table__clamp" title={stop.name}>
+                            <span className="staff-table__text">
                               {stop.name}
                             </span>
                           </th>
                           <td className="staff-table__nowrap">
                             {stop.latitude}, {stop.longitude}
                           </td>
-                          <td>
+                          <td className="staff-table__status">
                             <StatusLabel status={stop.status} />
                           </td>
                           <td className="staff-table__actions">
@@ -243,6 +244,7 @@ export function StopsPage() {
                                   write: "change",
                                   done: "staff.stops.updated",
                                   reload: stops.reload,
+                                  at: stop.stop_id,
                                 });
                                 if (ok) {
                                   panel.close();
@@ -267,11 +269,13 @@ export function StopsPage() {
                                   write: "change",
                                   done: "staff.stops.deactivated",
                                   reload: stops.reload,
+                                  at: stop.stop_id,
                                 });
                               }}
                             />
                           </RowPanel>
                         )}
+                        <RowFeedback feedback={feedback} at={stop.stop_id} columns={STOP_COLUMNS} />
                       </Fragment>
                     );
                   })}

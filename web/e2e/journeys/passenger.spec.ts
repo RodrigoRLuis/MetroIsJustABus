@@ -50,7 +50,9 @@ test.describe("passenger journeys", () => {
     await page.getByRole("tab", { name: "Create account" }).click();
     await page.getByLabel("Email").fill(passenger.email);
     await page.getByLabel("Display name").fill(passenger.displayName);
-    await page.getByLabel("Password").fill(passenger.password);
+    // The label also holds the length hint; the show button and the repeat field start otherwise (TD-018).
+    await page.getByLabel(/^Password/).fill(passenger.password);
+    await page.getByLabel("Repeat the password").fill(passenger.password);
     await page.getByRole("button", { name: "Create account", exact: true }).click();
     await expect(page.getByText("Account created. You can now sign in with your credentials.")).toBeVisible();
 

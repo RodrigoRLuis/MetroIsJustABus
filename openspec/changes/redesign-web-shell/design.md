@@ -312,6 +312,7 @@ The owner made the logo with an AI image tool and redrew it as a vector in Inksc
 - One SVG per theme is sharp at every size and pixel density, so the page loads one small file and needs no `srcset`.
 - The owner's notice, translated, is the only content of the page footer, on every screen, in small muted text at the bottom of the page: the logo and graphics are AI-generated, the design is a parody adaptation, the app is not affiliated with, endorsed by or connected to Metro Mondego or any transit authority, and it is an academic project for the Automated Software Development (ADS) course at the University of Coimbra, not a real transport service. The logo is on every screen, so the notice is too. The first version put it after the last block of the home page, where the owner found it read as part of the content.
 - The palette stays as in TD-005. Metro Mondego's own name, logo and imagery are not used.
+- **The tab icon** is the same logo, in the version of the theme in use, as the top bar's: one `link#app-icon` in `<head>`, above `theme-init.js`, which points it at `logo-dark.svg` or `logo-light.svg` before the first paint, and `ThemeProvider` repoints it when the choice or the system setting changes. The browser letterboxes the 800 × 440 pill into its square, so no separate square file is kept. The first version used two links with `media="(prefers-color-scheme: dark)"`; they followed the system only, not a theme chosen in the menu.
 
 The owner and the reviewer decide whether a parody of a real operator's identity is acceptable for the project; the disclaimer is the owner's text.
 
@@ -356,9 +357,9 @@ At the owner's request:
 
 The rows are `.btn-row` with `--end` or `--center` modifiers; the DOM order, and so the Tab order, is unchanged.
 
-### TD-016: The Disruptions screen filters by the days they start, in the browser
+### TD-016: Periods are picked by day, with optional times, and either end may stay open
 
-Implements: FR-INF-08, NFR-DAT-03, NFR-USA-01
+Implements: FR-INF-08, NFR-DAT-03, NFR-USA-01, FR-VAL-09, FR-TKT-10, FR-HIS-02, FR-HIS-03
 
 The owner asked to search the disruptions by time, with From and To fields and a calendar, a day alone being enough: "from that day forward".
 
@@ -369,6 +370,12 @@ The owner asked to search the disruptions by time, with From and To fields and a
 - The day field is wider than its time, so on a phone it takes the row: at 154 px a tap in its middle landed on the month, and the typed day went astray.
 - The form stays under the top bar on wide screens only. On a phone its five fields would cover half the window.
 - The filter runs on the current list core already sent: the disruptions endpoint takes a line and a stop but no period.
+
+**On the staff screens.** At the owner's second review, the same fields serve every staff period: the validations, the ticket search (by purchase time), the audit trail and Past activity. `PeriodFields` and `periodBounds` (`web/src/shell/Period.tsx`) are shared.
+
+- `periodBounds` gives the instants the backends take: From's day at 00:00 or at its time, inclusive; To's time plus one minute, or the next Lisbon midnight when To has no time, exclusive. Either end may be empty, and then nothing is sent for it: the ticketing and core endpoints take `from` and `until` each on its own. A To before From says so; a time the clock change skips says that.
+- **One end is filled in at first**: From today on Validations, From a week ago on the audit trail, To today on Past activity (so the 31 days ending today), nothing on the ticket search. The first read on Validations and the audit trail sends that `from` and no `until`. The owner found both ends preset to today and changed them each time; and the earlier rule, which wanted both days, refused From alone, which should mean "from that day on".
+- Past activity counts whole days and keeps its 31-day limit, so it has no time fields: From alone runs to today, To alone covers the 31 days ending on it (`activityDays`).
 
 Alternatives:
 
@@ -383,12 +390,16 @@ Implements: NFR-USA-01, NFR-USA-03, FR-ACC-04
 At the owner's review of the staff area:
 
 - **Operations in the primary navigation.** Staff get a fourth item, Operations, after Tickets: in the top bar on wide screens and in the bottom bar on phones, whose items share its width. It is current on every `/staff` address and on `/status`. The account menu no longer links the staff area. Visitors and passengers never see the item, and `/staff` still answers them with the access notice.
-- **The sections as a grid.** The twelve screens are a grid of joined tiles (`nav.staff-nav`, "Staff sections"), three columns on phones, four from 36rem and six from 60rem, so twelve fill whole rows. The current screen's tile is brand yellow with the underline of the other tabs (TD-010). `/staff` shows the grid, the title and its description; the repeated buttons with descriptions are gone. System status keeps the grid for staff.
-- **The grid stays in view on wide screens.** From 48rem it sticks under the top bar, and a list's search form sticks under it; `useHeightVariable` publishes its height as `--staff-nav-h`, as the top bar's (TD-014). On a phone its four rows would cover a third of the window, so it scrolls away, as the disruptions' filters do (TD-016). The grid is the width of the page's content, so it is centred with it.
-- **Titles above the blocks.** The screen's title is an `h2` above its cards (`StaffTitle`), and the first card is named after what it does: "New stop", "New line", "New draft schedule", "Register a disruption", "New ticket type", "Search tickets".
+- **The sections as a grid.** The twelve screens are a grid of joined tiles (`nav.staff-nav`, "Staff sections"), three columns on phones, four from 36rem and six from 60rem, so twelve fill whole rows. The current screen's tile is brand yellow with the underline of the other tabs (TD-010). `/staff` shows the grid, the title and its description; the repeated buttons with descriptions are gone. The twelve are the staff screens, Staff accounts (#181) included; System status, in the top bar menu for everyone (TD-008), is not a tile, so a thirteenth would not leave a row short, but it keeps the grid for staff, with Operations current.
+- **The grid stays in reach.** It sticks under the top bar, and a list's search form sticks under it; `useHeightVariable` publishes its height as `--staff-nav-h`, as the top bar's (TD-014). On a phone its four rows would cover a third of the window, so, at the owner's request, it slides up behind the top bar while the user scrolls down and comes back when they scroll up, with the search form following; the top bar's own scroll rule decides (`useCompactOnScroll`, TD-013). Keyboard focus on a hidden tile (`:focus-visible`) brings the grid back; a tapped tile keeps focus without pinning it. Without motion if the system asks for less. The grid is the width of the page's content, so it is centred with it.
+- **Titles above the blocks.** The screen's title is an `h2` above its cards (`StaffTitle`), and the first card is named after what it does: "New stop", "New line", "New draft schedule", "Register a disruption", "New ticket type", "Search tickets", "New staff account".
 - **Forms centred, the submit on the right.** A form takes the card's centre up to its width; its buttons are a `.btn-row--end`, Cancel before the main action. A hint sits under the field it explains.
-- **Tables of rows of one height.** Stops, lines, schedules, trips, disruptions (also in Past activity), ticket types and validations are tables (`.staff-table`), each row 60 px, long text clamped to two lines with its whole value as a title, and the buttons in a last column on the right. Edit and the confirmations open in a row under the item (`RowPanel`), one at a time (`useRowPanel`); its button says Edit or Deactivate, is named after its item, and has `aria-expanded`, with `aria-controls` while open. Show more skips these rows when moving focus (TD-011). A trip's capacity field and its Save are in two cells joined by the `form` attribute.
-- **Tables on phones.** Below 48rem a row of five to seven columns does not fit: names broke mid-word and the buttons slid out of view. Each row is then a block: the item and its buttons on the first line, its values on the next; a value that means nothing alone (a count, an ID, a capacity) shows its column name from `data-label`.
+- **Tables of rows of one height.** Stops, lines, schedules, trips, disruptions (also in Past activity), ticket types, validations, tickets and staff accounts are tables (`.staff-table`), each row 60 px when its text fits, and the buttons in a last column on the right. Names, codes, stops and emails are shown whole (`.staff-table__text`), wrapping between words, and a row grows when one needs it; a name column keeps 9rem so it does not take one word a line. The first version clamped them to two lines with the whole value as a title, and the owner found stop names cut off. Only free text that can run to paragraphs, a disruption's description, and a note under a name stay clamped. IDs wrap inside a column of 8.5 to 10rem.
+- **Tickets, audit trail, Past activity and Occupancy.** The ticket search and the lookup answer in the same table: type with its purchase time as a note, state, journeys left, validity, and the ticket and owner IDs. The purchase time under the type is shown whole, on one line, the column widening for it; a short type name had left it cut. An audit entry lists its fields and then the saved result under the IDs, whatever the width. Occupancy's time column is "Date".
+- **Boxes.** A box's first heading or text starts at its padding (`.card > :first-child` has no top margin): a heading's own top margin had doubled the space above it, so most staff boxes began 36 px down and the rest 17 px. A box's description is its first line, above its fields (Occupancy). Totals under a filter form keep 1.25rem from its buttons. The ticket lookup is "Look a ticket up".
+- **Counts as a grid.** Every "name: count" figure is a row of equal cells, each name above its value (`StatGrid`): Past activity's trips (total, scheduled, cancelled, withdrawn) and validations (total, accepted, rejected), the Validations screen's totals, announced as they change, and a trip's current occupancy, capacity and available places.
+- **The disruption form's trips.** The trips of a line on a day are searched by departure time and shown 15 at a time with Show more, as the other lists (TD-011, TD-014). The search sits inside the disruption's form, which cannot hold a form, so it is a search group whose Enter and button search without registering the disruption. Edit and the confirmations open in a row under the item (`RowPanel`), one at a time (`useRowPanel`); its button says Edit or Deactivate, is named after its item, and has `aria-expanded`, with `aria-controls` while open. Show more skips these rows when moving focus (TD-011). A trip's capacity field and its Save are in two cells joined by the `form` attribute.
+- **Tables on phones.** Below 48rem a row of five to seven columns does not fit: names broke mid-word and the buttons slid out of view. Every row is then a block of one shape: the item's name on the left of the first line and its state (`.staff-table__status`) at the right edge, so the states of a list form one column; then its values; then its buttons, on a last line at the right. A value that means nothing alone (a count, an ID, a capacity) shows its column name from `data-label`. The state stays level with the name's first line when the name wraps.
 - **The disruption form's lines.** A line's choice takes the list's width, with its text indented under its own start, rather than wrapping at 14rem.
 
 `.table-scroll` is positioned, so the visually hidden heading of the buttons' column stays inside it: without it the heading widened the page on phones. Only the validations table, which can scroll sideways, is a named focusable region; the others would repeat their card's name.
@@ -396,8 +407,57 @@ At the owner's review of the staff area:
 Alternatives:
 
 - **Keep the staff link in the account menu.** Rejected by the owner: it is the staff's main work, and the other areas are in the primary navigation.
-- **A sticky grid on phones too.** Rejected: four rows of tiles over a third of a phone's window.
+- **System status as a thirteenth tile.** The first version, before Staff accounts arrived from main. With thirteen, no column count fills whole rows; the owner chose to drop the tile.
+- **A grid always in view on phones.** Rejected: four rows of tiles over a third of a phone's window.
+- **A grid that scrolls away on phones.** The first version. The owner asked for it to come back on scrolling up, as the top bar does.
 - **Phone tables scrolling sideways.** The first version: the buttons were out of view and the first column a word wide.
+- **The state right after the name on phones.** The first version of the ordering: the owner found the tags at a different place on each row, aligned with nothing.
+- **Names clamped, with the whole value as a title.** The first version. A title is not shown on touch screens or to the keyboard, and the owner could not read the stops.
+
+### TD-018: Password fields can be shown, and sign-up asks for the password twice
+
+Implements: FR-ACC-01, NFR-USA-01, NFR-USA-03
+
+At the owner's request:
+
+- **A show button inside the box.** The password fields of sign-in, sign-up, the password change (current and new) and a new staff account are `PasswordInput` (`web/src/shell/PasswordInput.tsx`): the input and, on its right inside the border, a button with an eye. Its name stays "Show password" and `aria-pressed` says whether it is shown, so a screen reader hears one control that toggles. The input keeps room on its right for the button, and its type turns to `text` while shown. The button is not a submit.
+- **Typed twice at sign-up.** "Repeat the password" follows the password. If they differ, nothing is sent and the form says so; both fields keep what was typed, so the person can see which to fix.
+- **No show button on a repeat or a confirmation.** The repeat exists to catch a typo made without looking; showing it would invite copying the first field by eye.
+
+Alternatives:
+
+- **A show checkbox under the form.** Rejected: the owner asked for the button inside the box, the pattern of most sign-in screens.
+- **The repeat with its own button.** Rejected as above.
+
+### TD-021: Answers where the action happened, and what a full walkthrough found
+
+Implements: FR-NET-01, FR-NET-02, FR-TKT-09, FR-OCC-03, FR-DIS-01, FR-SUB-02, FR-VAL-01, FR-ACC-02, FR-ACC-03, FR-NET-04, NFR-USA-01
+
+Claude Code went through every operation in a visible browser for the owner, then fixed what the walkthrough found and what the owner added:
+
+- **A row's answer under its row.** Edit, Deactivate, Reactivate and Save capacity on a list row showed their answer in the create box above the list. Staff scrolled down to the row saw nothing happen, even for "This stop is still in use". `useStaffWrite` now takes `at`, the row's id: its answer shows in a full-width row right under that row (`RowFeedback`), and the create box shows only answers about no row. This applies to stops, lines, ticket types and trips. A subscription's failed Pause or Remove already belonged to its item and now shows in the same kind of row.
+- **Subscriptions as a table.** The followed lines, stops and trips are a table like the other lists: Following, Type, Notifications (a state tag) and the buttons. On phones each row has the staff lists' shape (TD-017).
+- **Message boxes spaced on both sides.** The green, red and yellow boxes had a bottom margin only, so a box shown after a form or a link touched it: 0 px under the ticket type and disruption forms, 2 px under a schedule's back link. Paragraphs inside some boxes kept their margins, leaving 25 px above the text and 9 px below. Every box now has 0.75rem above it as well, except inside a stack whose gap already spaces it, and its first and last children have no outer margin.
+- **Every missing field at once.** The disruption form stopped at the first broken rule, so an empty form took several sends to complete. `disruptionBody` returns every broken rule in the form's order, and the form lists them under "Fix these before sending:".
+- **A wrong current password keeps the new one.** add-web-password-change TD-002 cleared all three fields after any answer. A wrong current password now clears only that field: nothing was changed, and the new password need not be typed twice again. Any other answer still clears all three, as the change may have been made.
+- **Boarding waits for a trip.** With no trip of the line running, the board form said so and left the passenger to choose the line again. It now reads the line's trips again every 30 s while the tab is shown, and has a Check again button.
+- **Signing out leaves screens that need an account.** Signing out on a staff screen, Subscriptions or Notifications left a refusal on screen. It now goes to the home page; other screens stay where they are.
+- **Publishing says which departures get no trip.** Core generates no trip whose first stop is already past (TD-004 of the schedule planner). The publish question now says so, because a schedule published at noon for a day starting at 06:00 has no morning trips.
+- **The account screen is "Account".** At the owner's request the sign-in screen is titled "Account" ("Conta"), with "Sign in or create an account." under it. Staff sign in there too.
+
+The walkthrough also found that a Windows checkout (`core.autocrlf`) gives `infra/rabbitmq/load-definitions.sh` CRLF endings. The broker loader then fails on `set -eu\r`, the broker users are never created, and `core-worker` and `notification-worker` never start, so no event reaches notification. A root `.gitattributes` keeps `*.sh` LF on every system. This is outside the web application but blocked the walkthrough.
+
+### TD-020: The account screen in one centred column
+
+Implements: FR-ACC-03, NFR-USA-01
+
+At the owner's review of the account screen, as the staff forms (TD-017): the profile details, the name form and the password form share one centred column of up to 28rem, under left-aligned headings, and each form's button is under its fields on the right. The name has its own heading, "Change name", and its button says what it saves, "Save new name". The first version put Save profile beside the name field (TD-015), which the owner found out of line with the password form under it.
+
+### TD-019: Portuguese of Portugal, in the words a transport app uses
+
+Implements: NFR-USA-04
+
+The owner found "título" for ticket. In pt-PT a ticket is a "bilhete"; "título de transporte" is the legal term, not what a passenger reads. A pass over `pt.ts` changed, besides it: staff to "o staff", the owner's choice over "a equipa" and "o pessoal", search to "Procurar", "você" to "si", capacity to "Capacidade", display name to "Nome de apresentação", and titles to sentence case ("Linhas e paragens", "O seu perfil", "ID de correlação"). The compact disruption note on lines and stops names the effect as a state in both languages, Delayed, Cancelled or Diverted (Atrasada, Cancelada, Desviada), rather than the noun of the disruption's type; the full card keeps the noun. A ticket type's price hint is an example in each language's own decimal separator, "For example: 1.60" and "Por exemplo: 1,60": the field takes either separator (`eurosToCents`).
 
 ## Cross-component interactions
 

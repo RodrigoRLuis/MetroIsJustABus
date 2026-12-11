@@ -1,15 +1,17 @@
 import { useCallback, useState, type FormEvent } from "react";
 import type { Validation, ValidationFilter } from "../api/ticketingAdmin";
 import { Loading, useConsultation } from "../consultation/shared";
-import { formatLisbonDateTime, lisbonDate, lisbonDayRange } from "../format/time";
+import { formatLisbonDateTime, lisbonDate } from "../format/time";
 import { useI18n } from "../i18n";
 import type { TranslationKey } from "../i18n/en";
-import { periodRule, UUID } from "./rules";
+import { UUID } from "./rules";
+import { periodBounds, PeriodFields, type PeriodDraft } from "../shell/Period";
 import {
   LoadMore,
   type Paged,
   StaffReadError,
   StaffTitle,
+  StatGrid,
   TableScroll,
   useStaff,
   useStaffPages,
@@ -37,11 +39,14 @@ export function ValidationsPage() {
     lineId: "",
     tripId: "",
     stopId: "",
-    first: today,
-    last: today,
   });
+  // From today, the end open, by default: either end may be left open, and a day alone is enough (TD-016).
+  const [period, setPeriod] = useState<PeriodDraft>({ fromDay: today, fromTime: "", toDay: "", toTime: "" });
   const [rule, setRule] = useState<TranslationKey | null>(null);
-  const [filter, setFilter] = useState<ValidationFilter>(() => lisbonDayRange(today, today) ?? {});
+  const [filter, setFilter] = useState<ValidationFilter>(() => {
+    const range = periodBounds({ fromDay: today, fromTime: "", toDay: "", toTime: "" });
+    return "rule" in range ? {} : range;
+  });
   const history = useStaffPages<Validation, HistoryPage>(
     useCallback(
       async (tk: string, cursor?: string) => {
@@ -70,12 +75,12 @@ export function ValidationsPage() {
       setRule("staff.rule.ids");
       return;
     }
-    const broken = periodRule(form.first, form.last);
-    setRule(broken);
-    const range = broken ? null : lisbonDayRange(form.first, form.last);
-    if (!range) {
+    const range = periodBounds(period);
+    if ("rule" in range) {
+      setRule(range.rule);
       return;
     }
+    setRule(null);
     setFilter({
       ticketId: ticketId ? ticketId.toLowerCase() : undefined,
       ticketTypeId: form.ticketTypeId || undefined,
@@ -92,16 +97,7 @@ export function ValidationsPage() {
       <StaffTitle>{t("staff.validations.title")}</StaffTitle>
       <section className="card" aria-labelledby="page-heading">
         <form className="form-stack form-stack--wide" onSubmit={submit}>
-          <div className="filter-row">
-            <label className="form-field">
-              <span>{t("staff.validations.from")}</span>
-              <input className="form-input" type="date" value={form.first} onChange={set("first")} />
-            </label>
-            <label className="form-field">
-              <span>{t("staff.validations.to")}</span>
-              <input className="form-input" type="date" value={form.last} onChange={set("last")} />
-            </label>
-          </div>
+          <PeriodFields value={period} onChange={setPeriod} />
           <div className="filter-row">
             <label className="form-field">
               <span>{t("staff.schedules.line")}</span>
@@ -165,10 +161,15 @@ export function ValidationsPage() {
           <Loading />
         ) : (
           <>
-            <p role="status" data-testid="validation-totals">
-              {t("staff.validations.accepted")}: {data.accepted} · {t("staff.validations.rejected")}:{" "}
-              {data.rejected}
-            </p>
+            <StatGrid
+              live
+              testId="validation-totals"
+              items={[
+                [t("staff.activity.total"), data.accepted + data.rejected],
+                [t("staff.validations.accepted"), data.accepted],
+                [t("staff.validations.rejected"), data.rejected],
+              ]}
+            />
             {history.items.length === 0 ? (
               <p>{t("staff.validations.none")}</p>
             ) : (
@@ -190,7 +191,7 @@ export function ValidationsPage() {
                         <th scope="row" className="staff-table__nowrap">
                           {formatLisbonDateTime(v.validated_at, locale)}
                         </th>
-                        <td>
+                        <td className="staff-table__status">
                           <span className={`status-tag status-tag--${v.decision}`}>
                             {t(
                               v.decision === "accepted" ? "staff.validations.acceptedOne" : "staff.validations.rejectedOne"
@@ -198,15 +199,15 @@ export function ValidationsPage() {
                           </span>
                         </td>
                         <td>
-                          <span className="staff-table__clamp">{stopName(v.stop_id)}</span>
+                          <span className="staff-table__text">{stopName(v.stop_id)}</span>
                         </td>
                         <td className="staff-table__nowrap" data-label={t("staff.validations.reason")}>
                           {v.reason_code ?? "—"}
                         </td>
-                        <td className="staff-table__id" data-label={t("staff.tickets.ticketId")}>
+                        <td className="staff-table__id staff-table__id--wrap" data-label={t("staff.tickets.ticketId")}>
                           {v.ticket_id}
                         </td>
-                        <td className="staff-table__id" data-label={t("staff.validations.tripId")}>
+                        <td className="staff-table__id staff-table__id--wrap" data-label={t("staff.validations.tripId")}>
                           {v.trip_id}
                         </td>
                       </tr>

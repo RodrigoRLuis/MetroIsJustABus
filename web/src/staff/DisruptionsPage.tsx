@@ -1,7 +1,7 @@
 import { useCallback, useId, useMemo, useState, type FormEvent } from "react";
 import { toApiError, type ApiError } from "../api/client";
 import type { AdminLine, AdminStop, DisruptionInput, DisruptionPreview } from "../api/coreAdmin";
-import type { Disruption, DisruptionStatus } from "../api/coreNetwork";
+import type { Disruption, DisruptionStatus, Trip } from "../api/coreNetwork";
 import { useResource } from "../api/useResource";
 import {
   disruptionTypeLabel,
@@ -13,6 +13,8 @@ import {
 import { formatLisbonDateTime, lisbonClockTime, lisbonDate, lisbonLocalToUtc } from "../format/time";
 import { useI18n } from "../i18n";
 import type { TranslationKey } from "../i18n/en";
+import { useListSearch } from "../shell/ListSearch";
+import { useShowMore } from "../shell/ShowMore";
 import { disruptionBody, type DisruptionDraft, MAX_DESCRIPTION } from "./rules";
 import {
   LoadMore,
@@ -92,7 +94,7 @@ export function DisruptionTable({
             </th>
             {lineCode && (
               <td data-label={t("staff.disruptions.lines")}>
-                <span className="staff-table__clamp">{d.line_ids.map(lineCode).join(", ") || "—"}</span>
+                <span className="staff-table__text">{d.line_ids.map(lineCode).join(", ") || "—"}</span>
               </td>
             )}
             {withDescription && (
@@ -105,7 +107,7 @@ export function DisruptionTable({
             <td className="staff-table__window">
               <DisruptionWindow disruption={d} />
             </td>
-            <td>
+            <td className="staff-table__status">
               <DisruptionStatusLabel status={d.status} />
             </td>
           </tr>
@@ -174,6 +176,13 @@ function TripPicker({
       [network, lineId, day]
     )
   );
+  const departure = (trip: Trip) =>
+    trip.stops[0] ? lisbonClockTime(trip.stops[0].scheduled_at, trip.service_day).time : "";
+  // A day of a busy line has tens of trips: searched by departure time, and shown in steps (redesign-web-shell TD-011).
+  const search = useListSearch(trips.data, (trip) => departure(trip) || trip.trip_id, t("staff.trips.search"), {
+    nested: true,
+  });
+  const { visible, more, listRef } = useShowMore(search.results, `${lineId} ${day} ${search.query}`);
   const toggle = (tripId: string) => {
     if (single) {
       onChange([tripId]);
@@ -211,21 +220,24 @@ function TripPicker({
       ) : trips.data.length === 0 ? (
         <p>{t("staff.trips.none")}</p>
       ) : (
-        trips.data.map((trip) => {
-          const first = trip.stops[0];
-          const departure = first ? lisbonClockTime(first.scheduled_at, trip.service_day).time : "";
-          return (
-            <label key={trip.trip_id} className="form-field--inline">
-              <input
-                type={single ? "radio" : "checkbox"}
-                name={single ? "delay-trip" : undefined}
-                checked={selected.includes(trip.trip_id)}
-                onChange={() => toggle(trip.trip_id)}
-              />{" "}
-              {t("staff.trips.trip")} {departure}
-            </label>
-          );
-        })
+        <>
+          {search.form}
+          {search.noMatch}
+          <div className="choice-list__items" ref={listRef}>
+            {visible.map((trip) => (
+              <label key={trip.trip_id} className="form-field--inline">
+                <input
+                  type={single ? "radio" : "checkbox"}
+                  name={single ? "delay-trip" : undefined}
+                  checked={selected.includes(trip.trip_id)}
+                  onChange={() => toggle(trip.trip_id)}
+                />{" "}
+                {t("staff.trips.trip")} {departure(trip)}
+              </label>
+            ))}
+          </div>
+          {more}
+        </>
       )}
     </fieldset>
   );
@@ -339,7 +351,7 @@ function DisruptionForm({
   const active = lines.filter((line) => line.status === "active");
   const [draft, setDraft] = useState<DisruptionDraft>(emptyDraft);
   const [tripStops, setTripStops] = useState<Array<{ sequence: number; stop_id: string }>>([]);
-  const [rule, setRule] = useState<TranslationKey | null>(null);
+  const [rules, setRules] = useState<TranslationKey[]>([]);
   const [preview, setPreview] = useState<DisruptionPreview | null>(null);
   const [previewError, setPreviewError] = useState<ApiError | null>(null);
   const [previewing, setPreviewing] = useState(false);
@@ -352,7 +364,7 @@ function DisruptionForm({
   };
   const checked = () => {
     const result = disruptionBody(draft, lisbonLocalToUtc);
-    setRule("rule" in result ? result.rule : null);
+    setRules("rules" in result ? result.rules : []);
     return "body" in result ? result.body : null;
   };
   const nameOf = (stopId: string) => stops.find((s) => s.stop_id === stopId)?.name ?? stopId;
@@ -507,10 +519,20 @@ function DisruptionForm({
         </>
       )}
 
-      {rule && (
+      {rules.length === 1 && (
         <p className="feedback-error" role="alert">
-          {t(rule)}
+          {t(rules[0])}
         </p>
+      )}
+      {rules.length > 1 && (
+        <div className="feedback-error" role="alert">
+          <p>{t("staff.rule.several")}</p>
+          <ul className="feedback-list">
+            {rules.map((key) => (
+              <li key={key}>{t(key)}</li>
+            ))}
+          </ul>
+        </div>
       )}
       {previewError && <StaffReadError error={previewError} onRetry={() => void runPreview()} />}
       {preview && (

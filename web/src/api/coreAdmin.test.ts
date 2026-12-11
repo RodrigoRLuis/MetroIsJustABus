@@ -98,7 +98,7 @@ describe("CoreAdminClient", () => {
     const admin = clientWith(fetchMock);
 
     const result = admin.publishSchedule("jwt-staff", SCHEDULE_ID).catch((error: unknown) => error);
-    // TD-002: a publication may write 90 days of trips, so a write waits 10 s.
+    // TD-002: a staff write waits 10 s.
     await vi.advanceTimersByTimeAsync(9999);
     expect(fetchMock.mock.calls[0][1]?.signal?.aborted).toBe(false);
     await vi.advanceTimersByTimeAsync(1);
@@ -152,5 +152,63 @@ describe("CoreAdminClient", () => {
     expect(calls[3].headers["Idempotency-Key"]).toBe("key-1");
     expect(calls[2].headers["Idempotency-Key"]).toBeUndefined();
     expect(calls[4].body).toEqual({ ends_at: "2026-12-08T22:00:00Z" });
+  });
+
+  it("test_fr_acc_04_staff_account_client_calls", async () => {
+    const account = {
+      account_id: "3c6e9f2a-4b7d-4e1a-9c8f-5d2b7a0e3f61",
+      email: "rui@example.org",
+      display_name: "Rui",
+      role: "staff",
+      created_at: "2026-12-10T09:00:00Z",
+    };
+    const fetchMock = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) =>
+      init?.method === "POST"
+        ? new Response(JSON.stringify(account), { status: 201 })
+        : new Response(JSON.stringify({ items: [account] }), { status: 200 })
+    );
+    const admin = clientWith(fetchMock);
+    const input = { email: "rui@example.org", password: "correct-horse-battery", display_name: "Rui" };
+
+    expect(await admin.listStaffAccounts("jwt-staff")).toEqual([account]);
+    expect(await admin.createStaffAccount("jwt-staff", input)).toEqual(account);
+
+    const calls = fetchMock.mock.calls.map(([url, init]) => ({
+      request: `${init?.method} ${String(url)}`,
+      headers: init?.headers as Record<string, string>,
+      body: typeof init?.body === "string" ? JSON.parse(init.body) : undefined,
+    }));
+    expect(calls.map((c) => c.request)).toEqual([
+      "GET http://core/api/v1/admin/accounts?role=staff",
+      "POST http://core/api/v1/admin/accounts",
+    ]);
+    expect(calls.every((c) => c.headers.Authorization === "Bearer jwt-staff")).toBe(true);
+    // The contract takes exactly these three fields and no role (TD-001 of add-staff-account-creation).
+    expect(calls[1].body).toEqual(input);
+    expect(calls[1].headers["Idempotency-Key"]).toBeUndefined();
+  });
+
+  it("test_nfr_com_05_staff_account_creation_sent_once_with_10_s_timeout", async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi.fn(
+      (_url: RequestInfo | URL, init?: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () =>
+            reject(Object.assign(new Error("aborted"), { name: "AbortError" }))
+          );
+        })
+    );
+    const admin = clientWith(fetchMock);
+
+    const result = admin
+      .createStaffAccount("jwt-staff", { email: "rui@example.org", password: "x".repeat(12), display_name: "Rui" })
+      .catch((error: unknown) => error);
+    await vi.advanceTimersByTimeAsync(9999);
+    expect(fetchMock.mock.calls[0][1]?.signal?.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+
+    expect(await result).toMatchObject({ code: "REQUEST_TIMEOUT", status: 0 });
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });

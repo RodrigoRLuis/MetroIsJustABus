@@ -18,19 +18,48 @@ export function matchesQuery(text: string, query: string): boolean {
 /**
  * The search form above a list (TD-014). It stays under the top bar while the page scrolls (styles.css), so a long
  * list is searched without scrolling back up. The search runs on submit, as the stops search on the server does.
+ * nested is for a list inside another form, such as the trips of a disruption: a form cannot hold a form, so it is a
+ * search group whose Enter and button search without submitting the outer form, and it does not stick.
  */
 export function ListSearch({
   label,
   value,
   onChange,
   onSubmit,
+  nested = false,
 }: {
   label: string;
   value: string;
   onChange: (value: string) => void;
   onSubmit: () => void;
+  nested?: boolean;
 }) {
   const { t } = useI18n();
+  if (nested) {
+    return (
+      <div className="search-form" role="search">
+        <label className="form-field">
+          <span>{label}</span>
+          <input
+            className="form-input"
+            type="search"
+            maxLength={200}
+            value={value}
+            onChange={(e) => onChange(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                onSubmit();
+              }
+            }}
+          />
+        </label>
+        <button type="button" className="btn-primary" onClick={onSubmit}>
+          {t("consult.search")}
+        </button>
+      </div>
+    );
+  }
   return (
     <form
       className="search-form search-form--sticky"
@@ -65,7 +94,8 @@ export function ListSearch({
 export function useListSearch<T>(
   items: readonly T[] | null | undefined,
   textOf: (item: T) => string,
-  label: string
+  label: string,
+  { nested = false }: { nested?: boolean } = {}
 ): { results: readonly T[] | null; query: string; form: ReactNode; noMatch: ReactNode } {
   const { t } = useI18n();
   const [input, setInput] = useState("");
@@ -75,7 +105,9 @@ export function useListSearch<T>(
     // textOf is usually an inline function: the items and the query decide the result.
     [items, query]
   );
-  const form = <ListSearch label={label} value={input} onChange={setInput} onSubmit={() => setQuery(input.trim())} />;
+  const form = (
+    <ListSearch label={label} value={input} onChange={setInput} onSubmit={() => setQuery(input.trim())} nested={nested} />
+  );
   const noMatch =
     query && results && results.length === 0 && items && items.length > 0 ? (
       <p role="status">{t("list.noMatch")}</p>

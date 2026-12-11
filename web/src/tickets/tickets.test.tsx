@@ -99,7 +99,7 @@ describe("Ticket screens", () => {
     expect(ticketingCalls(fetchMock, "/api/v1/tickets")).toHaveLength(0);
 
     fireEvent.click(buySingle);
-    expect(screen.getByRole("heading", { level: 2, name: "Passenger Account" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 2, name: "Account" })).toBeInTheDocument();
     expect(ticketingCalls(fetchMock, "/api/v1/tickets")).toHaveLength(0);
   });
 
@@ -249,6 +249,43 @@ describe("Ticket screens", () => {
     expect(window.sessionStorage.getItem(PENDING)).toBeNull();
   });
 
+  it("test_fr_tkt_05_reconcile_purchase_and_start_a_new_intent", async () => {
+    const fetchMock = renderTickets(
+      purchaseAnswers(
+        () => errorResponse("PURCHASE_RECONCILIATION_REQUIRED", 503),
+        () => errorResponse("DEPENDENCY_UNAVAILABLE", 503),
+        () => errorResponse("PURCHASE_CANCELLED", 422),
+        () => json(PURCHASE, 201)
+      ),
+      tokenFor(PASSENGER_ID)
+    );
+
+    await buy("Single journey", "€1.60");
+    expect(await screen.findByText(/This purchase needs manual review/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Buy Day pass" })).toBeDisabled();
+    const saved = window.sessionStorage.getItem(PENDING);
+    expect(saved).not.toBeNull();
+    expect(purchases(fetchMock)).toHaveLength(1);
+
+    fireEvent.click(screen.getByRole("button", { name: "Retry purchase" }));
+    expect(await screen.findByText(/The ticket may already have been issued/)).toBeInTheDocument();
+    expect(window.sessionStorage.getItem(PENDING)).toBe(saved);
+    expect(screen.getByRole("button", { name: "Buy Day pass" })).toBeDisabled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Retry purchase" }));
+    expect(await screen.findByText(/Your purchase was cancelled/)).toBeInTheDocument();
+    expect(window.sessionStorage.getItem(PENDING)).toBeNull();
+    const [first, retry, cancelled] = purchases(fetchMock);
+    for (const call of [retry, cancelled]) {
+      expect(call.headers["Idempotency-Key"]).toBe(first.headers["Idempotency-Key"]);
+      expect(call.body).toEqual(first.body);
+    }
+
+    await buy("Single journey", "€1.60");
+    expect(await screen.findByText(/Ticket purchased/)).toBeInTheDocument();
+    expect(purchases(fetchMock)[3].headers["Idempotency-Key"]).not.toBe(first.headers["Idempotency-Key"]);
+  });
+
   it("test_fr_tkt_05_unconfirmed_purchase_cannot_be_dismissed_or_bought_again", async () => {
     // The first request may have committed in Ticketing, so a second key could issue a second ticket.
     const fetchMock = renderTickets(
@@ -329,7 +366,7 @@ describe("Ticket screens", () => {
     const fetchMock = renderTickets(ticketingFetch(), tokenFor(STAFF_ID, "staff"));
 
     expect(await screen.findByRole("heading", { name: "Single journey" })).toBeInTheDocument();
-    expect(screen.getByRole("note")).toHaveTextContent("Buying tickets needs a passenger account.");
+    expect(screen.getByRole("note")).toHaveTextContent("Buying tickets is only possible using a passenger account.");
     expect(screen.queryByRole("button", { name: /^Buy/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "My tickets" })).not.toBeInTheDocument();
     expect(ticketingCalls(fetchMock, "/api/v1/tickets")).toHaveLength(0);

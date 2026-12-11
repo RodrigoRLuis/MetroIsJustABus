@@ -332,12 +332,20 @@ describe("Boarding with a ticket", () => {
   });
 
   it("test_fr_val_01_no_running_trip_message", async () => {
-    renderTickets(boardingFetch());
+    const fetchMock = renderTickets(boardingFetch());
     fireEvent.click(await screen.findByRole("button", { name: "Board Day pass" }));
     const panel = screen.getByRole("group", { name: "Board with Day pass" });
     await choose(within(panel).getByLabelText("Line"), LINE_3);
-    expect(await within(panel).findByText("No trip of this line is running now.")).toBeInTheDocument();
+    expect(await within(panel).findByText(/^No trip of this line is running now\./)).toBeInTheDocument();
     expect(within(panel).getByRole("button", { name: "Validate" })).toBeDisabled();
+
+    // Check again reads the line's trips once more, keeping the message in place meanwhile.
+    const tripReads = () =>
+      fetchMock.mock.calls.filter(([input]) => new URL(String(input)).pathname === "/api/v1/trips").length;
+    const before = tripReads();
+    fireEvent.click(within(panel).getByRole("button", { name: "Check again" }));
+    await waitFor(() => expect(tripReads()).toBe(before + 1));
+    expect(within(panel).getByText(/^No trip of this line is running now\./)).toBeInTheDocument();
   });
 
   it("test_nfr_dat_03_boarding_reads_yesterday_and_today", async () => {

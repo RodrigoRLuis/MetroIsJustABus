@@ -6,7 +6,7 @@ import { SESSION_STORAGE_KEY } from "../auth/AuthContext";
 import { json } from "../test/networkFixtures";
 import { notificationFetch, renderAt } from "../test/notificationFixtures";
 import { PASSENGER_ID, STAFF_ID, tokenFor } from "../test/ticketFixtures";
-import { badgeText, initials, logoSource } from "./Shell";
+import { badgeText, initials, logoSource, needsAccount } from "./Shell";
 
 const passenger = tokenFor(PASSENGER_ID);
 const staff = tokenFor(STAFF_ID, "staff");
@@ -82,7 +82,7 @@ describe("Top bar account control", () => {
     expect(screen.getByRole("heading", { level: 2, name: "System status" })).toBeInTheDocument();
 
     fireEvent.click(signIn);
-    expect(screen.getByRole("heading", { level: 2, name: "Passenger Account" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 2, name: "Account" })).toBeInTheDocument();
   });
 
   it("test_fr_acc_03_passenger_account_menu", async () => {
@@ -91,18 +91,18 @@ describe("Top bar account control", () => {
     const avatar = await screen.findByRole("button", { name: "Account menu for Ana Maria Silva" });
     expect(avatar).toHaveTextContent("AM");
     expect(avatar).toHaveAttribute("aria-expanded", "false");
-    expect(screen.queryByRole("link", { name: "Settings" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Account Settings" })).not.toBeInTheDocument();
 
     fireEvent.click(avatar);
     expect(avatar).toHaveAttribute("aria-expanded", "true");
-    expect(panelLinks()).toEqual(["Settings", "Subscriptions", "System status"]);
+    expect(panelLinks()).toEqual(["Account Settings", "Subscriptions", "System status"]);
     const panel = document.getElementById(avatar.getAttribute("aria-controls")!)!;
     expect(within(panel).getByRole("group", { name: "Language" })).toBeInTheDocument();
     expect(within(panel).getByRole("group", { name: "Theme" })).toBeInTheDocument();
     expect(within(panel).getByRole("button", { name: "Sign out" })).toBeInTheDocument();
 
     // A choice navigates and closes the menu.
-    fireEvent.click(within(panel).getByRole("link", { name: "Settings" }));
+    fireEvent.click(within(panel).getByRole("link", { name: "Account Settings" }));
     expect(avatar).toHaveAttribute("aria-expanded", "false");
     expect(screen.getByRole("heading", { level: 2, name: "Your Profile" })).toBeInTheDocument();
 
@@ -124,11 +124,35 @@ describe("Top bar account control", () => {
 
     fireEvent.click(avatar);
     // The staff area is in the primary navigation, so the menu does not repeat it (TD-017).
-    expect(panelLinks()).toEqual(["Settings", "System status"]);
+    expect(panelLinks()).toEqual(["Account Settings", "System status"]);
     fireEvent.click(screen.getByRole("link", { name: "Operations" }));
     expect(screen.getByRole("heading", { level: 2, name: "Staff Operations" })).toBeInTheDocument();
-    // The staff area links the System status screen.
-    expect(screen.getByRole("navigation", { name: "Staff sections" })).toHaveTextContent("System status");
+    // System status is in this menu for everyone, so the staff sections hold the twelve staff screens.
+    const sections = screen.getByRole("navigation", { name: "Staff sections" });
+    expect(within(sections).getAllByRole("link")).toHaveLength(12);
+    expect(sections).toHaveTextContent("Staff accounts");
+    expect(sections).not.toHaveTextContent("System status");
+  });
+
+  it("test_fr_acc_02_sign_out_leaves_account_only_screens", async () => {
+    renderAt("/staff/stops", withAccount("Rui", "staff"), staff);
+    const avatar = await screen.findByRole("button", { name: "Account menu for Rui" });
+    fireEvent.click(avatar);
+    const panel = document.getElementById(avatar.getAttribute("aria-controls")!)!;
+    fireEvent.click(within(panel).getByRole("button", { name: "Sign out" }));
+    // Home, not the staff area's refusal (TD-021).
+    expect(window.location.pathname).toBe("/");
+    expect(screen.getByRole("heading", { name: "Welcome to MetroIsJustABus" })).toBeInTheDocument();
+    expect(screen.queryByText("Staff access required")).not.toBeInTheDocument();
+  });
+
+  it("test_fr_acc_02_needs_account_screens", () => {
+    for (const path of ["/staff", "/staff/lines", "/subscriptions", "/notifications"]) {
+      expect(needsAccount(path)).toBe(true);
+    }
+    for (const path of ["/", "/lines", "/stops/abc", "/tickets", "/tickets/mine", "/account", "/staffing"]) {
+      expect(needsAccount(path)).toBe(false);
+    }
   });
 
   it("test_nfr_usa_03_account_menu_keyboard_and_outside_press", async () => {
@@ -141,7 +165,7 @@ describe("Top bar account control", () => {
 
     fireEvent.click(avatar);
     expect(panel()).toBeVisible();
-    within(panel()).getByRole("link", { name: "Settings" }).focus();
+    within(panel()).getByRole("link", { name: "Account Settings" }).focus();
     fireEvent.keyDown(document, { key: "Escape" });
     expect(avatar).toHaveAttribute("aria-expanded", "false");
     expect(panel()).not.toBeVisible();

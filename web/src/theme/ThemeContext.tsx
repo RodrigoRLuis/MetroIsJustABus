@@ -50,6 +50,8 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", theme);
+    // The tab icon follows too, as theme-init.js set it at load (redesign-web-shell TD-013).
+    document.getElementById("app-icon")?.setAttribute("href", `/brand/logo-${theme}.svg`);
   }, [theme]);
 
   const setChoice = useCallback((next: ThemeChoice) => {

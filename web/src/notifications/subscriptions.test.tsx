@@ -32,6 +32,10 @@ function around(
 
 const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
 
+/** A subscription row's Type cell and its notifications state tag. */
+const typeOf = (row: HTMLElement) => row.querySelector<HTMLElement>('td[data-label="Type"]')!;
+const stateOf = (row: HTMLElement) => row.querySelector<HTMLElement>(".status-tag")!;
+
 describe("Subscriptions screen", () => {
   beforeEach(() => {
     window.sessionStorage.clear();
@@ -43,14 +47,22 @@ describe("Subscriptions screen", () => {
 
     const items = await screen.findAllByTestId("subscription");
     await waitFor(() => expect(items[2]).toHaveTextContent("Line 3 · 07:15 · 2026-12-07"));
+    // A table like the other lists, one row each (TD-021).
+    expect(screen.getAllByRole("columnheader").map((header) => header.textContent)).toEqual([
+      "Following",
+      "Type",
+      "Notifications",
+      "Actions",
+    ]);
+    expect(items.every((item) => item.tagName === "TR")).toBe(true);
     expect(items[0]).toHaveTextContent("3 Praça do Comércio - Alcântara");
-    expect(items[0]).toHaveTextContent("TypeLine");
-    expect(items[0]).toHaveTextContent("NotificationsOn");
+    expect(typeOf(items[0])).toHaveTextContent("Line");
+    expect(stateOf(items[0])).toHaveTextContent("On");
     expect(within(items[0]).getByRole("link")).toHaveAttribute("href", `/lines/${SUB_LINE.target_id}`);
     expect(items[1]).toHaveTextContent("Cais do Sodré");
-    expect(items[1]).toHaveTextContent("TypeStop");
-    expect(items[1]).toHaveTextContent("NotificationsPaused");
-    expect(items[2]).toHaveTextContent("TypeTrip");
+    expect(typeOf(items[1])).toHaveTextContent("Stop");
+    expect(stateOf(items[1])).toHaveTextContent("Paused");
+    expect(typeOf(items[2])).toHaveTextContent("Trip");
     expect(within(items[2]).getByRole("link")).toHaveAttribute("href", `/trips/${SUB_TRIP.target_id}`);
 
     const [list] = notificationCalls(fetchMock, "/api/v1/subscriptions");
@@ -71,7 +83,7 @@ describe("Subscriptions screen", () => {
     fireEvent.change(box, { target: { value: "trip" } });
     fireEvent.click(screen.getByRole("button", { name: "Search" }));
     expect(screen.getAllByTestId("subscription")).toHaveLength(1);
-    expect(screen.getByTestId("subscription")).toHaveTextContent("TypeTrip");
+    expect(typeOf(screen.getByTestId("subscription"))).toHaveTextContent("Trip");
 
     // The notifications are in the top bar's bell, not a link here; Save preferences is on the right (TD-015).
     expect(screen.queryByRole("link", { name: "See your notifications" })).not.toBeInTheDocument();
@@ -142,9 +154,9 @@ describe("Subscriptions screen", () => {
 
     const [line, stop] = await screen.findAllByTestId("subscription");
     fireEvent.click(within(line).getByRole("button", { name: "Pause" }));
-    await waitFor(() => expect(line).toHaveTextContent("NotificationsPaused"));
+    await waitFor(() => expect(stateOf(line)).toHaveTextContent("Paused"));
     fireEvent.click(within(stop).getByRole("button", { name: "Resume" }));
-    await waitFor(() => expect(stop).toHaveTextContent("NotificationsOn"));
+    await waitFor(() => expect(stateOf(stop)).toHaveTextContent("On"));
     fireEvent.click(within(line).getByRole("button", { name: "Remove" }));
     await waitFor(() => expect(screen.getAllByTestId("subscription")).toHaveLength(2));
 
@@ -176,13 +188,14 @@ describe("Subscriptions screen", () => {
 
     const [line] = await screen.findAllByTestId("subscription");
     fireEvent.click(within(line).getByRole("button", { name: "Pause" }));
-    const alert = await within(line).findByRole("alert");
+    // A failed action shows in the row right under its subscription (TD-021).
+    const alert = await waitFor(() => within(line.nextElementSibling as HTMLElement).getByRole("alert"));
     expect(alert).toHaveTextContent("cid-pause");
-    expect(line).toHaveTextContent("NotificationsOn");
+    expect(stateOf(line)).toHaveTextContent("On");
 
     down = false;
     fireEvent.click(within(alert).getByRole("button", { name: "Retry" }));
-    await waitFor(() => expect(line).toHaveTextContent("NotificationsPaused"));
+    await waitFor(() => expect(stateOf(line)).toHaveTextContent("Paused"));
     expect(within(line).queryByRole("alert")).not.toBeInTheDocument();
   });
 
@@ -204,9 +217,9 @@ describe("Subscriptions screen", () => {
     await waitFor(() =>
       items.forEach((item) => expect(item).toHaveTextContent("Name not available right now"))
     );
-    expect(items[0]).toHaveTextContent("TypeLine");
+    expect(typeOf(items[0])).toHaveTextContent("Line");
     fireEvent.click(within(items[0]).getByRole("button", { name: "Pause" }));
-    await waitFor(() => expect(items[0]).toHaveTextContent("NotificationsPaused"));
+    await waitFor(() => expect(stateOf(items[0])).toHaveTextContent("Paused"));
   });
 
   it("test_fr_sub_02_item_no_longer_in_service", async () => {

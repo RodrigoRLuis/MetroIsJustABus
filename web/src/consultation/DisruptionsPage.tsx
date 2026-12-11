@@ -1,11 +1,12 @@
 import { useCallback, useState, type FormEvent } from "react";
 import { instant, type Disruption, type DisruptionStatus } from "../api/coreNetwork";
 import { useResource } from "../api/useResource";
-import { formatLisbonDateTime, lisbonLocalToUtc, nextDay } from "../format/time";
+import { formatLisbonDateTime } from "../format/time";
 import { useI18n } from "../i18n";
 import type { TranslationKey } from "../i18n/en";
 import { disruptionTypeLabel, ErrorNotice, Loading, useConsultation } from "./shared";
 import { matchesQuery } from "../shell/ListSearch";
+import { periodInstants } from "../shell/Period";
 import { useShowMore } from "../shell/ShowMore";
 
 const STATUS_KEY: Record<DisruptionStatus, TranslationKey> = {
@@ -24,27 +25,8 @@ export function startsWithin(disruption: Disruption, from: string | null, to: st
   return (from === null || start >= instant(from)) && (to === null || start <= instant(to));
 }
 
-/**
- * The period's ends as UTC instants, from Lisbon days and optional times (TD-016). A day alone is enough: From
- * starts at its 00:00 and To ends with its last moment, so "To 11 December" includes all of the 11th. An empty
- * day leaves that end open; a time without its day is ignored.
- */
-export function periodInstants(
-  fromDay: string,
-  fromTime: string,
-  toDay: string,
-  toTime: string
-): { fromAt: string | null; toAt: string | null } {
-  const fromAt = fromDay ? lisbonLocalToUtc(`${fromDay}T${fromTime || "00:00"}`) : null;
-  let toAt: string | null = null;
-  if (toDay && toTime) {
-    toAt = lisbonLocalToUtc(`${toDay}T${toTime}`);
-  } else if (toDay) {
-    const nextMidnight = lisbonLocalToUtc(`${nextDay(toDay)}T00:00`);
-    toAt = nextMidnight ? new Date(instant(nextMidnight) - 1).toISOString() : null;
-  }
-  return { fromAt, toAt };
-}
+// The period rule is shared with the staff searches (redesign-web-shell TD-016, TD-017).
+export { periodInstants };
 
 interface DisruptionSearch {
   words: string;

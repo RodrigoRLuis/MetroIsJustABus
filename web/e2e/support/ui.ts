@@ -7,7 +7,8 @@ export async function signIn(page: Page, credentials: Credentials) {
   await page.goto("/account");
   await page.getByRole("tab", { name: "Sign in" }).click();
   await page.getByLabel("Email").fill(credentials.email);
-  await page.getByLabel("Password").fill(credentials.password);
+  // Exact: the field's "Show password" button would match the word too (redesign-web-shell TD-018).
+  await page.getByLabel("Password", { exact: true }).fill(credentials.password);
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(page.getByRole("heading", { level: 2, name: "Your Profile" })).toBeVisible();
 }
@@ -20,7 +21,7 @@ export async function goTo(page: Page, linkName: string) {
     .click();
 }
 
-/** Opens the signed-in account menu and follows one of its links: Settings or Subscriptions. */
+/** Opens the signed-in account menu and follows one of its links: Account Settings or Subscriptions. */
 export async function openFromAccountMenu(page: Page, linkName: string) {
   await page.getByRole("button", { name: /^Account menu/ }).click();
   await page.getByRole("link", { name: linkName, exact: true }).click();

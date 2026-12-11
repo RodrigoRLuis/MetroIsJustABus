@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { instant, type Disruption, type Line, type Stop } from "../api/coreNetwork";
 import { type ApiError, toApiError } from "../api/client";
 import { EVENT_TYPES, type EventType, type Subscription, type TargetType } from "../api/notification";
@@ -152,6 +152,12 @@ function TripName({
   );
 }
 
+const SUBSCRIPTION_COLUMNS = 4;
+
+/**
+ * One followed line, stop or trip as a table row like the other lists: its name, its type, whether it notifies
+ * and its buttons; a failed action shows in a row right under it (redesign-web-shell TD-021).
+ */
 function SubscriptionItem({
   subscription,
   lines,
@@ -166,19 +172,31 @@ function SubscriptionItem({
   const { t } = useI18n();
   const { busy, failure, act, retry } = useSubscriptionAction();
   return (
-    <li data-testid="subscription">
-      <h3>
-        <TargetName subscription={subscription} lines={lines} stops={stops} disruptions={disruptions} />
-      </h3>
-      <dl className="profile-list">
-        <dt>{t("subs.type")}</dt>
-        <dd>{t(TARGET_KEY[subscription.target_type])}</dd>
-        <dt>{t("subs.state")}</dt>
-        <dd>{t(subscription.active ? "subs.active" : "subs.paused")}</dd>
-      </dl>
-      <SubscriptionActions subscription={subscription} removeLabel="subs.remove" busy={busy} act={act} />
-      {failure && <NotificationError error={failure.error} onRetry={retry} />}
-    </li>
+    <Fragment>
+      <tr data-testid="subscription">
+        <th scope="row">
+          <span className="staff-table__text">
+            <TargetName subscription={subscription} lines={lines} stops={stops} disruptions={disruptions} />
+          </span>
+        </th>
+        <td data-label={t("subs.type")}>{t(TARGET_KEY[subscription.target_type])}</td>
+        <td className="staff-table__status">
+          <span className={`status-tag status-tag--${subscription.active ? "active" : "draft"}`}>
+            {t(subscription.active ? "subs.active" : "subs.paused")}
+          </span>
+        </td>
+        <td className="staff-table__actions">
+          <SubscriptionActions subscription={subscription} removeLabel="subs.remove" busy={busy} act={act} />
+        </td>
+      </tr>
+      {failure && (
+        <tr className="staff-table__panel staff-table__feedback" data-row-panel="">
+          <td colSpan={SUBSCRIPTION_COLUMNS}>
+            <NotificationError error={failure.error} onRetry={retry} />
+          </td>
+        </tr>
+      )}
+    </Fragment>
   );
 }
 
@@ -335,17 +353,33 @@ export function SubscriptionsPage() {
           <>
             {search.form}
             {shownSubscriptions.length === 0 && search.noMatch}
-            <ul ref={shownSubscriptionsRef} className="item-list subscription-list">
-              {shownSubscriptions.map((subscription) => (
-                <SubscriptionItem
-                  key={subscription.subscription_id}
-                  subscription={subscription}
-                  lines={lines}
-                  stops={stops}
-                  disruptions={disruptions.data}
-                />
-              ))}
-            </ul>
+            {shownSubscriptions.length > 0 && (
+              <div className="table-scroll">
+                <table className="data-table staff-table subscription-table">
+                  <thead>
+                    <tr>
+                      <th scope="col">{t("subs.col.following")}</th>
+                      <th scope="col">{t("subs.type")}</th>
+                      <th scope="col">{t("subs.state")}</th>
+                      <th scope="col" className="staff-table__actions">
+                        <span className="visually-hidden">{t("staff.col.actions")}</span>
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody ref={shownSubscriptionsRef}>
+                    {shownSubscriptions.map((subscription) => (
+                      <SubscriptionItem
+                        key={subscription.subscription_id}
+                        subscription={subscription}
+                        lines={lines}
+                        stops={stops}
+                        disruptions={disruptions.data}
+                      />
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
             {shownSubscriptionsMore}
           </>
         )}

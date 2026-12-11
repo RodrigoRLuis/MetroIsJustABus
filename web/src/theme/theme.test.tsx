@@ -139,6 +139,37 @@ describe("Colour themes", () => {
     expect(theme()).toBe("dark");
   });
 
+  it("test_nfr_usa_03_tab_icon_follows_theme", () => {
+    // One icon link in <head>, above theme-init.js, which sets it before the first paint (redesign-web-shell TD-013).
+    const head = indexHtml.slice(0, indexHtml.indexOf("</head>"));
+    expect(head.match(/rel="icon"/g)).toHaveLength(1);
+    expect(head.indexOf('id="app-icon"')).toBeLessThan(head.indexOf("/theme-init.js"));
+    const link = document.createElement("link");
+    link.id = "app-icon";
+    link.rel = "icon";
+    document.head.append(link);
+    const icon = () => link.getAttribute("href");
+    try {
+      systemScheme(true);
+      new Function(initScript)();
+      expect(icon()).toBe("/brand/logo-dark.svg");
+
+      // The app then follows the theme in use, a choice in the menu or the system's change.
+      const system = systemScheme(true);
+      renderApp();
+      expect(icon()).toBe("/brand/logo-dark.svg");
+      fireEvent.click(menuButton("Light"));
+      expect(icon()).toBe("/brand/logo-light.svg");
+      fireEvent.click(menuButton("System"));
+      act(() => system.set(false));
+      expect(icon()).toBe("/brand/logo-light.svg");
+      act(() => system.set(true));
+      expect(icon()).toBe("/brand/logo-dark.svg");
+    } finally {
+      link.remove();
+    }
+  });
+
   it("test_nfr_usa_03_theme_applied_before_first_paint", () => {
     // Loaded in <head>, before the app's module, without async or defer: it runs before the body is parsed.
     const head = indexHtml.slice(0, indexHtml.indexOf("</head>"));

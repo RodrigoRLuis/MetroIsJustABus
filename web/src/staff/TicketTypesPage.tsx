@@ -11,6 +11,8 @@ import {
   PanelToggle,
   RowPanel,
   type RowPanelState,
+  type Feedback,
+  RowFeedback,
   StaffReadError,
   StaffTitle,
   TableScroll,
@@ -156,11 +158,13 @@ const TYPE_COLUMNS = 7;
 function TypeRow({
   type,
   busy,
+  feedback,
   panel,
   onReplace,
 }: {
   type: StaffTicketType;
   busy: boolean;
+  feedback: Feedback | null;
   panel: RowPanelState<"edit" | "deactivate">;
   onReplace: (input: TicketTypeInput, done: TranslationKey) => void;
 }) {
@@ -174,7 +178,7 @@ function TypeRow({
     return (
       <tr data-testid="staff-ticket-type">
         <th scope="row">
-          <span className="staff-table__clamp staff-table__clamp--one" title={type.ticket_type_id}>
+          <span className="staff-table__text">
             {type.ticket_type_id}
           </span>
           <span className="staff-table__note">{t("staff.ticketTypes.noRevision")}</span>
@@ -183,7 +187,7 @@ function TypeRow({
         <td className="staff-table__blank">—</td>
         <td className="staff-table__blank">—</td>
         <td className="staff-table__blank">—</td>
-        <td>{status}</td>
+        <td className="staff-table__status">{status}</td>
         <td className="staff-table__actions staff-table__blank" />
       </tr>
     );
@@ -202,7 +206,7 @@ function TypeRow({
     <>
       <tr data-testid="staff-ticket-type">
         <th scope="row">
-          <span className="staff-table__clamp staff-table__clamp--one" title={type.name}>
+          <span className="staff-table__text">
             {type.name}
           </span>
           {type.conditions && (
@@ -217,7 +221,7 @@ function TypeRow({
         </td>
         <td data-label={t("staff.col.journeys")}>{type.permitted_journeys}</td>
         <td data-label={t("staff.col.revision")}>{type.revision}</td>
-        <td>{status}</td>
+        <td className="staff-table__status">{status}</td>
         <td className="staff-table__actions">
           <div className="btn-row">
             <PanelToggle
@@ -283,6 +287,7 @@ function TypeRow({
           />
         </RowPanel>
       )}
+      <RowFeedback feedback={feedback} at={id} columns={TYPE_COLUMNS} />
     </>
   );
 }
@@ -322,7 +327,7 @@ export function TicketTypesPage() {
     });
   };
   const replace = (typeId: string) => (input: TicketTypeInput, done: TranslationKey) =>
-    void run(() => ticketing.replaceTicketType(token, typeId, input), { write: "change", done, reload });
+    void run(() => ticketing.replaceTicketType(token, typeId, input), { write: "change", done, reload, at: typeId });
 
   // Searched in the browser; the form stays under the top bar (redesign-web-shell TD-014).
   const typeSearch = useListSearch(
@@ -389,6 +394,7 @@ export function TicketTypesPage() {
                       key={`${type.ticket_type_id}-${type.revision}-${type.active}`}
                       type={type}
                       busy={busy}
+                      feedback={feedback}
                       panel={panel}
                       onReplace={replace(type.ticket_type_id)}
                     />

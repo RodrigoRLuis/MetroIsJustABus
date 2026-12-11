@@ -16,4 +16,9 @@
       typeof window.matchMedia === "function" &&
       window.matchMedia("(prefers-color-scheme: dark)").matches);
   document.documentElement.setAttribute("data-theme", dark ? "dark" : "light");
+  // The tab icon is the logo in the same theme's version; its link is above this script in <head>.
+  var icon = document.getElementById("app-icon");
+  if (icon) {
+    icon.setAttribute("href", dark ? "/brand/logo-dark.svg" : "/brand/logo-light.svg");
+  }
 })();

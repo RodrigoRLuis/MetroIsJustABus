@@ -16,6 +16,8 @@ from pika.exceptions import AMQPConnectionError
 from core import worker as worker_module
 from core.audit.anonymise import AuditAnonymisation
 from core.database import DependencyUnavailable
+from core.network.model import ConcurrentChange
+from core.trip_window import TripWindow
 from core.worker import Worker, main
 from platform_common.runtime import JsonFormatter
 from testsupport.worker import drive
@@ -296,7 +298,8 @@ def test_nfr_dat_01_anonymise_failure_does_not_stop_other_tasks(tmp_path, caplog
     assert offsets(purging.runs) == [0]
 
 
-def test_nfr_dat_01_worker_runs_the_anonymisation_daily(monkeypatch):
+def built_tasks(monkeypatch) -> list:
+    """The tasks `main` hands the worker, without starting it."""
     built: list[list] = []
 
     class CapturingWorker:
@@ -315,5 +318,25 @@ def test_nfr_dat_01_worker_runs_the_anonymisation_daily(monkeypatch):
     assert main([]) == 0
 
     [tasks] = built
-    assert [task.name for task in tasks] == ["outbox-relay", "outbox-purge", "audit-anonymise"]
+    return tasks
+
+
+def test_nfr_dat_01_worker_runs_the_anonymisation_daily(monkeypatch):
+    tasks = built_tasks(monkeypatch)
+
+    assert tasks[-1].name == "audit-anonymise"
     assert tasks[-1].interval == 24 * 3600
+
+
+def test_worker_runs_trip_window_after_relay(monkeypatch):
+    # FR-NET-03, NFR-PRF-03 (add-rolling-trip-generation TD-002): right after the relay, so the
+    # relay runs between two lines and publishes the generated trips' events at once.
+    tasks = built_tasks(monkeypatch)
+
+    assert [task.name for task in tasks] == [
+        "outbox-relay", "trip-window", "outbox-purge", "audit-anonymise"
+    ]
+    window = tasks[1]
+    assert isinstance(window, TripWindow)
+    assert window.interval == 3600
+    assert set(window.expected_errors) == {DependencyUnavailable, ConcurrentChange}

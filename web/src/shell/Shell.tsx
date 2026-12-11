@@ -205,6 +205,13 @@ function ThemeButtons() {
   );
 }
 
+/** Screens with nothing to show once signed out: the staff area, the subscriptions and the notifications. */
+export function needsAccount(path: string): boolean {
+  return (
+    path === "/staff" || path.startsWith("/staff/") || path === "/subscriptions" || path === "/notifications"
+  );
+}
+
 /**
  * The menu at the end of the top bar, for everyone: a gear for visitors, beside the Sign in button, and the avatar
  * once signed in (TD-002). It holds the account's pages, the language, the theme and System status, so none of
@@ -316,6 +323,11 @@ function AppMenu({ path, navigate }: { path: string; navigate: (to: string) => v
               onClick={() => {
                 setOpen(false);
                 signOut();
+                // A screen that only a signed-in account can use would be left showing a refusal, so its
+                // reader goes home instead (redesign-web-shell TD-021).
+                if (needsAccount(path)) {
+                  navigate("/");
+                }
               }}
             >
               {t("auth.signOut")}

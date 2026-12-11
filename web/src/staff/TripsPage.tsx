@@ -1,11 +1,24 @@
-import { useCallback, useId, useMemo, useState, type FormEvent } from "react";
+import {
+  Fragment,
+  useCallback,
+  useId,
+  useMemo,
+  useState,
+  type FormEvent,
+} from "react";
 import { instant, type Trip } from "../api/coreNetwork";
 import { useResource } from "../api/useResource";
-import { ClockTimeText, ErrorNotice, Loading, useConsultation } from "../consultation/shared";
+import {
+  ClockTimeText,
+  ErrorNotice,
+  Loading,
+  useConsultation,
+} from "../consultation/shared";
 import { lisbonClockTime, lisbonDate } from "../format/time";
 import { useI18n } from "../i18n";
 import type { TranslationKey } from "../i18n/en";
 import {
+  RowFeedback,
   StaffReadError,
   StaffTitle,
   TableScroll,
@@ -26,7 +39,11 @@ const TRIP_STATUS_KEY: Record<Trip["status"], TranslationKey> = {
 /** Core's rule: only a scheduled trip whose first stop is expected after now (TD-005). */
 export function capacityChangeable(trip: Trip, nowMs: number): boolean {
   const first = trip.stops[0];
-  return trip.status === "scheduled" && first !== undefined && instant(first.expected_at) > nowMs;
+  return (
+    trip.status === "scheduled" &&
+    first !== undefined &&
+    instant(first.expected_at) > nowMs
+  );
 }
 
 /**
@@ -68,7 +85,11 @@ function CapacityCells({
       </td>
       <td className="staff-table__actions">
         <form id={formId} onSubmit={submit}>
-          <button type="submit" className="btn-primary" disabled={busy || Number(value) === trip.capacity}>
+          <button
+            type="submit"
+            className="btn-primary"
+            disabled={busy || Number(value) === trip.capacity}
+          >
             {t("staff.trips.saveCapacity")}
           </button>
         </form>
@@ -82,24 +103,36 @@ export function TripsPage() {
   const { t } = useI18n();
   const { admin, token } = useStaff();
   const { network, nowSeconds } = useConsultation();
-  const lines = useStaffResource(useCallback((tk: string) => admin.listLines(tk), [admin]));
+  const lines = useStaffResource(
+    useCallback((tk: string) => admin.listLines(tk), [admin]),
+  );
   const [lineId, setLineId] = useState("");
-  const [day, setDay] = useState(() => lisbonDate(new Date(nowSeconds() * 1000)));
+  const [day, setDay] = useState(() =>
+    lisbonDate(new Date(nowSeconds() * 1000)),
+  );
   const trips = useResource(
     useMemo(
       () => (lineId && day ? () => network.listTripsForDay(lineId, day) : null),
-      [network, lineId, day]
-    )
+      [network, lineId, day],
+    ),
   );
   const { busy, feedback, run } = useStaffWrite();
   const nowMs = nowSeconds() * 1000;
 
   // Searched in the browser; the form stays under the top bar (redesign-web-shell TD-014).
-  const tripSearch = useListSearch(trips.data, (trip) => (trip.stops[0] ? lisbonClockTime(trip.stops[0].scheduled_at, trip.service_day).time : trip.trip_id), t("staff.trips.search"));
-  const { visible: shownTrips, more: shownTripsMore, listRef: shownTripsRef } = useShowMore(
-    tripSearch.results,
-    tripSearch.query
+  const tripSearch = useListSearch(
+    trips.data,
+    (trip) =>
+      trip.stops[0]
+        ? lisbonClockTime(trip.stops[0].scheduled_at, trip.service_day).time
+        : trip.trip_id,
+    t("staff.trips.search"),
   );
+  const {
+    visible: shownTrips,
+    more: shownTripsMore,
+    listRef: shownTripsRef,
+  } = useShowMore(tripSearch.results, tripSearch.query);
 
   return (
     <>
@@ -112,7 +145,11 @@ export function TripsPage() {
             {lines.error ? (
               <StaffReadError error={lines.error} onRetry={lines.reload} />
             ) : (
-              <select className="form-input" value={lineId} onChange={(e) => setLineId(e.target.value)}>
+              <select
+                className="form-input"
+                value={lineId}
+                onChange={(e) => setLineId(e.target.value)}
+              >
                 <option value="">{t("staff.schedules.chooseLine")}</option>
                 {(lines.data ?? []).map((line) => (
                   <option key={line.line_id} value={line.line_id}>
@@ -157,46 +194,78 @@ export function TripsPage() {
                     <th scope="col">{t("staff.col.status")}</th>
                     <th scope="col">{t("staff.schedules.capacity")}</th>
                     <th scope="col" className="staff-table__actions">
-                      <span className="visually-hidden">{t("staff.col.actions")}</span>
+                      <span className="visually-hidden">
+                        {t("staff.col.actions")}
+                      </span>
                     </th>
                   </tr>
                 </thead>
                 <tbody ref={shownTripsRef}>
                   {shownTrips.map((trip) => {
                     const first = trip.stops[0];
-                    const departure = first ? lisbonClockTime(first.scheduled_at, trip.service_day) : null;
+                    const departure = first
+                      ? lisbonClockTime(first.scheduled_at, trip.service_day)
+                      : null;
                     const name = `${t("staff.trips.trip")} ${departure?.time ?? trip.trip_id}`;
                     return (
-                      <tr key={trip.trip_id} data-testid="staff-trip">
-                        <th scope="row">{departure ? <ClockTimeText value={departure} /> : trip.trip_id}</th>
-                        <td>
-                          <span className={`status-tag status-tag--${trip.status}`}>
-                            {t(TRIP_STATUS_KEY[trip.status])}
-                          </span>
-                        </td>
-                        {capacityChangeable(trip, nowMs) ? (
-                          <CapacityCells
-                            key={`${trip.trip_id}-${trip.capacity}`}
-                            trip={trip}
-                            busy={busy}
-                            label={`${t("staff.trips.newCapacity")}: ${name}`}
-                            onSubmit={(capacity) =>
-                              void run(() => admin.overrideCapacity(token, trip.trip_id, capacity), {
-                                write: "change",
-                                done: "staff.trips.capacityChanged",
-                                reload: trips.reload,
-                                // TRIP_STATE_INVALID: the trip started or was cancelled meanwhile.
-                                reloadWhenRejected: true,
-                              })
-                            }
-                          />
-                        ) : (
-                          <>
-                            <td data-label={t("staff.schedules.capacity")}>{trip.capacity}</td>
-                            <td className="staff-table__actions staff-table__muted">{t("staff.trips.locked")}</td>
-                          </>
-                        )}
-                      </tr>
+                      <Fragment key={trip.trip_id}>
+                        <tr data-testid="staff-trip">
+                          <th scope="row">
+                            {departure ? (
+                              <ClockTimeText value={departure} />
+                            ) : (
+                              trip.trip_id
+                            )}
+                          </th>
+                          <td className="staff-table__status">
+                            <span
+                              className={`status-tag status-tag--${trip.status}`}
+                            >
+                              {t(TRIP_STATUS_KEY[trip.status])}
+                            </span>
+                          </td>
+                          {capacityChangeable(trip, nowMs) ? (
+                            <CapacityCells
+                              key={`${trip.trip_id}-${trip.capacity}`}
+                              trip={trip}
+                              busy={busy}
+                              label={`${t("staff.trips.newCapacity")}: ${name}`}
+                              onSubmit={(capacity) =>
+                                void run(
+                                  () =>
+                                    admin.overrideCapacity(
+                                      token,
+                                      trip.trip_id,
+                                      capacity,
+                                    ),
+                                  {
+                                    write: "change",
+                                    done: "staff.trips.capacityChanged",
+                                    reload: trips.reload,
+                                    // TRIP_STATE_INVALID: the trip started or was cancelled meanwhile.
+                                    reloadWhenRejected: true,
+                                    at: trip.trip_id,
+                                  },
+                                )
+                              }
+                            />
+                          ) : (
+                            <>
+                              <td data-label={t("staff.schedules.capacity")}>
+                                {trip.capacity}
+                              </td>
+                              <td className="staff-table__actions staff-table__muted">
+                                {t("staff.trips.locked")}
+                              </td>
+                            </>
+                          )}
+                        </tr>
+                        <RowFeedback
+                          feedback={feedback}
+                          at={trip.trip_id}
+                          columns={4}
+                        />
+                      </Fragment>
                     );
                   })}
                 </tbody>

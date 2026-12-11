@@ -60,7 +60,7 @@ for (const colorScheme of ["light", "dark"] as const) {
       });
       await openLoaded(page, "/disruptions", heading("Disruptions"));
       await openLoaded(page, "/tickets", heading("Ticket types"));
-      await openLoaded(page, "/account", heading("Passenger Account"));
+      await openLoaded(page, "/account", heading("Account"));
       await openLoaded(page, "/staff", heading("Staff access required"));
       await openLoaded(page, "/status", async (p) => {
         await expect(p.getByTestId("status-notification")).toContainText("Operational");
@@ -101,12 +101,16 @@ for (const colorScheme of ["light", "dark"] as const) {
         await p.getByRole("button", { name: /^Edit / }).first().click();
         await expect(p.locator("[data-row-panel]").getByLabel("Latitude")).toBeVisible();
       });
-      // System status keeps the staff sections for staff.
+      // System status, from the top bar menu, keeps the staff sections for staff.
       await openLoaded(page, "/status", async (p) => {
         await expect(p.getByRole("navigation", { name: "Staff sections" })).toBeVisible();
         await expect(p.getByTestId("status-core")).toContainText("Operational");
       });
       await openLoaded(page, "/staff/ticket-types", heading("Ticket types"));
+      // Read only: a created staff account can never be deleted, so the journeys create none.
+      await openLoaded(page, "/staff/accounts", async (p) => {
+        await expect(p.getByTestId("staff-account").first()).toBeVisible();
+      });
       // The network seeded above is audited this week, so the default period lists entries and their snapshots.
       await openLoaded(page, "/staff/audit", async (p) => {
         await expect(p.getByTestId("audit-entry").first()).toBeVisible();
@@ -124,7 +128,7 @@ test("test_nfr_usa_03_sign_in_with_the_keyboard_alone", async ({ page, request }
   await tabTo(page, email, 30);
   await page.keyboard.type(passenger.email);
   await page.keyboard.press("Tab");
-  await expect(page.getByLabel("Password")).toBeFocused();
+  await expect(page.getByLabel("Password", { exact: true })).toBeFocused();
   await page.keyboard.type(passenger.password);
   await page.keyboard.press("Enter");
 

@@ -7,6 +7,7 @@ import { useI18n } from "../i18n";
 import type { TranslationKey } from "../i18n/en";
 import { matchRoute, NavLink } from "../router";
 import { useHeightVariable } from "../shell/ListSearch";
+import { useCompactOnScroll } from "../shell/Shell";
 import { ActivityPage } from "./ActivityPage";
 import { AuditPage } from "./AuditPage";
 import { DisruptionPage } from "./DisruptionPage";
@@ -16,6 +17,7 @@ import { OccupancyPage } from "./OccupancyPage";
 import { SchedulePage } from "./SchedulePage";
 import { SchedulesPage } from "./SchedulesPage";
 import { StaffProvider, StaffTitle } from "./shared";
+import { StaffAccountsPage } from "./StaffAccountsPage";
 import { StopsPage } from "./StopsPage";
 import { TicketsPage } from "./TicketsPage";
 import { TicketTypesPage } from "./TicketTypesPage";
@@ -23,8 +25,8 @@ import { TripsPage } from "./TripsPage";
 import { ValidationsPage } from "./ValidationsPage";
 
 /**
- * The staff sections, twelve so the grid fills whole rows of 3, 4 or 6 (redesign-web-shell TD-017). The System status
- * screen lives outside the staff area; staff reach it here as well (TD-007).
+ * The staff sections, twelve so the grid fills whole rows of 3, 4 or 6 (redesign-web-shell TD-017). System status is
+ * in the top bar menu for everyone; for staff it still shows this grid.
  */
 const SECTIONS: Array<{ to: string; label: TranslationKey }> = [
   { to: "/staff/stops", label: "staff.menu.stops" },
@@ -38,13 +40,14 @@ const SECTIONS: Array<{ to: string; label: TranslationKey }> = [
   { to: "/staff/occupancy", label: "staff.menu.occupancy" },
   { to: "/staff/activity", label: "staff.menu.activity" },
   { to: "/staff/audit", label: "staff.menu.audit" },
-  { to: "/status", label: "staff.menu.status" },
+  { to: "/staff/accounts", label: "staff.menu.accounts" },
 ];
 
 /**
  * The staff sections as a grid of equal buttons above the screen, the open one filled, as the screen tabs are
- * (TD-017). On wide screens it stays under the top bar, and its height moves the screen's own sticky search forms
- * below it.
+ * (TD-017). It stays under the top bar, and its height moves the screen's own sticky search forms below it. On a
+ * phone it slides away while the user scrolls down and comes back when they scroll up, as the top bar compacts
+ * (TD-013): its four rows would otherwise take a third of the window.
  */
 export function StaffFrame({
   path,
@@ -59,8 +62,9 @@ export function StaffFrame({
   const [frame, setFrame] = useState<HTMLDivElement | null>(null);
   const [nav, setNav] = useState<HTMLElement | null>(null);
   useHeightVariable(nav, "--staff-nav-h", frame);
+  const navHidden = useCompactOnScroll();
   return (
-    <div className="staff-area" ref={setFrame}>
+    <div className={navHidden ? "staff-area staff-area--nav-hidden" : "staff-area"} ref={setFrame}>
       <nav className="staff-nav" aria-label={t("staff.menu.label")} ref={setNav}>
         {SECTIONS.map((section) => (
           <NavLink key={section.to} to={section.to} currentPath={path} onNavigate={navigate} className="staff-nav__item">
@@ -72,7 +76,6 @@ export function StaffFrame({
     </div>
   );
 }
-
 
 function AccessNotice({ onSignIn }: { onSignIn?: () => void }) {
   const { t } = useI18n();
@@ -150,6 +153,8 @@ export function StaffArea({
         return <ActivityPage />;
       case "/staff/audit":
         return <AuditPage />;
+      case "/staff/accounts":
+        return <StaffAccountsPage />;
       default:
         // The sections are the grid above; the landing screen only says what they cover (TD-017).
         return (
