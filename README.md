@@ -368,7 +368,7 @@ make demo-seed                                      # 4 lines, 22 stops, ~9,000 
 |---|---|
 | <http://localhost:8080> | The web app |
 | <http://localhost:8000>, `:8001`, `:8002` | core, ticketing and notification APIs. Each has `/health`, `/version` and `/metrics` |
-| <http://localhost:3000> | Grafana (user `admin`, password from `GRAFANA_ADMIN_PASSWORD`). In production, the VM's address on port 3000, over the DEI VPN |
+| <http://localhost:3000> | Grafana (user `admin`, password from `GRAFANA_ADMIN_PASSWORD`). In production, <http://10.17.0.237:3000>, over the DEI VPN |
 
 `make dev-keys` replaces the key pair on every run but only fills broker passwords that are missing, so rerun it
 after a pull that adds variables. When `.env.example` gains a line, copy it into your `.env`; Compose names any
@@ -461,15 +461,21 @@ flowchart LR
   - the failure-and-recovery system tests.
 
   Any failure blocks the merge ([ADR-002](docs/adr/002-ci-cd-pipeline-and-deployment-strategy.md)).
-- **Every push to `main`** deploys to the university VM through a self-hosted runner, so the VM needs no inbound
-  access ([ADR-006](docs/adr/006-production-deployment.md)).
+- **Every push to `main`** is deployed to production automatically, with no manual step, by a self-hosted runner
+  on the VM. The runner connects out to GitHub, so the VM needs no inbound access
+  ([ADR-006](docs/adr/006-production-deployment.md)).
   - Images are tagged with the commit's short SHA.
   - The job waits for every service, worker and the broker definitions, checks that `/version` reports the
     deployed commit, and runs the production smoke test.
   - If a probe fails, it restores the last healthy commit and fails the run, so a broken commit is never left
     live. Deploys never overlap.
-- **Production** keeps its secrets only in `/opt/metroisjustabus/.env` on the VM. It is reachable from the
-  university network.
+- **Production** is an Ubuntu 22.04 LTS VM with 4 CPUs, 8 GB of RAM and a 25 GB disk, hosted by the University
+  of Coimbra's Department of Informatics Engineering (DEI), at `10.17.0.237`. That address is private: it is
+  reachable only through DEI's VPN, with DEI credentials. The web app is at <http://10.17.0.237:8080> and Grafana
+  at <http://10.17.0.237:3000>. The VM keeps the secrets only in `/opt/metroisjustabus/.env`.
+- **A public address** could come later. The deploy would not change, since the runner only connects out, but the
+  VM would first need HTTPS, and its backend and Grafana ports closed: they are open now because only the VPN
+  reaches them.
 
 ## 8. Operations
 
