@@ -1,13 +1,13 @@
 import { useCallback, useMemo, useState, type FormEvent } from "react";
 import type { Trip } from "../api/coreNetwork";
 import { useResource } from "../api/useResource";
-import { disruptionTypeLabel, ErrorNotice, Link, Loading, useConsultation } from "../consultation/shared";
+import { ErrorNotice, Loading, useConsultation } from "../consultation/shared";
 import { lisbonDate, lisbonDayRange } from "../format/time";
 import { useI18n } from "../i18n";
 import type { TranslationKey } from "../i18n/en";
-import { DisruptionStatusLabel, DisruptionWindow } from "./DisruptionsPage";
+import { DisruptionTable } from "./DisruptionsPage";
 import { MAX_ACTIVITY_DAYS, periodRule } from "./rules";
-import { StaffReadError, useStaff, useStaffResource } from "./shared";
+import { StaffReadError, StaffTitle, TableScroll, useStaff, useStaffResource } from "./shared";
 
 interface Period {
   first: string;
@@ -92,14 +92,9 @@ function DisruptionSection({ period }: { period: Period }) {
         <p>{t("staff.disruptions.none")}</p>
       ) : (
         <>
-          <ul className="item-list staff-list">
-            {disruptions.data.items.map((d) => (
-              <li key={d.disruption_id} data-testid="activity-disruption">
-                <Link to={`/staff/disruptions/${d.disruption_id}`}>{disruptionTypeLabel(d.type, t)}</Link>{" "}
-                <DisruptionStatusLabel status={d.status} /> <DisruptionWindow disruption={d} />
-              </li>
-            ))}
-          </ul>
+          <TableScroll>
+            <DisruptionTable disruptions={disruptions.data.items} testId="activity-disruption" />
+          </TableScroll>
           {disruptions.data.next_cursor && (
             <p className="form-hint">{t("staff.activity.moreDisruptions")}</p>
           )}
@@ -172,8 +167,8 @@ export function ActivityPage() {
 
   return (
     <>
+      <StaffTitle>{t("staff.activity.title")}</StaffTitle>
       <section className="card" aria-labelledby="page-heading">
-        <h2 id="page-heading">{t("staff.activity.title")}</h2>
         <p>{t("staff.activity.description")}</p>
         <form className="form-stack form-stack--wide" onSubmit={submit}>
           <div className="filter-row">
@@ -202,9 +197,11 @@ export function ActivityPage() {
               {t(rule)}
             </p>
           )}
-          <button type="submit" className="btn-primary">
-            {t("staff.activity.show")}
-          </button>
+          <div className="btn-row btn-row--end">
+            <button type="submit" className="btn-primary">
+              {t("staff.activity.show")}
+            </button>
+          </div>
         </form>
       </section>
       {period && (

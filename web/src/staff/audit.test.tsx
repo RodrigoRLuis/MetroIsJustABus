@@ -207,7 +207,8 @@ describe("Staff audit trail screen", () => {
     cleanup();
     window.sessionStorage.clear();
     renderStaff("/staff");
-    const menu = (await screen.findByRole("heading", { level: 2, name: "Staff Operations" })).closest("section")!;
+    await screen.findByRole("heading", { level: 2, name: "Staff Operations" });
+    const menu = screen.getByRole("navigation", { name: "Staff sections" });
     expect(within(menu).getByRole("link", { name: "Audit trail" })).toHaveAttribute("href", "/staff/audit");
   });
 

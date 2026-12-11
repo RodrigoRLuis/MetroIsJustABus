@@ -5,7 +5,16 @@ import { formatLisbonDateTime, lisbonDate, lisbonDayRange } from "../format/time
 import { useI18n } from "../i18n";
 import type { TranslationKey } from "../i18n/en";
 import { periodRule, UUID } from "./rules";
-import { LoadMore, type Paged, StaffReadError, useStaff, useStaffPages, useStaffResource } from "./shared";
+import {
+  LoadMore,
+  type Paged,
+  StaffReadError,
+  StaffTitle,
+  TableScroll,
+  useStaff,
+  useStaffPages,
+  useStaffResource,
+} from "./shared";
 
 /** A page of the history with the totals of the whole selection. */
 interface HistoryPage extends Paged<Validation> {
@@ -79,115 +88,142 @@ export function ValidationsPage() {
 
   const data = history.first.data;
   return (
-    <section className="card" aria-labelledby="page-heading">
-      <h2 id="page-heading">{t("staff.validations.title")}</h2>
-      <form className="form-stack form-stack--wide" onSubmit={submit}>
-        <div className="filter-row">
-          <label className="form-field">
-            <span>{t("staff.validations.from")}</span>
-            <input className="form-input" type="date" value={form.first} onChange={set("first")} />
-          </label>
-          <label className="form-field">
-            <span>{t("staff.validations.to")}</span>
-            <input className="form-input" type="date" value={form.last} onChange={set("last")} />
-          </label>
-        </div>
-        <div className="filter-row">
-          <label className="form-field">
-            <span>{t("staff.schedules.line")}</span>
-            <select className="form-input" value={form.lineId} onChange={set("lineId")}>
-              <option value="">{t("staff.disruptions.anyLine")}</option>
-              {(lines.data ?? []).map((line) => (
-                <option key={line.line_id} value={line.line_id}>
-                  {line.code} {line.name}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="form-field">
-            <span>{t("staff.validations.stop")}</span>
-            <select className="form-input" value={form.stopId} onChange={set("stopId")}>
-              <option value="">{t("staff.validations.anyStop")}</option>
-              {(stops.data ?? []).map((stop) => (
-                <option key={stop.stop_id} value={stop.stop_id}>
-                  {stop.name}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="form-field">
-            <span>{t("staff.tickets.type")}</span>
-            <select className="form-input" value={form.ticketTypeId} onChange={set("ticketTypeId")}>
-              <option value="">{t("staff.tickets.anyType")}</option>
-              {(types.data ?? []).map((type) => (
-                <option key={type.ticket_type_id} value={type.ticket_type_id}>
-                  {type.name}
-                </option>
-              ))}
-            </select>
-          </label>
-        </div>
-        <div className="filter-row">
-          <label className="form-field">
-            <span>{t("staff.tickets.ticketId")}</span>
-            <input className="form-input" value={form.ticketId} onChange={set("ticketId")} />
-          </label>
-          <label className="form-field">
-            <span>{t("staff.validations.tripId")}</span>
-            <input className="form-input" value={form.tripId} onChange={set("tripId")} />
-          </label>
-        </div>
-        {rule && (
-          <p className="feedback-error" role="alert">
-            {t(rule)}
-          </p>
-        )}
-        <button type="submit" className="btn-primary">
-          {t("staff.validations.apply")}
-        </button>
-      </form>
-
-      {history.first.error ? (
-        <StaffReadError error={history.first.error} onRetry={history.first.reload} />
-      ) : history.first.loading || !data ? (
-        <Loading />
-      ) : (
-        <>
-          <p role="status" data-testid="validation-totals">
-            {t("staff.validations.accepted")}: {data.accepted} · {t("staff.validations.rejected")}:{" "}
-            {data.rejected}
-          </p>
-          {history.items.length === 0 ? (
-            <p>{t("staff.validations.none")}</p>
-          ) : (
-            <ul className="item-list staff-list">
-              {history.items.map((v) => (
-                <li key={v.validation_id} data-testid="staff-validation">
-                  <h3>
-                    {formatLisbonDateTime(v.validated_at, locale)}{" "}
-                    <span className={`status-tag status-tag--${v.decision}`}>
-                      {t(v.decision === "accepted" ? "staff.validations.acceptedOne" : "staff.validations.rejectedOne")}
-                    </span>
-                  </h3>
-                  <p>
-                    {t("staff.validations.stop")}: {stopName(v.stop_id)}
-                    {v.reason_code ? ` · ${t("staff.validations.reason")}: ${v.reason_code}` : ""}
-                  </p>
-                  <p className="form-hint">
-                    {t("staff.tickets.ticketId")}: {v.ticket_id} · {t("staff.validations.tripId")}: {v.trip_id}
-                  </p>
-                </li>
-              ))}
-            </ul>
+    <>
+      <StaffTitle>{t("staff.validations.title")}</StaffTitle>
+      <section className="card" aria-labelledby="page-heading">
+        <form className="form-stack form-stack--wide" onSubmit={submit}>
+          <div className="filter-row">
+            <label className="form-field">
+              <span>{t("staff.validations.from")}</span>
+              <input className="form-input" type="date" value={form.first} onChange={set("first")} />
+            </label>
+            <label className="form-field">
+              <span>{t("staff.validations.to")}</span>
+              <input className="form-input" type="date" value={form.last} onChange={set("last")} />
+            </label>
+          </div>
+          <div className="filter-row">
+            <label className="form-field">
+              <span>{t("staff.schedules.line")}</span>
+              <select className="form-input" value={form.lineId} onChange={set("lineId")}>
+                <option value="">{t("staff.disruptions.anyLine")}</option>
+                {(lines.data ?? []).map((line) => (
+                  <option key={line.line_id} value={line.line_id}>
+                    {line.code} {line.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="form-field">
+              <span>{t("staff.validations.stop")}</span>
+              <select className="form-input" value={form.stopId} onChange={set("stopId")}>
+                <option value="">{t("staff.validations.anyStop")}</option>
+                {(stops.data ?? []).map((stop) => (
+                  <option key={stop.stop_id} value={stop.stop_id}>
+                    {stop.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="form-field">
+              <span>{t("staff.tickets.type")}</span>
+              <select className="form-input" value={form.ticketTypeId} onChange={set("ticketTypeId")}>
+                <option value="">{t("staff.tickets.anyType")}</option>
+                {(types.data ?? []).map((type) => (
+                  <option key={type.ticket_type_id} value={type.ticket_type_id}>
+                    {type.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+          <div className="filter-row">
+            <label className="form-field">
+              <span>{t("staff.tickets.ticketId")}</span>
+              <input className="form-input" value={form.ticketId} onChange={set("ticketId")} />
+            </label>
+            <label className="form-field">
+              <span>{t("staff.validations.tripId")}</span>
+              <input className="form-input" value={form.tripId} onChange={set("tripId")} />
+            </label>
+          </div>
+          {rule && (
+            <p className="feedback-error" role="alert">
+              {t(rule)}
+            </p>
           )}
-          <LoadMore
-            next={history.next}
-            loading={history.loadingMore}
-            error={history.moreError}
-            onLoad={() => void history.loadMore()}
-          />
-        </>
-      )}
-    </section>
+          <div className="btn-row btn-row--end">
+            <button type="submit" className="btn-primary">
+              {t("staff.validations.apply")}
+            </button>
+          </div>
+        </form>
+
+        {history.first.error ? (
+          <StaffReadError error={history.first.error} onRetry={history.first.reload} />
+        ) : history.first.loading || !data ? (
+          <Loading />
+        ) : (
+          <>
+            <p role="status" data-testid="validation-totals">
+              {t("staff.validations.accepted")}: {data.accepted} · {t("staff.validations.rejected")}:{" "}
+              {data.rejected}
+            </p>
+            {history.items.length === 0 ? (
+              <p>{t("staff.validations.none")}</p>
+            ) : (
+              <TableScroll label={t("staff.validations.tableLabel")}>
+                <table className="data-table staff-table">
+                  <thead>
+                    <tr>
+                      <th scope="col">{t("staff.col.when")}</th>
+                      <th scope="col">{t("staff.col.decision")}</th>
+                      <th scope="col">{t("staff.validations.stop")}</th>
+                      <th scope="col">{t("staff.validations.reason")}</th>
+                      <th scope="col">{t("staff.tickets.ticketId")}</th>
+                      <th scope="col">{t("staff.validations.tripId")}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {history.items.map((v) => (
+                      <tr key={v.validation_id} data-testid="staff-validation">
+                        <th scope="row" className="staff-table__nowrap">
+                          {formatLisbonDateTime(v.validated_at, locale)}
+                        </th>
+                        <td>
+                          <span className={`status-tag status-tag--${v.decision}`}>
+                            {t(
+                              v.decision === "accepted" ? "staff.validations.acceptedOne" : "staff.validations.rejectedOne"
+                            )}
+                          </span>
+                        </td>
+                        <td>
+                          <span className="staff-table__clamp">{stopName(v.stop_id)}</span>
+                        </td>
+                        <td className="staff-table__nowrap" data-label={t("staff.validations.reason")}>
+                          {v.reason_code ?? "—"}
+                        </td>
+                        <td className="staff-table__id" data-label={t("staff.tickets.ticketId")}>
+                          {v.ticket_id}
+                        </td>
+                        <td className="staff-table__id" data-label={t("staff.validations.tripId")}>
+                          {v.trip_id}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </TableScroll>
+            )}
+            <LoadMore
+              next={history.next}
+              loading={history.loadingMore}
+              error={history.moreError}
+              onLoad={() => void history.loadMore()}
+            />
+          </>
+        )}
+      </section>
+    </>
   );
 }

@@ -68,6 +68,13 @@ const item = (testId: string, text: string) =>
   });
 
 const region = (name: string) => screen.getByRole("region", { name });
+
+/** The row under an item's row, holding its edit form or its confirmation once opened (TD-017). */
+const panelOf = (row: HTMLElement) => {
+  const panel = row.nextElementSibling as HTMLElement | null;
+  expect(panel).toHaveAttribute("data-row-panel");
+  return panel!;
+};
 const type = (label: HTMLElement, value: string) => fireEvent.change(label, { target: { value } });
 /** Picks `value` in a select whose options load from a read. A slow run can show the select before its
  * options, and jsdom drops a value that has no option, so wait for the option first. */
@@ -110,7 +117,8 @@ describe("Staff operation screens", () => {
     cleanup();
     window.sessionStorage.clear();
     renderStaff("/staff");
-    const menu = (await screen.findByRole("heading", { level: 2, name: "Staff Operations" })).closest("section")!;
+    await screen.findByRole("heading", { level: 2, name: "Staff Operations" });
+    const menu = screen.getByRole("navigation", { name: "Staff sections" });
     for (const name of ["Disruptions", "Ticket types", "Tickets", "Validations", "Occupancy", "Past activity"]) {
       expect(within(menu).getByRole("link", { name })).toBeInTheDocument();
     }
@@ -176,7 +184,7 @@ describe("Staff operation screens", () => {
 
   it("test_fr_dis_01_staff_register_line_cancellation_after_preview", async () => {
     const fetchMock = renderStaff("/staff/disruptions");
-    const form = region("Disruptions");
+    const form = region("Register a disruption");
     const lines = await within(form).findByRole("group", { name: "Lines" });
     // Only active lines can be named; line 7 is deactivated.
     expect(within(lines).queryByLabelText(/Praça do Comércio - Belém/)).not.toBeInTheDocument();
@@ -201,14 +209,15 @@ describe("Staff operation screens", () => {
     const [register] = callsTo(fetchMock, "core", DISRUPTIONS_PATH, "POST");
     expect(register.body).toEqual(expected);
     expect(register.headers["Idempotency-Key"]).toMatch(/^[0-9a-f-]{36}$/);
-    // The list reloads, and the form is empty for the next registration.
-    expect(callsTo(fetchMock, "core", DISRUPTIONS_PATH, "GET").length).toBeGreaterThanOrEqual(2);
-    expect(within(region("Disruptions")).getByLabelText("Description for passengers")).toHaveValue("");
+    // The list reloads, and the form is empty for the next registration. The reload's read starts after the render
+    // that shows the confirmation, so it is awaited rather than counted at once.
+    await waitFor(() => expect(callsTo(fetchMock, "core", DISRUPTIONS_PATH, "GET").length).toBeGreaterThanOrEqual(2));
+    expect(within(region("Register a disruption")).getByLabelText("Description for passengers")).toHaveValue("");
   });
 
   it("test_fr_dis_01_form_asks_for_type_scope", async () => {
     const fetchMock = renderStaff("/staff/disruptions");
-    const form = region("Disruptions");
+    const form = region("Register a disruption");
     await within(form).findByRole("group", { name: "Lines" });
     type(within(form).getByLabelText("Description for passengers"), "Delayed by traffic.");
     type(within(form).getByLabelText("Starts (Lisbon time)"), "2026-12-07T07:00");
@@ -234,7 +243,7 @@ describe("Staff operation screens", () => {
     });
 
     // A diversion: lines, the stops not served from those lines, and an optional alternative.
-    const next = region("Disruptions");
+    const next = region("Register a disruption");
     type(within(next).getByLabelText("Type"), "diversion");
     expect(within(next).getByText("Choose the lines first to pick the stops not served.")).toBeInTheDocument();
     fireEvent.click(within(within(next).getByRole("group", { name: "Lines" })).getByLabelText(/3 Praça/));
@@ -257,7 +266,7 @@ describe("Staff operation screens", () => {
 
   it("test_fr_dis_01_disruption_rules_checked_before_sending", async () => {
     const fetchMock = renderStaff("/staff/disruptions");
-    const form = region("Disruptions");
+    const form = region("Register a disruption");
     await within(form).findByRole("group", { name: "Lines" });
     const submit = () => fireEvent.click(within(form).getByRole("button", { name: "Register disruption" }));
 
@@ -280,7 +289,7 @@ describe("Staff operation screens", () => {
 
   it("test_nfr_dat_03_disruption_window_on_dst_day", async () => {
     const fetchMock = renderStaff("/staff/disruptions");
-    const form = region("Disruptions");
+    const form = region("Register a disruption");
     fireEvent.click(within(await within(form).findByRole("group", { name: "Lines" })).getByLabelText(/3 Praça/));
     type(within(form).getByLabelText("Description for passengers"), "Night works.");
     // 2027-03-28: Lisbon moves its clocks from 01:00 to 02:00, so 01:30 never happens.
@@ -303,13 +312,13 @@ describe("Staff operation screens", () => {
     const down = () => errorResponse("DEPENDENCY_UNAVAILABLE", 503);
     const fetchMock = renderStaff("/staff/disruptions", opsFetch(answers("core", "POST", DISRUPTIONS_PATH, down, down)));
     const fill = async (description: string) => {
-      const form = region("Disruptions");
+      const form = region("Register a disruption");
       fireEvent.click(within(await within(form).findByRole("group", { name: "Lines" })).getByLabelText(/3 Praça/));
       type(within(form).getByLabelText("Description for passengers"), description);
       type(within(form).getByLabelText("Starts (Lisbon time)"), "2026-12-08T06:00");
     };
     const register = () =>
-      fireEvent.click(within(region("Disruptions")).getByRole("button", { name: "Register disruption" }));
+      fireEvent.click(within(region("Register a disruption")).getByRole("button", { name: "Register disruption" }));
     await fill("Line 3 cancelled.");
     const listReads = callsTo(fetchMock, "core", DISRUPTIONS_PATH, "GET").length;
     register();
@@ -345,7 +354,7 @@ describe("Staff operation screens", () => {
         answers("core", "POST", DISRUPTIONS_PATH, () => errorResponse("INVALID_DISRUPTION_SCOPE", 422, "cid-scope"))
       )
     );
-    const form = region("Disruptions");
+    const form = region("Register a disruption");
     fireEvent.click(within(await within(form).findByRole("group", { name: "Lines" })).getByLabelText(/3 Praça/));
     type(within(form).getByLabelText("Description for passengers"), "Line 3 cancelled.");
     type(within(form).getByLabelText("Starts (Lisbon time)"), "2026-12-08T06:00");
@@ -353,7 +362,7 @@ describe("Staff operation screens", () => {
 
     expect(await screen.findByText(/The scope does not fit this type.*cid-scope/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Send again" })).not.toBeInTheDocument();
-    expect(within(region("Disruptions")).getByLabelText("Description for passengers")).toHaveValue(
+    expect(within(region("Register a disruption")).getByLabelText("Description for passengers")).toHaveValue(
       "Line 3 cancelled."
     );
   });
@@ -439,7 +448,7 @@ describe("Staff operation screens", () => {
       "/staff/disruptions",
       opsFetch(answers("core", "POST", DISRUPTIONS_PATH, () => errorResponse("FORBIDDEN", 403)))
     );
-    const form = region("Disruptions");
+    const form = region("Register a disruption");
     fireEvent.click(within(await within(form).findByRole("group", { name: "Lines" })).getByLabelText(/3 Praça/));
     type(within(form).getByLabelText("Description for passengers"), "Line 3 cancelled.");
     type(within(form).getByLabelText("Starts (Lisbon time)"), "2026-12-08T06:00");
@@ -464,7 +473,7 @@ describe("Staff operation screens", () => {
   it("test_fr_tkt_01_staff_create_ticket_type_in_cents_with_key", async () => {
     const fetchMock = renderStaff("/staff/ticket-types");
     await item("staff-ticket-type", "Single journey");
-    const form = region("Ticket types");
+    const form = region("New ticket type");
     type(within(form).getByLabelText("Name"), " Weekly pass ");
     type(within(form).getByLabelText("Price (EUR)"), "1,60");
     type(within(form).getByLabelText("Validity in minutes"), "10080");
@@ -489,10 +498,11 @@ describe("Staff operation screens", () => {
   it("test_fr_tkt_09_new_revision_keeps_issued_tickets", async () => {
     const fetchMock = renderStaff("/staff/ticket-types");
     const single = await item("staff-ticket-type", "Single journey");
-    fireEvent.click(within(single).getByRole("button", { name: "Edit: Single journey" }));
-    expect(within(single).getByText(/Tickets already issued keep the terms they were bought with/)).toBeInTheDocument();
-    type(within(single).getByLabelText("Price (EUR)"), "1.80");
-    fireEvent.click(within(single).getByRole("button", { name: "Publish new terms" }));
+    fireEvent.click(within(single).getByRole("button", { name: "Edit Single journey" }));
+    const edit = panelOf(single);
+    expect(within(edit).getByText(/Tickets already issued keep the terms they were bought with/)).toBeInTheDocument();
+    type(within(edit).getByLabelText("Price (EUR)"), "1.80");
+    fireEvent.click(within(edit).getByRole("button", { name: "Publish new terms" }));
 
     expect(await screen.findByText("New terms published. Tickets already issued keep theirs.")).toBeInTheDocument();
     expect(callsTo(fetchMock, "ticketing", `/api/v1/admin/ticket-types/${SINGLE}`, "PUT")[0].body).toEqual({
@@ -510,7 +520,7 @@ describe("Staff operation screens", () => {
     const retired = await item("staff-ticket-type", "Old weekly pass");
     expect(retired).toHaveTextContent("Inactive");
     expect(await item("staff-ticket-type", UNPUBLISHED_TYPE)).toHaveTextContent("no published terms");
-    fireEvent.click(within(retired).getByRole("button", { name: "Reactivate: Old weekly pass" }));
+    fireEvent.click(within(retired).getByRole("button", { name: "Reactivate Old weekly pass" }));
 
     expect(await screen.findByText("Ticket type reactivated.")).toBeInTheDocument();
     expect(callsTo(fetchMock, "ticketing", `/api/v1/admin/ticket-types/${RETIRED_TYPE}`, "PUT")[0].body).toEqual({
@@ -523,8 +533,8 @@ describe("Staff operation screens", () => {
     });
 
     const single = await item("staff-ticket-type", "Single journey");
-    fireEvent.click(within(single).getByRole("button", { name: "Deactivate: Single journey" }));
-    fireEvent.click(within(single).getByRole("button", { name: "Deactivate" }));
+    fireEvent.click(within(single).getByRole("button", { name: "Deactivate Single journey" }));
+    fireEvent.click(within(panelOf(single)).getByRole("button", { name: "Deactivate" }));
     expect(await screen.findByText("Ticket type deactivated.")).toBeInTheDocument();
     expect(callsTo(fetchMock, "ticketing", `/api/v1/admin/ticket-types/${SINGLE}`, "PUT")[0].body).toMatchObject({
       active: false,
@@ -534,7 +544,7 @@ describe("Staff operation screens", () => {
   it("test_fr_tkt_01_ticket_type_rules_checked_before_sending", async () => {
     const fetchMock = renderStaff("/staff/ticket-types");
     await item("staff-ticket-type", "Single journey");
-    const form = region("Ticket types");
+    const form = region("New ticket type");
     // Submitting the form itself: jsdom would stop a click at the inputs' native min rules first.
     const submit = () => fireEvent.submit(form.querySelector("form")!);
 
@@ -568,7 +578,7 @@ describe("Staff operation screens", () => {
       opsFetch(answers("ticketing", "POST", "/api/v1/admin/ticket-types", () => errorResponse("DEPENDENCY_UNAVAILABLE", 503)))
     );
     await item("staff-ticket-type", "Single journey");
-    const form = region("Ticket types");
+    const form = region("New ticket type");
     type(within(form).getByLabelText("Name"), "Weekly pass");
     type(within(form).getByLabelText("Price (EUR)"), "12");
     type(within(form).getByLabelText("Validity in minutes"), "10080");
@@ -596,7 +606,7 @@ describe("Staff operation screens", () => {
     expect(await item("staff-ticket-type", "Day pass")).toBeInTheDocument();
     expect(screen.queryByText("Old weekly pass")).not.toBeInTheDocument();
     // Creation is served, so the form stays.
-    expect(within(region("Ticket types")).getByRole("button", { name: "Create ticket type" })).toBeInTheDocument();
+    expect(within(region("New ticket type")).getByRole("button", { name: "Create ticket type" })).toBeInTheDocument();
   });
 
   // ---- Tickets ----
@@ -604,7 +614,7 @@ describe("Staff operation screens", () => {
   it("test_fr_tkt_10_staff_search_tickets_in_period", async () => {
     const fetchMock = renderStaff("/staff/tickets");
     expect(await item("staff-ticket", STAFF_TICKET.ticket_id)).toHaveTextContent(PASSENGER_ID);
-    const search = region("Tickets");
+    const search = region("Search tickets");
     await choose(within(search).getByLabelText("Ticket type"), SINGLE);
     type(within(search).getByLabelText("Purchased from"), "2026-12-01");
     type(within(search).getByLabelText("Purchased until"), "2026-12-07");

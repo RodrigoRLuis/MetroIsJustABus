@@ -18,6 +18,33 @@ function List({ count, resetKey }: { count: number; resetKey?: string }) {
   );
 }
 
+/** A table whose second item has its edit row open under it, as a staff table does (TD-017). */
+function Table({ count }: { count: number }) {
+  const items = Array.from({ length: count }, (_, index) => `Item ${index + 1}`);
+  const { visible, more, listRef } = useShowMore(items);
+  return (
+    <>
+      <table>
+        <tbody ref={listRef}>
+          {visible.flatMap((item, index) => [
+            <tr key={item}>
+              <td>{item}</td>
+            </tr>,
+            ...(index === 1
+              ? [
+                  <tr key="panel" data-row-panel="">
+                    <td>Edit form</td>
+                  </tr>,
+                ]
+              : []),
+          ])}
+        </tbody>
+      </table>
+      {more}
+    </>
+  );
+}
+
 const renderList = (count: number, resetKey?: string) =>
   render(
     <I18nProvider>
@@ -26,6 +53,17 @@ const renderList = (count: number, resetKey?: string) =>
   );
 
 describe("Show more on long lists", () => {
+  it("test_nfr_usa_01_show_more_skips_row_panels", () => {
+    // An open edit row is not an item: the focus goes to the first revealed item, not one row early.
+    render(
+      <I18nProvider>
+        <Table count={20} />
+      </I18nProvider>
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Show more (5 left)" }));
+    expect(screen.getByText("Item 16").closest("tr")).toHaveFocus();
+  });
+
   it("test_nfr_usa_01_long_list_shows_more_in_steps", () => {
     expect(SHOW_MORE_STEP).toBe(15);
     renderList(40);

@@ -13,7 +13,7 @@ import { formatLisbonDateTime, lisbonDate, lisbonDayRange } from "../format/time
 import { useI18n } from "../i18n";
 import type { TranslationKey } from "../i18n/en";
 import { periodRule, UUID } from "./rules";
-import { LoadMore, StaffReadError, useStaff, useStaffPages } from "./shared";
+import { LoadMore, StaffReadError, StaffTitle, useStaff, useStaffPages } from "./shared";
 
 /** Entries per page; the contract allows 1 to 500. */
 export const AUDIT_PAGE_SIZE = 50;
@@ -174,82 +174,85 @@ export function AuditPage() {
   };
 
   return (
-    <section className="card" aria-labelledby="page-heading">
-      <h2 id="page-heading">{t("staff.audit.title")}</h2>
-      <p>{t("staff.audit.description")}</p>
-      <form className="form-stack form-stack--wide" onSubmit={submit}>
-        <div className="filter-row">
-          <label className="form-field">
-            <span>{t("staff.validations.from")}</span>
-            <input className="form-input" type="date" value={form.first} onChange={set("first")} />
-          </label>
-          <label className="form-field">
-            <span>{t("staff.validations.to")}</span>
-            <input className="form-input" type="date" value={form.last} onChange={set("last")} />
-          </label>
-        </div>
-        <p className="form-hint">{t("staff.audit.periodHint")}</p>
-        <div className="filter-row">
-          <label className="form-field">
-            <span>{t("staff.audit.entityType")}</span>
-            <select className="form-input" value={form.entityType} onChange={set("entityType")}>
-              <option value="">{t("staff.audit.anyEntity")}</option>
-              {AUDIT_ENTITY_TYPES.map((type) => (
-                <option key={type} value={type}>
-                  {t(ENTITY_KEY[type])}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="form-field">
-            <span>{t("staff.audit.entityId")}</span>
-            <input className="form-input" value={form.entityId} onChange={set("entityId")} />
-          </label>
-          <label className="form-field">
-            <span>{t("staff.audit.actor")}</span>
-            <input className="form-input" value={form.actor} onChange={set("actor")} />
-          </label>
-        </div>
-        {claims?.sub && (
-          <p>
-            <button
-              type="button"
-              className="btn-secondary"
-              onClick={() => setForm((current) => ({ ...current, actor: claims.sub }))}
-            >
-              {t("staff.audit.mine")}
+    <>
+      <StaffTitle>{t("staff.audit.title")}</StaffTitle>
+      <section className="card" aria-labelledby="page-heading">
+        <p>{t("staff.audit.description")}</p>
+        <form className="form-stack form-stack--wide" onSubmit={submit}>
+          <div className="filter-row">
+            <label className="form-field">
+              <span>{t("staff.validations.from")}</span>
+              <input className="form-input" type="date" value={form.first} onChange={set("first")} />
+            </label>
+            <label className="form-field">
+              <span>{t("staff.validations.to")}</span>
+              <input className="form-input" type="date" value={form.last} onChange={set("last")} />
+            </label>
+          </div>
+          <p className="form-hint">{t("staff.audit.periodHint")}</p>
+          <div className="filter-row">
+            <label className="form-field">
+              <span>{t("staff.audit.entityType")}</span>
+              <select className="form-input" value={form.entityType} onChange={set("entityType")}>
+                <option value="">{t("staff.audit.anyEntity")}</option>
+                {AUDIT_ENTITY_TYPES.map((type) => (
+                  <option key={type} value={type}>
+                    {t(ENTITY_KEY[type])}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="form-field">
+              <span>{t("staff.audit.entityId")}</span>
+              <input className="form-input" value={form.entityId} onChange={set("entityId")} />
+            </label>
+            <label className="form-field">
+              <span>{t("staff.audit.actor")}</span>
+              <input className="form-input" value={form.actor} onChange={set("actor")} />
+            </label>
+          </div>
+          {rule && (
+            <p className="feedback-error" role="alert">
+              {t(rule)}
+            </p>
+          )}
+          {/* "My changes" fills the actor; Apply sends the form, on the right as every staff form's submit. */}
+          <div className="btn-row btn-row--end">
+            {claims?.sub && (
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() => setForm((current) => ({ ...current, actor: claims.sub }))}
+              >
+                {t("staff.audit.mine")}
+              </button>
+            )}
+            <button type="submit" className="btn-primary">
+              {t("staff.audit.apply")}
             </button>
-          </p>
-        )}
-        {rule && (
-          <p className="feedback-error" role="alert">
-            {t(rule)}
-          </p>
-        )}
-        <button type="submit" className="btn-primary">
-          {t("staff.audit.apply")}
-        </button>
-      </form>
+          </div>
+        </form>
 
-      {trail.first.error ? (
-        <StaffReadError error={trail.first.error} onRetry={trail.first.reload} />
-      ) : trail.first.loading || !trail.first.data ? (
-        <Loading />
-      ) : trail.items.length === 0 ? (
-        <p>{t("staff.audit.none")}</p>
-      ) : (
-        <ul className="item-list staff-list">
-          {trail.items.map((entry) => (
-            <AuditItem key={entry.audit_entry_id} entry={entry} />
-          ))}
-        </ul>
-      )}
-      <LoadMore
-        next={trail.next}
-        loading={trail.loadingMore}
-        error={trail.moreError}
-        onLoad={() => void trail.loadMore()}
-      />
-    </section>
+        {trail.first.error ? (
+          <StaffReadError error={trail.first.error} onRetry={trail.first.reload} />
+        ) : trail.first.loading || !trail.first.data ? (
+          <Loading />
+        ) : trail.items.length === 0 ? (
+          <p>{t("staff.audit.none")}</p>
+        ) : (
+          <ul className="item-list staff-list">
+            {trail.items.map((entry) => (
+              <AuditItem key={entry.audit_entry_id} entry={entry} />
+            ))}
+          </ul>
+        )}
+        <LoadMore
+          next={trail.next}
+          loading={trail.loadingMore}
+          error={trail.moreError}
+          onLoad={() => void trail.loadMore()}
+        />
+      </section>
+    </>
   );
 }

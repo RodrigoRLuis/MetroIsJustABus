@@ -84,19 +84,27 @@ export function useListSearch<T>(
 }
 
 /**
- * Keeps --top-bar-h on the root element equal to the top bar's height, so a sticky search form sits right under
- * it while the logo grows and shrinks (TD-013, TD-014).
+ * Keeps a CSS custom property on `target` equal to the element's height while both are mounted, so what sticks under
+ * the element sits right below it as it grows and shrinks (TD-013, TD-014, TD-017). The property is removed when the
+ * element goes, so nothing keeps room for a bar that is no longer there.
  */
-export function useTopBarHeight(element: HTMLElement | null) {
+export function useHeightVariable(element: HTMLElement | null, name: string, target: HTMLElement | null) {
   useEffect(() => {
-    if (!element || typeof ResizeObserver === "undefined") {
+    if (!element || !target || typeof ResizeObserver === "undefined") {
       return;
     }
-    const root = document.documentElement;
-    const update = () => root.style.setProperty("--top-bar-h", `${element.getBoundingClientRect().height}px`);
+    const update = () => target.style.setProperty(name, `${element.getBoundingClientRect().height}px`);
     update();
     const observer = new ResizeObserver(update);
     observer.observe(element);
-    return () => observer.disconnect();
-  }, [element]);
+    return () => {
+      observer.disconnect();
+      target.style.removeProperty(name);
+    };
+  }, [element, name, target]);
+}
+
+/** Keeps --top-bar-h on the root element equal to the top bar's height (TD-013, TD-014). */
+export function useTopBarHeight(element: HTMLElement | null) {
+  useHeightVariable(element, "--top-bar-h", typeof document === "undefined" ? null : document.documentElement);
 }

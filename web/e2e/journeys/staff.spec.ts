@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { runId, seedNetwork, staffCredentials, StaffApi, type SeededNetwork } from "../support/api";
-import { openFromAccountMenu, signIn } from "../support/ui";
+import { signIn } from "../support/ui";
 
 // Staff disruption management on the deployed stack (NFR-TST-03, TD-001).
 
@@ -37,12 +37,12 @@ test.describe("staff journeys", () => {
     const endsAt = new Date(startsAt.getTime() + 2 * 24 * 3600 * 1000);
 
     await signIn(page, staffCredentials());
-    // Only a staff account has Staff operations in its account menu (FR-ACC-04).
-    await openFromAccountMenu(page, "Staff operations");
+    // Only a staff account has Operations in the primary navigation (FR-ACC-04, redesign-web-shell TD-017).
+    await page.getByRole("navigation", { name: "Primary navigation" }).getByRole("link", { name: "Operations" }).click();
     await expect(page.getByRole("heading", { level: 2, name: "Staff Operations" })).toBeVisible();
-    await page.goto("/staff/disruptions");
+    await page.getByRole("navigation", { name: "Staff sections" }).getByRole("link", { name: "Disruptions" }).click();
 
-    const form = page.getByRole("region", { name: "Disruptions" });
+    const form = page.getByRole("region", { name: "Register a disruption" });
     await form.getByRole("group", { name: "Lines" }).getByLabel(`${network.lineCode} ${network.lineName}`).check();
     await form.getByLabel("Description for passengers").fill(description);
     await form.getByLabel("Starts (Lisbon time)").fill(lisbonLocal(startsAt));

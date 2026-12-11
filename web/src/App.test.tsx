@@ -122,25 +122,40 @@ describe("App shell, routing, role gating, and graceful degradation", () => {
     // A visitor sees no way into the staff area, and an access notice on /staff.
     window.history.pushState({}, "", "/staff");
     const { unmount } = renderApp(makeHealthyFetch());
-    expect(screen.queryByRole("link", { name: "Staff operations" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Operations" })).not.toBeInTheDocument();
     expect(screen.getByRole("heading", { level: 2, name: "Staff access required" })).toBeInTheDocument();
     unmount();
 
-    // A passenger neither: the account menu has no Staff operations.
+    // A passenger neither: no Operations in the navigation, no staff link in the account menu.
     window.sessionStorage.setItem(SESSION_STORAGE_KEY, makeJwt("passenger"));
     const { unmount: unmountPassenger } = renderApp(makeHealthyFetch());
     fireEvent.click(screen.getByRole("button", { name: /^Account menu/ }));
-    expect(screen.queryByRole("link", { name: "Staff operations" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Operations" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /staff/i })).not.toBeInTheDocument();
     expect(screen.getByRole("heading", { level: 2, name: "Staff access required" })).toBeInTheDocument();
     unmountPassenger();
 
-    // Staff reach the staff area from the account menu.
+    // Staff reach the staff area from the primary navigation, after Tickets (redesign-web-shell TD-017).
     window.sessionStorage.setItem(SESSION_STORAGE_KEY, makeJwt("staff"));
     window.history.pushState({}, "", "/");
     renderApp(makeHealthyFetch());
-    fireEvent.click(await screen.findByRole("button", { name: "Account menu for Staff User" }));
-    fireEvent.click(screen.getByRole("link", { name: "Staff operations" }));
+    const nav = await screen.findByRole("navigation", { name: "Primary navigation" });
+    expect(within(nav).getAllByRole("link").map((link) => link.textContent)).toEqual([
+      "Lines & Stops",
+      "Disruptions",
+      "Tickets",
+      "Operations",
+    ]);
+    fireEvent.click(within(nav).getByRole("link", { name: "Operations" }));
     expect(screen.getByRole("heading", { level: 2, name: "Staff Operations" })).toBeInTheDocument();
+    expect(within(nav).getByRole("link", { name: "Operations" })).toHaveAttribute("aria-current", "page");
+
+    // System status keeps the staff sections, with Operations still marked as the section.
+    fireEvent.click(within(screen.getByRole("navigation", { name: "Staff sections" })).getByRole("link", { name: "System status" }));
+    expect(screen.getByRole("heading", { level: 2, name: "System status" })).toBeInTheDocument();
+    const status = within(screen.getByRole("navigation", { name: "Staff sections" })).getByRole("link", { name: "System status" });
+    expect(status).toHaveAttribute("aria-current", "page");
+    expect(within(nav).getByRole("link", { name: "Operations" })).toHaveAttribute("aria-current", "true");
   });
 
   it("test_nfr_avl_03_status_screen_shows_backend_health", async () => {

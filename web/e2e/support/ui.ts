@@ -20,7 +20,7 @@ export async function goTo(page: Page, linkName: string) {
     .click();
 }
 
-/** Opens the signed-in account menu and follows one of its links: Settings, Subscriptions or Staff operations. */
+/** Opens the signed-in account menu and follows one of its links: Settings or Subscriptions. */
 export async function openFromAccountMenu(page: Page, linkName: string) {
   await page.getByRole("button", { name: /^Account menu/ }).click();
   await page.getByRole("link", { name: linkName, exact: true }).click();

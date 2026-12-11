@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "../i18n";
-import { matchesQuery, searchable, useListSearch, useTopBarHeight } from "./ListSearch";
+import { matchesQuery, searchable, useHeightVariable, useListSearch, useTopBarHeight } from "./ListSearch";
 import { useShowMore } from "./ShowMore";
 
 function SearchedList({ items }: { items: string[] }) {
@@ -116,5 +116,29 @@ describe("List search", () => {
     expect(document.documentElement.style.getPropertyValue("--top-bar-h")).toBe("84px");
     view.unmount();
     expect(disconnect).toHaveBeenCalled();
+  });
+
+  it("test_nfr_usa_01_staff_menu_height_moves_sticky_forms", () => {
+    // The staff sections publish their height on the staff area, and take it away when they go (TD-017).
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        disconnect() {}
+      }
+    );
+    const nav = document.createElement("nav");
+    nav.getBoundingClientRect = () => ({ height: 96 }) as DOMRect;
+    const area = document.createElement("div");
+    function Frame() {
+      useHeightVariable(nav, "--staff-nav-h", area);
+      return null;
+    }
+    const view = render(<Frame />);
+    expect(area.style.getPropertyValue("--staff-nav-h")).toBe("96px");
+    expect(document.documentElement.style.getPropertyValue("--staff-nav-h")).toBe("");
+    view.unmount();
+    expect(area.style.getPropertyValue("--staff-nav-h")).toBe("");
+    vi.unstubAllGlobals();
   });
 });

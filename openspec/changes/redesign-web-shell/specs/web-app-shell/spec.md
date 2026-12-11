@@ -1,7 +1,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: Mobile-first responsive shell and area navigation
-The web application SHALL render a mobile-first top bar whose app name links home, a primary navigation of Lines & Stops, Disruptions and Tickets shown as a bottom bar on phone screens, and an account area on the right, usable on phone and desktop screens without horizontal overflow.
+The web application SHALL render a mobile-first top bar whose app name links home, a primary navigation of Lines & Stops, Disruptions, Tickets and, for staff, Operations, shown as a bottom bar on phone screens, and an account area on the right, usable on phone and desktop screens without horizontal overflow.
 Implements: NFR-USA-01
 
 #### Scenario: Passenger navigates on mobile and desktop viewports
@@ -14,7 +14,7 @@ Implements: NFR-USA-01
 
 #### Scenario: Staff area is separated from passenger navigation
 - **WHEN** a user opens the staff area route
-- **THEN** staff see the staff area, and a visitor or a passenger sees an access notice and no link to the staff area
+- **THEN** staff see the staff area, reached from Operations in the primary navigation, and a visitor or a passenger sees an access notice and no link to the staff area
 
 ### Requirement: Per-backend graceful degradation
 The web application SHALL isolate failures per backend so that when one backend is unavailable or times out, only the sections depending on it show a translated notice with the correlation ID and a retry, while unrelated sections stay usable, and SHALL show no shell-wide degradation banner.
@@ -182,3 +182,19 @@ Implements: NFR-USA-01, NFR-USA-03, NFR-USA-04
 #### Scenario: Notice in the footer
 - **WHEN** anyone opens any screen
 - **THEN** the page footer, at the bottom of the page, states in the chosen language that this is an academic project at the University of Coimbra and not a real transport service, that the logo and graphics are AI-generated, and that the design is a parody not affiliated with or endorsed by Metro Mondego
+
+### Requirement: Staff area layout
+The web application SHALL show staff a grid of the staff screens, the current one highlighted and kept under the top bar on wide screens, and on each screen its title above its blocks, forms centred with their buttons on the right, and lists as tables of rows of one height whose buttons sit on the right and whose edit forms open under their row, one at a time.
+Implements: NFR-USA-01, NFR-USA-03
+
+#### Scenario: Staff opens a screen
+- **WHEN** a staff member opens a staff screen from the grid
+- **THEN** its tile is highlighted and its title is shown above its first block
+
+#### Scenario: Staff edits a row
+- **WHEN** a staff member selects Edit on a row and then Edit on another
+- **THEN** one edit form is shown, under the second row, and the other rows keep their height
+
+#### Scenario: Staff scrolls a list on a wide screen
+- **WHEN** a staff member scrolls a list on a wide screen
+- **THEN** the grid and the list's search form stay under the top bar

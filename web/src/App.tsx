@@ -4,7 +4,7 @@ import { CoreNetworkClient } from "./api/coreNetwork";
 import { NotificationClient } from "./api/notification";
 import { createServiceClients, type ServiceClients } from "./api/services";
 import { TicketingClient } from "./api/ticketing";
-import { AuthProvider, systemClock, type Clock } from "./auth/AuthContext";
+import { AuthProvider, systemClock, useAuth, type Clock } from "./auth/AuthContext";
 import { DisruptionsPage } from "./consultation/DisruptionsPage";
 import { LinePage } from "./consultation/LinePage";
 import { LinesPage } from "./consultation/LinesPage";
@@ -20,7 +20,7 @@ import { AccountPage } from "./pages/AccountPage";
 import { HomePage } from "./pages/HomePage";
 import { StatusPage } from "./pages/StatusPage";
 import { Footer, TopBar } from "./shell/Shell";
-import { StaffArea } from "./staff/StaffArea";
+import { StaffArea, StaffFrame } from "./staff/StaffArea";
 import { ThemeProvider } from "./theme/ThemeContext";
 import { TicketsPage } from "./tickets/TicketsPage";
 import { matchRoute, useRouter } from "./router";
@@ -28,6 +28,7 @@ import { matchRoute, useRouter } from "./router";
 function AppShell({ clients, nowSeconds }: { clients: ServiceClients; nowSeconds: Clock }) {
   const { t } = useI18n();
   const { path, navigate } = useRouter();
+  const { claims } = useAuth();
   const network = useMemo(() => new CoreNetworkClient(clients.core.http), [clients]);
   const ticketing = useMemo(() => new TicketingClient(clients.ticketing.http), [clients]);
   const notification = useMemo(() => new NotificationClient(clients.notification.http), [clients]);
@@ -70,7 +71,14 @@ function AppShell({ clients, nowSeconds }: { clients: ServiceClients; nowSeconds
       case "/account":
         return <AccountPage />;
       case "/status":
-        return <StatusPage clients={clients} />;
+        // Staff keep their sections above it, as on their other screens (redesign-web-shell TD-017).
+        return claims?.role === "staff" ? (
+          <StaffFrame path={path} navigate={navigate}>
+            <StatusPage clients={clients} titleAbove />
+          </StaffFrame>
+        ) : (
+          <StatusPage clients={clients} />
+        );
       default:
         return (
           <section className="card" aria-labelledby="page-heading">

@@ -123,8 +123,9 @@ describe("Top bar account control", () => {
     expect(screen.queryByRole("link", { name: /^Notifications/ })).not.toBeInTheDocument();
 
     fireEvent.click(avatar);
-    expect(panelLinks()).toEqual(["Settings", "Staff operations", "System status"]);
-    fireEvent.click(screen.getByRole("link", { name: "Staff operations" }));
+    // The staff area is in the primary navigation, so the menu does not repeat it (TD-017).
+    expect(panelLinks()).toEqual(["Settings", "System status"]);
+    fireEvent.click(screen.getByRole("link", { name: "Operations" }));
     expect(screen.getByRole("heading", { level: 2, name: "Staff Operations" })).toBeInTheDocument();
     // The staff area links the System status screen.
     expect(screen.getByRole("navigation", { name: "Staff sections" })).toHaveTextContent("System status");

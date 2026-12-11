@@ -6,7 +6,7 @@ import { formatLisbonDateTime, lisbonDayRange } from "../format/time";
 import { useI18n } from "../i18n";
 import type { TranslationKey } from "../i18n/en";
 import { periodRule, UUID } from "./rules";
-import { LoadMore, StaffReadError, useStaff, useStaffPages, useStaffResource } from "./shared";
+import { LoadMore, StaffReadError, StaffTitle, useStaff, useStaffPages, useStaffResource } from "./shared";
 
 const STATES: Ticket["state"][] = ["issued", "expired", "exhausted"];
 
@@ -21,9 +21,9 @@ function TicketDetails({ ticket, typeName }: { ticket: StaffTicket; typeName: st
   const state = STATE_KEY[ticket.state] ? t(STATE_KEY[ticket.state]) : ticket.state;
   return (
     <>
-      <h3>
+      <h4>
         {typeName} <span className={`status-tag status-tag--${ticket.state}`}>{state}</span>
-      </h3>
+      </h4>
       <dl className="detail-list">
         <dt>{t("staff.tickets.ticketId")}</dt>
         <dd>{ticket.ticket_id}</dd>
@@ -65,8 +65,8 @@ function TicketLookup({ typeName }: { typeName: (id: string) => string }) {
 
   return (
     <section className="card" aria-labelledby="ticket-lookup-heading">
-      <h2 id="ticket-lookup-heading">{t("staff.tickets.lookup")}</h2>
-      <form className="filter-row" onSubmit={submit}>
+      <h3 id="ticket-lookup-heading">{t("staff.tickets.lookup")}</h3>
+      <form className="inline-form staff-lookup" onSubmit={submit}>
         <label className="form-field">
           <span>{t("staff.tickets.ticketId")}</span>
           <input className="form-input" value={input} onChange={(e) => setInput(e.target.value)} />
@@ -148,20 +148,23 @@ export function TicketsPage() {
 
   if (notServed) {
     return (
-      <section className="card" aria-labelledby="page-heading">
-        <h2 id="page-heading">{t("staff.tickets.title")}</h2>
-        <p className="feedback-warning" role="status">
-          {t("staff.tickets.notServed")}
-        </p>
-      </section>
+      <>
+        <StaffTitle>{t("staff.tickets.title")}</StaffTitle>
+        <section className="card" aria-labelledby="page-heading">
+          <p className="feedback-warning" role="status">
+            {t("staff.tickets.notServed")}
+          </p>
+        </section>
+      </>
     );
   }
 
   return (
     <>
+      <StaffTitle>{t("staff.tickets.title")}</StaffTitle>
       <TicketLookup typeName={typeName} />
-      <section className="card" aria-labelledby="page-heading">
-        <h2 id="page-heading">{t("staff.tickets.title")}</h2>
+      <section className="card" aria-labelledby="ticket-search-heading">
+        <h3 id="ticket-search-heading">{t("staff.tickets.searchTitle")}</h3>
         <form className="form-stack form-stack--wide" onSubmit={submit}>
           <div className="filter-row">
             <label className="form-field">
@@ -210,9 +213,11 @@ export function TicketsPage() {
               {t(rule)}
             </p>
           )}
-          <button type="submit" className="btn-primary">
-            {t("staff.tickets.search")}
-          </button>
+          <div className="btn-row btn-row--end">
+            <button type="submit" className="btn-primary">
+              {t("staff.tickets.search")}
+            </button>
+          </div>
         </form>
         {search.first.error ? (
           <StaffReadError error={search.first.error} onRetry={search.first.reload} />

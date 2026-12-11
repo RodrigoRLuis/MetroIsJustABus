@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useState, type ReactNode } from "react";
 import { CoreAdminClient } from "../api/coreAdmin";
 import { TicketingAdminClient } from "../api/ticketingAdmin";
 import type { BackendClient } from "../api/client";
@@ -6,6 +6,7 @@ import { useAuth } from "../auth/AuthContext";
 import { useI18n } from "../i18n";
 import type { TranslationKey } from "../i18n/en";
 import { matchRoute, NavLink } from "../router";
+import { useHeightVariable } from "../shell/ListSearch";
 import { ActivityPage } from "./ActivityPage";
 import { AuditPage } from "./AuditPage";
 import { DisruptionPage } from "./DisruptionPage";
@@ -14,52 +15,64 @@ import { LinesPage } from "./LinesPage";
 import { OccupancyPage } from "./OccupancyPage";
 import { SchedulePage } from "./SchedulePage";
 import { SchedulesPage } from "./SchedulesPage";
-import { StaffProvider } from "./shared";
+import { StaffProvider, StaffTitle } from "./shared";
 import { StopsPage } from "./StopsPage";
 import { TicketsPage } from "./TicketsPage";
 import { TicketTypesPage } from "./TicketTypesPage";
 import { TripsPage } from "./TripsPage";
 import { ValidationsPage } from "./ValidationsPage";
 
-const SECTIONS: Array<{ to: string; label: TranslationKey; description: TranslationKey }> = [
-  { to: "/staff/stops", label: "staff.menu.stops", description: "staff.menu.stopsDescription" },
-  { to: "/staff/lines", label: "staff.menu.lines", description: "staff.menu.linesDescription" },
-  {
-    to: "/staff/schedules",
-    label: "staff.menu.schedules",
-    description: "staff.menu.schedulesDescription",
-  },
-  { to: "/staff/trips", label: "staff.menu.trips", description: "staff.menu.tripsDescription" },
-  {
-    to: "/staff/disruptions",
-    label: "staff.menu.disruptions",
-    description: "staff.menu.disruptionsDescription",
-  },
-  {
-    to: "/staff/ticket-types",
-    label: "staff.menu.ticketTypes",
-    description: "staff.menu.ticketTypesDescription",
-  },
-  { to: "/staff/tickets", label: "staff.menu.tickets", description: "staff.menu.ticketsDescription" },
-  {
-    to: "/staff/validations",
-    label: "staff.menu.validations",
-    description: "staff.menu.validationsDescription",
-  },
-  {
-    to: "/staff/occupancy",
-    label: "staff.menu.occupancy",
-    description: "staff.menu.occupancyDescription",
-  },
-  {
-    to: "/staff/activity",
-    label: "staff.menu.activity",
-    description: "staff.menu.activityDescription",
-  },
-  { to: "/staff/audit", label: "staff.menu.audit", description: "staff.menu.auditDescription" },
-  // The System status screen lives outside the staff area; staff reach it here as well (redesign-web-shell TD-007).
-  { to: "/status", label: "staff.menu.status", description: "staff.menu.statusDescription" },
+/**
+ * The staff sections, twelve so the grid fills whole rows of 3, 4 or 6 (redesign-web-shell TD-017). The System status
+ * screen lives outside the staff area; staff reach it here as well (TD-007).
+ */
+const SECTIONS: Array<{ to: string; label: TranslationKey }> = [
+  { to: "/staff/stops", label: "staff.menu.stops" },
+  { to: "/staff/lines", label: "staff.menu.lines" },
+  { to: "/staff/schedules", label: "staff.menu.schedules" },
+  { to: "/staff/trips", label: "staff.menu.trips" },
+  { to: "/staff/disruptions", label: "staff.menu.disruptions" },
+  { to: "/staff/ticket-types", label: "staff.menu.ticketTypes" },
+  { to: "/staff/tickets", label: "staff.menu.tickets" },
+  { to: "/staff/validations", label: "staff.menu.validations" },
+  { to: "/staff/occupancy", label: "staff.menu.occupancy" },
+  { to: "/staff/activity", label: "staff.menu.activity" },
+  { to: "/staff/audit", label: "staff.menu.audit" },
+  { to: "/status", label: "staff.menu.status" },
 ];
+
+/**
+ * The staff sections as a grid of equal buttons above the screen, the open one filled, as the screen tabs are
+ * (TD-017). On wide screens it stays under the top bar, and its height moves the screen's own sticky search forms
+ * below it.
+ */
+export function StaffFrame({
+  path,
+  navigate,
+  children,
+}: {
+  path: string;
+  navigate: (to: string) => void;
+  children: ReactNode;
+}) {
+  const { t } = useI18n();
+  const [frame, setFrame] = useState<HTMLDivElement | null>(null);
+  const [nav, setNav] = useState<HTMLElement | null>(null);
+  useHeightVariable(nav, "--staff-nav-h", frame);
+  return (
+    <div className="staff-area" ref={setFrame}>
+      <nav className="staff-nav" aria-label={t("staff.menu.label")} ref={setNav}>
+        {SECTIONS.map((section) => (
+          <NavLink key={section.to} to={section.to} currentPath={path} onNavigate={navigate} className="staff-nav__item">
+            {t(section.label)}
+          </NavLink>
+        ))}
+      </nav>
+      {children}
+    </div>
+  );
+}
+
 
 function AccessNotice({ onSignIn }: { onSignIn?: () => void }) {
   const { t } = useI18n();
@@ -138,41 +151,23 @@ export function StaffArea({
       case "/staff/audit":
         return <AuditPage />;
       default:
+        // The sections are the grid above; the landing screen only says what they cover (TD-017).
         return (
-          <section className="card" aria-labelledby="page-heading">
-            <h2 id="page-heading">{t("page.staff.title")}</h2>
-            <p>{t("page.staff.description")}</p>
-            <ul className="item-list staff-menu">
-              {SECTIONS.map((section) => (
-                <li key={section.to}>
-                  <NavLink to={section.to} currentPath={path} onNavigate={navigate}>
-                    {t(section.label)}
-                  </NavLink>
-                  <p className="form-hint">{t(section.description)}</p>
-                </li>
-              ))}
-            </ul>
-          </section>
+          <>
+            <StaffTitle>{t("page.staff.title")}</StaffTitle>
+            <section className="card" aria-labelledby="page-heading">
+              <p className="staff-intro">{t("page.staff.description")}</p>
+            </section>
+          </>
         );
     }
   };
 
   return (
     <StaffProvider admin={admin} ticketing={ticketingAdmin} token={token} deny={deny}>
-      <nav className="staff-nav" aria-label={t("staff.menu.label")}>
-        {SECTIONS.map((section) => (
-          <NavLink
-            key={section.to}
-            to={section.to}
-            currentPath={path}
-            onNavigate={navigate}
-            className="nav-link"
-          >
-            {t(section.label)}
-          </NavLink>
-        ))}
-      </nav>
-      {page()}
+      <StaffFrame path={path} navigate={navigate}>
+        {page()}
+      </StaffFrame>
     </StaffProvider>
   );
 }

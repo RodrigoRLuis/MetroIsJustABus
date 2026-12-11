@@ -26,7 +26,9 @@ export function useShowMore<T>(
   useEffect(() => {
     const index = focusFrom.current;
     focusFrom.current = null;
-    const item = index === null ? undefined : listElement.current?.children[index];
+    // A table's edit or confirmation rows (data-row-panel) are not items.
+    const items = Array.from(listElement.current?.children ?? []).filter((child) => !child.hasAttribute("data-row-panel"));
+    const item = index === null ? undefined : items[index];
     if (item instanceof HTMLElement) {
       // Focusable by script only, so the item does not become an extra Tab stop.
       item.tabIndex = -1;

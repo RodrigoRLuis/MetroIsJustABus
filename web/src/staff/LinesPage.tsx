@@ -1,13 +1,18 @@
-import { useCallback, useState, type FormEvent } from "react";
+import { Fragment, useCallback, useState, type FormEvent } from "react";
 import type { AdminLine, AdminStop, LineInput, LineStopInput } from "../api/coreAdmin";
 import { Loading } from "../consultation/shared";
-import { useI18n } from "../i18n";
+import { fill, useI18n } from "../i18n";
 import type { TranslationKey } from "../i18n/en";
 import { lineStopsRule, MAX_TRAVEL_MINUTES, revisitedStops } from "./rules";
 import {
-  ConfirmAction,
+  ConfirmBox,
+  PanelToggle,
+  RowPanel,
   StaffReadError,
+  StaffTitle,
   StatusLabel,
+  TableScroll,
+  useRowPanel,
   useStaff,
   useStaffResource,
   useStaffWrite,
@@ -225,30 +230,32 @@ function LineForm({
           <p>
             {t("staff.lines.revisitQuestion")} {revisits.map(stopName).join(", ")}
           </p>
-          <div className="btn-row">
-            <button type="button" className="btn-primary" disabled={busy} onClick={() => void send(true)}>
-              {t("staff.lines.revisitConfirm")}
-            </button>
+          <div className="btn-row btn-row--end">
             <button type="button" className="btn-secondary" onClick={() => setRevisits([])}>
               {t("staff.cancel")}
+            </button>
+            <button type="button" className="btn-primary" disabled={busy} onClick={() => void send(true)}>
+              {t("staff.lines.revisitConfirm")}
             </button>
           </div>
         </div>
       )}
 
-      <div className="btn-row">
-        <button type="submit" className="btn-primary" disabled={busy}>
-          {submitLabel}
-        </button>
+      <div className="btn-row btn-row--end">
         {onCancel && (
           <button type="button" className="btn-secondary" onClick={onCancel}>
             {t("staff.cancel")}
           </button>
         )}
+        <button type="submit" className="btn-primary" disabled={busy}>
+          {submitLabel}
+        </button>
       </div>
     </form>
   );
 }
+
+const LINE_COLUMNS = 5;
 
 /** Every line with its status; create, edit an active line, deactivate for good (FR-NET-02). */
 export function LinesPage() {
@@ -257,10 +264,17 @@ export function LinesPage() {
   const lines = useStaffResource(useCallback((tk: string) => admin.listLines(tk), [admin]));
   const stops = useStaffResource(useCallback((tk: string) => admin.listStops(tk), [admin]));
   const { busy, feedback, run } = useStaffWrite();
-  const [editing, setEditing] = useState<string | null>(null);
+  const panel = useRowPanel<"edit" | "deactivate">();
 
   const stopName = (stopId: string) =>
     stops.data?.find((s) => s.stop_id === stopId)?.name ?? t("consult.stopNameUnavailable");
+  /** The ends of the line and how many stops it has; the whole sequence is in its edit form. */
+  const route = (line: AdminLine) => {
+    const ordered = [...line.stops].sort((a, b) => a.sequence - b.sequence);
+    const ends =
+      ordered.length > 0 ? `${stopName(ordered[0].stop_id)} → ${stopName(ordered[ordered.length - 1].stop_id)}` : "";
+    return `${ends} (${fill(t("staff.lines.stopCount"), { count: String(ordered.length) })})`;
+  };
 
   // Searched in the browser; the form stays under the top bar (redesign-web-shell TD-014).
   const lineSearch = useListSearch(lines.data, (line) => `${line.code} ${line.name}`, t("staff.lines.search"));
@@ -271,10 +285,10 @@ export function LinesPage() {
 
   return (
     <>
-      <section className="card" aria-labelledby="page-heading">
-        <h2 id="page-heading">{t("staff.lines.title")}</h2>
+      <StaffTitle>{t("staff.lines.title")}</StaffTitle>
+      <section className="card" aria-labelledby="line-create-heading">
+        <h3 id="line-create-heading">{t("staff.lines.create")}</h3>
         <WriteFeedback feedback={feedback} />
-        <h3>{t("staff.lines.create")}</h3>
         {stops.error ? (
           <StaffReadError error={stops.error} onRetry={stops.reload} />
         ) : !stops.data ? (
@@ -296,7 +310,7 @@ export function LinesPage() {
       </section>
 
       <section className="card" aria-labelledby="line-list-heading">
-        <h2 id="line-list-heading">{t("staff.lines.listTitle")}</h2>
+        <h3 id="line-list-heading">{t("staff.lines.listTitle")}</h3>
         {lineSearch.form}
         {lines.error ? (
           <StaffReadError error={lines.error} onRetry={lines.reload} />
@@ -308,78 +322,117 @@ export function LinesPage() {
           lineSearch.noMatch
         ) : (
           <>
-            <ul ref={shownLinesRef} className="item-list staff-list">
-              {shownLines.map((line) => {
-                const label = `${line.code} ${line.name}`;
-                return (
-                  <li key={line.line_id} data-testid="staff-line">
-                    <h3>
-                      <span className="line-code">{line.code}</span> {line.name}{" "}
-                      <StatusLabel status={line.status} />
-                    </h3>
-                    <ol className="stop-summary">
-                      {[...line.stops]
-                        .sort((a, b) => a.sequence - b.sequence)
-                        .map((s) => (
-                          <li key={s.sequence}>
-                            {stopName(s.stop_id)} (+{s.travel_minutes} {t("staff.lines.minutes")})
-                          </li>
-                        ))}
-                    </ol>
-                    {line.status === "active" &&
-                      (editing === line.line_id && stops.data ? (
-                        <LineForm
-                          initial={line}
-                          stops={stops.data}
-                          submitLabel={t("staff.save")}
-                          busy={busy}
-                          onCancel={() => setEditing(null)}
-                          onSubmit={async (input) => {
-                            const ok = await run(
-                              () =>
-                                admin.updateLine(token, line.line_id, {
-                                  name: input.name,
-                                  stops: input.stops,
-                                }),
-                              { write: "change", done: "staff.lines.updated", reload: lines.reload }
-                            );
-                            if (ok) {
-                              setEditing(null);
-                            }
-                            return ok;
-                          }}
-                        />
-                      ) : (
-                        <div className="btn-row">
-                          <button
-                            type="button"
-                            className="btn-secondary"
-                            disabled={busy || !stops.data}
-                            aria-label={`${t("staff.edit")} ${label}`}
-                            onClick={() => setEditing(line.line_id)}
-                          >
-                            {t("staff.edit")}
-                          </button>
-                          <ConfirmAction
-                            label={`${t("staff.deactivate")} ${label}`}
-                            question={t("staff.lines.deactivateQuestion")}
-                            confirmLabel={t("staff.deactivate")}
-                            danger
-                            busy={busy}
-                            onConfirm={() =>
-                              void run(() => admin.deactivateLine(token, line.line_id), {
-                                write: "change",
-                                done: "staff.lines.deactivated",
-                                reload: lines.reload,
-                              })
-                            }
-                          />
-                        </div>
-                      ))}
-                  </li>
-                );
-              })}
-            </ul>
+            <TableScroll>
+              <table className="data-table staff-table">
+                <thead>
+                  <tr>
+                    <th scope="col">{t("consult.col.code")}</th>
+                    <th scope="col">{t("consult.col.line")}</th>
+                    <th scope="col">{t("staff.col.stops")}</th>
+                    <th scope="col">{t("staff.col.status")}</th>
+                    <th scope="col" className="staff-table__actions">
+                      <span className="visually-hidden">{t("staff.col.actions")}</span>
+                    </th>
+                  </tr>
+                </thead>
+                <tbody ref={shownLinesRef}>
+                  {shownLines.map((line) => {
+                    const label = `${line.code} ${line.name}`;
+                    const panelId = `line-panel-${line.line_id}`;
+                    const summary = route(line);
+                    return (
+                      <Fragment key={line.line_id}>
+                        <tr data-testid="staff-line">
+                          <th scope="row" className="staff-table__fit">
+                            <span className="line-code">{line.code}</span>
+                          </th>
+                          <td>
+                            <span className="staff-table__clamp" title={line.name}>
+                              {line.name}
+                            </span>
+                          </td>
+                          <td>
+                            <span className="staff-table__clamp staff-table__muted" title={summary}>
+                              {summary}
+                            </span>
+                          </td>
+                          <td>
+                            <StatusLabel status={line.status} />
+                          </td>
+                          <td className="staff-table__actions">
+                            {line.status === "active" && (
+                              <div className="btn-row">
+                                <PanelToggle
+                                  text={t("staff.edit")}
+                                  item={label}
+                                  panelId={panelId}
+                                  open={panel.isOpen(line.line_id, "edit")}
+                                  disabled={busy || !stops.data}
+                                  onToggle={() => panel.toggle(line.line_id, "edit")}
+                                />
+                                <PanelToggle
+                                  text={t("staff.deactivate")}
+                                  item={label}
+                                  panelId={panelId}
+                                  open={panel.isOpen(line.line_id, "deactivate")}
+                                  disabled={busy}
+                                  onToggle={() => panel.toggle(line.line_id, "deactivate")}
+                                />
+                              </div>
+                            )}
+                          </td>
+                        </tr>
+                        {line.status === "active" && panel.isOpen(line.line_id, "edit") && stops.data && (
+                          <RowPanel id={panelId} columns={LINE_COLUMNS}>
+                            <LineForm
+                              initial={line}
+                              stops={stops.data}
+                              submitLabel={t("staff.save")}
+                              busy={busy}
+                              onCancel={panel.close}
+                              onSubmit={async (input) => {
+                                const ok = await run(
+                                  () =>
+                                    admin.updateLine(token, line.line_id, {
+                                      name: input.name,
+                                      stops: input.stops,
+                                    }),
+                                  { write: "change", done: "staff.lines.updated", reload: lines.reload }
+                                );
+                                if (ok) {
+                                  panel.close();
+                                }
+                                return ok;
+                              }}
+                            />
+                          </RowPanel>
+                        )}
+                        {line.status === "active" && panel.isOpen(line.line_id, "deactivate") && (
+                          <RowPanel id={panelId} columns={LINE_COLUMNS}>
+                            <ConfirmBox
+                              label={`${t("staff.deactivate")} ${label}`}
+                              question={t("staff.lines.deactivateQuestion")}
+                              confirmLabel={t("staff.deactivate")}
+                              danger
+                              busy={busy}
+                              onCancel={panel.close}
+                              onConfirm={() => {
+                                panel.close();
+                                void run(() => admin.deactivateLine(token, line.line_id), {
+                                  write: "change",
+                                  done: "staff.lines.deactivated",
+                                  reload: lines.reload,
+                                });
+                              }}
+                            />
+                          </RowPanel>
+                        )}
+                      </Fragment>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </TableScroll>
             {shownLinesMore}
           </>
         )}

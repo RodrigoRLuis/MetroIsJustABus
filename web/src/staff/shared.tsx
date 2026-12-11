@@ -127,10 +127,13 @@ export function LoadMore({
   return (
     <>
       {error && <StaffReadError error={error} onRetry={onLoad} />}
+      {/* Centred under the list, as Show more is (redesign-web-shell TD-015). */}
       {next && !error && (
-        <button type="button" className="btn-secondary" disabled={loading} onClick={onLoad}>
-          {loading ? t("staff.loading") : t("staff.loadMore")}
-        </button>
+        <p className="show-more">
+          <button type="button" className="btn-secondary" disabled={loading} onClick={onLoad}>
+            {loading ? t("staff.loading") : t("staff.loadMore")}
+          </button>
+        </p>
       )}
     </>
   );
@@ -326,6 +329,40 @@ export function WriteFeedback({ feedback }: { feedback: Feedback | null }) {
   );
 }
 
+/** The question before a permanent or far-reaching action, with its confirm and cancel buttons on the right. */
+export function ConfirmBox({
+  label,
+  question,
+  confirmLabel,
+  busy,
+  onConfirm,
+  onCancel,
+  danger = false,
+}: {
+  label: string;
+  question: string;
+  confirmLabel: string;
+  busy: boolean;
+  onConfirm: () => void;
+  onCancel: () => void;
+  danger?: boolean;
+}) {
+  const { t } = useI18n();
+  return (
+    <div className="confirm-box" role="group" aria-label={label}>
+      <p>{question}</p>
+      <div className="btn-row btn-row--end">
+        <button type="button" className="btn-secondary" onClick={onCancel}>
+          {t("staff.cancel")}
+        </button>
+        <button type="button" className={danger ? "btn-danger" : "btn-primary"} disabled={busy} onClick={onConfirm}>
+          {confirmLabel}
+        </button>
+      </div>
+    </div>
+  );
+}
+
 /** Asks before a permanent or far-reaching action. */
 export function ConfirmAction({
   label,
@@ -342,7 +379,6 @@ export function ConfirmAction({
   onConfirm: () => void;
   danger?: boolean;
 }) {
-  const { t } = useI18n();
   const [asking, setAsking] = useState(false);
   if (!asking) {
     return (
@@ -352,26 +388,111 @@ export function ConfirmAction({
     );
   }
   return (
-    <div className="confirm-box" role="group" aria-label={label}>
-      <p>{question}</p>
-      <div className="btn-row">
-        <button
-          type="button"
-          className={danger ? "btn-danger" : "btn-primary"}
-          disabled={busy}
-          onClick={() => {
-            setAsking(false);
-            onConfirm();
-          }}
-        >
-          {confirmLabel}
-        </button>
-        <button type="button" className="btn-secondary" onClick={() => setAsking(false)}>
-          {t("staff.cancel")}
-        </button>
-      </div>
-    </div>
+    <ConfirmBox
+      label={label}
+      question={question}
+      confirmLabel={confirmLabel}
+      busy={busy}
+      danger={danger}
+      onCancel={() => setAsking(false)}
+      onConfirm={() => {
+        setAsking(false);
+        onConfirm();
+      }}
+    />
   );
+}
+
+/** A staff screen's title, above its first block (redesign-web-shell TD-017). */
+export function StaffTitle({ children }: { children: ReactNode }) {
+  return (
+    <h2 id="page-heading" className="page-title">
+      {children}
+    </h2>
+  );
+}
+
+// ---- Tables (redesign-web-shell TD-017) ----
+
+/**
+ * A wide staff table scrolls sideways inside its card on a phone. A table with links or buttons is reached by them;
+ * one with none is given a label and made a focusable region, so it can still be scrolled by keyboard. Its label
+ * must differ from its card's, or a screen reader lists two regions of one name.
+ */
+export function TableScroll({ label, children }: { label?: string; children: ReactNode }) {
+  return label ? (
+    <div className="table-scroll" tabIndex={0} role="region" aria-label={label}>
+      {children}
+    </div>
+  ) : (
+    <div className="table-scroll">{children}</div>
+  );
+}
+
+/**
+ * The row under an item that holds its edit form or its confirmation, across every column: the item's own row keeps
+ * the height every row shares. Show more skips it when counting items (data-row-panel).
+ */
+export function RowPanel({ id, columns, children }: { id: string; columns: number; children: ReactNode }) {
+  return (
+    <tr id={id} className="staff-table__panel" data-row-panel="">
+      <td colSpan={columns}>{children}</td>
+    </tr>
+  );
+}
+
+/**
+ * A row button that opens or closes its item's panel. Its visible text is the action; its name adds the item, so
+ * each row's button is told apart (WCAG 2.5.3: the visible text starts the name).
+ */
+export function PanelToggle({
+  text,
+  item,
+  panelId,
+  open,
+  disabled,
+  onToggle,
+}: {
+  text: string;
+  item: string;
+  panelId: string;
+  open: boolean;
+  disabled: boolean;
+  onToggle: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      className="btn-secondary"
+      disabled={disabled}
+      aria-label={`${text} ${item}`}
+      aria-expanded={open}
+      aria-controls={open ? panelId : undefined}
+      onClick={onToggle}
+    >
+      {text}
+    </button>
+  );
+}
+
+export interface RowPanelState<K extends string> {
+  open: { id: string; kind: K } | null;
+  isOpen: (id: string, kind?: K) => boolean;
+  toggle: (id: string, kind: K) => void;
+  close: () => void;
+}
+
+/** Which item has its panel open, and whether it holds the edit form or a confirmation; one at a time. */
+export function useRowPanel<K extends string>(): RowPanelState<K> {
+  const [open, setOpen] = useState<{ id: string; kind: K } | null>(null);
+  const isOpen = useCallback((id: string, kind?: K) => open?.id === id && (!kind || open.kind === kind), [open]);
+  const toggle = useCallback(
+    (id: string, kind: K) =>
+      setOpen((current) => (current?.id === id && current.kind === kind ? null : { id, kind })),
+    []
+  );
+  const close = useCallback(() => setOpen(null), []);
+  return { open, isOpen, toggle, close };
 }
 
 export function StatusLabel({ status }: { status: "active" | "deactivated" }) {

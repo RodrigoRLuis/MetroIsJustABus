@@ -4,7 +4,7 @@ import { useResource } from "../api/useResource";
 import { ErrorNotice, Loading, useConsultation } from "../consultation/shared";
 import { formatLisbonDateTime, lisbonClockTime, lisbonDate } from "../format/time";
 import { useI18n } from "../i18n";
-import { StaffReadError, useStaff, useStaffResource } from "./shared";
+import { StaffReadError, StaffTitle, useStaff, useStaffResource } from "./shared";
 
 /** Current occupancy and the recorded observations of one trip (FR-OCC-04). */
 function TripOccupancy({ trip, label }: { trip: Trip; label: string }) {
@@ -84,8 +84,8 @@ export function OccupancyPage() {
 
   return (
     <>
+      <StaffTitle>{t("staff.occupancy.title")}</StaffTitle>
       <section className="card" aria-labelledby="page-heading">
-        <h2 id="page-heading">{t("staff.occupancy.title")}</h2>
         <div className="filter-row">
           <label className="form-field">
             <span>{t("staff.schedules.line")}</span>

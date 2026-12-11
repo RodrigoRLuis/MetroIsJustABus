@@ -7,9 +7,15 @@ import { useI18n } from "../i18n";
 import type { TranslationKey } from "../i18n/en";
 import { ticketTypeBody, type TicketTypeDraft } from "./rules";
 import {
-  ConfirmAction,
+  ConfirmBox,
+  PanelToggle,
+  RowPanel,
+  type RowPanelState,
   StaffReadError,
+  StaffTitle,
+  TableScroll,
   useDraftKey,
+  useRowPanel,
   useStaff,
   useStaffResource,
   useStaffWrite,
@@ -40,12 +46,14 @@ function TicketTypeForm({
   busy,
   showActive,
   onSubmit,
+  onCancel,
 }: {
   initial: TicketTypeDraft;
   submitLabel: string;
   busy: boolean;
   showActive: boolean;
   onSubmit: (body: TicketTypeInput) => void;
+  onCancel?: () => void;
 }) {
   const { t } = useI18n();
   const [draft, setDraft] = useState(initial);
@@ -128,24 +136,35 @@ function TicketTypeForm({
           {t(rule)}
         </p>
       )}
-      <button type="submit" className="btn-primary" disabled={busy}>
-        {busy ? t("staff.sending") : submitLabel}
-      </button>
+      <div className="btn-row btn-row--end">
+        {onCancel && (
+          <button type="button" className="btn-secondary" onClick={onCancel}>
+            {t("staff.cancel")}
+          </button>
+        )}
+        <button type="submit" className="btn-primary" disabled={busy}>
+          {busy ? t("staff.sending") : submitLabel}
+        </button>
+      </div>
     </form>
   );
 }
 
-function TypeItem({
+const TYPE_COLUMNS = 7;
+
+/** One type's row, and under it its new terms or the deactivation question when open (TD-017). */
+function TypeRow({
   type,
   busy,
+  panel,
   onReplace,
 }: {
   type: StaffTicketType;
   busy: boolean;
+  panel: RowPanelState<"edit" | "deactivate">;
   onReplace: (input: TicketTypeInput, done: TranslationKey) => void;
 }) {
   const { t, locale } = useI18n();
-  const [editing, setEditing] = useState(false);
   const status = (
     <span className={`status-tag status-tag--${type.active ? "active" : "deactivated"}`}>
       {t(type.active ? "staff.ticketTypes.active" : "staff.ticketTypes.inactive")}
@@ -153,12 +172,20 @@ function TypeItem({
   );
   if (!isPublished(type)) {
     return (
-      <li data-testid="staff-ticket-type">
-        <h3>
-          {type.ticket_type_id} {status}
-        </h3>
-        <p className="form-hint">{t("staff.ticketTypes.noRevision")}</p>
-      </li>
+      <tr data-testid="staff-ticket-type">
+        <th scope="row">
+          <span className="staff-table__clamp staff-table__clamp--one" title={type.ticket_type_id}>
+            {type.ticket_type_id}
+          </span>
+          <span className="staff-table__note">{t("staff.ticketTypes.noRevision")}</span>
+        </th>
+        <td className="staff-table__blank">—</td>
+        <td className="staff-table__blank">—</td>
+        <td className="staff-table__blank">—</td>
+        <td className="staff-table__blank">—</td>
+        <td>{status}</td>
+        <td className="staff-table__actions staff-table__blank" />
+      </tr>
     );
   }
   const terms = (active: boolean): TicketTypeInput => ({
@@ -169,57 +196,94 @@ function TypeItem({
     conditions: type.conditions,
     active,
   });
+  const id = type.ticket_type_id;
+  const panelId = `type-panel-${id}`;
   return (
-    <li data-testid="staff-ticket-type">
-      <h3>
-        {type.name} {status}
-      </h3>
-      <p>
-        {formatMoney(type.price, locale)} · {type.validity_minutes} {t("staff.ticketTypes.minutes")} ·{" "}
-        {type.permitted_journeys} {t("staff.ticketTypes.journeysShort")} · {t("staff.ticketTypes.revision")}{" "}
-        {type.revision}
-      </p>
-      <p className="form-hint">{type.conditions}</p>
-      <div className="btn-row">
-        <button type="button" className="btn-secondary" disabled={busy} onClick={() => setEditing((x) => !x)}>
-          {editing ? t("staff.cancel") : `${t("staff.edit")}: ${type.name}`}
-        </button>
-        {type.active ? (
-          <ConfirmAction
-            label={`${t("staff.ticketTypes.deactivate")}: ${type.name}`}
-            question={t("staff.ticketTypes.deactivateQuestion")}
-            confirmLabel={t("staff.ticketTypes.deactivate")}
-            busy={busy}
-            danger
-            onConfirm={() => onReplace(terms(false), "staff.ticketTypes.deactivated")}
-          />
-        ) : (
-          <button
-            type="button"
-            className="btn-secondary"
-            disabled={busy}
-            onClick={() => onReplace(terms(true), "staff.ticketTypes.reactivated")}
-          >
-            {`${t("staff.ticketTypes.reactivate")}: ${type.name}`}
-          </button>
-        )}
-      </div>
-      {editing && (
-        <>
-          <p className="form-hint">{t("staff.ticketTypes.revisionHint")}</p>
+    <>
+      <tr data-testid="staff-ticket-type">
+        <th scope="row">
+          <span className="staff-table__clamp staff-table__clamp--one" title={type.name}>
+            {type.name}
+          </span>
+          {type.conditions && (
+            <span className="staff-table__note" title={type.conditions}>
+              {type.conditions}
+            </span>
+          )}
+        </th>
+        <td className="staff-table__nowrap">{formatMoney(type.price, locale)}</td>
+        <td className="staff-table__nowrap">
+          {type.validity_minutes} {t("staff.ticketTypes.minutes")}
+        </td>
+        <td data-label={t("staff.col.journeys")}>{type.permitted_journeys}</td>
+        <td data-label={t("staff.col.revision")}>{type.revision}</td>
+        <td>{status}</td>
+        <td className="staff-table__actions">
+          <div className="btn-row">
+            <PanelToggle
+              text={t("staff.edit")}
+              item={type.name}
+              panelId={panelId}
+              open={panel.isOpen(id, "edit")}
+              disabled={busy}
+              onToggle={() => panel.toggle(id, "edit")}
+            />
+            {type.active ? (
+              <PanelToggle
+                text={t("staff.ticketTypes.deactivate")}
+                item={type.name}
+                panelId={panelId}
+                open={panel.isOpen(id, "deactivate")}
+                disabled={busy}
+                onToggle={() => panel.toggle(id, "deactivate")}
+              />
+            ) : (
+              <button
+                type="button"
+                className="btn-secondary"
+                disabled={busy}
+                aria-label={`${t("staff.ticketTypes.reactivate")} ${type.name}`}
+                onClick={() => onReplace(terms(true), "staff.ticketTypes.reactivated")}
+              >
+                {t("staff.ticketTypes.reactivate")}
+              </button>
+            )}
+          </div>
+        </td>
+      </tr>
+      {panel.isOpen(id, "edit") && (
+        <RowPanel id={panelId} columns={TYPE_COLUMNS}>
+          <p className="form-hint staff-panel-hint">{t("staff.ticketTypes.revisionHint")}</p>
           <TicketTypeForm
             initial={draftOf(type)}
             submitLabel={t("staff.ticketTypes.publishRevision")}
             busy={busy}
             showActive={false}
+            onCancel={panel.close}
             onSubmit={(input) => {
-              setEditing(false);
+              panel.close();
               onReplace(input, "staff.ticketTypes.revised");
             }}
           />
-        </>
+        </RowPanel>
       )}
-    </li>
+      {type.active && panel.isOpen(id, "deactivate") && (
+        <RowPanel id={panelId} columns={TYPE_COLUMNS}>
+          <ConfirmBox
+            label={`${t("staff.ticketTypes.deactivate")} ${type.name}`}
+            question={t("staff.ticketTypes.deactivateQuestion")}
+            confirmLabel={t("staff.ticketTypes.deactivate")}
+            busy={busy}
+            danger
+            onCancel={panel.close}
+            onConfirm={() => {
+              panel.close();
+              onReplace(terms(false), "staff.ticketTypes.deactivated");
+            }}
+          />
+        </RowPanel>
+      )}
+    </>
   );
 }
 
@@ -243,6 +307,7 @@ export function TicketTypesPage() {
   const reload = fallback ? publicList.reload : staffList.reload;
   const { busy, feedback, run } = useStaffWrite();
   const { keyFor, reset } = useDraftKey();
+  const panel = useRowPanel<"edit" | "deactivate">();
 
   const create = (input: TicketTypeInput) => {
     const key = keyFor(input);
@@ -272,9 +337,9 @@ export function TicketTypesPage() {
 
   return (
     <>
-      <section className="card" aria-labelledby="page-heading">
-        <h2 id="page-heading">{t("staff.ticketTypes.title")}</h2>
-        <h3>{t("staff.ticketTypes.create")}</h3>
+      <StaffTitle>{t("staff.ticketTypes.title")}</StaffTitle>
+      <section className="card" aria-labelledby="ticket-type-create-heading">
+        <h3 id="ticket-type-create-heading">{t("staff.ticketTypes.create")}</h3>
         <TicketTypeForm
           key={formKey}
           initial={draftOf()}
@@ -286,7 +351,7 @@ export function TicketTypesPage() {
         <WriteFeedback feedback={feedback} />
       </section>
       <section className="card" aria-labelledby="ticket-type-list-heading">
-        <h2 id="ticket-type-list-heading">{t("staff.ticketTypes.listTitle")}</h2>
+        <h3 id="ticket-type-list-heading">{t("staff.ticketTypes.listTitle")}</h3>
         {fallback && (
           <p className="feedback-warning" role="status">
             {t("staff.ticketTypes.inactiveNotServed")}
@@ -303,16 +368,34 @@ export function TicketTypesPage() {
           typeSearch.noMatch
         ) : (
           <>
-            <ul ref={shownTypesRef} className="item-list staff-list">
-              {shownTypes.map((type) => (
-                <TypeItem
-                  key={`${type.ticket_type_id}-${type.revision}-${type.active}`}
-                  type={type}
-                  busy={busy}
-                  onReplace={replace(type.ticket_type_id)}
-                />
-              ))}
-            </ul>
+            <TableScroll>
+              <table className="data-table staff-table">
+                <thead>
+                  <tr>
+                    <th scope="col">{t("staff.ticketTypes.name")}</th>
+                    <th scope="col">{t("staff.col.price")}</th>
+                    <th scope="col">{t("staff.col.duration")}</th>
+                    <th scope="col">{t("staff.col.journeys")}</th>
+                    <th scope="col">{t("staff.col.revision")}</th>
+                    <th scope="col">{t("staff.col.status")}</th>
+                    <th scope="col" className="staff-table__actions">
+                      <span className="visually-hidden">{t("staff.col.actions")}</span>
+                    </th>
+                  </tr>
+                </thead>
+                <tbody ref={shownTypesRef}>
+                  {shownTypes.map((type) => (
+                    <TypeRow
+                      key={`${type.ticket_type_id}-${type.revision}-${type.active}`}
+                      type={type}
+                      busy={busy}
+                      panel={panel}
+                      onReplace={replace(type.ticket_type_id)}
+                    />
+                  ))}
+                </tbody>
+              </table>
+            </TableScroll>
             {shownTypesMore}
           </>
         )}

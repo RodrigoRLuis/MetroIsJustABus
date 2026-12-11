@@ -95,6 +95,17 @@ for (const colorScheme of ["light", "dark"] as const) {
         await expect(p.getByRole("group", { name: "Lines" })).toBeVisible();
       });
       await openLoaded(page, "/staff/lines", heading("Lines"));
+      // A staff table with a row's edit form open under it (TD-017).
+      await openLoaded(page, "/staff/stops", async (p) => {
+        await p.getByTestId("staff-stop").first().waitFor();
+        await p.getByRole("button", { name: /^Edit / }).first().click();
+        await expect(p.locator("[data-row-panel]").getByLabel("Latitude")).toBeVisible();
+      });
+      // System status keeps the staff sections for staff.
+      await openLoaded(page, "/status", async (p) => {
+        await expect(p.getByRole("navigation", { name: "Staff sections" })).toBeVisible();
+        await expect(p.getByTestId("status-core")).toContainText("Operational");
+      });
       await openLoaded(page, "/staff/ticket-types", heading("Ticket types"));
       // The network seeded above is audited this week, so the default period lists entries and their snapshots.
       await openLoaded(page, "/staff/audit", async (p) => {

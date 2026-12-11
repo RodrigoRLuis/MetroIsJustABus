@@ -13,12 +13,18 @@ const SERVICE_LABEL_KEY: Record<ServiceName, TranslationKey> = {
  * Each backend's health, read when the screen opens and on Check again (redesign-web-shell TD-007). It replaces
  * the shell's banner: every other screen shows only the failures of the backends it uses.
  */
-export function StatusPage({ clients }: { clients: ServiceClients }) {
+export function StatusPage({ clients, titleAbove = false }: { clients: ServiceClients; titleAbove?: boolean }) {
   const { t } = useI18n();
   const { health, refresh } = useServiceHealth(clients);
-  return (
+  // Among the staff sections the title sits above the block, as on every staff screen (TD-017).
+  const title = (
+    <h2 id="page-heading" className={titleAbove ? "page-title" : undefined}>
+      {t("status.title")}
+    </h2>
+  );
+  const card = (
     <section className="card" aria-labelledby="page-heading">
-      <h2 id="page-heading">{t("status.title")}</h2>
+      {!titleAbove && title}
       <p>{t("status.description")}</p>
       <ul className="status-grid" aria-live="polite">
         {(Object.keys(health) as ServiceName[]).map((name) => {
@@ -52,5 +58,13 @@ export function StatusPage({ clients }: { clients: ServiceClients }) {
         </button>
       </div>
     </section>
+  );
+  return titleAbove ? (
+    <>
+      {title}
+      {card}
+    </>
+  ) : (
+    card
   );
 }

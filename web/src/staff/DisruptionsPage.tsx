@@ -17,6 +17,8 @@ import { disruptionBody, type DisruptionDraft, MAX_DESCRIPTION } from "./rules";
 import {
   LoadMore,
   StaffReadError,
+  StaffTitle,
+  TableScroll,
   useAuthorityOf,
   useDraftKey,
   useStaff,
@@ -52,6 +54,64 @@ export function DisruptionWindow({ disruption }: { disruption: Disruption }) {
         ? `${t("disruption.until")} ${formatLisbonDateTime(disruption.ends_at, locale)}`
         : t("staff.disruptions.openEnded")}
     </>
+  );
+}
+
+/**
+ * Disruptions as a table, each row as tall as the others: its type links to its page (redesign-web-shell TD-017).
+ * The staff list shows the lines and the description; Past activity shows only the type, status and window.
+ */
+export function DisruptionTable({
+  disruptions,
+  lineCode,
+  testId,
+  withDescription = false,
+}: {
+  disruptions: Disruption[];
+  lineCode?: (lineId: string) => string;
+  testId: string;
+  withDescription?: boolean;
+}) {
+  const { t } = useI18n();
+  return (
+    <table className="data-table staff-table">
+      <thead>
+        <tr>
+          <th scope="col">{t("staff.disruptions.type")}</th>
+          {lineCode && <th scope="col">{t("staff.disruptions.lines")}</th>}
+          {withDescription && <th scope="col">{t("staff.col.description")}</th>}
+          <th scope="col">{t("staff.disruptions.window")}</th>
+          <th scope="col">{t("staff.col.status")}</th>
+        </tr>
+      </thead>
+      <tbody>
+        {disruptions.map((d) => (
+          <tr key={d.disruption_id} data-testid={testId}>
+            <th scope="row" className="staff-table__nowrap">
+              <Link to={`/staff/disruptions/${d.disruption_id}`}>{disruptionTypeLabel(d.type, t)}</Link>
+            </th>
+            {lineCode && (
+              <td data-label={t("staff.disruptions.lines")}>
+                <span className="staff-table__clamp">{d.line_ids.map(lineCode).join(", ") || "—"}</span>
+              </td>
+            )}
+            {withDescription && (
+              <td>
+                <span className="staff-table__clamp" title={d.description}>
+                  {d.description}
+                </span>
+              </td>
+            )}
+            <td className="staff-table__window">
+              <DisruptionWindow disruption={d} />
+            </td>
+            <td>
+              <DisruptionStatusLabel status={d.status} />
+            </td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
   );
 }
 
@@ -460,7 +520,7 @@ function DisruptionForm({
           {t("staff.disruptions.tripsCount")}
         </p>
       )}
-      <div className="btn-row">
+      <div className="btn-row btn-row--end">
         <button
           type="button"
           className="btn-secondary"
@@ -518,9 +578,9 @@ export function DisruptionsPage() {
 
   return (
     <>
-      <section className="card" aria-labelledby="page-heading">
-        <h2 id="page-heading">{t("staff.disruptions.title")}</h2>
-        <h3>{t("staff.disruptions.register")}</h3>
+      <StaffTitle>{t("staff.disruptions.title")}</StaffTitle>
+      <section className="card" aria-labelledby="disruption-create-heading">
+        <h3 id="disruption-create-heading">{t("staff.disruptions.register")}</h3>
         {lines.error ? (
           <StaffReadError error={lines.error} onRetry={lines.reload} />
         ) : stops.error ? (
@@ -540,7 +600,7 @@ export function DisruptionsPage() {
       </section>
 
       <section className="card" aria-labelledby="disruption-list-heading">
-        <h2 id="disruption-list-heading">{t("staff.disruptions.listTitle")}</h2>
+        <h3 id="disruption-list-heading">{t("staff.disruptions.listTitle")}</h3>
         <div className="filter-row">
           <label className="form-field">
             <span>{t("staff.disruptions.status")}</span>
@@ -576,22 +636,9 @@ export function DisruptionsPage() {
         ) : list.items.length === 0 ? (
           <p>{t("staff.disruptions.none")}</p>
         ) : (
-          <ul className="item-list staff-list">
-            {list.items.map((d) => (
-              <li key={d.disruption_id} data-testid="staff-disruption">
-                <h3>
-                  <Link to={`/staff/disruptions/${d.disruption_id}`}>
-                    {disruptionTypeLabel(d.type, t)}: {d.line_ids.map(lineCode).join(", ") || "—"}
-                  </Link>{" "}
-                  <DisruptionStatusLabel status={d.status} />
-                </h3>
-                <p>{d.description}</p>
-                <p className="form-hint">
-                  <DisruptionWindow disruption={d} />
-                </p>
-              </li>
-            ))}
-          </ul>
+          <TableScroll>
+            <DisruptionTable disruptions={list.items} lineCode={lineCode} testId="staff-disruption" withDescription />
+          </TableScroll>
         )}
         <LoadMore
           next={list.next}

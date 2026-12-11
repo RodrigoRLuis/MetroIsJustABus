@@ -376,6 +376,29 @@ Alternatives:
 - **`datetime-local` fields applied on change.** The first version. A `datetime-local` field reports no value until its time is filled, so a day alone filtered nothing.
 - **A period parameter on core's endpoint.** Rejected here: it changes the core contract for a list of tens of items, and this change is web-only.
 
+### TD-017: The staff area is a section of the primary navigation, with a grid of its screens and tables of rows
+
+Implements: NFR-USA-01, NFR-USA-03, FR-ACC-04
+
+At the owner's review of the staff area:
+
+- **Operations in the primary navigation.** Staff get a fourth item, Operations, after Tickets: in the top bar on wide screens and in the bottom bar on phones, whose items share its width. It is current on every `/staff` address and on `/status`. The account menu no longer links the staff area. Visitors and passengers never see the item, and `/staff` still answers them with the access notice.
+- **The sections as a grid.** The twelve screens are a grid of joined tiles (`nav.staff-nav`, "Staff sections"), three columns on phones, four from 36rem and six from 60rem, so twelve fill whole rows. The current screen's tile is brand yellow with the underline of the other tabs (TD-010). `/staff` shows the grid, the title and its description; the repeated buttons with descriptions are gone. System status keeps the grid for staff.
+- **The grid stays in view on wide screens.** From 48rem it sticks under the top bar, and a list's search form sticks under it; `useHeightVariable` publishes its height as `--staff-nav-h`, as the top bar's (TD-014). On a phone its four rows would cover a third of the window, so it scrolls away, as the disruptions' filters do (TD-016). The grid is the width of the page's content, so it is centred with it.
+- **Titles above the blocks.** The screen's title is an `h2` above its cards (`StaffTitle`), and the first card is named after what it does: "New stop", "New line", "New draft schedule", "Register a disruption", "New ticket type", "Search tickets".
+- **Forms centred, the submit on the right.** A form takes the card's centre up to its width; its buttons are a `.btn-row--end`, Cancel before the main action. A hint sits under the field it explains.
+- **Tables of rows of one height.** Stops, lines, schedules, trips, disruptions (also in Past activity), ticket types and validations are tables (`.staff-table`), each row 60 px, long text clamped to two lines with its whole value as a title, and the buttons in a last column on the right. Edit and the confirmations open in a row under the item (`RowPanel`), one at a time (`useRowPanel`); its button says Edit or Deactivate, is named after its item, and has `aria-expanded`, with `aria-controls` while open. Show more skips these rows when moving focus (TD-011). A trip's capacity field and its Save are in two cells joined by the `form` attribute.
+- **Tables on phones.** Below 48rem a row of five to seven columns does not fit: names broke mid-word and the buttons slid out of view. Each row is then a block: the item and its buttons on the first line, its values on the next; a value that means nothing alone (a count, an ID, a capacity) shows its column name from `data-label`.
+- **The disruption form's lines.** A line's choice takes the list's width, with its text indented under its own start, rather than wrapping at 14rem.
+
+`.table-scroll` is positioned, so the visually hidden heading of the buttons' column stays inside it: without it the heading widened the page on phones. Only the validations table, which can scroll sideways, is a named focusable region; the others would repeat their card's name.
+
+Alternatives:
+
+- **Keep the staff link in the account menu.** Rejected by the owner: it is the staff's main work, and the other areas are in the primary navigation.
+- **A sticky grid on phones too.** Rejected: four rows of tiles over a third of a phone's window.
+- **Phone tables scrolling sideways.** The first version: the buttons were out of view and the first column a word wide.
+
 ## Cross-component interactions
 
 | Interaction | Sync / async | Contract | Timeout and retries | Dependency down | Duplicates | Consistency |

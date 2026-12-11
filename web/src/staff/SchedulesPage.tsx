@@ -5,7 +5,15 @@ import { lisbonDate } from "../format/time";
 import { useI18n } from "../i18n";
 import type { TranslationKey } from "../i18n/en";
 import { scheduleRule } from "./rules";
-import { StaffReadError, useStaff, useStaffResource, useStaffWrite, WriteFeedback } from "./shared";
+import {
+  StaffReadError,
+  StaffTitle,
+  TableScroll,
+  useStaff,
+  useStaffResource,
+  useStaffWrite,
+  WriteFeedback,
+} from "./shared";
 import { useListSearch } from "../shell/ListSearch";
 import { useShowMore } from "../shell/ShowMore";
 
@@ -233,9 +241,11 @@ function ScheduleForm({
           {t(rule)}
         </p>
       )}
-      <button type="submit" className="btn-primary" disabled={busy}>
-        {t("staff.schedules.createSubmit")}
-      </button>
+      <div className="btn-row btn-row--end">
+        <button type="submit" className="btn-primary" disabled={busy}>
+          {t("staff.schedules.createSubmit")}
+        </button>
+      </div>
     </form>
   );
 }
@@ -271,10 +281,10 @@ export function SchedulesPage() {
 
   return (
     <>
-      <section className="card" aria-labelledby="page-heading">
-        <h2 id="page-heading">{t("staff.schedules.title")}</h2>
+      <StaffTitle>{t("staff.schedules.title")}</StaffTitle>
+      <section className="card" aria-labelledby="schedule-create-heading">
+        <h3 id="schedule-create-heading">{t("staff.schedules.create")}</h3>
         <WriteFeedback feedback={feedback} />
-        <h3>{t("staff.schedules.create")}</h3>
         {lines.error ? (
           <StaffReadError error={lines.error} onRetry={lines.reload} />
         ) : !lines.data ? (
@@ -297,8 +307,8 @@ export function SchedulesPage() {
       </section>
 
       <section className="card" aria-labelledby="schedule-list-heading">
-        <h2 id="schedule-list-heading">{t("staff.schedules.listTitle")}</h2>
-        <label className="form-field">
+        <h3 id="schedule-list-heading">{t("staff.schedules.listTitle")}</h3>
+        <label className="form-field form-field--filter">
           <span>{t("staff.schedules.filterLine")}</span>
           <select
             className="form-input"
@@ -324,20 +334,46 @@ export function SchedulesPage() {
           scheduleSearch.noMatch
         ) : (
           <>
-            <ul ref={shownSchedulesRef} className="item-list staff-list">
-              {shownSchedules.map((schedule) => (
-                <li key={schedule.schedule_id} data-testid="staff-schedule">
-                  <h3>
-                    <Link to={`/staff/schedules/${schedule.schedule_id}`}>{schedule.name}</Link>{" "}
-                    <ScheduleStatusLabel status={schedule.status} />
-                  </h3>
-                  <p>
-                    {lineLabel(schedule.line_id)} · {schedule.valid_from} – {schedule.valid_to} ·{" "}
-                    {scheduleDays(schedule, t)} · {t("staff.schedules.priority")} {schedule.priority}
-                  </p>
-                </li>
-              ))}
-            </ul>
+            <TableScroll>
+              <table className="data-table staff-table">
+                <thead>
+                  <tr>
+                    <th scope="col">{t("staff.col.schedule")}</th>
+                    <th scope="col">{t("staff.schedules.line")}</th>
+                    <th scope="col">{t("staff.col.validity")}</th>
+                    <th scope="col">{t("staff.col.days")}</th>
+                    <th scope="col">{t("staff.schedules.priority")}</th>
+                    <th scope="col">{t("staff.col.status")}</th>
+                  </tr>
+                </thead>
+                <tbody ref={shownSchedulesRef}>
+                  {shownSchedules.map((schedule) => (
+                    <tr key={schedule.schedule_id} data-testid="staff-schedule">
+                      <th scope="row">
+                        <span className="staff-table__clamp" title={schedule.name}>
+                          <Link to={`/staff/schedules/${schedule.schedule_id}`}>{schedule.name}</Link>
+                        </span>
+                      </th>
+                      <td>
+                        <span className="staff-table__clamp" title={lineLabel(schedule.line_id)}>
+                          {lineLabel(schedule.line_id)}
+                        </span>
+                      </td>
+                      <td className="staff-table__nowrap">
+                        {schedule.valid_from} – {schedule.valid_to}
+                      </td>
+                      <td>
+                        <span className="staff-table__clamp">{scheduleDays(schedule, t)}</span>
+                      </td>
+                      <td data-label={t("staff.schedules.priority")}>{schedule.priority}</td>
+                      <td>
+                        <ScheduleStatusLabel status={schedule.status} />
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </TableScroll>
             {shownSchedulesMore}
           </>
         )}

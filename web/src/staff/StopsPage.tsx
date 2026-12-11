@@ -1,11 +1,16 @@
-import { useCallback, useState, type FormEvent } from "react";
+import { Fragment, useCallback, useState, type FormEvent } from "react";
 import type { AdminStop, StopInput } from "../api/coreAdmin";
 import { Loading } from "../consultation/shared";
 import { useI18n } from "../i18n";
 import {
-  ConfirmAction,
+  ConfirmBox,
+  PanelToggle,
+  RowPanel,
   StaffReadError,
+  StaffTitle,
   StatusLabel,
+  TableScroll,
+  useRowPanel,
   useStaff,
   useStaffResource,
   useStaffWrite,
@@ -99,19 +104,21 @@ function StopForm({
           onChange={(e) => set("longitude")(e.target.value)}
         />
       </label>
-      <div className="btn-row">
-        <button type="submit" className="btn-primary" disabled={busy}>
-          {submitLabel}
-        </button>
+      <div className="btn-row btn-row--end">
         {onCancel && (
           <button type="button" className="btn-secondary" onClick={onCancel}>
             {t("staff.cancel")}
           </button>
         )}
+        <button type="submit" className="btn-primary" disabled={busy}>
+          {submitLabel}
+        </button>
       </div>
     </form>
   );
 }
+
+const STOP_COLUMNS = 4;
 
 /** Every stop with its status; create, edit an active stop, deactivate for good (FR-NET-01). */
 export function StopsPage() {
@@ -119,7 +126,7 @@ export function StopsPage() {
   const { admin, token } = useStaff();
   const stops = useStaffResource(useCallback((tk: string) => admin.listStops(tk), [admin]));
   const { busy, feedback, run } = useStaffWrite();
-  const [editing, setEditing] = useState<string | null>(null);
+  const panel = useRowPanel<"edit" | "deactivate">();
 
   const changed = (stop: AdminStop, input: StopInput): Partial<StopInput> =>
     Object.fromEntries(
@@ -137,10 +144,10 @@ export function StopsPage() {
 
   return (
     <>
-      <section className="card" aria-labelledby="page-heading">
-        <h2 id="page-heading">{t("staff.stops.title")}</h2>
+      <StaffTitle>{t("staff.stops.title")}</StaffTitle>
+      <section className="card" aria-labelledby="stop-create-heading">
+        <h3 id="stop-create-heading">{t("staff.stops.create")}</h3>
         <WriteFeedback feedback={feedback} />
-        <h3>{t("staff.stops.create")}</h3>
         <StopForm
           submitLabel={t("staff.stops.createSubmit")}
           busy={busy}
@@ -155,7 +162,7 @@ export function StopsPage() {
       </section>
 
       <section className="card" aria-labelledby="stop-list-heading">
-        <h2 id="stop-list-heading">{t("staff.stops.listTitle")}</h2>
+        <h3 id="stop-list-heading">{t("staff.stops.listTitle")}</h3>
         {stopSearch.form}
         {stops.error ? (
           <StaffReadError error={stops.error} onRetry={stops.reload} />
@@ -167,69 +174,110 @@ export function StopsPage() {
           stopSearch.noMatch
         ) : (
           <>
-            <ul ref={shownStopsRef} className="item-list staff-list">
-              {shownStops.map((stop) => (
-                <li key={stop.stop_id} data-testid="staff-stop">
-                  <h3>
-                    {stop.name} <StatusLabel status={stop.status} />
-                  </h3>
-                  <p className="form-hint">
-                    {stop.latitude}, {stop.longitude}
-                  </p>
-                  {stop.status === "active" &&
-                    (editing === stop.stop_id ? (
-                      <StopForm
-                        initial={stop}
-                        submitLabel={t("staff.save")}
-                        busy={busy}
-                        onCancel={() => setEditing(null)}
-                        onSubmit={async (input) => {
-                          const update = changed(stop, input);
-                          if (Object.keys(update).length === 0) {
-                            setEditing(null);
-                            return true;
-                          }
-                          const ok = await run(() => admin.updateStop(token, stop.stop_id, update), {
-                            write: "change",
-                            done: "staff.stops.updated",
-                            reload: stops.reload,
-                          });
-                          if (ok) {
-                            setEditing(null);
-                          }
-                          return ok;
-                        }}
-                      />
-                    ) : (
-                      <div className="btn-row">
-                        <button
-                          type="button"
-                          className="btn-secondary"
-                          disabled={busy}
-                          aria-label={`${t("staff.edit")} ${stop.name}`}
-                          onClick={() => setEditing(stop.stop_id)}
-                        >
-                          {t("staff.edit")}
-                        </button>
-                        <ConfirmAction
-                          label={`${t("staff.deactivate")} ${stop.name}`}
-                          question={t("staff.stops.deactivateQuestion")}
-                          confirmLabel={t("staff.deactivate")}
-                          danger
-                          busy={busy}
-                          onConfirm={() =>
-                            void run(() => admin.deactivateStop(token, stop.stop_id), {
-                              write: "change",
-                              done: "staff.stops.deactivated",
-                              reload: stops.reload,
-                            })
-                          }
-                        />
-                      </div>
-                    ))}
-                </li>
-              ))}
-            </ul>
+            <TableScroll>
+              <table className="data-table staff-table">
+                <thead>
+                  <tr>
+                    <th scope="col">{t("staff.stops.name")}</th>
+                    <th scope="col">{t("staff.col.position")}</th>
+                    <th scope="col">{t("staff.col.status")}</th>
+                    <th scope="col" className="staff-table__actions">
+                      <span className="visually-hidden">{t("staff.col.actions")}</span>
+                    </th>
+                  </tr>
+                </thead>
+                <tbody ref={shownStopsRef}>
+                  {shownStops.map((stop) => {
+                    const panelId = `stop-panel-${stop.stop_id}`;
+                    return (
+                      <Fragment key={stop.stop_id}>
+                        <tr data-testid="staff-stop">
+                          <th scope="row">
+                            <span className="staff-table__clamp" title={stop.name}>
+                              {stop.name}
+                            </span>
+                          </th>
+                          <td className="staff-table__nowrap">
+                            {stop.latitude}, {stop.longitude}
+                          </td>
+                          <td>
+                            <StatusLabel status={stop.status} />
+                          </td>
+                          <td className="staff-table__actions">
+                            {stop.status === "active" && (
+                              <div className="btn-row">
+                                <PanelToggle
+                                  text={t("staff.edit")}
+                                  item={stop.name}
+                                  panelId={panelId}
+                                  open={panel.isOpen(stop.stop_id, "edit")}
+                                  disabled={busy}
+                                  onToggle={() => panel.toggle(stop.stop_id, "edit")}
+                                />
+                                <PanelToggle
+                                  text={t("staff.deactivate")}
+                                  item={stop.name}
+                                  panelId={panelId}
+                                  open={panel.isOpen(stop.stop_id, "deactivate")}
+                                  disabled={busy}
+                                  onToggle={() => panel.toggle(stop.stop_id, "deactivate")}
+                                />
+                              </div>
+                            )}
+                          </td>
+                        </tr>
+                        {stop.status === "active" && panel.isOpen(stop.stop_id, "edit") && (
+                          <RowPanel id={panelId} columns={STOP_COLUMNS}>
+                            <StopForm
+                              initial={stop}
+                              submitLabel={t("staff.save")}
+                              busy={busy}
+                              onCancel={panel.close}
+                              onSubmit={async (input) => {
+                                const update = changed(stop, input);
+                                if (Object.keys(update).length === 0) {
+                                  panel.close();
+                                  return true;
+                                }
+                                const ok = await run(() => admin.updateStop(token, stop.stop_id, update), {
+                                  write: "change",
+                                  done: "staff.stops.updated",
+                                  reload: stops.reload,
+                                });
+                                if (ok) {
+                                  panel.close();
+                                }
+                                return ok;
+                              }}
+                            />
+                          </RowPanel>
+                        )}
+                        {stop.status === "active" && panel.isOpen(stop.stop_id, "deactivate") && (
+                          <RowPanel id={panelId} columns={STOP_COLUMNS}>
+                            <ConfirmBox
+                              label={`${t("staff.deactivate")} ${stop.name}`}
+                              question={t("staff.stops.deactivateQuestion")}
+                              confirmLabel={t("staff.deactivate")}
+                              danger
+                              busy={busy}
+                              onCancel={panel.close}
+                              onConfirm={() => {
+                                panel.close();
+                                void run(() => admin.deactivateStop(token, stop.stop_id), {
+                                  write: "change",
+                                  done: "staff.stops.deactivated",
+                                  reload: stops.reload,
+                                });
+                              }}
+                            />
+                          </RowPanel>
+                        )}
+                      </Fragment>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </TableScroll>
             {shownStopsMore}
           </>
         )}
