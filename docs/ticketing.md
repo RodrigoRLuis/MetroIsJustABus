@@ -1,6 +1,6 @@
 # Ticketing data and interfaces
 
-The [Ticketing v1 contract](../contracts/openapi/ticketing-v1.yaml) describes the catalogue, purchase, ticket lookup and occupancy reads. Boarding validation and validation history are tracked in #37.
+The [Ticketing v1 contract](../contracts/openapi/ticketing-v1.yaml) describes the catalogue, purchases, passenger and staff ticket reads, boarding validation, staff validation history ([ADR-012](adr/012-staff-validation-history.md)) and occupancy.
 
 ## Ticket type catalogue
 

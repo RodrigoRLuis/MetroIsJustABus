@@ -342,6 +342,30 @@ Alertmanager pointed at `mailpit:1025` with TLS off: only the scratch env file c
   `test_nfr_obs_04_production_deploy_removes_renamed_services` and this change's probe test).
 - **ADR renumbered to 014** (see 1.1).
 
+## Follow-up: delivery through DEI's server in production (2026-12-11)
+
+- **Claim:** production Alertmanager delivers alert emails through DEI's mail server, without a login and with no
+  password stored on the VM.
+- **What was found:**
+  - The DEI helpdesk confirmed that hosts on DEI's internal network may relay through `smtp.dei.uc.pt`, so no
+    service account is needed.
+  - From a container on the VM, Python sent test emails through ports 25 and 587 without a login, and both
+    arrived. Its STARTTLS negotiated `TLSv1.2 DHE-RSA-AES256-GCM-SHA384`.
+  - Restricted to ECDHE, the handshake failed. Restricted to RSA key exchange, it succeeded
+    (`AES256-GCM-SHA384`). Without STARTTLS, a test email was sent and arrived.
+  - With `ALERT_SMTP_REQUIRE_TLS=true`, Alertmanager v0.35.1 logged `send STARTTLS command: remote error: tls:
+    handshake failure`. Go's TLS library never had DHE, and Go 1.27 removed RSA key exchange. Setting
+    `GODEBUG=tlsrsakex=1` stopped Alertmanager from starting (`removed GODEBUG "tlsrsakex"`), and that test
+    was reverted.
+- **Change:** in the VM's `.env`, `ALERT_SMTP_HOST=smtp.dei.uc.pt:587`, `ALERT_SMTP_USER=` and
+  `ALERT_SMTP_PASSWORD=` empty, `ALERT_SMTP_REQUIRE_TLS=false`, and `ALERT_EMAIL_FROM` set to
+  `MetroIsJustABus alerts <…>` on a team member's DEI mailbox. A sender that isn't a real DEI mailbox was refused
+  with `553 5.3.0 ... User unknown`.
+  The runbook and ADR-014 record the choice.
+- **Command:** `dc up -d --force-recreate alertmanager`, then the runbook's `amtool alert add DeliveryTest3 ...`
+- **Exit code:** 0. `dc ps alertmanager` showed `healthy`, and no `Notify attempt failed` was logged.
+- **Verdict:** PASS. The `DeliveryTest3` email arrived at the team's address.
+
 ## Summary
 
 | Task | Claim | Verdict |
@@ -364,7 +388,7 @@ Alertmanager pointed at `mailpit:1025` with TLS off: only the scratch env file c
 | 6.2 | Replay against a real broker: own queue only, no retry count, order kept | PASS |
 | 6.3 | Replayed already-applied event recorded once | PASS |
 | 7.1 | Runbook commands run once | PASS |
-| 8.1 | Live alerts by email, resolution, broker restart recovery, app unaffected | PASS; real SMTP DEFERRED |
+| 8.1 | Live alerts by email, resolution, broker restart recovery, app unaffected | PASS; real SMTP PASS on 2026-12-11 (follow-up above) |
 | 8.2 | Lint, strict validation, suites | PASS; the full suite, including integration, passed on CI run 48409858697 |
 | 8.3 | Empty SMTP user and password send without login and do not fail the deploy | PASS |
 
@@ -372,11 +396,11 @@ Alertmanager pointed at `mailpit:1025` with TLS off: only the scratch env file c
 
 | Deferred | Why | Follow-up, owner |
 |---|---|---|
-| Email through the team's real SMTP account | The VM's `.env` has DEI's server (port 587, STARTTLS, login) since 2026-12-09; it is used only after the deploy | Send the runbook's test alert after the first deploy and check that it arrives |
+| Email through the team's real SMTP account | The VM's `.env` has DEI's server (port 587, STARTTLS, login) since 2026-12-09; it is used only after the deploy | Done on 2026-12-11: delivered through DEI's relay without login and without TLS (follow-up above) |
 | Production probe in a real deploy | Runs only on merge to `main` | Watch the first `deploy-production` run after the merge |
 | 6 unit tests failing on Windows only | Pre-existing, outside this change (`notification/`, the key step); they pass on CI run 48409858697 | A separate fix for the `write_text()` encoding in `notification/tests/test_event_contract.py` |
-| Alerts sent through a team member's personal DEI account | DEI blocks Gmail from the VM; the team asked the DEI helpdesk on 2026-12-09 for a dedicated account or relay | If DEI gives one, change only the VM's `.env` and recreate Alertmanager (runbook); a relay without login leaves user and password empty (8.3). If not, the current account stays |
-| Grafana reachable on the VM | Network access unknown | First login after the deploy; SSH tunnel documented as the fallback |
+| Alerts sent through a team member's personal DEI account | DEI blocks Gmail from the VM; the team asked the DEI helpdesk on 2026-12-09 for a dedicated account or relay | Done on 2026-12-11: DEI allows relaying from its internal network, so user and password are empty (8.3) and no personal account is used |
+| Grafana reachable on the VM | Network access unknown | Done on 2026-12-11: Grafana's login page opens over the DEI VPN at the VM's address on port 3000, so no SSH tunnel is needed |
 
 ### Requirements delivered
 
