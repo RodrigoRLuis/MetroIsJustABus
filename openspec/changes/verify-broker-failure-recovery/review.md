@@ -136,3 +136,81 @@
   recovered without any container restarted by hand: the test only starts `rabbitmq` and waits); 4.1 PASS; 4.2 PASS
   (the test waited for the next departure, then `201`, `200 accepted`, occupancy 1 within 60 s); 4.3 PASS.
 - **Not verified here:** the same run on a GitHub runner (task 5.3).
+
+## 5.2 `make test-system` and its documentation
+
+- **Claim:** `make test-system` starts the throwaway project `metro-system`, creates its own staff account, runs the
+  system tests and removes the stack with its volumes; `docs/broker-topology.md` ("Run failure and recovery tests") and
+  the README's test levels document it; `make test` reports the system tests as skipped.
+- **Command:** this machine has no `make`, so the target's recipe was run in bash with make's expansion done by hand
+  (`$$` → `$`) and only the overridable variables changed to free ports, because the documented ports belong to
+  another local stack: `SYSTEM_COMPOSE='docker compose --env-file .env -p metro-system -f docker-compose.yml -f <ports
+  28xxx override>'`, `SYSTEM_BASE_URL=http://127.0.0.1:28080`, `GIT_COMMIT=sysrec`. For `make test`'s selection:
+  `python -m pytest -m "not integration" tests/system -q -rs` without `SYSTEM_TEST_COMPOSE`.
+- **Runs:**
+  - First run (recipe without a retry): exit 1, `dependency failed to start: container metro-system-rabbitmq-1 is
+    unhealthy`. The broker's first boot on a fresh volume hit the Erlang cookie problem (task 1.2); a fresh broker alone
+    started cleanly 3/3. The team chose a retry in the target (TD-008).
+  - Second run (one retry): the retry failed on `core-worker`, unhealthy until it reconnects; the target now allows
+    three attempts (TD-008 updated, commit `47bf34f`). A third run broke on my own scratch copy of the recipe (a literal
+    `\n`), not on the target.
+  - Final run, exit 0: attempt 1 failed on `rabbitmq` and attempt 2 on `notification-worker`, attempt 3 succeeded;
+    `Staff account created.`; `7 passed in 599.78s (0:09:59)`; afterwards `docker compose ls -a` has no `metro-system`
+    and no `metro-system` volume is left.
+  - `make test`'s selection: `7 skipped`, each "SYSTEM_TEST_COMPOSE is not set; the system tests run only against a
+    disposable stack (`make test-system`)".
+- **Verdict:** PASS for the recipe, the documentation and the skip. Running the target through `make` itself is
+  **DEFERRED**: no `make` on this machine; the recipe's commands are the ones that ran. Follow-up: a team member with
+  `make` (Linux or macOS) runs `make test-system` once before the archive.
+- **Follow-up outside this change:** the broker healthcheck runs `rabbitmqctl` as root and can create the Erlang
+  cookie before the broker does on a slow first boot; fix it in `docker-compose.yml` in its own change.
+
+## 5.3 The development deployment runs the tests on a GitHub runner
+
+- **Claim:** on PR #186, `Container Build & Development Deployment` runs the system tests on its stack and the run is
+  green.
+- **Command:** `gh run view 48685563933 --json jobs`; `gh run view --job 149659286315 --log`, searched for the test
+  results.
+- **Run:** https://github.com/RodrigoRLuis/MetroIsJustABus/actions/runs/48685563933, on `e868436` (this branch with
+  `main` merged in by "Update branch", including #168's rolling trip window). Earlier runs on `31dae5d` and `47bf34f`
+  were cancelled by the next push and by that merge.
+- **Exit code:** 0. Every job `success` (`Deploy to Production VM` skipped, as for every pull request). The step's log:
+  ```
+  test_nfr_rel_02_event_waits_in_queue_through_broker_restart PASSED [ 14%]
+  test_nfr_avl_04_notification_consumer_catches_up_after_downtime PASSED [ 28%]
+  test_nfr_avl_04_ticketing_catches_up_after_downtime PASSED [ 42%]
+  test_nfr_rel_02_change_made_while_broker_down_is_delivered PASSED [ 57%]
+  test_nfr_avl_02_consultation_while_broker_down PASSED [ 71%]
+  test_nfr_avl_02_purchase_and_validation_while_broker_down PASSED [ 85%]
+  test_nfr_avl_02_access_rules_apply_while_broker_down PASSED [100%]
+  7 passed in 324.27s (0:05:24)
+  ```
+  The backend job (`Backend Quality & Tests`) passed with the system tests collected and skipped there.
+- **Verdict:** PASS.
+
+## 6.1 Summary
+
+| Claim | Evidence | Verdict |
+|---|---|---|
+| 1.1 Branch has #177 | 1.1 | PASS |
+| 1.2 Facts the tests rely on; TD-004 corrected where they differed | 1.2 | PASS |
+| 2.1 Guard, Compose wrapper, `wait_until`, `with_status` | 2.1 | PASS |
+| 2.2 Seeding, departures across midnight, healthy-stack fixture | System test runs | PASS |
+| 3.1 Event waits in its queue through a broker restart (with mutation) | System test runs, 5.3 | PASS |
+| 3.2 Notification consumer catches up | System test runs, 5.3 | PASS |
+| 3.3 Ticketing catches up | System test runs, 5.3 | PASS |
+| 3.4 Change made while the broker is down is delivered, no restart by hand | System test runs, 5.3 | PASS |
+| 4.1 Consultation while the broker is down | System test runs, 5.3 | PASS |
+| 4.2 Sign-in, purchase and validation while the broker is down | System test runs, 5.3 | PASS |
+| 4.3 Access rules while the broker is down | System test runs, 5.3 | PASS |
+| 5.1 CI step, logs, production never runs them | 5.1 | PASS |
+| 5.2 `make test-system` recipe and docs; `make test` skips | 5.2 | PASS; through `make` itself DEFERRED |
+| 5.3 Green run with every system test passing | 5.3 | PASS |
+| Spec "Recovery verified on each run" | 5.1, 5.3 | PASS |
+| Spec "A recovery test fails" | 5.1 (no `if` on the step, failure logs of the four services), 3.1 mutation (a failing test names itself) | PASS; not observed on a runner, since no run was made to fail on purpose |
+| Spec "No stack configured" | 2.1, 5.2, 5.3 (backend job) | PASS |
+
+- **DEFERRED:** running `make test-system` through `make` (no `make` on the author's machine). Follow-up: a team member
+  with `make` runs it once before the archive.
+- **Follow-ups outside this change:** the broker healthcheck and the Erlang cookie on a slow first boot (5.2).
+- **Validation:** `openspec validate verify-broker-failure-recovery --strict`: exit 0, "Change 'verify-broker-failure-recovery' is valid"; every task is checked, with 5.2's `make` run deferred as above.

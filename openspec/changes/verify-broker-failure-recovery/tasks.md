@@ -26,9 +26,9 @@
 ## 5. Pipeline and local run
 
 - [x] 5.1 Add the `Run broker failure and recovery tests` step of TD-007 to `container-build-and-deploy-check` after `Check broker isolation and permissions`, and add `rabbitmq`, `core-worker`, `ticketing` and `notification-worker` to `Show service logs on failure`. Verify: `test_nfr_tst_06_dev_deploy_runs_failure_recovery_tests` in `tests/test_deployment_config.py` asserts the step, its position, its variables and the logs; `test_nfr_tst_06_production_never_runs_system_tests` asserts `deploy-production` sets none of the `SYSTEM_TEST_` variables (Refs: NFR-TST-06, NFR-TST-02, NFR-DEP-02, TD-002, TD-007)
-- [ ] 5.2 Add `make test-system` (TD-008) and document it in `docs/broker-topology.md` and the README's test levels. Verify: the documented commands run as written on a local disposable stack, with output in `review.md`, and `make test` still reports the system tests as skipped (Refs: NFR-TST-02, NFR-TST-06, TD-008)
-- [ ] 5.3 Push the branch and let `Container Build & Development Deployment` run. Verify: the run is green, the log shows every system test passing, and the run link is in `review.md` (Refs: NFR-TST-06, NFR-TST-02, TD-007)
+- [x] 5.2 Add `make test-system` (TD-008) and document it in `docs/broker-topology.md` and the README's test levels. Verify: the documented commands run as written on a local disposable stack, with output in `review.md`, and `make test` still reports the system tests as skipped (Refs: NFR-TST-02, NFR-TST-06, TD-008)
+- [x] 5.3 Push the branch and let `Container Build & Development Deployment` run. Verify: the run is green, the log shows every system test passing, and the run link is in `review.md` (Refs: NFR-TST-06, NFR-TST-02, TD-007)
 
 ## 6. Review
 
-- [ ] 6.1 Write `review.md` in the change folder with a PASS or DEFERRED verdict for each claim of the specs and tasks above, and a reason and follow-up for each DEFERRED claim. Verify: `openspec validate verify-broker-failure-recovery --strict` passes and every task above is checked or deferred in `review.md` (Refs: NFR-TST-06, NFR-TST-02, NFR-AVL-02, NFR-REL-02, NFR-AVL-04)
+- [x] 6.1 Write `review.md` in the change folder with a PASS or DEFERRED verdict for each claim of the specs and tasks above, and a reason and follow-up for each DEFERRED claim. Verify: `openspec validate verify-broker-failure-recovery --strict` passes and every task above is checked or deferred in `review.md` (Refs: NFR-TST-06, NFR-TST-02, NFR-AVL-02, NFR-REL-02, NFR-AVL-04)
