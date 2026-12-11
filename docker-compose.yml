@@ -233,11 +233,15 @@ services:
       - ./infra/rabbitmq/conf.d/20-logging.conf:/etc/rabbitmq/conf.d/20-logging.conf:ro
     networks: [broker]
     restart: unless-stopped
+    # The CLI tools run as root and would create the Erlang cookie themselves if the broker had not yet,
+    # leaving one the broker cannot read (eacces); they run only once the broker's own cookie exists.
+    # start_period keeps a slow first boot from counting as failures (verify-broker-failure-recovery TD-008).
     healthcheck:
-      test: ["CMD-SHELL", "rabbitmq-diagnostics -q check_running && rabbitmqctl list_permissions -p / --no-table-headers | awk -v user=\"$$RABBITMQ_DEFAULT_USER\" '$$1 == user { found=1 } END { exit !found }'"]
+      test: ["CMD-SHELL", "[ -f /var/lib/rabbitmq/.erlang.cookie ] && rabbitmq-diagnostics -q check_running && rabbitmqctl list_permissions -p / --no-table-headers | awk -v user=\"$$RABBITMQ_DEFAULT_USER\" '$$1 == user { found=1 } END { exit !found }'"]
       interval: 5s
       timeout: 10s
       retries: 10
+      start_period: 60s
   # One-off step (TD-001): loads the declarative topology, and the client users with their permissions
   # (secure-broker-access TD-002), once the broker is healthy and exits. The broker is not
   # given the definitions at boot, because RabbitMQ then skips creating the user from the environment.

@@ -317,6 +317,19 @@ def test_nfr_sec_05_broker_only_on_internal_network():
     }
 
 
+def test_nfr_dep_03_broker_healthcheck_waits_for_its_cookie():
+    """verify-broker-failure-recovery TD-008: the healthcheck's CLI tools run as root and would
+    create the Erlang cookie themselves if the broker had not yet, leaving a cookie the broker
+    cannot read (eacces) in the volume. They run only once the broker's own cookie exists."""
+    services = yaml.safe_load((ROOT / "docker-compose.yml").read_text(encoding="utf-8"))["services"]
+    healthcheck = services["rabbitmq"]["healthcheck"]
+    kind, command = healthcheck["test"]
+    assert kind == "CMD-SHELL"
+    assert command.startswith("[ -f /var/lib/rabbitmq/.erlang.cookie ] && ")
+    assert "rabbitmq-diagnostics -q check_running" in command
+    assert healthcheck["start_period"] == "60s"
+
+
 def test_nfr_rel_04_broker_keeps_a_fixed_node_name():
     """secure-broker-access TD-009: RabbitMQ stores its data under rabbit@<hostname>, so a recreated
     container must keep the hostname, or it starts empty while the old data stays unread."""

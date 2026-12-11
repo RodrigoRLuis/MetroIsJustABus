@@ -118,7 +118,10 @@ class ApiClient:
         token: str | None = None,
         idempotency_key: str | None = None,
         timeout: float = DEFAULT_TIMEOUT,
+        with_status: bool = False,
     ) -> Any:
+        """The decoded body, or `(status, body)` with `with_status`, for callers that check the
+        success code itself (verify-broker-failure-recovery TD-001)."""
         full_path = BACKENDS[backend] + path
         headers = {"Accept": "application/json", "X-Correlation-Id": self.correlation_id}
         data = None
@@ -139,6 +142,7 @@ class ApiClient:
 
         try:
             with self.opener(request, timeout) as response:
+                status = response.status
                 raw = response.read()
         except urllib.error.HTTPError as error:
             raise self.error_from_body(method, full_path, error.code, error.read()) from None
@@ -150,11 +154,13 @@ class ApiClient:
         except (OSError, http.client.HTTPException):
             raise failure(None, "CONNECTION_FAILED") from None
         if not raw:
-            return None
-        try:
-            return json.loads(raw)
-        except ValueError:
-            raise failure(response.status, "INVALID_RESPONSE") from None
+            body = None
+        else:
+            try:
+                body = json.loads(raw)
+            except ValueError:
+                raise failure(status, "INVALID_RESPONSE") from None
+        return (status, body) if with_status else body
 
     def error_from_body(self, method: str, path: str, status: int, raw: bytes) -> ApiError:
         try:
