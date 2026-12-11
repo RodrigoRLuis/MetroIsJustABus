@@ -974,5 +974,4 @@ wrote what, and every PR's AI usage section shows how.
   says so.
 - **Correlation IDs are shown to everyone** in error messages. They help support, but mean nothing to passengers.
 - **Open follow-ups** are listed in each change's `review.md` and as GitHub issues, for example
-  [#183](https://github.com/RodrigoRLuis/MetroIsJustABus/issues/183) (purchase recovery on a deployed stack)
-  and [#148](https://github.com/RodrigoRLuis/MetroIsJustABus/issues/148) (the production demo seed).
+  [#148](https://github.com/RodrigoRLuis/MetroIsJustABus/issues/148) (the production demo seed).
