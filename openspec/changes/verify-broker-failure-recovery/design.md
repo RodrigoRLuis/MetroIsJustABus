@@ -219,6 +219,16 @@ healthcheck itself outside this change, since it touches the broker of every env
 enough: the second `up` then failed on `core-worker`, unhealthy until it reconnects to the returned broker (as in
 TD-003), so the target allows three attempts.
 
+Revised on 2026-12-11, with the team, after running the target through `make` itself (task 5.4): the retries do not
+cover the cookie problem. Two runs failed all three attempts on the broker, which crashed with `eacces` once and
+stayed unhealthy, because the cookie the healthcheck had created stays in the volume. The healthcheck is therefore
+fixed in this change, in `docker-compose.yml`, for every environment: it runs its commands only once
+`/var/lib/rabbitmq/.erlang.cookie` exists, so the broker always creates its own cookie first, and it has a
+`start_period` of 60 s, so a slow first boot is not counted as failures. The three attempts stay, for the workers
+that are unhealthy until they reconnect. Alternatives considered: running the checks as the `rabbitmq` user (needs a
+privilege-dropping tool in the image's healthcheck, which the image does not promise), and setting the cookie through
+the environment (`RABBITMQ_ERLANG_COOKIE` is deprecated, and it adds a secret to manage).
+
 ## Risks / Trade-offs
 
 - **Longer CI runs:** a few minutes on every run → acceptable for the requirement; the tests share the stack already

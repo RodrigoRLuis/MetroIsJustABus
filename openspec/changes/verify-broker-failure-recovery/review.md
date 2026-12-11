@@ -159,11 +159,8 @@
     and no `metro-system` volume is left.
   - `make test`'s selection: `7 skipped`, each "SYSTEM_TEST_COMPOSE is not set; the system tests run only against a
     disposable stack (`make test-system`)".
-- **Verdict:** PASS for the recipe, the documentation and the skip. Running the target through `make` itself is
-  **DEFERRED**: no `make` on this machine; the recipe's commands are the ones that ran. Follow-up: a team member with
-  `make` (Linux or macOS) runs `make test-system` once before the archive.
-- **Follow-up outside this change:** the broker healthcheck runs `rabbitmqctl` as root and can create the Erlang
-  cookie before the broker does on a slow first boot; fix it in `docker-compose.yml` in its own change.
+- **Verdict:** PASS for the recipe, the documentation and the skip. Running the target through `make` itself was
+  first DEFERRED (no `make` on this machine); it was then run through `make` itself, see 5.4, and passed.
 
 ## 5.3 The development deployment runs the tests on a GitHub runner
 
@@ -188,6 +185,42 @@
   The backend job (`Backend Quality & Tests`) passed with the system tests collected and skipped there.
 - **Verdict:** PASS.
 
+## 5.4 The broker healthcheck waits for its cookie; `make test-system` through `make` itself
+
+- **Claim:** the broker's healthcheck runs its CLI tools only once the broker's own `.erlang.cookie` exists and has a
+  `start_period` of 60 s (TD-008, revised); `docs/broker-operations.md` no longer says the broker is healthy on its
+  second start; `make test-system`, run through `make` itself on a fresh stack, passes.
+- **Command:** GNU Make 4.4.1 (installed with `winget install ezwinports.make`), run from Git Bash on the working tree
+  of `4e6258c` plus this task's changes: `make test-system SYSTEM_COMPOSE="docker compose --env-file .env -p
+  metro-system -f docker-compose.yml -f <ports 28xxx override>" SYSTEM_BASE_URL=http://127.0.0.1:28080`, with only the
+  overridable variables changed, because the documented ports belong to another local stack. A second shell recorded
+  the broker's state and logs every 5 s while it ran.
+- **Before the fix**, through `make`:
+  - Run 1: exit 2. All three attempts failed with `container metro-system-rabbitmq-1 is unhealthy`.
+  - Run 2: exit 2, the same failure. The broker's log showed `Error when reading /var/lib/rabbitmq/.erlang.cookie:
+    eacces` (`crasher: auth:init_no_setcookie/0`), and the container restarted once. The cookie in the volume had group
+    `root`. The broker stayed unhealthy across all three attempts, because the attempts reuse the same volume.
+- **Test first:** `test_nfr_dep_03_broker_healthcheck_waits_for_its_cookie` failed before the change to
+  `docker-compose.yml` and passed after it. `python -m pytest tests/ -m "not integration and not system"`: 594 passed
+  and 1 failed. The failure, `test_nfr_sec_02_key_step_exports_a_valid_pair_without_printing_it`, also fails without
+  this change on this machine: the CI step's `openssl` pipeline does not run on Windows. `docker compose config -q`:
+  exit 0. `ruff check`: clean.
+- **After the fix**, through `make`:
+  - Run 3: exit 2. No `eacces` and no restart, but the broker stayed unhealthy. With 34 containers running on this
+    machine, the healthcheck command took 10.4 s and 9.6 s, measured on another stack's broker, against a `timeout` of
+    10 s. After my own `sba-local` stack was removed (19 containers left), the broker became healthy.
+  - Run 4: exit 2. The broker was healthy after 75 s with 0 restarts, but `rabbitmq-definitions` failed. A `git stash`
+    I had run had rewritten the working tree's `.sh` files with CRLF line endings (`core.autocrlf`); this is a local
+    checkout problem, not the target's. I restored LF line endings.
+  - Run 5: **exit 0**. The broker was healthy after 60 s with 0 restarts throughout. Attempt 1 failed on
+    `notification-worker`, unhealthy until it connects (TD-003); attempt 2 succeeded. `Staff account created.`; all 7
+    system tests passed; `7 passed in 446.57s (0:07:26)`. Afterwards `docker compose ls -a` and `docker volume ls`
+    show nothing for `metro-system`.
+- **Verdict:** PASS. The cookie fix removes the broker crash on a fresh volume.
+- **Observation, no change:** on a heavily loaded machine the healthcheck's two CLI calls can take about as long as
+  its 10 s `timeout`, and the broker then stays unhealthy although it runs. With less load it was healthy within 60 to
+  75 s. The timeout was not raised, because the only evidence comes from this one overloaded machine.
+
 ## 6.1 Summary
 
 | Claim | Evidence | Verdict |
@@ -204,13 +237,14 @@
 | 4.2 Sign-in, purchase and validation while the broker is down | System test runs, 5.3 | PASS |
 | 4.3 Access rules while the broker is down | System test runs, 5.3 | PASS |
 | 5.1 CI step, logs, production never runs them | 5.1 | PASS |
-| 5.2 `make test-system` recipe and docs; `make test` skips | 5.2 | PASS; through `make` itself DEFERRED |
+| 5.2 `make test-system` recipe and docs; `make test` skips | 5.2, 5.4 | PASS |
 | 5.3 Green run with every system test passing | 5.3 | PASS |
+| 5.4 Broker healthcheck waits for its cookie; `make test-system` through `make` itself | 5.4 | PASS |
 | Spec "Recovery verified on each run" | 5.1, 5.3 | PASS |
 | Spec "A recovery test fails" | 5.1 (no `if` on the step, failure logs of the four services), 3.1 mutation (a failing test names itself) | PASS; not observed on a runner, since no run was made to fail on purpose |
 | Spec "No stack configured" | 2.1, 5.2, 5.3 (backend job) | PASS |
 
-- **DEFERRED:** running `make test-system` through `make` (no `make` on the author's machine). Follow-up: a team member
-  with `make` runs it once before the archive.
-- **Follow-ups outside this change:** the broker healthcheck and the Erlang cookie on a slow first boot (5.2).
-- **Validation:** `openspec validate verify-broker-failure-recovery --strict`: exit 0, "Change 'verify-broker-failure-recovery' is valid"; every task is checked, with 5.2's `make` run deferred as above.
+- **DEFERRED:** none. Running `make test-system` through `make`, deferred at first, passed in 5.4.
+- **Follow-ups outside this change:** none. The broker healthcheck and the Erlang cookie, at first left for its own
+  change, were fixed here (5.4, TD-008).
+- **Validation:** `openspec validate verify-broker-failure-recovery --strict`: exit 0, "Change 'verify-broker-failure-recovery' is valid"; every task is checked, 5.4 included.
