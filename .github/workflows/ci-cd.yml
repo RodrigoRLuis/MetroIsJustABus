@@ -392,9 +392,31 @@ jobs:
       - name: Check broker isolation and permissions
         run: bash infra/deploy/check-broker-access.sh docker compose --env-file .env.example
 
+      # Failure and recovery of the event path on this stack (verify-broker-failure-recovery TD-007): the tests stop,
+      # start and restart its containers, so they run after every check of the healthy stack. They act only on a
+      # stack marked disposable on this machine (TD-002); deploy-production never sets these variables.
+      - name: Set up Python for system tests
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Run broker failure and recovery tests
+        env:
+          SYSTEM_TEST_COMPOSE: docker compose --env-file .env.example
+          SYSTEM_TEST_DISPOSABLE_STACK: "yes"
+          SYSTEM_TEST_BASE_URL: http://localhost:8080
+          SYSTEM_TEST_STAFF_EMAIL: ${{ env.E2E_STAFF_EMAIL }}
+          SYSTEM_TEST_STAFF_PASSWORD: ${{ env.E2E_STAFF_PASSWORD }}
+        run: |
+          python -m pip install -r core/requirements.txt
+          python -m pytest -m system tests/system -v -p no:cacheprovider
+
       - name: Show service logs on failure
         if: failure()
-        run: docker compose --env-file .env.example logs core core-migrate
+        run: >-
+          docker compose --env-file .env.example logs
+          core core-migrate core-worker rabbitmq ticketing notification-worker
 
       - name: Teardown deployment
         if: always()

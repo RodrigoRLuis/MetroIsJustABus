@@ -1,4 +1,4 @@
-.PHONY: test test-integration test-performance lint validate compose-up compose-down dev-keys demo-seed
+.PHONY: test test-integration test-system test-performance lint validate compose-up compose-down dev-keys demo-seed
 
 PYTHON_SOURCES := shared core ticketing notification tests testsupport conftest.py infra
 
@@ -42,6 +42,30 @@ test-integration:
 	RABBITMQ_URL=amqp://test:test@127.0.0.1:$(TEST_MQ_PORT)/ \
 	RABBITMQ_MANAGEMENT_URL=http://127.0.0.1:$(TEST_MQ_MANAGEMENT_PORT)/api \
 	python -m pytest -m integration
+
+# Failure and recovery of the event path (verify-broker-failure-recovery TD-008): starts a disposable stack
+# from the local .env, creates its own staff account with a password generated for the run, runs the system
+# tests, which stop and start its containers, and removes the stack with its volumes. The stack publishes
+# the usual ports (8080, 8000-8002, 3000), which must be free. `up` gets up to three attempts: on a slow
+# first boot the broker's healthcheck can create its Erlang cookie before the broker does, the broker then
+# needs its restart policy, and the workers are unhealthy until they reconnect (TD-008).
+SYSTEM_COMPOSE ?= docker compose --env-file .env -p metro-system
+SYSTEM_BASE_URL ?= http://127.0.0.1:8080
+test-system:
+	@set -e; \
+	trap '$(SYSTEM_COMPOSE) down -v >/dev/null 2>&1 || true' EXIT; \
+	for attempt in 1 2 3; do \
+	  $(SYSTEM_COMPOSE) up -d --build --wait --wait-timeout 300 && break; \
+	  [ $$attempt -lt 3 ] || exit 1; \
+	done; \
+	email="system-staff-$$(python -c 'import uuid; print(uuid.uuid4())')@example.org"; \
+	password="$$($(TEST_MQ_SECRET))"; \
+	STAFF_BOOTSTRAP_EMAIL="$$email" STAFF_BOOTSTRAP_PASSWORD="$$password" \
+	  $(SYSTEM_COMPOSE) run --rm --no-deps -e STAFF_BOOTSTRAP_EMAIL -e STAFF_BOOTSTRAP_PASSWORD \
+	  core python -m core.accounts.bootstrap_staff; \
+	SYSTEM_TEST_COMPOSE="$(SYSTEM_COMPOSE)" SYSTEM_TEST_DISPOSABLE_STACK=yes \
+	SYSTEM_TEST_BASE_URL="$(SYSTEM_BASE_URL)" SYSTEM_TEST_STAFF_EMAIL="$$email" \
+	SYSTEM_TEST_STAFF_PASSWORD="$$password" python -m pytest -m system tests/system -v
 
 # NFR-PRF-01 load measurement, on demand (TD-009 of add-passenger-consultation). Needs `make compose-up`
 # on an empty core database: seeds the nominal volume into the local compose project (never a deployed

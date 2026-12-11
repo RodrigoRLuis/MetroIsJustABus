@@ -5,6 +5,7 @@ pythonpath = [".", "shared", "core", "ticketing", "notification"]
 addopts = ["--import-mode=importlib", "--ignore=tests/performance"]
 markers = [
     "integration: needs real PostgreSQL and RabbitMQ containers (TEST_POSTGRES_URL, TEST_RABBITMQ_URL)",
+    "system: stops and starts the containers of a disposable Compose stack (SYSTEM_TEST_COMPOSE)",
 ]
 
 [tool.ruff]
