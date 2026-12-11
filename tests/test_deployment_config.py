@@ -515,3 +515,40 @@ def test_nfr_sec_05_isolation_check_fails_when_lookup_cannot_run(tmp_path, statu
     assert "PASS: notification cannot resolve the broker" in output
     # The stub fails every other check, so the script always exits non-zero here.
     assert result.returncode == 1
+
+
+def test_nfr_tst_06_dev_deploy_runs_failure_recovery_tests():
+    """verify-broker-failure-recovery TD-007: the failure tests run on every development deployment,
+    on its own stack, after every check of the healthy stack and before teardown."""
+    steps = deploy_job()["steps"]
+    names = [step.get("name") for step in steps]
+    step = steps[names.index("Run broker failure and recovery tests")]
+
+    assert names.index("Check broker isolation and permissions") < names.index(step["name"])
+    assert names.index("Set up Python for system tests") < names.index(step["name"])
+    assert names.index(step["name"]) < names.index("Show service logs on failure")
+    assert names.index(step["name"]) < names.index("Teardown deployment")
+    assert "if" not in step
+    assert step["env"] == {
+        "SYSTEM_TEST_COMPOSE": "docker compose --env-file .env.example",
+        "SYSTEM_TEST_DISPOSABLE_STACK": "yes",
+        "SYSTEM_TEST_BASE_URL": "http://localhost:8080",
+        "SYSTEM_TEST_STAFF_EMAIL": "${{ env.E2E_STAFF_EMAIL }}",
+        "SYSTEM_TEST_STAFF_PASSWORD": "${{ env.E2E_STAFF_PASSWORD }}",
+    }
+    assert "python -m pytest -m system tests/system" in step["run"]
+    assert names.index("Create the end-to-end staff account") < names.index(step["name"])
+
+    logs = steps[names.index("Show service logs on failure")]
+    assert logs["if"] == "failure()"
+    for service in ("rabbitmq", "core-worker", "ticketing", "notification-worker"):
+        assert service in logs["run"].split(), service
+
+
+def test_nfr_tst_06_production_never_runs_system_tests():
+    """TD-002: the tests stop containers, so production sets none of the variables enabling them."""
+    workflow = REPO_ROOT / ".github" / "workflows" / "ci-cd.yml"
+    job = yaml.safe_load(workflow.read_text(encoding="utf-8"))["jobs"]["deploy-production"]
+
+    assert "SYSTEM_TEST_" not in yaml.safe_dump(job)
+    assert "tests/system" not in yaml.safe_dump(job)

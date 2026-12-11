@@ -52,6 +52,20 @@ The restart tests are the only tests gated by `RABBITMQ_TEST_COMPOSE_PROJECT`. T
 docker compose --env-file .env -f docker-compose.yml -f docker-compose.integration.yml -p broker-topology-test down
 ```
 
+## Run failure and recovery tests
+
+`tests/system/test_broker_failure_recovery.py` checks the deployed event path with real containers (verify-broker-failure-recovery, issue #68). Through the public APIs behind the web proxy, it shows that an event waits in its queue through a broker restart, that `notification-worker` and `ticketing` catch up after being stopped, that a change made while the broker is down is delivered once it returns, and that consultation, sign-in, purchase and validation keep working while `rabbitmq` is stopped. Each test seeds its own line and passenger, and brings back every container it stopped.
+
+The tests stop, start and restart containers, so they run only against a disposable stack on this machine: they are skipped without `SYSTEM_TEST_COMPOSE`, and fail before touching any container without `SYSTEM_TEST_DISPOSABLE_STACK=yes` or when `SYSTEM_TEST_BASE_URL` (default `http://127.0.0.1:8080`) is not on `localhost` or `127.0.0.1`. CI runs them on every development deployment, after the broker isolation check and before teardown. Never point them at production or the VM.
+
+Locally, from a `.env` made with `make dev-keys`:
+
+```text
+make test-system
+```
+
+It starts the project `metro-system` with `docker compose --env-file .env -p metro-system up -d --build --wait`, creates a staff account for the run with `core.accounts.bootstrap_staff` and a generated password, runs `python -m pytest -m system tests/system -v`, and removes the project with `down -v`, also when a test fails. The stack publishes ports 8080, 8000 to 8002 and 3000, which must be free; stop any other local stack first, or point `SYSTEM_COMPOSE` and `SYSTEM_BASE_URL` at a Compose command with other ports. A run takes about ten minutes: one test waits for its trip's departure, at most about three minutes, because core never generates a trip that has already started.
+
 ## Inspect topology and queued messages
 
 Run these commands from the repository root against the same project used to start the broker. For the test project above:

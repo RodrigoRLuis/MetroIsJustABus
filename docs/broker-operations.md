@@ -288,8 +288,9 @@ durable. Within a couple of minutes:
    rises, then falls).
 3. Any BrokerDown or ConsumerMissing alert sends its resolution email.
 
-On a brand-new broker volume, the broker's first boot can crash once with `.erlang.cookie: eacces`. It is
-restarted automatically and is healthy on the second start.
+On a brand-new broker volume, the broker creates its Erlang cookie on its first boot. Its healthcheck runs only once
+that cookie exists, because the check's tools run as root and would otherwise create a cookie the broker cannot read
+(`.erlang.cookie: eacces`), which then stays in the volume and keeps the broker from starting.
 
 ## After a rollback
 
