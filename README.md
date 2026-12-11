@@ -460,7 +460,9 @@ flowchart LR
   - the Playwright journeys with axe;
   - the failure-and-recovery system tests.
 
-  Any failure blocks the merge ([ADR-002](docs/adr/002-ci-cd-pipeline-and-deployment-strategy.md)).
+  Any failure blocks the merge ([ADR-002](docs/adr/002-ci-cd-pipeline-and-deployment-strategy.md)). This runner
+  is GitHub-hosted, not the self-hosted one NFR-CI-08 asks for: a deviation recorded in
+  [ADR-018](docs/adr/018-development-runner.md).
 - **Every push to `main`** is deployed to production automatically, with no manual step, by a self-hosted runner
   on the VM. The runner connects out to GitHub, so the VM needs no inbound access
   ([ADR-006](docs/adr/006-production-deployment.md)).
@@ -961,7 +963,7 @@ wrote what, and every PR's AI usage section shows how.
 | [`features.md`](features.md) | Features per component, their issues and requirement IDs |
 | [`openspec/specs/`](openspec/specs) | Current behaviour per capability, as requirements and scenarios |
 | [`openspec/changes/archive/`](openspec/changes/archive) | Every delivered change with its proposal, design, tasks and review evidence |
-| [`docs/adr/`](docs/adr) | Architecture decision records 001-017 |
+| [`docs/adr/`](docs/adr) | Architecture decision records 001-018 |
 | [`contracts/`](contracts) | OpenAPI documents, event schemas, payload schemas, the access token |
 | [`docs/ticketing.md`](docs/ticketing.md), [`docs/notification.md`](docs/notification.md) | Service guides: APIs, data model, timeouts, retention, tests |
 | [`docs/broker-topology.md`](docs/broker-topology.md), [`docs/broker-operations.md`](docs/broker-operations.md) | Broker design, guarantees and runbook |
