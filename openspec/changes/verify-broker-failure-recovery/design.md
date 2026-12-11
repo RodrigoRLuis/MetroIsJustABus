@@ -211,11 +211,13 @@ Serves NFR-TST-02.
 that the ports the stack publishes (8080 for the proxy, 8000 to 8002, 3000) must be free. `SYSTEM_COMPOSE` and
 `SYSTEM_BASE_URL` can be overridden, like the other test targets' variables.
 
-The first `up` is repeated once when it fails. Task 5.2 found, on a fresh stack on a slower machine, that the
-broker's healthcheck (`rabbitmqctl`, run as root) can create `/var/lib/rabbitmq/.erlang.cookie` before the broker
-does; the broker then cannot read it (`eacces`) and is unhealthy until its restart policy brings it back. A fresh
-broker alone started cleanly three times out of three. Decided with the team on 2026-12-11: retry in the target here,
-and fix the healthcheck itself outside this change, since it touches the broker of every environment.
+`up` gets up to three attempts. Task 5.2 found, on a fresh stack on a slower machine, that the broker's healthcheck
+(`rabbitmqctl`, run as root) can create `/var/lib/rabbitmq/.erlang.cookie` before the broker does; the broker then
+cannot read it (`eacces`) and is unhealthy until its restart policy brings it back. A fresh broker alone started
+cleanly three times out of three. Decided with the team on 2026-12-11: retry in the target here, and fix the
+healthcheck itself outside this change, since it touches the broker of every environment. A single retry was not
+enough: the second `up` then failed on `core-worker`, unhealthy until it reconnects to the returned broker (as in
+TD-003), so the target allows three attempts.
 
 ## Risks / Trade-offs
 

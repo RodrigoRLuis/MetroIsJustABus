@@ -46,16 +46,18 @@ test-integration:
 # Failure and recovery of the event path (verify-broker-failure-recovery TD-008): starts a disposable stack
 # from the local .env, creates its own staff account with a password generated for the run, runs the system
 # tests, which stop and start its containers, and removes the stack with its volumes. The stack publishes
-# the usual ports (8080, 8000-8002, 3000), which must be free. The first `up` is repeated once: on a slow
-# first boot the broker's healthcheck can create its Erlang cookie before the broker does, and the broker
-# then needs its restart policy (TD-008).
+# the usual ports (8080, 8000-8002, 3000), which must be free. `up` gets up to three attempts: on a slow
+# first boot the broker's healthcheck can create its Erlang cookie before the broker does, the broker then
+# needs its restart policy, and the workers are unhealthy until they reconnect (TD-008).
 SYSTEM_COMPOSE ?= docker compose --env-file .env -p metro-system
 SYSTEM_BASE_URL ?= http://127.0.0.1:8080
 test-system:
 	@set -e; \
 	trap '$(SYSTEM_COMPOSE) down -v >/dev/null 2>&1 || true' EXIT; \
-	$(SYSTEM_COMPOSE) up -d --build --wait --wait-timeout 300 || \
-	  $(SYSTEM_COMPOSE) up -d --wait --wait-timeout 300; \
+	for attempt in 1 2 3; do \
+	  $(SYSTEM_COMPOSE) up -d --build --wait --wait-timeout 300 && break; \
+	  [ $$attempt -lt 3 ] || exit 1; \
+	done; \
 	email="system-staff-$$(python -c 'import uuid; print(uuid.uuid4())')@example.org"; \
 	password="$$($(TEST_MQ_SECRET))"; \
 	STAFF_BOOTSTRAP_EMAIL="$$email" STAFF_BOOTSTRAP_PASSWORD="$$password" \
